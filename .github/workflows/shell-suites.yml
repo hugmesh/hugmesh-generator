@@ -849,6 +849,7 @@ jobs:
               tests/stack/test-anubis-flip-wiring.sh
               tests/stack/test-gen-route-access-env.sh
               tests/stack/test-gen-stack-db-env.sh
+              tests/stack/test-stack-owner.sh
               tests/stack/test-gen-media-keys-env.sh
               tests/stack/test-discord-bridge-stack.sh
               tests/stack/test-wiki-offline-stack.sh

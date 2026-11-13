@@ -88,9 +88,12 @@ case "$1 $2" in
       esac
     done
     [ "${proj}" = "${STUB_PROJECT:-hugmesh-local}" ] || exit 0
+    # no service filter: stack-owner.sh / stack-strays.sh listing the project (none here)
+    [ -n "${svc}" ] || exit 0
     var="STUB_CTR_$(printf '%s' "${svc}" | tr -- '-' '_')"
     [ -n "${!var+x}" ] && echo "cid-${svc}"
     exit 0 ;;
+  "volume ls") exit 0 ;;   # stack-owner.sh: the project has no volume to protect
   "inspect -f")
     svc="${4#cid-}"
     var="STUB_CTR_$(printf '%s' "${svc}" | tr -- '-' '_')"
