@@ -123,6 +123,17 @@ check $? "the pinned upstream Host (${PIN:-none}) is in ALTERNATE_DOMAINS (${AD:
 [ "$(printf '%s\n' "${PIN}" | wc -l)" -eq 1 ]
 check $? "exactly one Host is pinned, at server level (no location overrides it)"
 
+# A public host name is added to ALTERNATE_DOMAINS through MASTODON_EXTRA_ALTERNATE_DOMAINS (idempotent, order kept, the
+# default entry stays), so a deployment behind a tunnel or proxy is not answered with HostAuthorization's empty 403.
+GT="$(mktemp -d)"
+MASTODON_ENV="${GT}/e.env" bash "${GENENV}" >/dev/null 2>&1
+MASTODON_ENV="${GT}/e.env" MASTODON_EXTRA_ALTERNATE_DOMAINS="a.example, b.example" bash "${GENENV}" >/dev/null 2>&1
+MASTODON_ENV="${GT}/e.env" MASTODON_EXTRA_ALTERNATE_DOMAINS="a.example,b.example" bash "${GENENV}" >/dev/null 2>&1
+GOT="$(sed -n 's/^ALTERNATE_DOMAINS=//p' "${GT}/e.env")"
+[ "${GOT}" = "${AD},a.example,b.example" ]
+check $? "MASTODON_EXTRA_ALTERNATE_DOMAINS appends the public hosts once, keeps ${AD} (got: ${GOT})"
+rm -rf "${GT}"
+
 # ── 3) behaviour ──────────────────────────────────────────────────────────────
 echo "-- 3) the real conf, through a real nginx --"
 TMP="$(mktemp -d)"
