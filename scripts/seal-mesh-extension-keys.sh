@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# seal-mesh-extension-keys.sh — seal a mesh-extension KEYS folder for the Docker
+# extension node (clients/docker-mesh-extension).
+#
+#   scripts/gen-provision-keys.sh -r mesh-extension -o keys-ext
+#   scripts/seal-mesh-extension-keys.sh keys-ext sealed-ext
+#
+# writes sealed-ext/keys.hmkeys (the encrypted folder) and sealed-ext/unlock.pem (the
+# only key that opens it, mode 0600). Hand the two over SEPARATELY: the bundle can go
+# anywhere, the unlock key goes to the machine as a Docker secret. Then delete the
+# plain keys-ext folder. See clients/docker-mesh-extension/README.md.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../clients/docker-mesh-extension/lib/keys-bundle.sh
+. "${HERE}/../clients/docker-mesh-extension/lib/keys-bundle.sh"
+
+if [ "$#" -ne 2 ] || [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    [ "$#" -eq 2 ] || exit 2
+    exit 0
+fi
+command -v openssl >/dev/null 2>&1 || { echo "seal-mesh-extension-keys: openssl is required" >&2; exit 2; }
+hm_seal_keys "$1" "$2"
+echo "sealed: $2/keys.hmkeys"
+echo "unlock key: $2/unlock.pem  (deliver it separately; never next to the bundle)"

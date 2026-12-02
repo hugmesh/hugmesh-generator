@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# test-mesh-extension-keys-bundle.sh — the sealed KEYS bundle of the Docker extension
+# node (clients/docker-mesh-extension/lib/keys-bundle.sh, scripts/seal-mesh-extension-keys.sh).
+#
+# OFFLINE: bash, GNU tar, OpenSSL 3, python3 (only to craft a hostile archive).
+# The tmpfs probe is replaced through HM_FSTYPE_CMD (a test seam the container never sets).
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${HERE}/../.." && pwd)"
+LIB="${REPO}/clients/docker-mesh-extension/lib/keys-bundle.sh"
+SEAL="${REPO}/scripts/seal-mesh-extension-keys.sh"
+
+for t in openssl tar python3; do
+  command -v "$t" >/dev/null 2>&1 || { echo "  FAIL ${t} is required (refusing to skip: a skipping gate never guards)"; exit 2; }
+done
+WORK="$(mktemp -d)"; trap 'rm -rf "${WORK}"' EXIT
+P=0; F=0
+ok()  { P=$((P+1)); echo "  PASS $*"; }
+bad() { F=$((F+1)); echo "  FAIL $*"; }
+
+AUTHKEY="tskey-auth-kTESTONLYdoNotUse0123456789abcdef"
+fixture() { # <dir>: a mesh-extension KEYS folder, as gen-provision-keys.sh -r mesh-extension leaves it
+  local d="$1"
+  mkdir -p "${d}/tailscale" "${d}/certs" "${d}/device-registry" "${d}/kubernetes"
+  printf '%s\n' "${AUTHKEY}" > "${d}/tailscale/authkey"
+  printf '{"kubernetes":{"role":"worker","join":{"token":"abcdef.0123456789abcdef","ca_cert_hash":"sha256:00"}}}\n' > "${d}/provision.json"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${WORK}/ca.key" \
+    -out "${d}/certs/cluster-ca.crt" -days 1 -subj "/CN=test mesh CA" >/dev/null 2>&1
+  printf 'placeholder\n' > "${d}/device-registry/registry.pub"
+}
+fs_is() { printf '#!/bin/sh\necho %s\n' "$1" > "${WORK}/fstype"; chmod +x "${WORK}/fstype"; export HM_FSTYPE_CMD="${WORK}/fstype"; }
+# run <lib> <function> <args...> in a subshell, so a mutated library copy can stand in
+run() { local lib="$1"; shift; ( . "${lib}"; "$@" ) > "${WORK}/run.out" 2>&1; RC=$?; }
+
+suite() { # <lib>  -> runs every case against that library copy
+  local lib="$1" k="${WORK}/case"; rm -rf "${k}"; mkdir -p "${k}"
+  fixture "${k}/keys"
+
+  # 1. seal: two files, the unlock key private, no plaintext in the bundle
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed"
+  [ "${RC}" -eq 0 ] && [ -s "${k}/sealed/keys.hmkeys" ] && [ -s "${k}/sealed/unlock.pem" ] \
+    && ok "seal writes keys.hmkeys and unlock.pem" || bad "seal failed (rc=${RC}): $(cat "${WORK}/run.out")"
+  case "$(stat -c %a "${k}/sealed/unlock.pem" 2>/dev/null)" in
+    600) ok "unlock.pem is mode 0600";; *) [ "$(uname -o 2>/dev/null)" = Msys ] && ok "unlock.pem mode (not checkable on this host's filesystem)" || bad "unlock.pem is mode $(stat -c %a "${k}/sealed/unlock.pem")";; esac
+  grep -a -q "${AUTHKEY}" "${k}/sealed/keys.hmkeys" && bad "the pre-auth key is readable in the sealed bundle" || ok "the pre-auth key is not readable in the bundle"
+  openssl cms -cmsout -print -inform DER -in "${k}/sealed/keys.hmkeys" 2>/dev/null | grep -q 'id-smime-ct-authEnvelopedData' \
+    && ok "the bundle is CMS AuthEnvelopedData (authenticated encryption)" || bad "the bundle is not AuthEnvelopedData"
+  [ ! -e "${k}/keys/state/volume.key" ] && ok "sealing did not write into the source KEYS folder" || bad "sealing changed the source folder"
+
+  # 2. unseal into tmpfs: byte-identical, plus a volume key
+  fs_is tmpfs; mkdir -p "${k}/ram"
+  run "${lib}" hm_unseal_keys "${k}/sealed/keys.hmkeys" "${k}/sealed/unlock.pem" "${k}/ram"
+  if [ "${RC}" -eq 0 ] && cmp -s "${k}/keys/tailscale/authkey" "${k}/ram/tailscale/authkey" \
+     && cmp -s "${k}/keys/provision.json" "${k}/ram/provision.json"; then ok "unseal into tmpfs restores the folder byte for byte"
+  else bad "unseal failed (rc=${RC}): $(cat "${WORK}/run.out")"; fi
+  grep -Eq '^[0-9a-f]{64}$' "${k}/ram/state/volume.key" 2>/dev/null && ok "the bundle carries a 256-bit state volume key" || bad "no usable state/volume.key"
+  [ ! -e "${k}/ram/.bundle.tar" ] && ok "the decrypted archive is removed after extraction" || bad "the decrypted archive was left behind"
+
+  # 3. a wrong unlock key: refused, nothing extracted
+  mkdir -p "${k}/other" "${k}/ram2"; fixture "${k}/otherkeys"
+  run "${lib}" hm_seal_keys "${k}/otherkeys" "${k}/other"
+  run "${lib}" hm_unseal_keys "${k}/sealed/keys.hmkeys" "${k}/other/unlock.pem" "${k}/ram2"
+  [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram2")" ] && ok "another bundle's unlock key does not open it, and nothing is written" \
+    || bad "wrong key: rc=${RC}, left: $(ls -A "${k}/ram2" | tr '\n' ' ')"
+
+  # 4. a changed byte: refused, nothing extracted (the tag is checked before extraction)
+  for where in head middle tail; do
+    cp "${k}/sealed/keys.hmkeys" "${k}/t.hmkeys"; local sz off; sz=$(stat -c %s "${k}/t.hmkeys")
+    case "${where}" in head) off=400;; middle) off=$((sz / 2));; tail) off=$((sz - 40));; esac
+    printf '\x5a' | dd of="${k}/t.hmkeys" bs=1 seek="${off}" conv=notrunc 2>/dev/null
+    rm -rf "${k}/ram3"; mkdir -p "${k}/ram3"
+    run "${lib}" hm_unseal_keys "${k}/t.hmkeys" "${k}/sealed/unlock.pem" "${k}/ram3"
+    [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram3")" ] && ok "a byte changed near the ${where} is refused and nothing is extracted" \
+      || bad "tampered (${where}): rc=${RC}, left: $(ls -A "${k}/ram3" | tr '\n' ' ')"
+  done
+
+  # 5. not tmpfs: refused before decrypting
+  fs_is ext4; rm -rf "${k}/disk"; mkdir -p "${k}/disk"
+  run "${lib}" hm_unseal_keys "${k}/sealed/keys.hmkeys" "${k}/sealed/unlock.pem" "${k}/disk"
+  [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/disk")" ] && grep -q tmpfs "${WORK}/run.out" \
+    && ok "a destination on a disk filesystem is refused, naming tmpfs" || bad "disk destination: rc=${RC}: $(cat "${WORK}/run.out")"
+  fs_is tmpfs
+
+  # 6. a CA private key in the folder: refused at seal
+  fixture "${k}/withca"; cp "${WORK}/ca.key" "${k}/withca/certs/cluster-ca.key"
+  run "${lib}" hm_seal_keys "${k}/withca" "${k}/sealedca"
+  [ "${RC}" -ne 0 ] && [ ! -e "${k}/sealedca/keys.hmkeys" ] && grep -q 'cluster-ca.key' "${WORK}/run.out" \
+    && ok "a CA private key in the KEYS folder is refused by name" || bad "CA key sealed: rc=${RC}: $(cat "${WORK}/run.out")"
+
+  # 7. missing join material: refused at seal
+  fixture "${k}/noauth"; rm -f "${k}/noauth/tailscale/authkey"
+  run "${lib}" hm_seal_keys "${k}/noauth" "${k}/sealednoauth"
+  [ "${RC}" -ne 0 ] && grep -q 'tailscale/authkey' "${WORK}/run.out" && ok "a folder without the pre-auth key is refused at seal" || bad "no authkey: rc=${RC}"
+
+  # 8. an existing bundle is never overwritten
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed"
+  [ "${RC}" -ne 0 ] && ok "sealing into a non-empty folder is refused (no overwrite)" || bad "overwrote an existing bundle"
+
+  # 9. hostile archives, sealed with a real unlock key: '..', absolute, symlink
+  for kind in dotdot absolute symlink; do
+    python3 - "${k}/evil-${kind}.tar" "${kind}" <<'PY'
+import io, sys, tarfile
+path, kind = sys.argv[1], sys.argv[2]
+with tarfile.open(path, "w") as t:
+    for name, data in (("./provision.json", b"{}"), ("./tailscale/authkey", b"k"),
+                       ("./certs/cluster-ca.crt", b"c"), ("./state/volume.key", b"0" * 64)):
+        i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+    if kind == "dotdot":
+        i = tarfile.TarInfo("./../escaped"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+    elif kind == "absolute":
+        i = tarfile.TarInfo("/tmp/escaped"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+    else:
+        i = tarfile.TarInfo("./link"); i.type = tarfile.SYMTYPE; i.linkname = "/etc"; t.addfile(i)
+PY
+    [ -s "${k}/evil-${kind}.tar" ] || { bad "could not craft the ${kind} archive (the case proves nothing)"; continue; }
+    openssl x509 -in "${k}/sealed/unlock.pem" -out "${k}/unlock.crt" 2>/dev/null
+    openssl cms -encrypt -binary -aes-256-gcm -in "${k}/evil-${kind}.tar" -outform DER -out "${k}/evil.hmkeys" "${k}/unlock.crt"
+    rm -rf "${k}/ram4"; mkdir -p "${k}/ram4"
+    run "${lib}" hm_unseal_keys "${k}/evil.hmkeys" "${k}/sealed/unlock.pem" "${k}/ram4"
+    [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram4")" ] && [ ! -e "${k}/escaped" ] \
+      && ok "an archive with a ${kind} entry is refused and nothing is extracted" || bad "${kind}: rc=${RC}, left: $(ls -A "${k}/ram4" | tr '\n' ' '): $(cat "${WORK}/run.out")"
+  done
+
+  # 10. two seals of one folder get different volume keys
+  rm -rf "${k}/s2" "${k}/ram5"; mkdir -p "${k}/ram5"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s2"
+  run "${lib}" hm_unseal_keys "${k}/s2/keys.hmkeys" "${k}/s2/unlock.pem" "${k}/ram5"
+  [ "${RC}" -eq 0 ] && ! cmp -s "${k}/ram/state/volume.key" "${k}/ram5/state/volume.key" \
+    && ok "each seal makes a new volume key" || bad "two seals share a volume key (rc=${RC})"
+}
+
+echo "== mesh-extension sealed KEYS bundle =="
+suite "${LIB}"
+
+echo "-- OpenSSL releases no plaintext before the GCM tag verifies --"
+# The library decrypts the whole bundle into a file and checks it before extracting, but it
+# also relies on OpenSSL 3 writing NOTHING when the tag fails (measured: rc 4, 0 bytes, for a
+# 3 MB bundle changed in the middle or at the end). If an OpenSSL ever streams unverified
+# plaintext, this goes red.
+head -c 3000000 /dev/urandom > "${WORK}/big.bin"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${WORK}/u.key" -out "${WORK}/u.crt"   -days 1 -subj "/CN=probe" >/dev/null 2>&1
+openssl cms -encrypt -binary -aes-256-gcm -in "${WORK}/big.bin" -outform DER -out "${WORK}/big.cms" "${WORK}/u.crt"
+sz=$(stat -c %s "${WORK}/big.cms")
+for off in $((sz / 2)) $((sz - 40)); do
+  cp "${WORK}/big.cms" "${WORK}/t.cms"; printf 'Z' | dd of="${WORK}/t.cms" bs=1 seek="${off}" conv=notrunc 2>/dev/null
+  rm -f "${WORK}/t.out"
+  openssl cms -decrypt -binary -inform DER -in "${WORK}/t.cms" -inkey "${WORK}/u.key" -recip "${WORK}/u.crt" -out "${WORK}/t.out" 2>/dev/null; orc=$?
+  [ "${orc}" -ne 0 ] && [ ! -s "${WORK}/t.out" ] && ok "changed at byte ${off} of ${sz}: OpenSSL fails and writes no plaintext"     || bad "changed at byte ${off}: rc=${orc}, $(stat -c %s "${WORK}/t.out" 2>/dev/null || echo 0) bytes written"
+done
+
+echo "-- the CLI --"
+fixture "${WORK}/cli-keys"
+out="$(bash "${SEAL}" "${WORK}/cli-keys" "${WORK}/cli-out" 2>&1)"; rc=$?
+[ "${rc}" -eq 0 ] && [ -s "${WORK}/cli-out/keys.hmkeys" ] && ok "scripts/seal-mesh-extension-keys.sh seals a folder" || bad "CLI: rc=${rc}: ${out}"
+grep -q "${AUTHKEY}" <<<"${out}" && bad "the CLI printed the pre-auth key" || ok "the CLI prints no key material"
+bash "${SEAL}" >/dev/null 2>&1; [ "$?" -eq 2 ] && ok "the CLI without arguments prints usage and exits 2" || bad "CLI usage exit"
+
+# ── negative controls: each guard removed from a COPY must turn the suite red ──
+echo "-- negative controls --"
+control() { # <label> <python replace: old> <new>
+  local label="$1" old="$2" new="$3" m="${WORK}/mut-${1}.sh"
+  python3 - "${LIB}" "${m}" "${old}" "${new}" <<'PY' || { bad "CONTROL ${label}: anchor not found (the control proves nothing)"; return; }
+import sys
+src, dst, old, new = sys.argv[1:5]
+s = open(src, encoding="utf-8").read()
+if old not in s: sys.exit(1)
+open(dst, "w", encoding="utf-8").write(s.replace(old, new, 1))
+PY
+  local before="${F}"; P0="${P}"
+  suite "${m}" > "${WORK}/mut.out" 2>&1
+  local reds; reds="$(grep -c '  FAIL ' "${WORK}/mut.out")"
+  F="${before}"; P="${P0}"
+  [ "${reds}" -gt 0 ] && ok "CONTROL ${label}: caught (${reds} red)" || bad "CONTROL ${label}: SURVIVED"
+}
+control tmpfs-check '        tmpfs|ramfs) : ;;' '        *) : ;;'
+control path-check 'if [ -n "${bad}" ]; then' 'if false; then'
+control ca-key-refusal 'if [ -n "${ca_key}" ]; then' 'if false; then'
+
+echo
+echo "${P} passed, ${F} failed"
+[ "${F}" -eq 0 ]
