@@ -23,19 +23,22 @@
 # A mesh CA private key is refused: an extension node needs the CA certificate to
 # trust the mesh, never the key that could mint identities for it.
 
+#: this library's folder (extension_options.py sits next to it)
+HM_BUNDLE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 #: files an extension node cannot join without (relative to the KEYS root)
-HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/volume.key tls/node.crt tls/node.key)
+HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/volume.key tls/node.crt tls/node.key extension.json)
 
 _hm_bundle_fail() { printf 'keys-bundle: %s\n' "$*" >&2; return 1; }
 
-# hm_seal_keys <keys-dir> <out-dir> <ca.crt> <ca.key> <node-name>
+# hm_seal_keys <keys-dir> <out-dir> <ca.crt> <ca.key> <node-name> [option flags]
 #   Writes <out-dir>/keys.hmkeys and <out-dir>/unlock.pem. <out-dir> must not exist
 #   yet or be empty, and must not sit inside <keys-dir>. <ca.crt>/<ca.key> are the mesh
 #   CA (the one the KEYS folder carries as certs/cluster-ca.crt): they issue the node's
 #   mTLS client certificate, tls/node.{crt,key}, for <node-name>. The CA key itself
 #   never enters the bundle.
 hm_seal_keys() {
-    local src="${1:-}" out="${2:-}" ca_crt="${3:-}" ca_key_in="${4:-}" node="${5:-}"
+    local src="${1:-}" out="${2:-}" ca_crt="${3:-}" ca_key_in="${4:-}" node="${5:-}"; shift 5 2>/dev/null || set --
     [ -n "${src}" ] && [ -d "${src}" ] || { _hm_bundle_fail "no KEYS folder at '${src}'"; return 1; }
     [ -n "${out}" ] || { _hm_bundle_fail "no output folder given"; return 1; }
     local src_abs out_abs
@@ -69,16 +72,19 @@ hm_seal_keys() {
     fi
     local stage rc
     stage="$(umask 077 && mktemp -d)" || return 1
-    _hm_seal_staged "${src_abs}" "${out_abs}" "${stage}" "${ca_crt}" "${ca_key_in}" "${node}"; rc=$?
+    _hm_seal_staged "${src_abs}" "${out_abs}" "${stage}" "${ca_crt}" "${ca_key_in}" "${node}" "$@"; rc=$?
     rm -rf "${stage}"          # the staged plaintext copy, on every path
     return "${rc}"
 }
 
 # the body of hm_seal_keys, working in a private staging folder the caller removes
 _hm_seal_staged() {
-    local src_abs="$1" out_abs="$2" stage="$3" ca_crt="$4" ca_key_in="$5" node="$6"
+    local src_abs="$1" out_abs="$2" stage="$3" ca_crt="$4" ca_key_in="$5" node="$6"; shift 6
     (umask 077 && cp -R "${src_abs}/." "${stage}/keys") || { _hm_bundle_fail "could not stage the KEYS folder"; return 1; }
     hm_issue_node_cert "${stage}/keys/tls" "${ca_crt}" "${ca_key_in}" "${node}" "${stage}" || return 1
+    # the token's options (edge AI, GPU and its throttle, limits): validated now and again in the node
+    python3 "${HM_BUNDLE_LIB_DIR}/extension_options.py" build --node "${node}" "$@" > "${stage}/keys/extension.json" \
+        || { _hm_bundle_fail "the token options were refused (see above)"; return 1; }
     mkdir -p "${stage}/keys/state"
     if [ ! -s "${stage}/keys/state/volume.key" ]; then
         (umask 077 && openssl rand -hex 32 > "${stage}/keys/state/volume.key") || { _hm_bundle_fail "openssl rand failed"; return 1; }
@@ -134,6 +140,11 @@ hm_check_node_cert() {
         || { _hm_bundle_fail "tls/node.key is not the key of tls/node.crt"; return 1; }
     openssl x509 -in "${k}/tls/node.crt" -noout -checkend 0 >/dev/null 2>&1 \
         || { _hm_bundle_fail "tls/node.crt has expired: seal a new bundle"; return 1; }
+}
+
+# hm_check_extension <keys-dir>: extension.json is a valid set of token options.
+hm_check_extension() {
+    python3 "${HM_BUNDLE_LIB_DIR}/extension_options.py" check "$1/extension.json"         || { _hm_bundle_fail "extension.json in the bundle is not a valid set of token options"; return 1; }
 }
 
 # hm_fs_type <dir>: the filesystem type of <dir> (tmpfs, ramfs, ext4, ...).
@@ -193,7 +204,7 @@ hm_unseal_keys() {
             _hm_bundle_fail "the bundle has no ${f}"; return 1
         fi
     done
-    if ! hm_check_node_cert "${dest}"; then
+    if ! hm_check_node_cert "${dest}" || ! hm_check_extension "${dest}"; then
         find "${dest}" -mindepth 1 -delete 2>/dev/null; return 1
     fi
     return 0

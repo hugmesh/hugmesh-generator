@@ -150,6 +150,27 @@ PY
   [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram6")" ] && grep -q 'does not verify' "${WORK}/run.out" \
     && ok "a node certificate from another CA is refused at unseal and nothing is kept" || bad "forged node cert: rc=${RC}: $(cat "${WORK}/run.out")"
 
+  # 12. the token's options travel inside the bundle
+  rm -rf "${k}/s-ai" "${k}/ram7"; mkdir -p "${k}/ram7"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-ai" "${CA[@]}" --edge-ai --gpu all --gpu-share 30 --memory 12g
+  run "${lib}" hm_unseal_keys "${k}/s-ai/keys.hmkeys" "${k}/s-ai/unlock.pem" "${k}/ram7"
+  if [ "${RC}" -eq 0 ] && python3 -c 'import json,sys; o=json.load(open(sys.argv[1])); sys.exit(0 if o["edge_ai"]["enabled"] and o["gpu"]["share_percent"]==30 and o["limits"]["memory"]=="12g" else 1)' "${k}/ram7/extension.json"; then
+    ok "the options chosen at mint (edge AI, a 30% GPU share, 12g) are inside the bundle"
+  else bad "options did not reach the bundle: rc=${RC}: $(cat "${WORK}/run.out")"; fi
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-badopt" "${CA[@]}" --edge-ai
+  [ "${RC}" -ne 0 ] && [ ! -e "${k}/s-badopt/keys.hmkeys" ] && grep -q 'needs a GPU' "${WORK}/run.out" \
+    && ok "an invalid option (edge AI without a GPU) stops the seal; no bundle is written" || bad "bad option sealed: rc=${RC}: $(cat "${WORK}/run.out")"
+  # a bundle whose extension.json was edited to an invalid share is refused at unseal
+  rm -rf "${k}/edit"; mkdir -p "${k}/edit"; cp -R "${k}/ram7/." "${k}/edit/"
+  python3 -c 'import json,sys; p=sys.argv[1]; o=json.load(open(p)); o["gpu"]["share_percent"]=250; json.dump(o,open(p,"w"))' "${k}/edit/extension.json"
+  (cd "${k}/edit" && tar -cf - . > "${k}/edit.tar")
+  openssl x509 -in "${k}/s-ai/unlock.pem" -out "${k}/unlock-ai.crt" 2>/dev/null
+  openssl cms -encrypt -binary -aes-256-gcm -in "${k}/edit.tar" -outform DER -out "${k}/edit.hmkeys" "${k}/unlock-ai.crt"
+  rm -rf "${k}/ram8"; mkdir -p "${k}/ram8"
+  run "${lib}" hm_unseal_keys "${k}/edit.hmkeys" "${k}/s-ai/unlock.pem" "${k}/ram8"
+  [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram8")" ] \
+    && ok "a bundle with an invalid extension.json is refused at unseal and nothing is kept" || bad "edited options accepted: rc=${RC}"
+
   # 10. two seals of one folder get different volume keys
   rm -rf "${k}/s2" "${k}/ram5"; mkdir -p "${k}/ram5"
   run "${lib}" hm_seal_keys "${k}/keys" "${k}/s2" "${CA[@]}"
@@ -188,7 +209,8 @@ bash "${SEAL}" >/dev/null 2>&1; [ "$?" -eq 2 ] && ok "the CLI without arguments 
 # ── negative controls: each guard removed from a COPY must turn the suite red ──
 echo "-- negative controls --"
 control() { # <label> <python replace: old> <new>
-  local label="$1" old="$2" new="$3" m="${WORK}/mut-${1}.sh"
+  local label="$1" old="$2" new="$3" m="${WORK}/mut-${1}/keys-bundle.sh"
+  mkdir -p "${WORK}/mut-${1}" && cp "$(dirname "${LIB}")/extension_options.py" "${WORK}/mut-${1}/"
   python3 - "${LIB}" "${m}" "${old}" "${new}" <<'PY' || { bad "CONTROL ${label}: anchor not found (the control proves nothing)"; return; }
 import sys
 src, dst, old, new = sys.argv[1:5]
@@ -205,7 +227,8 @@ PY
 control tmpfs-check '        tmpfs|ramfs) : ;;' '        *) : ;;'
 control path-check 'if [ -n "${bad}" ]; then' 'if false; then'
 control ca-match 'if [ -z "${have}" ] || [ "${have}" != "${want}" ]; then' 'if false; then'
-control node-cert-check 'if ! hm_check_node_cert "${dest}"; then' 'if false; then'
+control node-cert-check 'if ! hm_check_node_cert "${dest}" || ! hm_check_extension "${dest}"; then' 'if ! hm_check_extension "${dest}"; then'
+control options-check 'if ! hm_check_node_cert "${dest}" || ! hm_check_extension "${dest}"; then' 'if ! hm_check_node_cert "${dest}"; then'
 control ca-key-refusal 'if [ -n "${ca_key}" ]; then' 'if false; then'
 
 echo
