@@ -158,6 +158,40 @@ pcs_seed_host_nullmail_acct() {
     return 0
 }
 
+# pcs_sync_portage_tree [SYSROOT] — refresh the Gentoo tree BEFORE any package of this image is
+# emerged, so every newly generated image resolves the newest kernel/toolchain/packages (the tree
+# is otherwise frozen at builder-image build time). With SYSROOT it runs INSIDE that chroot (the
+# x86 lane: the sysroot has the container's tree bind-mounted, so it updates the shared tree for
+# the next image too); without it, on the container itself (the ARM cross lanes, which emerge
+# against the container's tree). Once per builder process. Gated on hostguard_mutation_allowed:
+# a developer's real host is never synced. NEVER fatal (scripts/sync-portage-tree.sh warns).
+pcs_sync_portage_tree() {
+    local sysroot="${1:-}" script="${_PCS_LIB_DIR}/sync-portage-tree.sh" rc=0
+    [ -z "${_PCS_TREE_SYNCED:-}" ] || return 0
+    _PCS_TREE_SYNCED=1
+    if [ ! -f "${script}" ]; then
+        echo "[portage-config] WARN: ${script} missing — the portage tree is NOT refreshed for this image" >&2
+        return 0
+    fi
+    if [ -z "${sysroot}" ]; then
+        bash "${script}" || rc=$?
+    else
+        if ! declare -F hostguard_mutation_allowed >/dev/null 2>&1 || ! hostguard_mutation_allowed; then
+            echo "[portage-config] not a disposable builder root — leaving the portage tree alone" >&2
+            return 0
+        fi
+        mkdir -p "${sysroot}/tmp" \
+            && install -m 0755 "${script}" "${sysroot}/tmp/hugmesh-sync-portage-tree.sh" \
+            && chroot "${sysroot}" env HUGMESH_SYNC_IN_CHROOT=1 \
+                 HUGMESH_PORTAGE_SYNC="${HUGMESH_PORTAGE_SYNC:-1}" \
+                 HUGMESH_PORTAGE_MAX_AGE_H="${HUGMESH_PORTAGE_MAX_AGE_H:-0}" \
+                 /bin/bash /tmp/hugmesh-sync-portage-tree.sh || rc=$?
+        rm -f "${sysroot}/tmp/hugmesh-sync-portage-tree.sh"
+    fi
+    [ "${rc}" -eq 0 ] || echo "[portage-config] WARN: portage tree sync step exited ${rc} — continuing on the existing tree" >&2
+    return 0
+}
+
 pcs_sync_dir() {
     local src="${1:?pcs_sync_dir: src required}" dest="${2:?pcs_sync_dir: dest required}" f base
     [ -d "${src}" ] || { echo "[portage-config] ERROR: spec dir missing: ${src}" >&2; return 1; }

@@ -4386,6 +4386,11 @@ mount_chroot() {
             info "Distfiles: reusing cache ${dd} via PORTAGE_RO_DISTDIRS (read-only; no re-downloads)"
         fi
     fi
+    # Refresh the Gentoo tree INSIDE the chroot before any package of this image is emerged
+    # (pretend, @world, payload, kernel all run after this): the tree bind-mounted above is the
+    # builder container's, frozen when its image was built. Once per run; never fatal; skipped
+    # outside a disposable builder root (scripts/sync-portage-tree.sh, HUGMESH_PORTAGE_SYNC=0).
+    pcs_sync_portage_tree "${SYSROOT}"
 }
 # ── Live-ISO root pack helpers ───────────────────────────────────────────────
 # The live ISO's rootfs is this sysroot squashed. Two properties of that pack decide

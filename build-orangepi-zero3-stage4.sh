@@ -1454,6 +1454,9 @@ command -v m4               &>/dev/null || HOST_POLICY_TOOLS+=(sys-devel/m4)
 # these on the ROOT!=/ merge (session 20260716-160638-f8c153).
 command -v sefcontext_compile &>/dev/null || HOST_POLICY_TOOLS+=(sys-libs/libselinux)
 command -v semodule           &>/dev/null || HOST_POLICY_TOOLS+=(sys-apps/policycoreutils)
+# Refresh the Gentoo tree before ANY emerge of this image (host tools, @system, payload): a build
+# must resolve against the newest tree, not the one frozen into the builder image.
+pcs_sync_portage_tree
 if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
     readarray -t HOST_POLICY_TOOLS < <(printf '%s\n' "${HOST_POLICY_TOOLS[@]}" | sort -u)
     if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ] && command -v emerge &>/dev/null; then

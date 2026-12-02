@@ -482,6 +482,17 @@ lint:nullmailer-cross-postinst:
     - bash tests/scripts/test-nullmailer-cross-postinst.sh
     - bash tests/scripts/test-seed-host-nullmail.sh
 
+# The frozen-source + fresh-tree contract (scripts/snapshot-src.sh, scripts/sync-portage-tree.sh,
+# pcs_sync_portage_tree, the Makefile /src snapshot mount): hermetic, needs git + make + GNU tar/date.
+lint:frozen-build-source:
+  stage: lint
+  image: debian:stable-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends bash git make tar coreutils findutils ca-certificates
+  script:
+    - bash tests/scripts/test-frozen-build-source.sh
+
 # scripts/_tools-path-lib.sh. The Studio pins kind under
 # ~/.local/share/hugmesh-studio/tools/bin and puts it on PATH for its own children
 # only, so a terminal `make kind-up` died with "missing required tool: kind" on a

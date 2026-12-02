@@ -2707,7 +2707,8 @@ run_nongating_smokes() {
                 "edge-ai-cuda-host-compiler:${REPO_DIR}/tests/scripts/test-edge-ai-cuda-host-compiler.sh" \
                 "x86-artifact-integrity:${REPO_DIR}/tests/scripts/test-x86-artifact-integrity.sh" \
                 "nullmailer-cross-postinst:${REPO_DIR}/tests/scripts/test-nullmailer-cross-postinst.sh" \
-                "seed-host-nullmail:${REPO_DIR}/tests/scripts/test-seed-host-nullmail.sh"; do
+                "seed-host-nullmail:${REPO_DIR}/tests/scripts/test-seed-host-nullmail.sh" \
+                "frozen-build-source:${REPO_DIR}/tests/scripts/test-frozen-build-source.sh"; do
         name="${spec%%:*}"; path="${spec#*:}"
         if [ ! -f "${path}" ]; then
             SMOKE_REPORT+="  ${name}: SKIP (not present)"$'\n'; continue
