@@ -137,16 +137,16 @@ bad += check("x86: copies + chmods the poller inside the ! UNAFFILIATED block", 
 bad += check("x86: copies + chmods the OpenRC service inside the ! UNAFFILIATED block", len(cp_init) == 1)
 # Client array: the SVCS assignment in the `else` of `if ${UNAFFILIATED}` must be followed
 # (before the closing fi) by the update link.
-cl = idx(lambda l: re.match(r"^\s+SVCS=\(.*keys-provision auditd local chronyd dbus elogind display-manager\)", l))
+cl = idx(lambda l: re.match(r"^\s+SVCS=\(.*keys-provision auditd local dbus elogind display-manager\)", l))
 bad += check("x86 client: located the affiliated client SVCS array", cl > 0)
 arm = L[cl+1:cl+4] if cl > 0 else []
 fi_n = next((n for n, l in enumerate(arm) if re.match(r"^    fi\s*$", l)), -1)
 bad += check("x86 client: hugmesh-update linked in the affiliated arm (before the closing fi)",
              any(re.match(r"^\s+SVCS\+=\(hugmesh-update\)\s*$", l) for l in (arm[:fi_n] if fi_n >= 0 else [])))
-un = idx(lambda l: re.match(r"^\s+SVCS=\(.*growroot auditd local chronyd dbus elogind display-manager\)", l))
+un = idx(lambda l: re.match(r"^\s+SVCS=\(.*growroot auditd local dbus elogind display-manager\)", l))
 bad += check("x86 client: the UNAFFILIATED client array exists and does NOT carry it",
              un > 0 and "hugmesh-update" not in L[un] and not re.match(r"^\s+SVCS\+=\(hugmesh-update\)", L[un+1]))
-ho = idx(lambda l: re.match(r"^    SVCS=\(.*hugmesh-go-live-reconcile( hugmesh-go-live-at-ready)? containerd kubelet auditd local chronyd\)", l))
+ho = idx(lambda l: re.match(r"^    SVCS=\(.*hugmesh-go-live-reconcile( hugmesh-go-live-at-ready)? containerd kubelet auditd local\)", l))
 bad += check("x86 host: located the cluster-node SVCS array", ho > 0)
 hn = L[ho+1:ho+6] if ho > 0 else []
 bad += check("x86 host: hugmesh-update linked, gated on ${UNAFFILIATED} (no dangling link)",
