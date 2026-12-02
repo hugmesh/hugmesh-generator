@@ -962,6 +962,17 @@ services:
       APP_BFF_OIDC_ISSUER: ${APP_BFF_OIDC_ISSUER:-http://casdoor:8000}
       APP_BFF_OIDC_CLIENT_ID: ${CASDOOR_APP_CLIENT_ID:-app-user-bff}
       APP_BFF_OIDC_CLIENT_SECRET: ${CASDOOR_APP_SECRET:-dev-app-user-bff-secret}
+      # The Casdoor ADMIN client (grant/revoke roles from the admin console, provision users). It ships dark upstream
+      # (casdoor.admin.enabled=false) and, dark, every role grant answers 503 "Casdoor admin client not enabled": the external-client
+      # grant (the way an admin lets a user connect their own Matrix or Mastodon app) and every other role button were dead on
+      # this stack, and the directory's staff tiers could not read Casdoor. It uses the platform's own app, the SAME one the OIDC
+      # client above uses (checked: a client-credentials token from it can read and update roles). Set CASDOOR_ADMIN_ENABLED=false
+      # to run it dark again.
+      CASDOOR_ADMIN_ENABLED: ${CASDOOR_ADMIN_ENABLED:-true}
+      CASDOOR_ADMIN_BASE_URL: http://casdoor:8000
+      CASDOOR_ADMIN_CLIENT_ID: ${CASDOOR_APP_CLIENT_ID:-app-user-bff}
+      CASDOOR_ADMIN_CLIENT_SECRET: ${CASDOOR_APP_SECRET:-dev-app-user-bff-secret}
+      CASDOOR_ADMIN_SIGNUP_APP: app-built-in
       APP_BFF_CUSTODY_KEY: ${APP_BFF_CUSTODY_KEY:-aHVnbWVzaC1sb2NhbC1kZXYtY3VzdG9keS1rZXktMzI=}
       # A3+A5 Casdoor-MFA step-up leg (app.casdoor.mfa.enabled). Platform-wide rollout
       # (see specs/cluster/manifests/admin-bff-api/deployment.yaml): a fresh bff_session
