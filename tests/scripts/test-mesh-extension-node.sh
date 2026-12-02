@@ -57,6 +57,12 @@ cat > "${B}/tailscale" <<'SH'
 echo "$*" >> "${STUB_LOG}/tailscale"
 case "$1" in up) exit 0;; ip) echo 100.64.0.7;; logout) touch "${STUB_LOG}/logged-out";; esac
 SH
+cat > "${B}/systemctl" <<'SH'
+#!/bin/sh
+echo "$*" >> "${STUB_LOG}/systemctl"
+[ "${OLLAMA_FAILS:-0}" = 1 ] && exit 1
+exit 0
+SH
 cat > "${B}/kubeadm" <<'SH'
 #!/bin/sh
 echo "$*" >> "${STUB_LOG}/kubeadm"
@@ -131,7 +137,7 @@ node() {
   for phase in "$@"; do
     env HM_EXT_LIB="${EXT}/lib" HM_RUN_DIR="${n}/run" HM_BUNDLE="${WORK}/sealed/keys.hmkeys" HM_UNLOCK="${WORK}/sealed/unlock.pem" \
         HM_STATE_CIPHER="${n}/cipher" HM_STATE_ROOT="${n}/root" HM_CGROUP_DIR="${n}/cg" HM_KUBELET_CONF="${n}/root/etc/kubernetes/kubelet.conf" \
-        HM_TAILSCALE="${B}/tailscale" HM_KUBEADM="${B}/kubeadm" HM_CURL="${B}/curl" HM_LOGIN_POLLS=3 \
+        HM_TAILSCALE="${B}/tailscale" HM_KUBEADM="${B}/kubeadm" HM_SYSTEMCTL="${B}/systemctl" HM_POOL_TLS_UID= HM_CURL="${B}/curl" HM_LOGIN_POLLS=3 \
         HM_FSTYPE_CMD="${B}/fstype" HM_GOCRYPTFS="${B}/gocryptfs" HM_MOUNTPOINT_CMD="${B}/is-mounted" HM_FUSE_DEV="${B}/fstype" \
         HM_NVIDIA_SMI="${B}/nvidia-smi" HM_MPS_CONTROL="${B}/mps" HM_MPS_PIPE_DIR="${n}/mps-pipe" HM_MPS_LOG_DIR="${n}/mps-log" HM_DRI_DIR="${n}/no-dri" \
         STUB_LOG="${n}/log" CASDOOR_DISC="${WORK}/disc.json" CASDOOR_JWKS="${WORK}/jwks.json" CASDOOR_TOKEN="${WORK}/tok-admin" SMI_GPUS=0 \
@@ -155,7 +161,14 @@ suite() {
   grep -q 'OLLAMA_NUM_PARALLEL=1' "${N}/run/ollama.env" 2>/dev/null && grep -q 'CUDA_MPS_PIPE_DIRECTORY=' "${N}/run/ollama.env" \
     && grep -q 'HUGMESH_GPU_STATE=nvidia-mps 30' "${N}/run/ollama.env" && ok "edge AI: Ollama's caps and the MPS pipe are written, the GPU held at 30%" \
     || bad "ollama.env: $(cat "${N}/run/ollama.env" 2>/dev/null)"
-  grep -q 'advertise-tags=tag:mesh-extension' "${N}/log/tailscale" 2>/dev/null && ok "the tailnet join claims only tag:mesh-extension" || bad "tag: $(cat "${N}/log/tailscale" 2>/dev/null)"
+  if [ -s "${N}/run/pool-tls/node.crt" ] && [ -s "${N}/run/pool-tls/node.key" ] && [ -s "${N}/run/pool-tls/cluster-ca.crt" ] && cmp -s "${N}/run/pool-tls/node.crt" "${N}/run/keys/tls/node.crt"; then
+    ok "the pool proxy gets its own copy of the node certificate, key and mesh CA"
+  else bad "pool-tls: $(ls "${N}/run/pool-tls" 2>&1)"; fi
+  grep -q 'OLLAMA_HOST=100.64.0.7:11434' "${N}/run/ollama.env" 2>/dev/null && grep -qx 'start hugmesh-ollama.service' "${N}/log/systemctl" 2>/dev/null \
+    && ok "Ollama starts, listening on the node address only" || bad "ollama start: $(cat "${N}/log/systemctl" 2>/dev/null)"
+  if grep -q 'advertise-tags=tag:hugmesh ' "${N}/log/tailscale" 2>/dev/null && grep -q -- '--ssh=false' "${N}/log/tailscale"      && ! grep -q -- '--advertise-routes' "${N}/log/tailscale"; then
+    ok "the tailnet join: membership tag only, no advertised routes, no Tailscale SSH"
+  else bad "tailscale up: $(cat "${N}/log/tailscale" 2>/dev/null)"; fi
   grep -rqF "${AUTHKEY}" "${N}/log" "${N}/out" && bad "the pre-auth key appeared on a command line or in the log" || ok "the pre-auth key is passed by file, never on a command line"
   [ ! -e "${N}/run/token" ] && [ ! -e "${N}/run/join.yaml" ] && ok "the login token and the join config (with the kubeadm token) are removed" || bad "token or join.yaml left in /run"
   [ ! -e "${N}/log/logged-out" ] && ok "an approved node stays on the tailnet" || bad "an approved node logged out"
@@ -183,6 +196,11 @@ suite() {
   node "${s}" mpsignored MPS_IGNORE=1 -- prepare join
   [ "${RC}" -eq 0 ] && [ ! -e "${N}/run/ollama.env" ] && grep -q 'edge AI stays OFF' "${N}/out" \
     && ok "a GPU throttle that does not take: the node joins, edge AI stays off" || bad "mps ignored: rc=${RC}"
+
+  # 6b. Ollama does not start: edge AI off, MPS stopped
+  node "${s}" ollamafails OLLAMA_FAILS=1 -- prepare join
+  [ "${RC}" -eq 0 ] && [ ! -e "${N}/run/ollama.env" ] && [ ! -e "${N}/log/mps/running" ] && grep -q 'Ollama did not start' "${N}/out" \
+    && ok "Ollama does not start: edge AI off, the MPS daemon stopped" || bad "ollama fails: rc=${RC}"
 
   # 7. a wrong unlock key stops prepare at the first step
   node "${s}" wrongkey HM_UNLOCK="${WORK}/ca.key" -- prepare join

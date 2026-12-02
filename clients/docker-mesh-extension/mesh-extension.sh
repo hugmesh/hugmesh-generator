@@ -54,6 +54,7 @@ NODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node"])
     --tmpfs /run:rw,nosuid,nodev,mode=0755 --tmpfs /tmp \
     -v /lib/modules:/lib/modules:ro \
     -v hugmesh-ext-state:/var/lib/hugmesh-state -v hugmesh-ext-containerd:/var/lib/containerd \
+    -v hugmesh-ext-ollama:/var/lib/hugmesh-ollama \
     -v "$(cd "$(dirname "${BUNDLE}")" && pwd)/$(basename "${BUNDLE}"):/bundle/keys.hmkeys:ro" \
     -v "$(cd "$(dirname "${UNLOCK}")" && pwd)/$(basename "${UNLOCK}"):/run/secrets/hugmesh_unlock:ro" \
     ${LIMITS[@]+"${LIMITS[@]}"} "${IMAGE}" >/dev/null

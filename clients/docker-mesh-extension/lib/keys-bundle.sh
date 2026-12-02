@@ -26,6 +26,10 @@
 #: this library's folder (extension_options.py sits next to it)
 HM_BUNDLE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+#: the agent-GPU pool Service the node's certificate also serves as
+#: (specs/cluster/manifests/edge-ai/agent-gpu-pool.yaml)
+HM_POOL_SERVICE="hugmesh-agent-gpu-pool.hugmesh-inference.svc"
+
 #: files an extension node cannot join without (relative to the KEYS root)
 HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/volume.key tls/node.crt tls/node.key extension.json)
 
@@ -120,8 +124,11 @@ _hm_seal_staged() {
 hm_issue_node_cert() {
     local tls="$1" ca_crt="$2" ca_key="$3" node="$4" tmp="$5"
     (umask 077 && mkdir -p "${tls}") || return 1
+    # client: the node's calls to mesh services. server: the agent-GPU pool proxy on this node
+    # presents it, under the node's name and the pool Service's names.
     printf '%s\n' "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" \
-        "extendedKeyUsage=clientAuth" "subjectAltName=DNS:${node}" > "${tmp}/node.ext"
+        "extendedKeyUsage=clientAuth,serverAuth" \
+        "subjectAltName=DNS:${node},DNS:${HM_POOL_SERVICE},DNS:${HM_POOL_SERVICE}.cluster.local" > "${tmp}/node.ext"
     (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
         -keyout "${tls}/node.key" -out "${tmp}/node.csr" \
         -subj "/O=hugmesh mesh-extension/CN=${node}" >/dev/null 2>&1) \

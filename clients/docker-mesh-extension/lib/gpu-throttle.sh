@@ -79,6 +79,9 @@ hm_gpu_throttle() {
     echo none; return 1
 }
 
+# hm_gpu_stop: stop the MPS daemon if this node started one (no GPU user is left)
+hm_gpu_stop() { _hm_mps quit >/dev/null 2>&1 || true; }
+
 # hm_gpu_client_env: what an MPS client (the node's Ollama) needs in its environment
 hm_gpu_client_env() {
     printf 'CUDA_MPS_PIPE_DIRECTORY=%s\nCUDA_MPS_LOG_DIRECTORY=%s\n' "${HM_MPS_PIPE_DIR}" "${HM_MPS_LOG_DIR}"

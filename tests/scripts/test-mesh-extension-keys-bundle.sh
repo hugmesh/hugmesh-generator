@@ -131,6 +131,10 @@ PY
      && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:ext-node-1'; then
     ok "the bundle carries a client certificate for ext-node-1 that verifies against the mesh CA"
   else bad "no valid node certificate in the bundle"; fi
+  if openssl verify -purpose sslserver -CAfile "${WORK}/ca.crt" "${k}/ram/tls/node.crt" >/dev/null 2>&1 \
+     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:hugmesh-agent-gpu-pool.hugmesh-inference.svc'; then
+    ok "the node certificate also serves the agent-GPU pool proxy (server auth, the pool Service's name)"
+  else bad "the node certificate cannot serve the pool proxy"; fi
   grep -rqF "$(sed -n 2p "${WORK}/ca.key")" "${k}/ram" && bad "the CA private key is inside the unsealed bundle" || ok "the CA private key is not in the bundle"
   run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-wrongca" "${WORK}/ca2.crt" "${WORK}/ca2.key" ext-node-1
   [ "${RC}" -ne 0 ] && [ ! -e "${k}/s-wrongca/keys.hmkeys" ] && grep -q 'not the mesh CA' "${WORK}/run.out" \

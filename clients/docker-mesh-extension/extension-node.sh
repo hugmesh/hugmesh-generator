@@ -33,6 +33,7 @@ NODE_ENV="${RUN}/node.env"
 OPTS="${RUN}/extension.effective.json"
 TAILSCALE="${HM_TAILSCALE:-tailscale}"
 KUBEADM="${HM_KUBEADM:-kubeadm}"
+SYSTEMCTL="${HM_SYSTEMCTL:-systemctl}"
 CURL="${HM_CURL:-curl}"
 LOGIN_POLLS="${HM_LOGIN_POLLS:-60}"
 
@@ -151,9 +152,13 @@ join() {
     login="$(json_get "${KEYS}/provision.json" tailscale.login_server)"
     [ -n "${login}" ] || login="$(cat "${KEYS}/login-server" 2>/dev/null || true)"
     [ -n "${login}" ] || die "no login server: the bundle names neither provision.json .tailscale.login_server nor login-server"
-    # the pre-auth key goes to tailscale by file, never on a command line
+    # The pre-auth key goes to tailscale by file, never on a command line. tag:hugmesh is the
+    # membership tag every worker carries (it grants only the pod and service networks).
+    # Unlike a worker, a desktop advertises NO routes, so the mesh never routes through it,
+    # and has NO Tailscale SSH: a shell in this privileged container is root on the desktop.
+    # What makes it an extension (taint, labels, pools) lives in Kubernetes.
     "${TAILSCALE}" up --login-server="${login}" --authkey="file:${KEYS}/tailscale/authkey" --hostname="${node}" \
-        --advertise-tags=tag:mesh-extension --accept-routes --ssh=false \
+        --advertise-tags=tag:hugmesh --accept-routes --ssh=false \
         || die "tailscale up failed"
     STEP="proving an admin started this node"
     verdict="$(casdoor_admin_login)" || true
@@ -205,8 +210,24 @@ PY
     if [ "${ai}" = "True" ]; then
         share="$(json_get "${OPTS}" gpu.share_percent)"; vram="$(json_get "${OPTS}" gpu.vram_mib)"
         if state="$(hm_gpu_throttle "${share}" "${vram}")"; then
-            { opts render "${OPTS}" ollama-env; hm_gpu_client_env; printf 'HUGMESH_GPU_STATE=%s\n' "${state}"; } > "${RUN}/ollama.env"
-            log "edge AI on: GPU ${state}; Ollama runs as the edge-ai-extension pod once an admin adds this node to a pool"
+            # Ollama listens on the node address only: tailnet peers cannot reach a node's own
+            # address (the mesh ACL allows only the pod and service networks), so the only way
+            # in is the agent-GPU pool proxy pod on this node, which requires mesh-CA mTLS.
+            { opts render "${OPTS}" ollama-env; hm_gpu_client_env
+              printf 'HUGMESH_GPU_STATE=%s\nOLLAMA_HOST=%s:11434\n' "${state}" "${tip}"; } > "${RUN}/ollama.env"
+            # the agent-GPU pool proxy pod (uid 101) presents the node certificate and checks
+            # callers against the mesh CA: its own copy, on tmpfs, readable by that uid only
+            local pt="${RUN}/pool-tls" uid="${HM_POOL_TLS_UID-101}"
+            (umask 077 && mkdir -p "${pt}" && cp "${KEYS}/tls/node.crt" "${KEYS}/tls/node.key" "${pt}/" \
+                && cp "${KEYS}/certs/cluster-ca.crt" "${pt}/cluster-ca.crt") || die "could not stage the pool proxy's certificate"
+            chmod 0400 "${pt}/node.crt" "${pt}/node.key" "${pt}/cluster-ca.crt"; chmod 0500 "${pt}"
+            if [ -n "${uid}" ]; then chown -R "${uid}:${uid}" "${pt}" || die "could not give the pool proxy (uid ${uid}) its certificate"; fi
+            if "${SYSTEMCTL}" start hugmesh-ollama.service; then
+                log "edge AI on: GPU ${state}; Ollama serves the mesh once an admin adds this node to the agent-GPU pool"
+            else
+                rm -f "${RUN}/ollama.env"; hm_gpu_stop
+                log "edge AI stays OFF: Ollama did not start"
+            fi
         else
             rm -f "${RUN}/ollama.env"
             log "edge AI stays OFF: the GPU could not be held to the token's ${share}% share (see above)"

@@ -67,7 +67,11 @@ In order, the node:
 
 1. opens the bundle into tmpfs and checks the node certificate and the options;
 2. mounts its encrypted state volume and links the identity paths into it;
-3. joins the tailnet as `tag:mesh-extension`, a membership tag that grants nothing;
+3. joins the tailnet with `tag:hugmesh`, the membership tag every worker carries, which
+   reaches only the pod and service networks. Unlike a worker, it advertises no routes,
+   so the mesh never routes through a desktop. It has no Tailscale SSH, because a shell in
+   the privileged container is root on the desktop. The headscale policy is unchanged;
+   what sets the node apart (taint, labels, pools) lives in Kubernetes;
 4. runs the **Casdoor device-code login**: the person starting the node signs in, and the
    signed token must carry ROLE_ADMIN or ROLE_SUPERADMIN. Otherwise the node logs out of
    the tailnet and stops. It never reaches the cluster;
@@ -76,31 +80,53 @@ In order, the node:
    `hugmesh.net/extension-admin=<the admin who started it>` and, when they apply,
    `hugmesh.net/edge-ai=true` and `hugmesh.net/gpu-share=<pct>`, and **tainted**
    `hugmesh.net/extension=true:NoSchedule`;
-6. with edge AI on and a usable GPU, starts the MPS throttle (section 4) and writes the
-   token's Ollama caps to `/run/hugmesh/ollama.env` for the pod that serves them.
+6. with edge AI on and a usable GPU, starts the MPS throttle (section 4). It then starts
+   Ollama with the token's caps, listening on the node address only, and stages a copy of
+   the node certificate for the pool proxy. Ollama serves nothing until an admin pools the
+   node.
 
 ## 3. Pools — what an admin adds a node to
 
 A tainted extension node runs nothing until an admin or the devops stack adds it to a
 **pool**:
 
-| Pool | What joins it | Effect |
-|---|---|---|
-| `ai-task/<task>` | a joined desktop | the AI task's workloads (for example `edge-ai-analysis`) may schedule there |
-| `agent-gpu` | an edge device with a GPU | its Ollama endpoint joins the agents' GPU pool |
+| Pool | What joins it | Label (set by an admin) | Effect |
+|---|---|---|---|
+| `ai-task:<task>` | a joined desktop | `node-restriction.kubernetes.io/hugmesh-ai-task-<task>=true` | that AI task's pods (`edge-ai-analysis`, `edge-ai-tts`) may run there |
+| `agent-gpu` | an edge device or desktop with edge AI | `node-restriction.kubernetes.io/hugmesh-pool-agent-gpu=true` | its Ollama joins the agents' GPU pool, `https://hugmesh-agent-gpu-pool.hugmesh-inference.svc` |
 
-Adding a node to a pool means a pool label plus, for the extension node, the matching
-toleration in that pool's workloads. **Only admins** may do it: the
-`hugmesh-extension-pools` ClusterRole, bound to the admin group, allows patching node
-labels, and the admin console drives the same operation through admin-bff. Removing the
-label drains the pool's pods from the node. The node itself can never put itself in a
-pool. Its kubelet credentials cannot add labels outside the kubelet's own allowed set
-(the NodeRestriction admission plugin), and `hugmesh.net/pool-*` is not in that set.
+```bash
+scripts/extension-pool.sh list
+scripts/extension-pool.sh add    desk-7 agent-gpu
+scripts/extension-pool.sh add    desk-7 ai-task:edge-ai-analysis
+scripts/extension-pool.sh remove desk-7 ai-task:edge-ai-analysis
+```
 
-The edge-AI pod on an extension node is the `edge-ai-extension` DaemonSet. It runs only on
-nodes labelled `hugmesh.net/pool-agent-gpu=true` or `hugmesh.net/pool-ai-task=<task>`, and
-`hugmesh.net/edge-ai=true`. It is an MPS client, reads the node's Ollama caps, and is
-reached over the pod network the mesh ACL already allows, behind mTLS.
+**Only admins can do this.** The command uses your own kubeconfig, and needs the
+`hugmesh-extension-pools` ClusterRole: patch node labels and delete pods. That role is
+bound to admin-bff's service account, so the admin console can drive the same operation
+after admin-bff has checked the caller's ROLE_ADMIN or ROLE_SUPERADMIN.
+
+**The node can never put itself in a pool.** The pool labels live under
+`node-restriction.kubernetes.io/`, a prefix the NodeRestriction admission plugin forbids a
+kubelet to set, even on its own node. Every other label the node carries (`edge-ai`,
+`gpu-share`, `extension-admin`) is a claim the node makes about itself. None of them
+grants anything.
+
+**Leaving a pool:**
+- leaving `agent-gpu` removes the node's proxy pod with the label;
+- leaving an AI task also deletes that task's pods still running on the node, because the
+  scheduler never moves pods that are already running.
+
+**How the agents' pool works:** each pooled node runs one `hugmesh-agent-gpu-proxy` pod,
+from `specs/cluster/manifests/edge-ai/agent-gpu-pool.yaml`. The proxy:
+- presents the node's mesh-CA certificate, which carries the pool Service's name;
+- requires a mesh-CA client certificate over TLS 1.3 (Vault's `pki_int` chains to the same
+  CA, so the cluster's service certificates are accepted);
+- forwards to the node's own Ollama.
+
+Ollama listens on the node address only, which no tailnet peer can reach. The mesh ACL
+allows only the pod and service networks, so the proxy is the only way in.
 
 ## 4. The GPU throttle
 
@@ -110,8 +136,10 @@ the per-GPU pinned-memory budget, and **reads both back**. A daemon that does no
 or does not apply either value, means the GPU is not used, and the node says why. On a
 GPU MPS cannot throttle (AMD, Intel), a share below 100% is declined.
 
-There is **one path to the GPU**: the edge-AI pod, through MPS. The NVIDIA device plugin
-is not installed on extension nodes, so no other pod can claim `nvidia.com/gpu` there.
+There is **one path to the GPU**: the node's own Ollama, an MPS client. The node container
+runs it as the `hugmesh-ollama` systemd unit, started by the join phase only when the
+throttle took. The NVIDIA device plugin is not installed on extension nodes, so no pod can
+claim `nvidia.com/gpu` there.
 
 ## 5. What only a real run can confirm
 
@@ -123,4 +151,8 @@ and a desktop with an NVIDIA GPU:
 - MPS actually holding Ollama to the share (`nvidia-smi` under load);
 - the admin console's pool screen.
 
-Tests: `tests/scripts/test-mesh-extension-{keys-bundle,state-volume,role-gate,options,gpu-throttle,node}.sh`.
+Tests: `tests/scripts/test-mesh-extension-{keys-bundle,state-volume,role-gate,options,gpu-throttle,node,launcher,pool}.sh`.
+
+A kubelet may be at most three minor versions older than the mesh's control plane, and never
+newer. Build the image with the matching `KIND_NODE_IMAGE`; `kubeadm join`'s KubeletVersion
+preflight refuses a mismatch.
