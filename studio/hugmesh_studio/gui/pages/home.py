@@ -563,20 +563,6 @@ class HomePage(QtWidgets.QWizardPage):
             "plain text — anyone holding the ISO can read it — and is never saved to "
             "Studio configs. Leave it empty to type a passphrase at install time.")
         el.addWidget(self.luks_pass_row)
-        # Typed twice (only when one is set): a mistyped passphrase seeded into the
-        # installer locks the operator out of the encrypted disk.
-        self.luks_pass_confirm = QtWidgets.QLineEdit()
-        self.luks_pass_confirm.setObjectName("luks_pass_confirm")
-        self.luks_pass_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.luks_pass_confirm.setPlaceholderText("type the same passphrase again")
-        self.luks_pass_confirm_row = _row("Confirm LUKS Passphrase", self.luks_pass_confirm)
-        el.addWidget(self.luks_pass_confirm_row)
-        self.luks_err = QtWidgets.QLabel("")
-        self.luks_err.setObjectName("luks_err")
-        self.luks_err.setWordWrap(True)
-        self.luks_err.setStyleSheet("color: #c62828;")
-        self.luks_err.setVisible(False)
-        el.addWidget(self.luks_err)
         self.unlock_keyfile = QtWidgets.QComboBox()
         self.unlock_keyfile.addItems(["(off)", "boot", "login"])
         # Provenance is otherwise invisible from this page, so spell it out here
@@ -687,8 +673,6 @@ class HomePage(QtWidgets.QWizardPage):
         # GUI would be lying about the image it is going to build.
         self.encrypt_root.setChecked(True)
         self.luks_pass.setText(c.luks_pass)
-        self.luks_pass_confirm.setText(c.luks_pass)
-        self.luks_err.setVisible(False)
         # Finding 8: the "login" unlock factor is a DESKTOP-only choice, and unlike every
         # other finding here the scope is per-ITEM, not per-field — "boot" stays perfectly
         # valid on a node (the installer enrolls it into a LUKS keyslot), so hiding the
@@ -955,13 +939,6 @@ class HomePage(QtWidgets.QWizardPage):
         # set), which is also the platform whose checkbox is hidden above — so the
         # platform_supports guard main applied is subsumed, not dropped.
         c.encrypt_root = encrypt_root_always(c)
-        if self.luks_pass.text() != self.luks_pass_confirm.text():
-            self.luks_err.setText(
-                "The two LUKS passphrases do not match. Type the same passphrase in both "
-                "fields: it unlocks the encrypted disk.")
-            self.luks_err.setVisible(True)
-            return False
-        self.luks_err.setVisible(False)
         c.luks_pass = self.luks_pass.text()
         # "login" is desktop-only (see _sync_unlock_choices): drop a stale one rather than
         # emit a factor the builder's ROLE_CLIENT branch will never write a marker for.

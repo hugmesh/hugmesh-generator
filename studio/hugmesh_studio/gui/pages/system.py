@@ -429,19 +429,6 @@ class SystemPage(QtWidgets.QWizardPage):
         self.user_password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.user_password.setPlaceholderText("hashed at build time; NOT saved to configs")
         fl.addWidget(_row("User password", self.user_password))
-        # Typed twice, like the root password below: a mistyped user password is hashed
-        # into the image and only found when the console login fails.
-        self.user_password_confirm = QtWidgets.QLineEdit()
-        self.user_password_confirm.setObjectName("user_password_confirm")
-        self.user_password_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.user_password_confirm.setPlaceholderText("type the same user password again")
-        fl.addWidget(_row("Confirm user password", self.user_password_confirm))
-        self.user_password_error = QtWidgets.QLabel("")
-        self.user_password_error.setObjectName("user_password_error")
-        self.user_password_error.setWordWrap(True)
-        self.user_password_error.setStyleSheet("color: #c62828;")
-        self.user_password_error.setVisible(False)
-        fl.addWidget(self.user_password_error)
         self.root_password = QtWidgets.QLineEdit()
         self.root_password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.root_password.setPlaceholderText("hashed at build time; NOT saved to configs")
@@ -478,8 +465,6 @@ class SystemPage(QtWidgets.QWizardPage):
             self.creds_fields.setVisible(on)
             if not on:
                 self.user_password.clear()
-                self.user_password_confirm.clear()
-                self.user_password_error.setVisible(False)
                 self.root_password.clear()
                 self.root_password_confirm.clear()
                 self.root_password_error.setVisible(False)
@@ -719,8 +704,6 @@ class SystemPage(QtWidgets.QWizardPage):
         self.creds_optin.setChecked(bool(c.user_password or c.root_password))
         self._optin_toggled(self.creds_optin.isChecked())
         self.user_password.setText(c.user_password)
-        self.user_password_confirm.setText(c.user_password)
-        self.user_password_error.setVisible(False)
         self.root_password.setText(c.root_password)
         self.root_password_confirm.setText(c.root_password)
         self.root_password_error.setVisible(False)
@@ -728,7 +711,7 @@ class SystemPage(QtWidgets.QWizardPage):
         # the fallback credentials are x86-only — greyed per the capability table
         # (G10 pattern) instead of silently dropping the values from an ARM argv.
         gate_widgets(c.platform, {
-            "user_password": [self.user_password, self.user_password_confirm],
+            "user_password": self.user_password,
             "root_password": [self.root_password, self.root_password_confirm],
         })
         # person-role: HIDE (not grey) wherever the builder would discard it — a cluster
@@ -804,14 +787,9 @@ class SystemPage(QtWidgets.QWizardPage):
         # in. Belt & braces with the wipe in _optin_toggled — the collect itself carries
         # the gate, so even a widget left populated by some other path emits nothing.
         prior_root = c.root_password
-        prior_user_pw = c.user_password
         root_mismatch = False
-        user_pw_mismatch = False
         if self.creds_optin.isChecked():
             c.user_password = self.user_password.text()
-            if c.user_password and c.user_password != self.user_password_confirm.text():
-                user_pw_mismatch = True
-                c.user_password = prior_user_pw
             c.root_password = self.root_password.text()
             # the root password must be typed the same twice; a mismatch is refused
             # below (after every other field is collected) and never written through
@@ -863,11 +841,7 @@ class SystemPage(QtWidgets.QWizardPage):
             "The two root passwords do not match. Type the same password in both boxes."
             if root_mismatch else "")
         self.root_password_error.setVisible(root_mismatch)
-        self.user_password_error.setText(
-            "The two user passwords do not match. Type the same password in both boxes."
-            if user_pw_mismatch else "")
-        self.user_password_error.setVisible(user_pw_mismatch)
         if problem:
             c.user = prior_user
             return False
-        return not (root_mismatch or user_pw_mismatch)
+        return not root_mismatch
