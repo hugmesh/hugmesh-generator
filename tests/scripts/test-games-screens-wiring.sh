@@ -84,7 +84,7 @@ BFF_ENV = {
     "DB_USER": "threewizards",
     "DB_PASS": "${GAMES_BFF_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}",
     "CASDOOR_ENDPOINT": "http://casdoor:8000", "CASDOOR_ORGANIZATION": "hugmesh",
-    "CASDOOR_CLIENT_ID": "app-user-bff", "CASDOOR_CLIENT_SECRET": "${CASDOOR_APP_SECRET:-dev-app-user-bff-secret}",
+    "CASDOOR_CLIENT_ID": "dev-games-client", "CASDOOR_CLIENT_SECRET": "dev-games-secret",
     "CASSANDRA_CONTACT_POINTS": "cassandra:9042", "CASSANDRA_KEYSPACE": "threewizards",
     "CASSANDRA_LOCAL_DC": "datacenter1", "SPRING_PROFILES_ACTIVE": "prod",
     "APP_UPLOADS_GAMES_DIR": "/var/hugmesh/games",
