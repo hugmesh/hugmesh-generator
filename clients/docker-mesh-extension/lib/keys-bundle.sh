@@ -105,8 +105,12 @@ _hm_seal_staged() {
         || { _hm_bundle_fail "encryption failed"; rm -f "${out_abs}/keys.hmkeys"; return 1; }
     (umask 077 && cat "${stage}/unlock.key" "${stage}/unlock.crt" > "${out_abs}/unlock.pem") \
         || { _hm_bundle_fail "could not write unlock.pem"; rm -f "${out_abs}/keys.hmkeys"; return 1; }
+    # the options in the clear, for the launcher's docker limits before the bundle is opened.
+    # Not a secret, and not trusted: the node checks its real cgroup limits against the
+    # sealed copy, so an edited public file cannot give the mesh more of the desktop.
+    cp "${stage}/keys/extension.json" "${out_abs}/extension.public.json"
     chmod 0600 "${out_abs}/unlock.pem"
-    chmod 0644 "${out_abs}/keys.hmkeys"
+    chmod 0644 "${out_abs}/keys.hmkeys" "${out_abs}/extension.public.json"
     return 0
 }
 

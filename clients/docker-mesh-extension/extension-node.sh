@@ -40,12 +40,37 @@ log()  { printf '[mesh-extension %s] %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 die()  { log "STOPPED at ${STEP:-start}: $*"; exit "${2:-1}"; }
 opts() { python3 "${LIB}/extension_options.py" "$@"; }
 
+# check_cgroup_limits: the container's own cgroup v2 limits are no higher than the
+# token's (after the desktop's own caps). The limits protect the desktop, so a container
+# started without them (a bare `docker run`, an edited launcher) must not run.
+check_cgroup_limits() {
+    local cg="${HM_CGROUP_DIR:-/sys/fs/cgroup}" want_cpus want_mem quota period max
+    want_cpus="$(json_get "${OPTS}" limits.cpus)"; want_mem="$(json_get "${OPTS}" limits.memory)"
+    if [ -n "${want_cpus}" ]; then
+        read -r quota period < "${cg}/cpu.max" 2>/dev/null || { log "no ${cg}/cpu.max: cannot read the CPU limit"; return 1; }
+        if [ "${quota}" = max ] || ! python3 -c 'import sys; sys.exit(0 if int(sys.argv[1])/int(sys.argv[2]) <= float(sys.argv[3]) + 1e-6 else 1)' "${quota}" "${period}" "${want_cpus}"; then
+            log "CPU limit is ${quota}/${period}, the token allows ${want_cpus} CPUs"; return 1
+        fi
+    fi
+    if [ -n "${want_mem}" ]; then
+        max="$(cat "${cg}/memory.max" 2>/dev/null)" || { log "no ${cg}/memory.max: cannot read the memory limit"; return 1; }
+        if [ "${max}" = max ] || ! python3 -c 'import sys
+u={"k":1<<10,"m":1<<20,"g":1<<30}; w=sys.argv[2]
+sys.exit(0 if int(sys.argv[1]) <= int(w[:-1])*u[w[-1]] else 1)' "${max}" "${want_mem}"; then
+            log "memory limit is ${max} bytes, the token allows ${want_mem}"; return 1
+        fi
+    fi
+    return 0
+}
+
 prepare() {
     STEP="opening the sealed KEYS"
     mkdir -p "${KEYS}"
     hm_unseal_keys "${BUNDLE}" "${UNLOCK}" "${KEYS}" || die "the KEYS bundle did not open"
     STEP="settling the token's options with this desktop's limits"
     opts render "${KEYS}/extension.json" effective > "${OPTS}" || die "the token's options are not valid"
+    STEP="checking the container runs inside the token's limits"
+    check_cgroup_limits || die "the container may use more of this desktop than the token allows; start it with clients/docker-mesh-extension/mesh-extension.sh, which applies the limits"
     STEP="mounting the encrypted state"
     hm_state_open "${KEYS}/state/volume.key" "${CIPHER}" "${PLAIN}" || die "the encrypted state volume did not open"
     hm_state_link "${PLAIN}" || die "the identity paths could not be linked into the encrypted state"

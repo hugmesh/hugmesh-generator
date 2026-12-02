@@ -125,11 +125,12 @@ mkdir -p "${WORK}/lp"; ln -s "${WORK}/lp" "${WORK}/lq" 2>/dev/null; SYMLINKS=0; 
 node() {
   local script="$1" c="$2"; shift 2
   local envs=(); while [ "$1" != "--" ]; do envs+=("$1"); shift; done; shift
-  local n="${WORK}/n-${c}"; rm -rf "${n}"; mkdir -p "${n}/run" "${n}/cipher" "${n}/log" "${n}/root"
+  local n="${WORK}/n-${c}"; rm -rf "${n}"; mkdir -p "${n}/run" "${n}/cipher" "${n}/log" "${n}/root" "${n}/cg"
+  echo "max 100000" > "${n}/cg/cpu.max"; echo "${CG_MEM:-12884901888}" > "${n}/cg/memory.max"
   local phase; RC=0
   for phase in "$@"; do
     env HM_EXT_LIB="${EXT}/lib" HM_RUN_DIR="${n}/run" HM_BUNDLE="${WORK}/sealed/keys.hmkeys" HM_UNLOCK="${WORK}/sealed/unlock.pem" \
-        HM_STATE_CIPHER="${n}/cipher" HM_STATE_ROOT="${n}/root" HM_KUBELET_CONF="${n}/root/etc/kubernetes/kubelet.conf" \
+        HM_STATE_CIPHER="${n}/cipher" HM_STATE_ROOT="${n}/root" HM_CGROUP_DIR="${n}/cg" HM_KUBELET_CONF="${n}/root/etc/kubernetes/kubelet.conf" \
         HM_TAILSCALE="${B}/tailscale" HM_KUBEADM="${B}/kubeadm" HM_CURL="${B}/curl" HM_LOGIN_POLLS=3 \
         HM_FSTYPE_CMD="${B}/fstype" HM_GOCRYPTFS="${B}/gocryptfs" HM_MOUNTPOINT_CMD="${B}/is-mounted" HM_FUSE_DEV="${B}/fstype" \
         HM_NVIDIA_SMI="${B}/nvidia-smi" HM_MPS_CONTROL="${B}/mps" HM_MPS_PIPE_DIR="${n}/mps-pipe" HM_MPS_LOG_DIR="${n}/mps-log" HM_DRI_DIR="${n}/no-dri" \
@@ -188,6 +189,14 @@ suite() {
   [ "${RC}" -ne 0 ] && grep -q 'STOPPED at opening the sealed KEYS' "${N}/out" && [ ! -e "${N}/log/tailscale" ] \
     && ok "a wrong unlock key stops the node before it touches the tailnet" || bad "wrong key: rc=${RC}"
 
+  # 7b. the container's own limits must be within the token's (12g)
+  CG_MEM=max node "${s}" nolimit -- prepare
+  [ "${RC}" -ne 0 ] && grep -q "inside the token's limits" "${N}/out" && ok "a container with no memory limit is refused (the token allows 12g)" || bad "no limit: rc=${RC}"
+  CG_MEM=34359738368 node "${s}" overlimit -- prepare
+  [ "${RC}" -ne 0 ] && grep -q 'allows 12g' "${N}/out" && ok "a container allowed 32g is refused (the token allows 12g)" || bad "over limit: rc=${RC}"
+  CG_MEM=8589934592 node "${s}" underlimit -- prepare
+  [ "${RC}" -eq 0 ] && ok "a container held below the token's memory (8g) is fine" || bad "under limit: rc=${RC} $(tail -2 "${N}/out")"
+
   # 8. join without prepare
   node "${s}" noprep -- join
   [ "${RC}" -ne 0 ] && [ ! -e "${N}/log/tailscale" ] && ok "join refuses to run on an unprepared node" || bad "join without prepare: rc=${RC}"
@@ -221,6 +230,7 @@ control no-logout '        "${TAILSCALE}" logout >/dev/null 2>&1 || true
         local why' '        local why'
 control no-taint '"taints": [{"key": key, "value": value, "effect": effect}],' '"taints": [],'
 control lan-node-ip '"${node}" "${tip}" "${HM_LABELS}' '"${node}" "0.0.0.0" "${HM_LABELS}'
+control no-cgroup-check '    check_cgroup_limits || die' '    true || die'
 control origin-check '[ "$(origin "${u}")" = "$(origin "${issuer}")" ] ||' 'true ||'
 
 echo

@@ -157,6 +157,8 @@ PY
   if [ "${RC}" -eq 0 ] && python3 -c 'import json,sys; o=json.load(open(sys.argv[1])); sys.exit(0 if o["edge_ai"]["enabled"] and o["gpu"]["share_percent"]==30 and o["limits"]["memory"]=="12g" else 1)' "${k}/ram7/extension.json"; then
     ok "the options chosen at mint (edge AI, a 30% GPU share, 12g) are inside the bundle"
   else bad "options did not reach the bundle: rc=${RC}: $(cat "${WORK}/run.out")"; fi
+  cmp -s "${k}/s-ai/extension.public.json" "${k}/ram7/extension.json" \
+    && ok "the seal writes the options in the clear too (extension.public.json), equal to the sealed copy" || bad "no or different extension.public.json"
   run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-badopt" "${CA[@]}" --edge-ai
   [ "${RC}" -ne 0 ] && [ ! -e "${k}/s-badopt/keys.hmkeys" ] && grep -q 'needs a GPU' "${WORK}/run.out" \
     && ok "an invalid option (edge AI without a GPU) stops the seal; no bundle is written" || bad "bad option sealed: rc=${RC}: $(cat "${WORK}/run.out")"
