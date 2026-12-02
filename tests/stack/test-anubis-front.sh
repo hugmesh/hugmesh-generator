@@ -25,7 +25,7 @@ grep -qE '^STACK_ANUBIS_FRONT_FLAGS := \$\(if \$\(strip \$\(ANUBIS\)\),-f \$\(ST
   && ok "overlay flag is gated on \$(ANUBIS)" || bad "STACK_ANUBIS_FRONT_FLAGS is not gated on \$(ANUBIS)"
 grep -qF 'STACK_ANUBIS_FRONT_COMPOSE := tests/stack/compose.anubis-front.yaml' "${MK}" \
   && ok "overlay path is the committed file" || bad "STACK_ANUBIS_FRONT_COMPOSE does not name compose.anubis-front.yaml"
-grep -E '^STACK_EGRESS_FLAGS :=' "${MK}" | grep -qF '$(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)' \
+grep -E '^STACK_EGRESS_FLAGS :=' "${MK}" | grep -F '$(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)' >/dev/null \
   && ok "STACK_EGRESS_FLAGS carries the overlay right after the anubis profile" || bad "STACK_EGRESS_FLAGS does not carry STACK_ANUBIS_FRONT_FLAGS"
 
 # 2) overlay
@@ -39,7 +39,7 @@ ANUBIS_GATE_SRC="${CONF}" ANUBIS_GATE_OUT="${T}/gated.conf" ANUBIS_GATE_NO_EXEC=
 G="${T}/gated.conf"
 grep -qF 'set $fe_gateway hugmesh-anubis;' "${G}" && ok "upstream name is hugmesh-anubis" || bad "upstream name is not hugmesh-anubis"
 [ "$(grep -cF 'proxy_pass http://$fe_gateway:8923$request_uri;' "${G}")" = 2 ] && ok "both platform proxy_pass lines go to :8923" || bad "expected exactly 2 proxy_pass lines to :8923"
-grep -qF 'hugmesh-fe-gateway' "${G}" && grep -F 'hugmesh-fe-gateway' "${G}" | grep -vq '^\s*#' && bad "an uncommented hugmesh-fe-gateway upstream is still in the gated conf" || ok "no ungated fe-gateway upstream remains"
+grep -qF 'hugmesh-fe-gateway' "${G}" && grep -F 'hugmesh-fe-gateway' "${G}" | grep -v '^\s*#' >/dev/null && bad "an uncommented hugmesh-fe-gateway upstream is still in the gated conf" || ok "no ungated fe-gateway upstream remains"
 grep -qF ':8080$request_uri;' <(awk '/server_name localhost;/{f=1} /server_name ~\^hs\\\./{f=0} f' "${G}") && bad "the platform server still has a :8080 proxy_pass" || ok "the platform server has no :8080 proxy_pass"
 grep -qE '^map \$http_cf_connecting_ip \$anubis_client_ip' "${G}" && ok "client address map is present" || bad "client address map is missing"
 [ "$(grep -cF 'proxy_set_header X-Real-IP $anubis_client_ip;' "${G}")" = 1 ] && ok "platform server sends the visitor address" || bad "X-Real-IP rewrite did not apply exactly once"
