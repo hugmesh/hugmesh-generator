@@ -2072,7 +2072,7 @@ STACK_ANUBIS_ENV := $(if $(strip $(ANUBIS)), ANUBIS_ENABLED='true',)
 # onion's :80 at the PoW gate (hugmesh-anubis BIND :8923). A caller's own
 # TOR_ONION_UPSTREAM (command line or environment) always wins. Empty with TOR
 # unset, so a plain bring-up's STACK_ENV is byte-identical to before.
-STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:8923
+STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:8923
 # ANUBIS=1 TOR=1 also turns the gate's Secure cookie flag OFF (#627). Anubis
 # defaults to `Secure; SameSite=None`, and the onion's :80 door is plain http on
 # an origin Chromium does not treat as trustworthy (.onion is not localhost), so

@@ -1959,7 +1959,7 @@ services:
       # Chromium does not treat as secure, so it drops a Secure cookie and the
       # challenge ends in a 500. With the flag off, SameSite drops from None to
       # Lax. Every other bring-up keeps Anubis's own default.
-      COOKIE_SECURE: ${ANUBIS_COOKIE_SECURE:-true}
+      COOKIE_SECURE: "true"   # the public/https door is TLS; only the onion gate flips (hugmesh-anubis-onion)
     ports:
       # The PoW-gated door; 8923 is free on this stack and matches the cluster
       # gate port. The :9090 metrics/health listener stays UNPUBLISHED (the
@@ -1968,6 +1968,23 @@ services:
     depends_on:
       hugmesh-fe-gateway:
         condition: service_started
+    restart: unless-stopped
+
+  # hugmesh-anubis-onion: the onion's :80 door has no nginx in front to set X-Real-IP, so it gets its own gate keyed on
+  # the socket address (tor's), cookie Secure flag off (#627: .onion over plain http).
+  hugmesh-anubis-onion:
+    profiles: ["anubis"]
+    image: ghcr.io/techarohq/anubis:v1.25.0
+    environment:
+      BIND: ":8923"
+      METRICS_BIND: ":9090"
+      TARGET: http://hugmesh-fe-gateway:8080
+      USE_REMOTE_ADDRESS: "true"
+      DIFFICULTY: "5"
+      SERVE_ROBOTS_TXT: "true"
+      COOKIE_SECURE: ${ANUBIS_COOKIE_SECURE:-true}
+    depends_on:
+      hugmesh-fe-gateway: { condition: service_started }
     restart: unless-stopped
 
   # ── hugmesh-headscale — the local mesh's tailnet control server (OPT-IN) ──
