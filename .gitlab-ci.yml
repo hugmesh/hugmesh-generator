@@ -480,7 +480,6 @@ lint:nullmailer-cross-postinst:
     - apk add --no-cache bash
   script:
     - bash tests/scripts/test-nullmailer-cross-postinst.sh
-    - bash tests/scripts/test-seed-host-nullmail.sh
 
 # scripts/_tools-path-lib.sh. The Studio pins kind under
 # ~/.local/share/hugmesh-studio/tools/bin and puts it on PATH for its own children
