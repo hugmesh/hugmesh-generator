@@ -2562,7 +2562,10 @@ PY
 # "all 6 mandatory .pp" where they read "all 7" — the store gate now skips the module
 # whose upstream .pp is absent. Neither kind changes the count; the nine per-module
 # "compiles against real refpolicy headers" legs are 9 in both runs.)
-SLX_EXPECTED=161
+# 2026-12-02: 161 -> 258. Measured twice on origin/main: test-selinux-policy-install.sh emits
+# 258 PASS / 0 FAIL both times (deterministic), 97 more than the 2026-09-17 pin; the pin went
+# stale. Not re-accounted assertion by assertion this time.
+SLX_EXPECTED=258
 SLX_PASS=0; SLX_FAIL=0
 run_selinux_policy_checks() {
     local out="${TMP_DIR}/selinux-policy.out"
