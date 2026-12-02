@@ -231,6 +231,20 @@ check_table("cluster", cluster_routes)
 # The deep-link route must keep owning HTML NAVIGATIONS to the shell prefixes —
 # proof the new routes did not disturb the ordering contract above them.
 print()
+print("== browser-based OAuth for a native Mastodon app (compose lane: real Mastodon) ==")
+for path, want, why in (
+        ("/oauth/authorize",   "mastodon-web",       "Mastodon's authorize + consent page"),
+        ("/auth/sign_in",      "hugmesh-user-bff-api", "Mastodon's sign-in page is answered by the single sign-on bridge, not the SPA"),
+        ("/packs/js/common.js", "mastodon-web",       "the consent page's scripts"),
+        ("/custom.css",        "mastodon-web",       "the consent page's stylesheet"),
+):
+    r = first_match(compose_routes, path, "hugmesh.net", "text/html")
+    if r is None or want not in r["uri"]:
+        bad(f"[compose] {path} ({why}) -> {None if r is None else r['uri']}, expected {want}")
+    else:
+        ok(f"[compose] {path} -> '{r['id']}' ({r['uri']}) - {why}")
+
+print()
 print("== the shell deep-link route is undisturbed ==")
 for table, routes in (("compose", compose_routes), ("cluster", cluster_routes)):
     r = first_match(routes, "/social/matrix/room/1", "hugmesh.net", "text/html")
