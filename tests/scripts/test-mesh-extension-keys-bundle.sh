@@ -19,13 +19,17 @@ ok()  { P=$((P+1)); echo "  PASS $*"; }
 bad() { F=$((F+1)); echo "  FAIL $*"; }
 
 AUTHKEY="tskey-auth-kTESTONLYdoNotUse0123456789abcdef"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${WORK}/ca.key" -out "${WORK}/ca.crt" \
+  -days 30 -subj "/CN=test mesh CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${WORK}/ca2.key" -out "${WORK}/ca2.crt" \
+  -days 30 -subj "/CN=another CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
+CA=("${WORK}/ca.crt" "${WORK}/ca.key" ext-node-1)
 fixture() { # <dir>: a mesh-extension KEYS folder, as gen-provision-keys.sh -r mesh-extension leaves it
   local d="$1"
   mkdir -p "${d}/tailscale" "${d}/certs" "${d}/device-registry" "${d}/kubernetes"
   printf '%s\n' "${AUTHKEY}" > "${d}/tailscale/authkey"
   printf '{"kubernetes":{"role":"worker","join":{"token":"abcdef.0123456789abcdef","ca_cert_hash":"sha256:00"}}}\n' > "${d}/provision.json"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${WORK}/ca.key" \
-    -out "${d}/certs/cluster-ca.crt" -days 1 -subj "/CN=test mesh CA" >/dev/null 2>&1
+  cp "${WORK}/ca.crt" "${d}/certs/cluster-ca.crt"
   printf 'placeholder\n' > "${d}/device-registry/registry.pub"
 }
 fs_is() { printf '#!/bin/sh\necho %s\n' "$1" > "${WORK}/fstype"; chmod +x "${WORK}/fstype"; export HM_FSTYPE_CMD="${WORK}/fstype"; }
@@ -37,7 +41,7 @@ suite() { # <lib>  -> runs every case against that library copy
   fixture "${k}/keys"
 
   # 1. seal: two files, the unlock key private, no plaintext in the bundle
-  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed" "${CA[@]}"
   [ "${RC}" -eq 0 ] && [ -s "${k}/sealed/keys.hmkeys" ] && [ -s "${k}/sealed/unlock.pem" ] \
     && ok "seal writes keys.hmkeys and unlock.pem" || bad "seal failed (rc=${RC}): $(cat "${WORK}/run.out")"
   case "$(stat -c %a "${k}/sealed/unlock.pem" 2>/dev/null)" in
@@ -58,7 +62,7 @@ suite() { # <lib>  -> runs every case against that library copy
 
   # 3. a wrong unlock key: refused, nothing extracted
   mkdir -p "${k}/other" "${k}/ram2"; fixture "${k}/otherkeys"
-  run "${lib}" hm_seal_keys "${k}/otherkeys" "${k}/other"
+  run "${lib}" hm_seal_keys "${k}/otherkeys" "${k}/other" "${CA[@]}"
   run "${lib}" hm_unseal_keys "${k}/sealed/keys.hmkeys" "${k}/other/unlock.pem" "${k}/ram2"
   [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram2")" ] && ok "another bundle's unlock key does not open it, and nothing is written" \
     || bad "wrong key: rc=${RC}, left: $(ls -A "${k}/ram2" | tr '\n' ' ')"
@@ -83,28 +87,29 @@ suite() { # <lib>  -> runs every case against that library copy
 
   # 6. a CA private key in the folder: refused at seal
   fixture "${k}/withca"; cp "${WORK}/ca.key" "${k}/withca/certs/cluster-ca.key"
-  run "${lib}" hm_seal_keys "${k}/withca" "${k}/sealedca"
+  run "${lib}" hm_seal_keys "${k}/withca" "${k}/sealedca" "${CA[@]}"
   [ "${RC}" -ne 0 ] && [ ! -e "${k}/sealedca/keys.hmkeys" ] && grep -q 'cluster-ca.key' "${WORK}/run.out" \
     && ok "a CA private key in the KEYS folder is refused by name" || bad "CA key sealed: rc=${RC}: $(cat "${WORK}/run.out")"
 
   # 7. missing join material: refused at seal
   fixture "${k}/noauth"; rm -f "${k}/noauth/tailscale/authkey"
-  run "${lib}" hm_seal_keys "${k}/noauth" "${k}/sealednoauth"
+  run "${lib}" hm_seal_keys "${k}/noauth" "${k}/sealednoauth" "${CA[@]}"
   [ "${RC}" -ne 0 ] && grep -q 'tailscale/authkey' "${WORK}/run.out" && ok "a folder without the pre-auth key is refused at seal" || bad "no authkey: rc=${RC}"
 
   # 8. an existing bundle is never overwritten
-  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/sealed" "${CA[@]}"
   [ "${RC}" -ne 0 ] && ok "sealing into a non-empty folder is refused (no overwrite)" || bad "overwrote an existing bundle"
 
   # 9. hostile archives, sealed with a real unlock key: '..', absolute, symlink
   for kind in dotdot absolute symlink; do
-    python3 - "${k}/evil-${kind}.tar" "${kind}" <<'PY'
-import io, sys, tarfile
-path, kind = sys.argv[1], sys.argv[2]
+    python3 - "${k}/evil-${kind}.tar" "${kind}" "${k}/ram" <<'PY'
+import io, os, sys, tarfile
+path, kind, good = sys.argv[1], sys.argv[2], sys.argv[3]
 with tarfile.open(path, "w") as t:
-    for name, data in (("./provision.json", b"{}"), ("./tailscale/authkey", b"k"),
-                       ("./certs/cluster-ca.crt", b"c"), ("./state/volume.key", b"0" * 64)):
-        i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+    for rel in ("provision.json", "tailscale/authkey", "certs/cluster-ca.crt", "state/volume.key",
+                "tls/node.crt", "tls/node.key"):
+        data = open(os.path.join(good, rel), "rb").read()
+        i = tarfile.TarInfo("./" + rel); i.size = len(data); t.addfile(i, io.BytesIO(data))
     if kind == "dotdot":
         i = tarfile.TarInfo("./../escaped"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
     elif kind == "absolute":
@@ -121,9 +126,33 @@ PY
       && ok "an archive with a ${kind} entry is refused and nothing is extracted" || bad "${kind}: rc=${RC}, left: $(ls -A "${k}/ram4" | tr '\n' ' '): $(cat "${WORK}/run.out")"
   done
 
+  # 11. the node's mTLS certificate
+  if openssl verify -purpose sslclient -CAfile "${WORK}/ca.crt" "${k}/ram/tls/node.crt" >/dev/null 2>&1 \
+     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:ext-node-1'; then
+    ok "the bundle carries a client certificate for ext-node-1 that verifies against the mesh CA"
+  else bad "no valid node certificate in the bundle"; fi
+  grep -rqF "$(sed -n 2p "${WORK}/ca.key")" "${k}/ram" && bad "the CA private key is inside the unsealed bundle" || ok "the CA private key is not in the bundle"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-wrongca" "${WORK}/ca2.crt" "${WORK}/ca2.key" ext-node-1
+  [ "${RC}" -ne 0 ] && [ ! -e "${k}/s-wrongca/keys.hmkeys" ] && grep -q 'not the mesh CA' "${WORK}/run.out" \
+    && ok "a CA other than the folder's certs/cluster-ca.crt is refused" || bad "wrong CA: rc=${RC}: $(cat "${WORK}/run.out")"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-wrongkey" "${WORK}/ca.crt" "${WORK}/ca2.key" ext-node-1
+  [ "${RC}" -ne 0 ] && grep -q 'not the private key' "${WORK}/run.out" && ok "a CA key that does not match the CA certificate is refused" || bad "wrong CA key: rc=${RC}"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s-badname" "${WORK}/ca.crt" "${WORK}/ca.key" 'Ext Node;rm'
+  [ "${RC}" -ne 0 ] && grep -q 'not a DNS label' "${WORK}/run.out" && ok "a node name that is not a DNS label is refused" || bad "bad node name: rc=${RC}"
+  rm -rf "${k}/forge"; mkdir -p "${k}/forge"; cp -R "${k}/ram/." "${k}/forge/"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${k}/forge/tls/node.key" -out "${k}/f.csr" -subj "/CN=ext-node-1" >/dev/null 2>&1
+  openssl x509 -req -in "${k}/f.csr" -CA "${WORK}/ca2.crt" -CAkey "${WORK}/ca2.key" -CAcreateserial -CAserial "${k}/f.srl" -days 30 -out "${k}/forge/tls/node.crt" >/dev/null 2>&1
+  (cd "${k}/forge" && tar -cf - . > "${k}/forge.tar")
+  openssl x509 -in "${k}/sealed/unlock.pem" -out "${k}/unlock.crt" 2>/dev/null
+  openssl cms -encrypt -binary -aes-256-gcm -in "${k}/forge.tar" -outform DER -out "${k}/forge.hmkeys" "${k}/unlock.crt"
+  rm -rf "${k}/ram6"; mkdir -p "${k}/ram6"
+  run "${lib}" hm_unseal_keys "${k}/forge.hmkeys" "${k}/sealed/unlock.pem" "${k}/ram6"
+  [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram6")" ] && grep -q 'does not verify' "${WORK}/run.out" \
+    && ok "a node certificate from another CA is refused at unseal and nothing is kept" || bad "forged node cert: rc=${RC}: $(cat "${WORK}/run.out")"
+
   # 10. two seals of one folder get different volume keys
   rm -rf "${k}/s2" "${k}/ram5"; mkdir -p "${k}/ram5"
-  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s2"
+  run "${lib}" hm_seal_keys "${k}/keys" "${k}/s2" "${CA[@]}"
   run "${lib}" hm_unseal_keys "${k}/s2/keys.hmkeys" "${k}/s2/unlock.pem" "${k}/ram5"
   [ "${RC}" -eq 0 ] && ! cmp -s "${k}/ram/state/volume.key" "${k}/ram5/state/volume.key" \
     && ok "each seal makes a new volume key" || bad "two seals share a volume key (rc=${RC})"
@@ -138,7 +167,8 @@ echo "-- OpenSSL releases no plaintext before the GCM tag verifies --"
 # 3 MB bundle changed in the middle or at the end). If an OpenSSL ever streams unverified
 # plaintext, this goes red.
 head -c 3000000 /dev/urandom > "${WORK}/big.bin"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${WORK}/u.key" -out "${WORK}/u.crt"   -days 1 -subj "/CN=probe" >/dev/null 2>&1
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${WORK}/u.key" -out "${WORK}/u.crt" \
+  -days 1 -subj "/CN=probe" >/dev/null 2>&1
 openssl cms -encrypt -binary -aes-256-gcm -in "${WORK}/big.bin" -outform DER -out "${WORK}/big.cms" "${WORK}/u.crt"
 sz=$(stat -c %s "${WORK}/big.cms")
 for off in $((sz / 2)) $((sz - 40)); do
@@ -150,7 +180,7 @@ done
 
 echo "-- the CLI --"
 fixture "${WORK}/cli-keys"
-out="$(bash "${SEAL}" "${WORK}/cli-keys" "${WORK}/cli-out" 2>&1)"; rc=$?
+out="$(bash "${SEAL}" "${WORK}/cli-keys" "${WORK}/cli-out" "${CA[@]}" 2>&1)"; rc=$?
 [ "${rc}" -eq 0 ] && [ -s "${WORK}/cli-out/keys.hmkeys" ] && ok "scripts/seal-mesh-extension-keys.sh seals a folder" || bad "CLI: rc=${rc}: ${out}"
 grep -q "${AUTHKEY}" <<<"${out}" && bad "the CLI printed the pre-auth key" || ok "the CLI prints no key material"
 bash "${SEAL}" >/dev/null 2>&1; [ "$?" -eq 2 ] && ok "the CLI without arguments prints usage and exits 2" || bad "CLI usage exit"
@@ -174,6 +204,8 @@ PY
 }
 control tmpfs-check '        tmpfs|ramfs) : ;;' '        *) : ;;'
 control path-check 'if [ -n "${bad}" ]; then' 'if false; then'
+control ca-match 'if [ -z "${have}" ] || [ "${have}" != "${want}" ]; then' 'if false; then'
+control node-cert-check 'if ! hm_check_node_cert "${dest}"; then' 'if false; then'
 control ca-key-refusal 'if [ -n "${ca_key}" ]; then' 'if false; then'
 
 echo

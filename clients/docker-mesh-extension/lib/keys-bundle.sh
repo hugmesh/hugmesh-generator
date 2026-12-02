@@ -24,15 +24,18 @@
 # trust the mesh, never the key that could mint identities for it.
 
 #: files an extension node cannot join without (relative to the KEYS root)
-HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/volume.key)
+HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/volume.key tls/node.crt tls/node.key)
 
 _hm_bundle_fail() { printf 'keys-bundle: %s\n' "$*" >&2; return 1; }
 
-# hm_seal_keys <keys-dir> <out-dir>
+# hm_seal_keys <keys-dir> <out-dir> <ca.crt> <ca.key> <node-name>
 #   Writes <out-dir>/keys.hmkeys and <out-dir>/unlock.pem. <out-dir> must not exist
-#   yet or be empty, and must not sit inside <keys-dir>.
+#   yet or be empty, and must not sit inside <keys-dir>. <ca.crt>/<ca.key> are the mesh
+#   CA (the one the KEYS folder carries as certs/cluster-ca.crt): they issue the node's
+#   mTLS client certificate, tls/node.{crt,key}, for <node-name>. The CA key itself
+#   never enters the bundle.
 hm_seal_keys() {
-    local src="${1:-}" out="${2:-}"
+    local src="${1:-}" out="${2:-}" ca_crt="${3:-}" ca_key_in="${4:-}" node="${5:-}"
     [ -n "${src}" ] && [ -d "${src}" ] || { _hm_bundle_fail "no KEYS folder at '${src}'"; return 1; }
     [ -n "${out}" ] || { _hm_bundle_fail "no output folder given"; return 1; }
     local src_abs out_abs
@@ -49,17 +52,33 @@ hm_seal_keys() {
     if [ -n "${ca_key}" ]; then
         _hm_bundle_fail "${ca_key} is a CA private key: a mesh-extension bundle must not carry it (remove it; the node needs only certs/cluster-ca.crt)"; return 1
     fi
+    # the node certificate's issuer must be THIS mesh's CA, and the key must be its key
+    [ -f "${ca_crt}" ] && [ -f "${ca_key_in}" ] \
+        || { _hm_bundle_fail "the mesh CA certificate and key are needed to issue the node's mTLS certificate (got '${ca_crt}', '${ca_key_in}')"; return 1; }
+    printf '%s' "${node}" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' \
+        || { _hm_bundle_fail "node name '${node}' is not a DNS label (a-z, 0-9, '-', at most 63)"; return 1; }
+    [ -f "${src_abs}/certs/cluster-ca.crt" ] || { _hm_bundle_fail "the KEYS folder has no certs/cluster-ca.crt"; return 1; }
+    local want have
+    want="$(openssl x509 -in "${src_abs}/certs/cluster-ca.crt" -noout -fingerprint -sha256 2>/dev/null)"
+    have="$(openssl x509 -in "${ca_crt}" -noout -fingerprint -sha256 2>/dev/null)"
+    if [ -z "${have}" ] || [ "${have}" != "${want}" ]; then
+        _hm_bundle_fail "${ca_crt} is not the mesh CA this KEYS folder trusts (certs/cluster-ca.crt): the node certificate would not verify"; return 1
+    fi
+    if [ "$(openssl x509 -in "${ca_crt}" -noout -pubkey 2>/dev/null)" != "$(openssl pkey -in "${ca_key_in}" -pubout 2>/dev/null)" ]; then
+        _hm_bundle_fail "${ca_key_in} is not the private key of ${ca_crt}"; return 1
+    fi
     local stage rc
     stage="$(umask 077 && mktemp -d)" || return 1
-    _hm_seal_staged "${src_abs}" "${out_abs}" "${stage}"; rc=$?
+    _hm_seal_staged "${src_abs}" "${out_abs}" "${stage}" "${ca_crt}" "${ca_key_in}" "${node}"; rc=$?
     rm -rf "${stage}"          # the staged plaintext copy, on every path
     return "${rc}"
 }
 
 # the body of hm_seal_keys, working in a private staging folder the caller removes
 _hm_seal_staged() {
-    local src_abs="$1" out_abs="$2" stage="$3"
+    local src_abs="$1" out_abs="$2" stage="$3" ca_crt="$4" ca_key_in="$5" node="$6"
     (umask 077 && cp -R "${src_abs}/." "${stage}/keys") || { _hm_bundle_fail "could not stage the KEYS folder"; return 1; }
+    hm_issue_node_cert "${stage}/keys/tls" "${ca_crt}" "${ca_key_in}" "${node}" "${stage}" || return 1
     mkdir -p "${stage}/keys/state"
     if [ ! -s "${stage}/keys/state/volume.key" ]; then
         (umask 077 && openssl rand -hex 32 > "${stage}/keys/state/volume.key") || { _hm_bundle_fail "openssl rand failed"; return 1; }
@@ -83,6 +102,38 @@ _hm_seal_staged() {
     chmod 0600 "${out_abs}/unlock.pem"
     chmod 0644 "${out_abs}/keys.hmkeys"
     return 0
+}
+
+# hm_issue_node_cert <tls-dir> <ca.crt> <ca.key> <node-name> <scratch-dir>
+#   A fresh EC P-256 key and a client certificate for <node-name>, signed by the mesh CA,
+#   valid 397 days: tls/node.key (0600) and tls/node.crt. Client auth only.
+hm_issue_node_cert() {
+    local tls="$1" ca_crt="$2" ca_key="$3" node="$4" tmp="$5"
+    (umask 077 && mkdir -p "${tls}") || return 1
+    printf '%s\n' "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" \
+        "extendedKeyUsage=clientAuth" "subjectAltName=DNS:${node}" > "${tmp}/node.ext"
+    (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+        -keyout "${tls}/node.key" -out "${tmp}/node.csr" \
+        -subj "/O=hugmesh mesh-extension/CN=${node}" >/dev/null 2>&1) \
+        || { _hm_bundle_fail "could not make the node key"; return 1; }
+    openssl x509 -req -in "${tmp}/node.csr" -CA "${ca_crt}" -CAkey "${ca_key}" -CAcreateserial \
+        -CAserial "${tmp}/ca.srl" -days 397 -sha256 -extfile "${tmp}/node.ext" \
+        -out "${tls}/node.crt" >/dev/null 2>&1 \
+        || { _hm_bundle_fail "the mesh CA could not sign the node certificate"; return 1; }
+    rm -f "${tmp}/node.csr" "${tmp}/node.ext" "${tmp}/ca.srl"
+}
+
+# hm_check_node_cert <keys-dir>
+#   The unsealed node certificate chains to the mesh CA, matches its key, is a client
+#   certificate, and is not expired.
+hm_check_node_cert() {
+    local k="$1"
+    openssl verify -purpose sslclient -CAfile "${k}/certs/cluster-ca.crt" "${k}/tls/node.crt" >/dev/null 2>&1 \
+        || { _hm_bundle_fail "tls/node.crt does not verify against the mesh CA (certs/cluster-ca.crt) as a client certificate"; return 1; }
+    [ "$(openssl x509 -in "${k}/tls/node.crt" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "${k}/tls/node.key" -pubout 2>/dev/null)" ] \
+        || { _hm_bundle_fail "tls/node.key is not the key of tls/node.crt"; return 1; }
+    openssl x509 -in "${k}/tls/node.crt" -noout -checkend 0 >/dev/null 2>&1 \
+        || { _hm_bundle_fail "tls/node.crt has expired: seal a new bundle"; return 1; }
 }
 
 # hm_fs_type <dir>: the filesystem type of <dir> (tmpfs, ramfs, ext4, ...).
@@ -142,5 +193,8 @@ hm_unseal_keys() {
             _hm_bundle_fail "the bundle has no ${f}"; return 1
         fi
     done
+    if ! hm_check_node_cert "${dest}"; then
+        find "${dest}" -mindepth 1 -delete 2>/dev/null; return 1
+    fi
     return 0
 }
