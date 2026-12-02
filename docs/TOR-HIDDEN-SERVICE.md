@@ -460,6 +460,9 @@ The reasons were measured (hugmesh-generator#628, live onion, 2026-09-24):
   with the production default would lose the session on the http door.
 - **The Anubis gate.** With `ANUBIS=1 TOR=1` the http door is the proof-of-work gate,
   whose cookies needed their own fix to work there (#627, below).
+  `ANUBIS=1` also puts the HTTPS front door (the origin a Cloudflare tunnel points at)
+  behind the gate (`tests/stack/compose.anubis-front.yaml`); before that only `:8923` and
+  the onion's `:80` were gated and the TLS door went straight to the fe-gateway.
 
 **CSP `upgrade-insecure-requests` is not a reason.** Earlier versions of this page said
 the gateway's CSP upgrades every subresource of a page entered over http, so the SPA
