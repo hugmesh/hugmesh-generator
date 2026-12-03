@@ -814,6 +814,10 @@ services:
       # immediately after a seed that verified the persona. One value, both
       # sides: keep it equal to seed-e2e.sh's CASDOOR_ORG default.
       CASDOOR_ORG: ${CASDOOR_ORG:-hugmesh}
+      # Default service roles for new members (comma list of forum,matrix,mastodon,...). Empty = off.
+      # Studio sets it from the mesh's "Default roles for new members" option; admin-bff only ever
+      # fills an EMPTY policy from it (MemberDefaultRolesSeeder), so the admin panel stays the owner.
+      MEMBER_DEFAULT_ROLES: ${MEMBER_DEFAULT_ROLES:-}
       # admin-bff both RECEIVES and MINTS Casdoor JWTs on the native-login path:
       #  • RECEIVES — mod-bff forwards a caller/custody JWT to admin-bff's PUBLIC
       #    surface for a native-login mod's ban / domain-lock write (mod-bff-api#70's
