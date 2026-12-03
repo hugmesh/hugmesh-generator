@@ -334,7 +334,6 @@ def test_system_refusal_still_collects_the_rest_of_the_page(wiz):
     sysp.user.setText("Root User")
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("node-fallback-pw")
-    sysp.user_password_confirm.setText("node-fallback-pw")
     assert sysp.validatePage() is False
     assert wiz.cfg.user_password == "node-fallback-pw"
 

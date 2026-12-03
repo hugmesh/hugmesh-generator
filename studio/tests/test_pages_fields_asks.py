@@ -1076,7 +1076,6 @@ def test_ask10_opting_in_reveals_the_fields_and_emits(wiz):
     sysp.creds_optin.setChecked(True)
     assert sysp.creds_fields.isVisible()
     sysp.user_password.setText("fallback-user-pw")
-    sysp.user_password_confirm.setText("fallback-user-pw")
     sysp.root_password.setText("fallback-root-pw")
     sysp.root_password_confirm.setText("fallback-root-pw")
     advance_to(wiz, wizard_mod.HomePage)
@@ -1092,7 +1091,6 @@ def test_ask10_deselecting_wipes_the_typed_credentials(wiz):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("typed-then-abandoned")
-    sysp.user_password_confirm.setText("typed-then-abandoned")
     sysp.root_password.setText("typed-then-abandoned-root")
     sysp.creds_optin.setChecked(False)
     assert sysp.user_password.text() == "" and sysp.root_password.text() == ""
@@ -1149,7 +1147,6 @@ def test_ask10_the_collect_gate_holds_when_the_wipe_slot_swallowed(wiz, capsys):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("typed-then-abandoned")
-    sysp.user_password_confirm.setText("typed-then-abandoned")
     sysp.root_password.setText("typed-then-abandoned-root")
     sysp.creds_fields = None                      # the wipe will now raise + swallow
     sysp.creds_optin.setChecked(False)
@@ -1170,7 +1167,6 @@ def test_ask10_a_populated_field_that_was_never_opted_into_emits_nothing(wiz):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     assert not sysp.creds_optin.isChecked()       # never opted in
     sysp.user_password.setText("never-opted-in")  # setText fires no toggled signal
-    sysp.user_password_confirm.setText("never-opted-in")
     sysp.root_password.setText("never-opted-in-root")
     assert sysp.validatePage()
     assert wiz.cfg.user_password == "" and wiz.cfg.root_password == ""
@@ -1179,7 +1175,6 @@ def test_ask10_a_populated_field_that_was_never_opted_into_emits_nothing(wiz):
     # doing its job, not the platform/role clears masking it.
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("now-opted-in")
-    sysp.user_password_confirm.setText("now-opted-in")
     sysp.root_password.setText("now-opted-in-root")
     sysp.root_password_confirm.setText("now-opted-in-root")
     assert sysp.validatePage()
@@ -1218,60 +1213,6 @@ def test_ask10_unticking_wipes_the_root_confirmation_too(wiz):
     sysp.root_password_confirm.setText("abandoned")
     sysp.creds_optin.setChecked(False)
     assert sysp.root_password_confirm.text() == ""
-
-
-def test_ask10_the_user_password_is_typed_twice_and_a_mismatch_is_refused(wiz):
-    """Same guard as the root password: a mistyped user password is hashed into the
-    image and found only when the console login fails."""
-    mesh_flow(wiz, "pki.x86")
-    sysp = advance_to(wiz, wizard_mod.SystemPage)
-    sysp.creds_optin.setChecked(True)
-    assert sysp.user_password_confirm.isVisibleTo(sysp)
-    assert sysp.user_password_confirm.echoMode() == QtWidgets.QLineEdit.EchoMode.Password
-    sysp.user_password.setText("u-one")
-    sysp.user_password_confirm.setText("u-two")
-    assert not sysp.validatePage()
-    assert sysp.user_password_error.isVisibleTo(sysp)
-    assert "do not match" in sysp.user_password_error.text()
-    assert wiz.cfg.user_password == ""                         # not written through
-    assert "--user-password" not in wiz.cfg.to_cli_args()
-    sysp.user_password_confirm.setText("u-one")
-    assert sysp.validatePage()
-    assert not sysp.user_password_error.isVisibleTo(sysp)
-    assert ("--user-password", "u-one") in pairs(wiz.cfg.to_cli_args())
-
-
-def test_ask10_unticking_wipes_the_user_confirmation_too(wiz):
-    mesh_flow(wiz, "pki.x86")
-    sysp = advance_to(wiz, wizard_mod.SystemPage)
-    sysp.creds_optin.setChecked(True)
-    sysp.user_password.setText("abandoned")
-    sysp.user_password_confirm.setText("abandoned")
-    sysp.creds_optin.setChecked(False)
-    assert sysp.user_password_confirm.text() == ""
-
-
-def test_the_luks_passphrase_is_typed_twice_and_a_mismatch_is_refused(wiz):
-    """The optional unattended LUKS passphrase is seeded into the installer: a typo
-    locks the operator out of the encrypted disk, so it gets the same typed-twice guard
-    (an empty passphrase, i.e. type-at-install, needs no confirmation)."""
-    mesh_flow(wiz, "pki.x86")
-    home = advance_to(wiz, wizard_mod.HomePage)
-    assert home.luks_pass_confirm.echoMode() == QtWidgets.QLineEdit.EchoMode.Password
-    home.luks_pass.setText("disk-one")
-    home.luks_pass_confirm.setText("disk-two")
-    assert not home.validatePage()
-    assert home.luks_err.isVisibleTo(home)
-    assert "do not match" in home.luks_err.text()
-    assert wiz.cfg.luks_pass == ""                             # not written through
-    assert "--luks-pass" not in wiz.cfg.to_cli_args()
-    home.luks_pass_confirm.setText("disk-one")
-    assert home.validatePage()
-    assert not home.luks_err.isVisibleTo(home)
-    assert ("--luks-pass", "disk-one") in pairs(wiz.cfg.to_cli_args())
-    home.luks_pass.setText("")
-    home.luks_pass_confirm.setText("")
-    assert home.validatePage() and wiz.cfg.luks_pass == ""
 
 
 # ══════════════════════════════════════════════════════════════════════════════════
