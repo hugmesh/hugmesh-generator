@@ -1,7 +1,7 @@
 # Volcano: sharing CPU, GPU and AI work across the mesh
 
-State: 🔭 proposed (design only). Nothing here is built. It needs the operator's answers to
-the open decisions in section 7 before any lane starts.
+State: 🔭 decided, not built. The operator accepted all five decisions in section 7 on
+2026-12-03. Nothing here is built yet; phase 1 is the next step.
 
 This document proposes [Volcano](https://volcano.sh), a CNCF batch scheduler for Kubernetes,
 to share the mesh's CPU, GPU and AI capacity fairly between domains and workloads. It says:
@@ -186,11 +186,11 @@ A guard test pins both halves:
 
 | Phase | Delivers | Proof before merge |
 |---|---|---|
-| 0 | This design, the operator's answers to section 7 | — |
+| 0 | This design, the operator's decisions in section 7 (done 2026-12-03) | — |
 | 1 | Volcano as the default-off `volcano` optional service (`apps/5x-volcano.yaml`, pinned chart and image digests, MCS categories, NetworkPolicies, guards); the build-time switch in the CLI, build menu and Studio services table; `platform` queue; GPU and batch node pool taint | kind lane: a two-pod gang job waits until both fit; an over-capability job stays pending; services unaffected. Off: a build without the slug ships nothing of Volcano (render guard). Studio: the services-table row renders and reaches `to_cli_args()` (with a rendered screenshot) |
 | 2 | The web console: the `volcano` toggle in the optional-services console (read-only until the optional-services live flip is enabled), off refused while vcjobs run; domain queues written by admin-bff from the domain registry (dark by default, like the extension pools), shown only while the slug is installed; queue admission policy | admin-bff tests against a CRUD mock server; admin-ui specs for the toggle, the refusal and the queue editor; kind: domain A's flood is reclaimed for domain B |
 | 3 | Builds, image generation and e2e use Volcano **when the slug is installed**, plain Jobs otherwise; PriorityClasses | each moved Job's suite green both ways (slug on and off); preemption order test |
-| 4 | GPU sharing on cluster GPU nodes (MPS via the device plugin, or vGPU per D4) | a GPU node test plan for a person: two jobs on one card, each held to its share |
+| 4 | GPU sharing on cluster GPU nodes: MPS through the NVIDIA device plugin (D4) | a GPU node test plan for a person: two jobs on one card, each held to its share |
 | 5 | Optional: fine-tune and batch-embedding job templates for the agents | operator-run |
 
 ## 6. "Over the cloud"
@@ -205,19 +205,22 @@ Bursting to a cloud provider (adding GPU workers on demand when queues back up) 
 cluster autoscaler concern, not a Volcano feature. Volcano's queue backlog is a good trigger
 for it, but it is a separate design.
 
-## 7. Open decisions (operator)
+## 7. Decisions (accepted by the operator, 2026-12-03)
 
-- **D1. Volcano at all, or Kueue?** Kueue is the Kubernetes SIG project for job queueing. It
-  keeps the stock scheduler, has lighter quotas, and its gang support is newer. **Recommended:
-  Volcano**, for mature gang scheduling and GPU sharing in one component.
-- **D2. Queue per domain, or per superbrand with child queues per brand?** Recommended: per
-  domain, hierarchical under the superbrand when #654 lands.
-- **D3. `edge-ai` Ollama: on Volcano, or one GPU node kept outside it?** Recommended: on Volcano
-  with the top PriorityClass, so every cluster GPU is in one pool.
-- **D4. GPU sharing: MPS through the NVIDIA plugin, or Volcano vGPU (HAMi-core)?** Recommended:
-  MPS, the same mechanism as the extension nodes.
-- **D5. Who edits queues?** Recommended: superadmin only, in the admin console. Domain admins
-  can read their queue's usage.
+| # | Question | Decision |
+|---|---|---|
+| D1 | Volcano, or Kueue (the Kubernetes SIG job queue, which keeps the stock scheduler)? | **Volcano**, for mature gang scheduling and GPU sharing in one component |
+| D2 | A queue per domain, or per superbrand with child queues per brand? | **A queue per domain**, grouped hierarchically under the superbrand when #654 lands |
+| D3 | The `edge-ai` Ollama: on Volcano, or one GPU node kept outside it? | **On Volcano**, with the top PriorityClass, so every cluster GPU is in one pool |
+| D4 | GPU sharing: MPS through the NVIDIA device plugin, or Volcano vGPU (HAMi-core)? | **MPS**, the same mechanism as the mesh-extension nodes |
+| D5 | Who edits queues? | **Superadmins only**, in the admin console. Domain admins can read their own queue's usage |
+
+What follows from them:
+- **D3** puts `edge-ai` on the Volcano node pool, so a mesh with Volcano on schedules every
+  cluster GPU through it. A mesh with Volcano off keeps `edge-ai` on the default scheduler,
+  as today (section 4.5).
+- **D4** settles phase 4: the NVIDIA device plugin's `sharing.mps` on cluster GPU nodes, with
+  no second GPU device plugin.
 
 ## 8. Risks
 
@@ -228,5 +231,6 @@ for it, but it is a separate design.
   its jobs. A down webhook stops new vcjobs (fail closed), but not services.
 - **Version skew.** Volcano supports a window of Kubernetes versions. The mesh's version
   follows Gentoo stable, so the chart pin moves with it (a guard like the Ollama pin's).
-- **HAMi-core (if D4 = vGPU)** intercepts CUDA calls in user space. A workload that bypasses
-  it is not held to its share, unlike MPS, which the driver enforces.
+- **MPS limits (D4).** MPS clients on one GPU share a fault domain: a crash in one client can
+  affect the others on that card. Keep latency-critical serving (`edge-ai`) on its own MPS
+  replica count, and test a client crash in the phase 4 test plan.
