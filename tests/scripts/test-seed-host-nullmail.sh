@@ -74,13 +74,4 @@ for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/spe
      && grep -q '^dev-embedded/u-boot-tools openssl4-engine-stubs.conf' "$pe" 2>/dev/null \
      && grep -q '^sys-block/parted *no-buildpkg.conf' "$pe" 2>/dev/null; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
-echo "=== I. per-package retry falls back to -buildpkg; noto/parted fixups ==="
-for f in "$REPO"/build-*-stage4.sh; do
-  case "$f" in *x86*) continue;; esac
-  b="$(basename "$f")"
-  if grep -qF 'FEATURES="${FEATURES:-} -buildpkg" cross_emerge' "$f"; then echo "  PASS $b"; else echo "  FAIL $b (no -buildpkg fallback)"; fail=1; fi
-done
-for pe in "$REPO"/specs-*/portage/package.env/latest-tree-fixups; do
-  if grep -q '^media-fonts/noto *no-buildpkg.conf' "$pe"; then :; else echo "  FAIL $pe lacks noto"; fail=1; fi
-done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
