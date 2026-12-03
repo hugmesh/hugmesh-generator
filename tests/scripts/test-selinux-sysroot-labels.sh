@@ -412,7 +412,7 @@ inst_calls="$(grep -c '^    extract_stage4_labelled /mnt/sdhost$' "${INST}")"
 grep -nvE '^[[:space:]]*#' "${INST}" | grep -E -- '-xJf "\$\{STAGE4\}"' | grep -v -- '--xattrs --xattrs-include' >/dev/null \
     && bad "install-x86.sh still extracts the stage4 without --xattrs somewhere" || ok "install-x86.sh: every stage4 extract carries --xattrs"
 # Makefile forwards the knobs into the builder container (D4)
-dr="$(awk '/^DOCKER_RUN := /{f=1} f{print} f&&!/\\$/{exit}' "${MK}")"
+dr="$(awk '/^DOCKER_RUN[[:space:]]*:?=[[:space:]]/{f=1} f{print} f&&!/\\$/{exit}' "${MK}")"
 miss=""; for v in HUGMESH_SELINUX_MODE HUGMESH_SELINUX_MODULES HUGMESH_SELINUX_TYPE HUGMESH_SELINUX_ENFORCE_GATE; do grep -q -- "-e ${v}\b" <<<"${dr}" || miss="${miss} ${v}"; done
 [ -z "${miss}" ] && ok "Makefile DOCKER_RUN forwards all four HUGMESH_SELINUX_* knobs" || bad "Makefile DOCKER_RUN does not forward:${miss}"
 # provision.sh: overlay root skips the full walk, the #152 probe still runs after it
