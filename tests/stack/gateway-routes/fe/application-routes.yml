@@ -617,6 +617,16 @@ spring:
                 - Path=/oauth/matrix/authorize
               filters:
                 - SetPath=/bff/user/matrix-sso/authorize
+            # Sign-in for the assistant's chat web app (Open WebUI): same shape as the Matrix route above. The app sends
+            # the browser here; user-bff checks the site session and sends it back to the app with a code. The app's own
+            # token + userinfo calls go straight to user-bff on the internal network. Declared before mastodon-oauth
+            # (/oauth/**), which would otherwise take it.
+            - id: assistant-sso-authorize
+              uri: http://hugmesh-user-bff-api:8080
+              predicates:
+                - Path=/oauth/assistant/authorize
+              filters:
+                - SetPath=/bff/user/assistant-sso/authorize
             - id: mastodon-oauth
               uri: http://mastodon-web:3000
               predicates:

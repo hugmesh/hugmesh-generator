@@ -78,6 +78,7 @@ include:
   # (the in-mesh registry image is unreachable off-cluster). `make stack-up TTS=1`.
   - path: compose.edge-ai-tts.yaml
   - path: compose.edge-ai-ollama.yaml
+  - path: compose.open-webui.yaml
   # Games tier (`--profile games`, make stack-up GAMES=1): the hugmesh-games
   # wasm-fragment nginx serving the committed Godot bundles at
   # /_remotes/wasm-fragment/**, PLUS (2026-10-28) the `games` native-federation
@@ -1271,6 +1272,13 @@ services:
       APP_MATRIX_SSO_PUBLIC_URL: ${MATRIX_SSO_PUBLIC_URL:-}
       APP_MATRIX_SSO_CLIENT_SECRET: ${MATRIX_SSO_CLIENT_SECRET:-}
       APP_MATRIX_SSO_SIGNING_KEY: ${MATRIX_SSO_SIGNING_KEY:-}
+      # Sign-in for the assistant's chat web app (Open WebUI, profile open-webui). DARK unless ASSISTANT_SSO_ENABLED=true
+      # AND the app's callback URL, the site's public URL, a client secret and a 32+ character signing key are given.
+      APP_ASSISTANT_SSO_ENABLED: ${ASSISTANT_SSO_ENABLED:-false}
+      APP_ASSISTANT_SSO_REDIRECT_URI: ${ASSISTANT_SSO_REDIRECT_URI:-}
+      APP_ASSISTANT_SSO_PUBLIC_URL: ${ASSISTANT_SSO_PUBLIC_URL:-}
+      APP_ASSISTANT_SSO_CLIENT_SECRET: ${ASSISTANT_SSO_CLIENT_SECRET:-}
+      APP_ASSISTANT_SSO_SIGNING_KEY: ${ASSISTANT_SSO_SIGNING_KEY:-}
       # Email domain for broker-owned Mastodon accounts (user-bff-api's mastodon mint
       # authenticates the password grant by EMAIL and the register leg must supply one:
       # <localpart>@<this-domain>). MUST be a domain mastodon-web accepts —
