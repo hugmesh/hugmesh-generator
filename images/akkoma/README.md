@@ -143,7 +143,7 @@ ref and requires that they all carry the same digest.
   cut by the 0.5.0-beta.1 org release at `ccdeca49`. It is an OCI index with
   linux/amd64 and linux/arm64 manifests, tagged `0.4.0-beta.1`, `beta` and
   `sha-ccdeca497fa5`. The ref names the release tag; the digest is what the kubelet
-  pulls. (images/akkoma/VERSION has since moved to 0.6.0-beta.1, the generator's
+  pulls. (images/akkoma/VERSION has since moved to 0.5.0-beta.1, the generator's
   release line; the next release cuts that.)
 - Verified, and all three passed:
 
