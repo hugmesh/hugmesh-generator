@@ -602,14 +602,6 @@ jobs:
             tests/scripts/test-kind-profile-route-closure.sh
             tests/scripts/test-lsm-posture-honesty.sh
             tests/scripts/test-makefile-reown-skips-sysroot.sh
-            tests/scripts/test-mesh-extension-gpu-throttle.sh
-            tests/scripts/test-mesh-extension-keys-bundle.sh
-            tests/scripts/test-mesh-extension-launcher.sh
-            tests/scripts/test-mesh-extension-node.sh
-            tests/scripts/test-mesh-extension-options.sh
-            tests/scripts/test-mesh-extension-pool.sh
-            tests/scripts/test-mesh-extension-role-gate.sh
-            tests/scripts/test-mesh-extension-state-volume.sh
             tests/scripts/test-no-duplicate-env.sh
             tests/scripts/test-no-literal-vault-brand-prose.sh
             tests/scripts/test-node-telemetry-off.sh

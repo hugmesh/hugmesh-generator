@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# PID 1 of the mesh-extension container: the prepare phase, then the kind node's own
-# entrypoint and systemd. If prepare stops, the container exits and nothing else starts.
-set -euo pipefail
-/usr/local/lib/hugmesh-extension/extension-node.sh prepare
-exec /usr/local/bin/entrypoint /sbin/init
