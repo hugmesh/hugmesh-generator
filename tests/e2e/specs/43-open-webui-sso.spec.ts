@@ -11,6 +11,9 @@ import { loginPassword } from './rbac-roles';
 // what a model says.
 // ─────────────────────────────────────────────────
 
+// The signup probe below must be REFUSED, so this address is deliberately never provisioned.
+export const NEVER_SEEDED_PERSONAS: readonly string[] = ['x@members.invalid'];
+
 const APP = process.env.OPEN_WEBUI_URL || 'http://127.0.0.1:3010';
 
 async function appUp(request: import('@playwright/test').APIRequestContext): Promise<boolean> {
