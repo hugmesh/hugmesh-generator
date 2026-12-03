@@ -1,0 +1,9 @@
+# GRUB without NLS, every role. sys-boot/grub-2.16-r2 (the current tree) fails to COMPILE with
+# nls: po/.pot-update needs grub-core/tests/cmdline_cat_test.c, a file the release tarball
+# does not ship ("No rule to make target ... needed by '.pot-update'"), so grub-install never
+# merges and the build stops at "stage4 payload incomplete — missing: grub-install" (seen on
+# x86-pki, 2026-12-02, after the per-image portage sync started tracking the newest tree).
+# NLS only translates GRUB's own boot-menu messages. Reproduced and fixed in a throwaway
+# builder container: with -nls the same ebuild merges and installs /usr/sbin/grub-install.
+# Revisit when a grub ebuild builds with nls again.
+sys-boot/grub -nls

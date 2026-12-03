@@ -1,0 +1,8 @@
+# Always build the NEWEST kernel the tree offers, not the stable pin: newly generated
+# images track the latest gentoo-sources (the Orange Pi lanes already do via ~arm64, and
+# specs-rpi5 takes raspberrypi-sources ~arm64). Copied for EVERY role (no case arm in
+# build-x86-host-stage4.sh's accept_keywords loop). Unversioned for tree-bump durability.
+# The shared kernel fragments (specs/kernel/*.config) are written for 7.x as well (e.g. the
+# NETFILTER_XTABLES_LEGACY trio) and scripts/_x86-kernel-asserts.sh fails the build loudly if
+# a symbol an image needs is dropped, so a too-new kernel cannot ship silently broken.
+sys-kernel/gentoo-sources ~amd64

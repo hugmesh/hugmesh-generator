@@ -50,4 +50,28 @@ for f in "$REPO"/build-*-stage4.sh; do
   if awk '/pcs_seed_host_nullmail_acct/{c=NR} /hostguard_mutation_allowed && \[ "\$\(id -u\)" -eq 0 \]/{g=NR} /BEGIN shared block: emerge-plan preview \(image\)/{p=NR}
           END{exit !(c && g && g<c && c<p)}' "$f"; then echo "  PASS $b"; else echo "  FAIL $b (missing/unguarded/after payload emerge)"; fail=1; fi
 done
+echo "=== F. pcs_seed_host_selinux_base: host gets refpolicy headers; never fatal ==="
+if grep -q 'sec-policy/\* ~amd64' "$LIB" && grep -q 'emerge --noreplace --quiet --oneshot sec-policy/selinux-base' "$LIB"; then
+  echo "  PASS F1 helper keywords the whole sec-policy category and emerges selinux-base"; else echo "  FAIL F1"; fail=1; fi
+if grep -q -- '-e /usr/share/selinux/targeted/include/Makefile' "$LIB"; then
+  echo "  PASS F2 no-op when the host already has the headers"; else echo "  FAIL F2"; fail=1; fi
+# Never executed here: the helper writes /etc/portage, which a root run on a dev host must not touch.
+if awk '/^pcs_seed_host_selinux_base\(\)/,/^}/' "$LIB" | grep -q 'return 0' \
+   && ! awk '/^pcs_seed_host_selinux_base\(\)/,/^}/' "$LIB" | grep -qE 'exit |return [1-9]'; then
+  echo "  PASS F3 helper has no failing exit path (never fatal)"; else echo "  FAIL F3"; fail=1; fi
+echo "=== G. every cross builder seeds selinux-base and keeps failed portage logs ==="
+for f in "$REPO"/build-*-stage4.sh; do
+  case "$f" in *x86*) continue;; esac
+  b="$(basename "$f")"
+  if grep -q '^    pcs_seed_host_selinux_base$' "$f" && grep -q 'pcs_keep_portage_logs' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
+echo "=== H. ARM spec fixups exist and are wired for every board ==="
+for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/specs-orangepi5 "$REPO"/specs-orangepi-zero2 \
+         "$REPO"/specs-orangepi-zero2w "$REPO"/specs-orangepi-zero3 "$REPO"/specs-orangepi3-lts "$REPO"/specs-orangepi4-lts; do
+  b="$(basename "$d")"; pe="$d/portage/package.env/latest-tree-fixups"
+  if grep -q 'OPENSSL_ENGINE_STUBS' "$d/portage/env/openssl4-engine-stubs.conf" 2>/dev/null \
+     && grep -q '^FEATURES="-buildpkg"' "$d/portage/env/no-buildpkg.conf" 2>/dev/null \
+     && grep -q '^dev-embedded/u-boot-tools openssl4-engine-stubs.conf' "$pe" 2>/dev/null \
+     && grep -q '^sys-block/parted *no-buildpkg.conf' "$pe" 2>/dev/null; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
