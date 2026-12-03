@@ -91,6 +91,8 @@ source "${SCRIPT_DIR}/scripts/_portage-config-lib.sh"
 # local accounts, Flatpak apps, Python targets, portage overlay). Every DC_* knob
 # defaults to "emit nothing". shellcheck source=scripts/_desktop-config-lib.sh
 source "${SCRIPT_DIR}/scripts/_desktop-config-lib.sh"
+# shellcheck source=scripts/_extra-drivers-lib.sh
+source "${SCRIPT_DIR}/scripts/_extra-drivers-lib.sh"
 # ── BEGIN shared block: SELinux node-policy lib ───────────────────────────────
 # shellcheck source=scripts/_selinux-policy-lib.sh
 source "${SCRIPT_DIR}/scripts/_selinux-policy-lib.sh"
@@ -729,6 +731,13 @@ KERNEL_BUILTIN=false
 PROXY_STACK=auto         # auto => on for ROLE_CLIENT desktops; or true/false
 SNORT_IDS=true           # --no-snort to disable
 WANT_AIDE=false          # --with-aide to enable
+# --linux-firmware / --no-linux-firmware : sys-kernel/linux-firmware on the DESKTOP roles
+#   (laptop/chromebook/desktop + standalone). DEFAULT ON: Wi-Fi, Bluetooth, webcam/IPU,
+#   touchpad-controller and GPU blobs all load from it. Server/node roles are unaffected.
+# --extra-drivers LIST : "Additional drivers" (scripts/_extra-drivers-lib.sh): rarer Wi-Fi,
+#   Bluetooth, camera and input families built as modules, plus their userland.
+LINUX_FIRMWARE=true
+EXTRA_DRIVERS=""
 # ── External media data device (Vaults + Steam) — DEFAULT ON, configurable ───
 # A SEPARATE data disk (kept across reinstalls) holds Steam/ and a gocryptfs
 # Vaults/ at /media. The installed system auto-detects it (by LABEL if set, else
@@ -807,6 +816,13 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             /etc/hugmesh/domain-go-live. Node roles only; API keys ride
                             the KEYS stick. See docs/GO-LIVE-WHEN-READY.md.
   --desktop WEIGHT          CLIENT only — thin (LXDE/openbox, default) | full (XFCE+).
+  --linux-firmware          DESKTOP roles: include sys-kernel/linux-firmware (Wi-Fi, Bluetooth,
+                            webcam/IPU, touchpad-controller, GPU blobs). DEFAULT ON.
+  --no-linux-firmware       Leave the firmware package out (smaller image; most radios and
+                            cameras will not initialise).
+  --extra-drivers LIST      DESKTOP roles: "Additional drivers", comma-separated ids from
+                            scripts/_extra-drivers-lib.sh (e.g. wifi-usb-legacy,bt-uart,
+                            camera-mipi). Built as modules; userland packages added.
   -H, --hostname NAME       Hostname. Default: derived from --role.
   -T, --timezone ZONE       Timezone. Default: ${TIMEZONE}
       --env test|prod       Build ENV, BAKED into the image. Default: ${ENV}.
@@ -1450,6 +1466,9 @@ while [[ $# -gt 0 ]]; do
         --no-proxy-stack)    PROXY_STACK=false; shift ;;
         --snort)             SNORT_IDS=true; shift ;;
         --no-snort)          SNORT_IDS=false; shift ;;
+        --linux-firmware|--no-linux-firmware)
+            [ "$1" = "--linux-firmware" ] && LINUX_FIRMWARE=true || LINUX_FIRMWARE=false; shift ;;
+        --extra-drivers)     EXTRA_DRIVERS="$2"; shift 2 ;;
         --with-aide)         WANT_AIDE=true; shift ;;
         --no-aide)           WANT_AIDE=false; shift ;;
         --capable) CAPABLE=true; shift ;;
@@ -2473,6 +2492,7 @@ if ${ROLE_CLIENT}; then
         *) err "--person-role must be one of: user | mod | admin | superadmin (got '${PERSON_ROLE}')"; exit 1 ;;
     esac
     case "${DESKTOP}" in thin|full) : ;; *) err "--desktop must be thin | full (got '${DESKTOP}')"; exit 1 ;; esac
+    xd_validate "${EXTRA_DRIVERS}" || { err "--extra-drivers: see the list above"; exit 1; }
     # A standalone desktop has no SSO/domain tie, so the no-domains warning is moot.
     ${STANDALONE} || { [ -z "${DOMAINS}" ] && warn "client role '${ROLE}' built with no --domains; the device will be domain-tied at provision time from the KEYS USB."; }
     # Desktop payloads (linux-firmware ~1.5G + Xorg/mesa/GTK/LXDE) overflow the 8 GiB
@@ -5954,6 +5974,23 @@ if ${ROLE_CLIENT}; then
     # The greeter still lists every installed session, so this is just the default.
     _user_session="LXDE"; [ "${DESKTOP}" = "full" ] && _user_session="xfce"
     ${CAPABLE} && _user_session="plasmax11"
+    # Touchpads: libinput leaves tap-to-click, natural scrolling off and palm/typing
+    # protection to the desktop environment; LXDE/openbox/lightdm set none, so a bare
+    # touchpad would not tap. Match every libinput touchpad (PS/2, I2C-HID, USB, Bluetooth
+    # incl. Logitech T650/T651 over HID++) and turn the expected laptop defaults on.
+    mkdir -p "${SYSROOT}/etc/X11/xorg.conf.d"
+    cat > "${SYSROOT}/etc/X11/xorg.conf.d/40-hugmesh-touchpad.conf" <<'TOUCHPAD'
+Section "InputClass"
+    Identifier "hugmesh libinput touchpad"
+    MatchIsTouchpad "on"
+    MatchDriver "libinput"
+    Option "Tapping" "on"
+    Option "TappingDrag" "on"
+    Option "NaturalScrolling" "true"
+    Option "DisableWhileTyping" "on"
+    Option "ClickMethod" "clickfinger"
+EndSection
+TOUCHPAD
     mkdir -p "${SYSROOT}/etc/lightdm"
     cat > "${SYSROOT}/etc/lightdm/lightdm.conf" <<LIGHTDM
 [LightDM]
@@ -6411,6 +6448,27 @@ if ${GPU} && [ "${GPU_DRIVER}" = "nvidia" ] && ! ${ROLE_CLIENT}; then
     info "NVIDIA container toolkit: GPU pods schedule (nvidia.com/gpu + RuntimeClass nvidia)"
 fi
 ${EDGE_AI} && info "Edge-AI inference NODE: serving an OpenAI-compatible model API to the mesh (runtime=${EDGE_AI_RUNTIME}; k8s + tailnet)"
+# ── Linux firmware + additional drivers (DESKTOP roles only) ───────────────────
+# packages.list carries sys-kernel/linux-firmware for every role, and packages-desktop.list
+# again; honour --no-linux-firmware by stripping it from a desktop image, and add the
+# userland of every --extra-drivers id. Server/node roles are left exactly as they were.
+if ${ROLE_CLIENT}; then
+    if ${LINUX_FIRMWARE}; then
+        case " ${PKGS} " in *" sys-kernel/linux-firmware "*) : ;; *) PKGS="${PKGS} sys-kernel/linux-firmware" ;; esac
+        info "Linux firmware: included (Wi-Fi/Bluetooth/camera/touchpad/GPU blobs; disable with --no-linux-firmware)"
+    else
+        PKGS=" ${PKGS} "
+        while [[ "${PKGS}" == *" sys-kernel/linux-firmware "* ]]; do PKGS="${PKGS/ sys-kernel\/linux-firmware / }"; done
+        warn "Linux firmware: EXCLUDED (--no-linux-firmware) — most Wi-Fi/Bluetooth/webcam hardware will not initialise"
+    fi
+    if [ -n "${EXTRA_DRIVERS}" ]; then
+        _xd_pk="$(xd_packages "${EXTRA_DRIVERS}" | tr '\n' ' ')"
+        [ -n "${_xd_pk}" ] && PKGS="${PKGS} ${_xd_pk}"
+        info "Additional drivers: $(xd_normalize "${EXTRA_DRIVERS}")${_xd_pk:+ (+ ${_xd_pk})}"
+    fi
+elif [ -n "${EXTRA_DRIVERS}" ]; then
+    warn "--extra-drivers applies to desktop roles only — ignored for role ${ROLE}"
+fi
 ${ROLE_CLIENT} && info "Client desktop role: including desktop stack (packages-desktop.list, weight=${DESKTOP}$(${CAPABLE} && echo " +capable" || true))"
 ${GPU} && info "GPU role: including Mesa/Vulkan stack (packages-gpu.list)$(${NVIDIA_PROPRIETARY} && echo " + NVIDIA proprietary" || true)" \
         || info "Headless role: skipping Mesa/Vulkan stack"
@@ -7552,6 +7610,11 @@ else
     if ${ROLE_CLIENT}; then
         cat "${SPECS_DIR}/kernel/desktop.config" >> "${SYSROOT}/tmp/k.config"
         info "Kernel: appending desktop fragment (desktop.config) for client role ${ROLE}"
+        if [ -n "${EXTRA_DRIVERS}" ]; then
+            { printf '\n# --extra-drivers %s (scripts/_extra-drivers-lib.sh)\n' "$(xd_normalize "${EXTRA_DRIVERS}")"
+              xd_kernel_fragment config "${EXTRA_DRIVERS}"; } >> "${SYSROOT}/tmp/k.config"
+            info "Kernel: + additional drivers: $(xd_normalize "${EXTRA_DRIVERS}")"
+        fi
         # E-INK / e-paper display support (mainline DRM + FB controllers): RePaper
         # (Pervasive Displays), Metronome, Broadsheet, AUO K190x — built as modules
         # so they cost nothing until an e-ink panel is attached.

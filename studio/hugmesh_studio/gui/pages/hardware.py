@@ -16,6 +16,7 @@ re-opening the duplicate."""
 from __future__ import annotations
 
 from ..qt import QtCore, QtWidgets, Signal
+from ...core import extra_drivers as xd
 from ...core import hw_scan
 from ...core.config import GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES
 from ._gating import clear_unsupported, gate_widgets
@@ -84,6 +85,25 @@ class HardwarePage(QtWidgets.QWizardPage):
         lay.addWidget(self.wifi)
         lay.addWidget(self.bt)
         lay.addWidget(self.builtin)
+        # Firmware + "Additional drivers" (desktop/laptop images). The firmware package
+        # carries the Wi-Fi/Bluetooth/webcam/touchpad-controller blobs, so it is ON unless
+        # the operator wants a smaller image. The driver sets add the rarer radios, cameras
+        # and input families (kernel modules + userland) on top of the defaults the desktop
+        # kernels already have (touchpads, Logitech HID++, UVC webcams, Wi-Fi, Bluetooth).
+        self.linux_firmware = QtWidgets.QCheckBox(
+            "Include linux-firmware (--linux-firmware, default on — Wi-Fi, Bluetooth, camera and "
+            "touchpad-controller firmware for desktop/laptop images)")
+        self.linux_firmware.setChecked(True)
+        lay.addWidget(self.linux_firmware)
+        self.drivers_box = QtWidgets.QGroupBox("Additional drivers (desktop/laptop images)")
+        dl = QtWidgets.QVBoxLayout(self.drivers_box)
+        self.driver_checks: dict[str, QtWidgets.QCheckBox] = {}
+        for did, desc in xd.EXTRA_DRIVERS:
+            cb = QtWidgets.QCheckBox(f"{did} — {desc}")
+            cb.setToolTip(f"--extra-drivers {did}")
+            self.driver_checks[did] = cb
+            dl.addWidget(cb)
+        lay.addWidget(self.drivers_box)
         # ARM kernel/board overrides (G37) — per-field gated below: -c/-d are
         # all-ARM, --dtb is frite/jetson/orangepi*, --dtb-prefix/--kernel-img/
         # --pcie-gen3 are rpi5-family; the whole box hides on x86.
@@ -222,6 +242,10 @@ class HardwarePage(QtWidgets.QWizardPage):
         self.wifi.setChecked(c.enable_wifi)
         self.bt.setChecked(c.enable_bluetooth)
         self.builtin.setChecked(c.kernel_builtin)
+        self.linux_firmware.setChecked(c.linux_firmware)
+        _on = set(xd.parse_ids(c.extra_drivers))
+        for did, cb in self.driver_checks.items():
+            cb.setChecked(did in _on)
         self.cpu.setText(c.cpu)
         self.defconfig.setText(c.defconfig)
         self.dtb.setText(c.dtb)
@@ -243,7 +267,9 @@ class HardwarePage(QtWidgets.QWizardPage):
                                   "dtb": self.dtb,
                                   "dtb_prefix": self.dtb_prefix,
                                   "kernel_img": self.kernel_img,
-                                  "pcie_gen3": self.pcie_gen3})
+                                  "pcie_gen3": self.pcie_gen3,
+                                  "linux_firmware": self.linux_firmware,
+                                  "extra_drivers": self.drivers_box})
 
     def validatePage(self):
         c = self.wiz.cfg
@@ -252,6 +278,8 @@ class HardwarePage(QtWidgets.QWizardPage):
         c.enable_wifi = self.wifi.isChecked()
         c.enable_bluetooth = self.bt.isChecked()
         c.kernel_builtin = self.builtin.isChecked()
+        c.linux_firmware = self.linux_firmware.isChecked()
+        c.extra_drivers = xd.join_ids(d for d, cb in self.driver_checks.items() if cb.isChecked())
         # hw_profile is set on the RolePage (the machine card owns the profile preset);
         # HardwarePage no longer touches it, so a revisit here cannot clobber it back to "".
         c.cpu = self.cpu.text().strip()
@@ -264,5 +292,5 @@ class HardwarePage(QtWidgets.QWizardPage):
         # defaults so a choice made on another platform can't linger into this build.
         clear_unsupported(c, ("gpu_driver", "nvidia_cuda", "kernel_builtin",
                               "cpu", "defconfig", "dtb", "dtb_prefix",
-                              "kernel_img", "pcie_gen3"))
+                              "kernel_img", "pcie_gen3", "linux_firmware", "extra_drivers"))
         return True

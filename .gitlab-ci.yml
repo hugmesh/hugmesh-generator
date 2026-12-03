@@ -481,6 +481,7 @@ lint:nullmailer-cross-postinst:
   script:
     - bash tests/scripts/test-nullmailer-cross-postinst.sh
     - bash tests/scripts/test-seed-host-nullmail.sh
+    - bash tests/scripts/test-desktop-firmware-input-wifi.sh
 
 # The frozen-source + fresh-tree contract (scripts/snapshot-src.sh, scripts/sync-portage-tree.sh,
 # pcs_sync_portage_tree, the Makefile /src snapshot mount): hermetic, needs git + make + GNU tar/date.

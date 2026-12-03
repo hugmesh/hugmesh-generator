@@ -1419,6 +1419,9 @@ _X86_RPI5 = ("x86", "rpi5")
 # there for the node class only (_OPI_NODE_CLASS_FIELDS below).
 _OPI_NODE_PLATFORMS = ("orangepi5", "orangepi4-lts")
 _X86_RPI5_OPI = _X86_RPI5 + _OPI_NODE_PLATFORMS
+# The builders that bake a DESKTOP/laptop image (x86 client + standalone roles, and the ARM
+# desktop boards): they parse --linux-firmware/--no-linux-firmware and --extra-drivers.
+_DESKTOP_HW_PLATFORMS = ("x86", "rpi5", "frite", "jetson", "orangepi5", "orangepi4-lts")
 
 # The builders whose MEDIA is chosen by --flavor (live | installer | both; default
 # "both") instead of by per-artifact ISO flags. Named once here because TWO separate
@@ -1474,6 +1477,8 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # hardware.
     "gpu_driver": _X86, "nvidia_cuda": _X86, "kernel_builtin": _X86,
     "enable_wifi": _ALL_PLATFORMS, "enable_bluetooth": _ALL_PLATFORMS,
+    # desktop firmware + "Additional drivers" (scripts/_extra-drivers-lib.sh).
+    "linux_firmware": _DESKTOP_HW_PLATFORMS, "extra_drivers": _DESKTOP_HW_PLATFORMS,
     # branding assets (x86 only).
     "theme": _X86, "branding_dir": _X86, "wallpaper": _X86, "grub_background": _X86,
     "grub_theme": _X86, "login_background": _X86, "brand_logo": _X86, "accent_color": _X86,
@@ -4039,6 +4044,8 @@ class ImageConfig:
     kernel_builtin: bool = False       # --kernel-builtin
     enable_wifi: bool = False          # --enable-wifi
     enable_bluetooth: bool = False     # --enable-bluetooth
+    linux_firmware: bool = True        # --linux-firmware (default) / --no-linux-firmware: sys-kernel/linux-firmware on DESKTOP roles
+    extra_drivers: str = ""            # --extra-drivers a,b,c: "Additional drivers" ids (core/extra_drivers.py)
     # ── ARM kernel / board overrides (per-platform; "" = builder default) ──
     cpu: str = ""                      # -c/--cpu (all ARM)
     defconfig: str = ""                # -d/--defconfig (all ARM)
@@ -5357,6 +5364,13 @@ class ImageConfig:
             a += ["--enable-wifi"]
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
+        # Desktop firmware + additional drivers (non-default only; see the x86 emitter).
+        if self.platform in _DESKTOP_HW_PLATFORMS:
+            if not self.linux_firmware:
+                a += ["--no-linux-firmware"]
+            if self.extra_drivers.strip():
+                a += ["--extra-drivers", ",".join(
+                    i for i in re.split(r"[,\s;]+", self.extra_drivers.strip()) if i)]
         if self.root_login and self.root_login != "no":
             a += ["--permit-root-login", self.root_login]
         a += self._arm_kernel_args()
@@ -5906,6 +5920,14 @@ class ImageConfig:
             a += ["--enable-wifi"]
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
+        # Desktop firmware + additional drivers. Only the NON-default is emitted (firmware is
+        # ON unless switched off), so every existing argv stays byte-identical.
+        if self.platform in _DESKTOP_HW_PLATFORMS:
+            if not self.linux_firmware:
+                a += ["--no-linux-firmware"]
+            if self.extra_drivers.strip():
+                a += ["--extra-drivers", ",".join(
+                    i for i in re.split(r"[,\s;]+", self.extra_drivers.strip()) if i)]
 
         # branding
         if self.theme:
