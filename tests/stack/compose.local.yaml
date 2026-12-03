@@ -77,6 +77,7 @@ include:
   # DEFAULT-OFF profile — built from specs/cluster/manifests/edge-ai-tts/image
   # (the in-mesh registry image is unreachable off-cluster). `make stack-up TTS=1`.
   - path: compose.edge-ai-tts.yaml
+  - path: compose.edge-ai-ollama.yaml
   # Games tier (`--profile games`, make stack-up GAMES=1): the hugmesh-games
   # wasm-fragment nginx serving the committed Godot bundles at
   # /_remotes/wasm-fragment/**, PLUS (2026-10-28) the `games` native-federation

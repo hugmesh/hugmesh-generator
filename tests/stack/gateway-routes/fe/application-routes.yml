@@ -647,6 +647,14 @@ spring:
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
             # hugmesh.net/be/** -> the backend gateway (StripPrefix drops /be).
+            # edge-ai inference API (OpenAI-compatible: /v1/chat/completions, /v1/models, ...). The cluster
+            # serves it on the ai.<domain> host; this stack has one door, so /v1/** goes to the be-gateway,
+            # which enforces the route-access /v1/** ROLE_USER floor and routes it on to the Ollama
+            # server (profile `edge-ai-ollama`). Unrouted (404) while that profile is down.
+            - id: edge-ai-v1
+              uri: http://hugmesh-be-gateway:8080
+              predicates:
+                - Path=/v1/**
             - id: be-default
               uri: http://hugmesh-be-gateway:8080
               predicates:
