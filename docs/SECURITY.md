@@ -163,6 +163,7 @@ columns are the design target; see the status note under the table.
 | `games-cassandra` (the games BFF's session store — optional, games slug) | (pod default SA) | `s0:c90` | (DB) | (non-Java: PEM, no JKS) |
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
+| `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
 | `edge-ai-tts` (Piper TTS) | per-app SA | `s0:c72` | — | (non-Java: no JKS) |
 | meshbridge (Meshtastic ↔ Matrix bridge — optional, default-off) | `sa-meshbridge` | `s0:c76` | (Casdoor machine client — manual, see meshbridge ESO) | (non-Java: no JKS) |

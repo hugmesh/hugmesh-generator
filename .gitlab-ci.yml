@@ -3937,6 +3937,14 @@ orphan-guards-verify:
         tests/scripts/test-catalog-internal-consistency.sh
         tests/scripts/test-control-endpoint-lan-first.sh
         tests/scripts/test-mesh-control-onion.sh
+        tests/scripts/test-mesh-extension-gpu-throttle.sh
+        tests/scripts/test-mesh-extension-keys-bundle.sh
+        tests/scripts/test-mesh-extension-launcher.sh
+        tests/scripts/test-mesh-extension-node.sh
+        tests/scripts/test-mesh-extension-options.sh
+        tests/scripts/test-mesh-extension-pool.sh
+        tests/scripts/test-mesh-extension-role-gate.sh
+        tests/scripts/test-mesh-extension-state-volume.sh
         tests/scripts/test-edge-ai-cuda-host-compiler.sh
         tests/scripts/test-edge-ai-ollama-pin.sh
         tests/scripts/test-eso-remoteref-brand.sh
