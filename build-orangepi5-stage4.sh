@@ -2290,13 +2290,6 @@ banner "Emerging @system (hardened, cross-compiled)"
 sa_pool_guard "${POOL_DIR}" "${SYSROOT}/etc/portage/make.conf" "${PROFILE_PATH:-}" \
     || { err "binpkg pool ABI mismatch (see above) — refusing --usepkg reuse."; exit 1; }
 
-# ── HOST nullmail account seed: nullmailer's postinst chowns by NAME on the host ──
-# (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
-if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
-    pcs_seed_host_nullmail_acct
-    pcs_seed_host_selinux_base
-    pcs_seed_host_samba_bdeps
-fi
 # ── EMERGE-GROUP BANNER (system) ──────────────────────────────────────────────
 # Tells the Studio which of image|tools|dependencies|system|world the FOLLOWING
 # ">>> Emerging (N of M) cat/pn-ver" stream belongs to, so the GUI sub-lists
@@ -2340,6 +2333,13 @@ info "Package count: ${#STAGE4_PACKAGES[@]}"
 # EMERGE-GROUP BANNER (image): STAGE4_PACKAGES IS the role package set — the image
 # payload. The per-package retry loop below is the SAME group (it re-runs the very
 # atoms this batch just failed on), so it deliberately does NOT re-announce.
+# ── HOST nullmail account seed: nullmailer's postinst chowns by NAME on the host ──
+# (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
+if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
+    pcs_seed_host_nullmail_acct
+    pcs_seed_host_selinux_base
+    pcs_seed_host_samba_bdeps
+fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
 # parity, one line vs the batch line's if-wrapper). Runs AFTER @system so the
