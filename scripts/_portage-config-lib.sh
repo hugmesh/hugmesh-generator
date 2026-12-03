@@ -158,6 +158,45 @@ pcs_seed_host_nullmail_acct() {
     return 0
 }
 
+# pcs_seed_host_selinux_base — put sec-policy/selinux-base on the BUILD HOST too.
+#   WHY: every sec-policy/selinux-<module> compiles its .te against the refpolicy
+#   headers at the HOST's /usr/share/selinux/<type>/include (the ebuild runs
+#   `emake SHAREDIR=/usr/share/selinux`, no ROOT prefix). Under a ROOT=<sysroot>
+#   cross merge selinux-base only lands in the sysroot, so the first module that
+#   selinux-base-policy pulls in (selinux-unconfined, new in 2.20260922) dies with
+#   "No rule to make target '/usr/share/selinux/targeted/include/Makefile'", and
+#   selinux-base-policy never installs. The host copy must be the SAME refpolicy
+#   release as the sysroot's (mixed releases break: a newer module calls interfaces
+#   the older headers lack), so the host takes the whole category ~amd64, matching
+#   the sysroot's newest. Verified in a throwaway builder container: base 2.20260922_p1
+#   then selinux-unconfined compiles and installs. Only ever called inside the
+#   disposable builder container. Never fatal: failure warns; the cross merge then
+#   reports the module failure as before.
+pcs_seed_host_selinux_base() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    if [ -e /usr/share/selinux/targeted/include/Makefile ]; then
+        return 0
+    fi
+    mkdir -p /etc/portage/package.accept_keywords
+    printf '%s\n' 'sec-policy/* ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-sec-policy
+    if emerge --noreplace --quiet --oneshot sec-policy/selinux-base >/dev/null 2>&1; then
+        echo "[portage-config] seeded host sec-policy/selinux-base (refpolicy headers for cross module compiles)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host sec-policy/selinux-base — sec-policy module compiles under ROOT=<sysroot> will fail" >&2
+    fi
+    return 0
+}
+
+# pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
+# image logs. The container is --rm, so without this a failed package's compile output
+# (the only record of WHY) is lost with it. Never fatal.
+pcs_keep_portage_logs() {
+    local dest="${1:-}"
+    [ -n "${dest}" ] && [ -d /var/log/portage/build ] || return 0
+    mkdir -p "${dest}" 2>/dev/null && cp -a /var/log/portage/build/. "${dest}/" 2>/dev/null || true
+    return 0
+}
+
 # pcs_sync_portage_tree [SYSROOT] — refresh the Gentoo tree BEFORE any package of this image is
 # emerged, so every newly generated image resolves the newest kernel/toolchain/packages (the tree
 # is otherwise frozen at builder-image build time). With SYSROOT it runs INSIDE that chroot (the

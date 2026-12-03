@@ -2387,6 +2387,7 @@ info "Package count: ${#STAGE4_PACKAGES[@]}"
 # (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
 if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
     pcs_seed_host_nullmail_acct
+    pcs_seed_host_selinux_base
 fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
@@ -2400,6 +2401,7 @@ emerge_plan_emit image cross_emerge --update --deep --newuse --keep-going "${CRO
 banner "Emerge group: image"
 if ! cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${STAGE4_PACKAGES[@]}"; then
     warn "Batch emerge failed (unsatisfiable atom?); retrying per-package so the rest still install"
+    pcs_keep_portage_logs "${BUILD_ROOT:-/out}/log/portage-build"
     for _pkg in "${STAGE4_PACKAGES[@]}"; do
         cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
             || warn "  skipped ${_pkg}"
