@@ -6,10 +6,6 @@ resources:
   - models-configmap.yaml
   - pvc.yaml
   - deployment.yaml
-  # the agents' GPU pool on admin-pooled mesh-extension nodes, and who may pool them
-  # (docs/MESH-EXTENSION.md)
-  - agent-gpu-pool.yaml
-  - extension-pools-rbac.yaml
 
 images:
   # Same tag as deployment.yaml's image (the test-edge-ai-ollama-pin.sh guard fails when they differ).
