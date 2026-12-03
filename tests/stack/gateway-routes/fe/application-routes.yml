@@ -604,6 +604,29 @@ spring:
                 - Path=/oauth/**
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
+            # ── Browser-based OAuth for a person's OWN Mastodon app (Tusky, Ivory) ─────
+            # The app registers (/api/v1/apps) and then opens /oauth/authorize in the user's browser. Mastodon
+            # bounces a browser that has no Mastodon session to /auth/sign_in, and a person who came in through the
+            # platform's single sign-on has no Mastodon password. Before this route /auth/sign_in fell through to the
+            # SPA shell (200 text/html, then a client-side hop to /user): the app's sign-in just never finished.
+            # The sign-in page is answered by user-bff instead: it checks, from the platform session, who the person
+            # is and that they were GRANTED the external-client right, signs that one account in to Mastodon and
+            # sends the browser back to /oauth/authorize carrying Mastodon's own session cookie. Mastodon's own
+            # consent screen, code and token endpoint then run unchanged. A person without the right gets a 403.
+            # (The compose lane has real Mastodon; the cluster lane's Akkoma has its own OAuth form.)
+            - id: mastodon-web-sign-in
+              uri: http://hugmesh-user-bff-api:8080
+              predicates:
+                - Path=/auth/sign_in
+              filters:
+                - SetPath=/bff/user/mastodon/web-sign-in
+            # Mastodon's authorize / consent page loads its own scripts and styles from these.
+            - id: mastodon-web-assets
+              uri: http://mastodon-web:3000
+              predicates:
+                - Path=/packs/**,/custom.css
+              filters:
+                - SetRequestHeader=X-Forwarded-Proto, https
             # hugmesh.net/be/** -> the backend gateway (StripPrefix drops /be).
             - id: be-default
               uri: http://hugmesh-be-gateway:8080
