@@ -310,24 +310,8 @@ endif
 # NAME: `-e VAR` passes the host value when set and nothing when unset, so the lib's
 # defaults (permissive, modules on, type autodetected, gate inert) still apply.
 # Without these, `HUGMESH_SELINUX_MODE=enforcing make x86-...` silently built permissive.
-# SOURCE FREEZE + LATEST: a build runs for hours (a thick desktop took ~24 h) while other
-# sessions switch branches in the live checkout, so /src is NOT the checkout: it is a private
-# snapshot (scripts/snapshot-src.sh) made when the build starts, in $(WORK_DIR)/src-snapshots.
-#   SRC_REF=origin/main   (default) the LATEST main, fetched first — newly generated images
-#                         always track the newest source. Local edits are NOT included.
-#   SRC_REF=worktree      freeze the CURRENT working tree instead (to build local changes).
-#   SRC_REF=<any ref>     freeze that branch/tag/sha.
-#   SRC_SNAPSHOT=0        old behaviour: mount the live checkout (the race comes back).
-# SRC_MOUNT is RECURSIVE (=) so the copy is made when a build recipe expands DOCKER_RUN, never
-# at parse time and never for a target that does not launch the builder.
-SRC_SNAPSHOT ?= 1
-SRC_REF      ?= origin/main
-SRC_MOUNT     = $(if $(filter 1,$(SRC_SNAPSHOT)),$(shell '$(CURDIR)/scripts/snapshot-src.sh' '$(CURDIR)' '$(WORK_DIR)' '$(SRC_REF)'),$(CURDIR))
-# HUGMESH_PORTAGE_SYNC=0 / HUGMESH_PORTAGE_MAX_AGE_H are read by scripts/sync-portage-tree.sh in
-# the builder: every image refreshes the Gentoo tree in its chroot before emerging anything.
-DOCKER_RUN = docker run --rm --privileged \
-  -v $(SRC_MOUNT):/src -v $(WORK_DIR):/out -w /src \
-  -e HUGMESH_PORTAGE_SYNC -e HUGMESH_PORTAGE_MAX_AGE_H \
+DOCKER_RUN := docker run --rm --privileged \
+  -v $(CURDIR):/src -v $(WORK_DIR):/out -w /src \
   -e HOST_UID=$(HOST_UID) -e HOST_GID=$(HOST_GID) \
   -e STANDALONE_FLAGS -e STANDALONE_THIN_FLAGS -e STANDALONE_THICK_FLAGS \
   -e HUGMESH_SELINUX_MODE -e HUGMESH_SELINUX_MODULES -e HUGMESH_SELINUX_TYPE -e HUGMESH_SELINUX_ENFORCE_GATE \

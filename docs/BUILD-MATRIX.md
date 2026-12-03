@@ -628,14 +628,3 @@ whether a Firefox source build completes for riscv64. Until then, riscv64 stays
 - **🔭 planned**: run `make matrix-check` as a fail-closed GitLab lint stage
   alongside the other `tests/scripts/*` gates (CI images need `pytest` for the GUI
   leg). Today neither `.gitlab-ci.yml` nor `.github/workflows/` names it.
-
-## Build source freeze and portage sync
-
-A build runs for hours, so `/src` inside the builder is not the live checkout. `scripts/snapshot-src.sh`
-copies the source into `$(WORK_DIR)/src-snapshots` when the build starts. `SRC_REF` picks what is frozen:
-`origin/main` (the default, fetched first), `worktree` (your current local changes), or any branch, tag or
-sha. `SRC_SNAPSHOT=0` goes back to mounting the live checkout.
-
-Every image also refreshes the Gentoo portage tree in its chroot before emerging anything, through
-`scripts/sync-portage-tree.sh`. Set `HUGMESH_PORTAGE_SYNC=0` to skip it, or `HUGMESH_PORTAGE_MAX_AGE_H` to
-reuse a tree younger than that many hours.

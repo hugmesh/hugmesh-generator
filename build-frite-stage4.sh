@@ -1477,9 +1477,6 @@ command -v m4               &>/dev/null || HOST_POLICY_TOOLS+=(sys-devel/m4)
 # these on the ROOT!=/ merge (session 20260716-160638-f8c153).
 command -v sefcontext_compile &>/dev/null || HOST_POLICY_TOOLS+=(sys-libs/libselinux)
 command -v semodule           &>/dev/null || HOST_POLICY_TOOLS+=(sys-apps/policycoreutils)
-# Refresh the Gentoo tree before ANY emerge of this image (host tools, @system, payload): a build
-# must resolve against the newest tree, not the one frozen into the builder image.
-pcs_sync_portage_tree
 if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
     readarray -t HOST_POLICY_TOOLS < <(printf '%s\n' "${HOST_POLICY_TOOLS[@]}" | sort -u)
     if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ] && command -v emerge &>/dev/null; then
@@ -2095,7 +2092,6 @@ _SKIPPED_PKGS=()
 # (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
 if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
     pcs_seed_host_nullmail_acct
-    pcs_seed_host_selinux_base
 fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
@@ -2109,7 +2105,6 @@ emerge_plan_emit image cross_emerge --update --deep --newuse --keep-going "${CRO
 banner "Emerge group: image"
 if ! cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${STAGE4_PACKAGES[@]}"; then
     warn "Batch emerge failed (unsatisfiable atom?); retrying per-package so the rest still install"
-    pcs_keep_portage_logs "${BUILD_ROOT:-/out}/log/portage-build"
     for _pkg in "${STAGE4_PACKAGES[@]}"; do
         cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
             || { warn "  skipped ${_pkg}"; _SKIPPED_PKGS+=("${_pkg}"); }
