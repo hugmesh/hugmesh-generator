@@ -26,9 +26,38 @@
 # boots over http://<onion>/ with nothing upgraded (docs/TOR-HIDDEN-SERVICE.md
 # "Why :443").
 #
-# Test seams (tests/stack/tor_flip_wiring.py drives this script with a stub tor):
-# HUGMESH_TOR_DATA_DIR, HUGMESH_TOR_OUT_DIR, HUGMESH_TOR_TORRC, HUGMESH_TOR_BIN.
-# Their defaults are the container paths and nothing in compose sets them.
+# PER-DOMAIN ONIONS (hugmesh-generator#582, operator decision 68 = A on #347): "a Tor
+# domain = its own HiddenService stanza fronting the SAME gateway, distinguished by
+# the onion Host". TOR_ONION_DOMAINS lists them, space- or comma-separated, each
+# `<slug>=<tenant>` (or a bare `<slug>`, tenant = slug):
+#   * <slug>   names the key directory, HiddenServiceDir $DATA_DIR/hugmesh-onion.d/<slug>
+#              (its own named volume, so each address is as stable as the primary),
+#              and the readout /onion-out/<slug>.hostname. The node contract's shape,
+#              [a-z0-9][a-z0-9-]{0,62} (specs/usr/sbin/hugmesh-tor-reconcile, #599);
+#              anything else is refused and logged, a repeat is skipped.
+#   * <tenant> is the gateway tenancy key the onion Host maps to — `default`, or the
+#              domain's own brand key (the APP_TENANCY_HOSTS value of its HTTPS door).
+# The HOST MAP the gateway reads (APP_TENANCY_HOSTS_FILE, hugmesh-gateway#38/#39) is
+# written here too, because only this container knows the minted addresses: the
+# mesh's own onion as `default` (contract point 1 — once the file is set EVERY
+# unregistered onion is refused, the primary included) and one `<onion>=<tenant>`
+# per domain, written to a temp file in the same directory and RENAMED into place
+# (point 2 — the gateway re-reads it every 5 s non-atomically). Only names shaped
+# like a v3 onion are written: the map decides which brand a Host is served as.
+# Like the hostname readouts, it never outlives the container: removed before tor
+# starts, on stop and when tor dies.
+#
+# THE MAP IS WRITTEN ONLY WHERE ITS DIRECTORY EXISTS. compose mounts /tenancy through
+# the tests/stack/compose.tor-domains.yaml overlay, which the Makefile loads only for
+# a TOR=1 stack that has a Tor domain. So on a stack with no Tor domain this script
+# does what it always did: the same torrc byte for byte, the same one readout, no
+# map, no new directory.
+#
+# Paths a test can point elsewhere (tests/stack/tor_flip_wiring.py and
+# studio/tests/test_domain_services_tor.py run this script against a stub tor):
+# HUGMESH_TOR_DATA_DIR, HUGMESH_TOR_OUT_DIR, HUGMESH_TOR_TORRC, HUGMESH_TOR_BIN,
+# HUGMESH_TOR_MAP_DIR. Their defaults are the container paths and nothing in compose
+# sets them.
 set -eu
 
 ROLE="${HUGMESH_TOR_ROLE:-onion}"
@@ -39,18 +68,40 @@ OUT_DIR="${HUGMESH_TOR_OUT_DIR:-/onion-out}"
 TORRC="${HUGMESH_TOR_TORRC:-/etc/tor/torrc}"
 TOR_BIN="${HUGMESH_TOR_BIN:-tor}"
 HS_DIR="${DATA_DIR}/hugmesh-onion"
+# Per-domain key directories (#582) — a SEPARATE named volume in compose, never
+# nested inside the primary's HiddenServiceDir.
+DOMAIN_HS_ROOT="${DATA_DIR}/hugmesh-onion.d"
+# The gateway host map (hugmesh-gateway#38) — a named volume the overlay mounts here
+# and, read-only, in the fe-gateway; APP_TENANCY_HOSTS_FILE points at MAP_FILE.
+MAP_DIR="${HUGMESH_TOR_MAP_DIR:-/tenancy}"
+MAP_FILE="${MAP_DIR}/onion-hosts.map"
 # tor's own notice log, read by the compose healthchecks ("Bootstrapped 100%").
 # TRUNCATED at every start: `restart: unless-stopped` restarts the SAME container,
 # whose filesystem (and therefore an old "Bootstrapped 100%" line) survives.
 NOTICE_LOG="${DATA_DIR}/notice.log"
+# tor's PID, for `rotate` (a `docker exec` of this script cannot see the running
+# instance's TOR_PID variable).
+TOR_PIDFILE="${DATA_DIR}/hugmesh-tor.pid"
+# `entrypoint.sh rotate <slug>` (hugmesh-generator#652): give ONE Tor domain a new
+# onion address in the RUNNING container (the image's hugmesh-tor-rotate). Any other
+# invocation is the container start below.
+MODE="${1:-start}"
 
 case "${ROLE}" in
   onion|client) ;;
   *) echo "[hugmesh-tor] FATAL: HUGMESH_TOR_ROLE='${ROLE}' (expected onion|client)" >&2; exit 2 ;;
 esac
 
+case "${MODE}" in
+  start) ;;
+  rotate)
+    [ "${ROLE}" = "onion" ] || { echo "[hugmesh-tor] REFUSED: rotate needs the onion role" >&2; exit 2; } ;;
+  *) echo "[hugmesh-tor] FATAL: unknown command '${MODE}' (expected: rotate <slug>)" >&2; exit 2 ;;
+esac
+
 mkdir -p "$DATA_DIR"
-: > "$NOTICE_LOG"
+# never truncated by `rotate`: the healthcheck reads "Bootstrapped 100%" from it
+[ "${MODE}" = "rotate" ] || : > "$NOTICE_LOG"
 
 if [ "${ROLE}" = "client" ]; then
   # tor refuses a DataDirectory it cannot own once it has setuid'd to `User tor`.
@@ -75,7 +126,158 @@ TORRC_EOF
   exec "$TOR_BIN" -f "$TORRC"
 fi
 
+# ── the per-domain list (#582) ─────────────────────────────────────────────────
+# One validated `<slug> <tenant>` line per domain, in the order given, repeats
+# dropped. POSIX `case` rather than grep: busybox grep is where a NEGATIVE shape
+# check fails open.
+valid_key() {
+  case "$1" in ''|[!a-z0-9]*|*[!a-z0-9-]*) return 1 ;; esac
+  [ "${#1}" -le 63 ]
+}
+DOMAIN_LINES=""
+SEEN_SLUGS=" "
+set -f
+for tok in $(printf '%s' "${TOR_ONION_DOMAINS:-}" | tr ',' ' '); do
+  slug="${tok%%=*}"
+  tenant="${tok#*=}"
+  [ "$tok" = "$slug" ] && tenant="$slug"
+  if ! valid_key "$slug" || ! valid_key "$tenant"; then
+    echo "[hugmesh-tor] REFUSED TOR_ONION_DOMAINS entry '${tok}' (want <slug>=<tenant>, each [a-z0-9][a-z0-9-]{0,62})" >&2
+    continue
+  fi
+  case "$SEEN_SLUGS" in
+    *" $slug "*) echo "[hugmesh-tor] skipped a repeated TOR_ONION_DOMAINS slug '${slug}'" >&2; continue ;;
+  esac
+  SEEN_SLUGS="${SEEN_SLUGS}${slug} "
+  DOMAIN_LINES="${DOMAIN_LINES}${slug} ${tenant}
+"
+done
+set +f
+if [ -n "$DOMAIN_LINES" ] && [ ! -d "$MAP_DIR" ]; then
+  echo "[hugmesh-tor] NOTE: Tor domains are listed but $MAP_DIR is not mounted, so no gateway host map is written and every onion is served as the default brand (the map comes with tests/stack/compose.tor-domains.yaml)" >&2
+fi
+
+# valid_onion NAME: a v3 onion hostname — 56 base32 characters, then ".onion".
+valid_onion() {
+  case "$1" in *.onion) ;; *) return 1 ;; esac
+  _vo="${1%.onion}"
+  case "$_vo" in ''|*[!a-z2-7]*) return 1 ;; esac
+  [ "${#_vo}" -eq 56 ]
+}
+
+# write_map: the gateway host map (hugmesh-gateway#38), temp-then-rename in the SAME
+# directory. The primary as `default`, then each minted domain onion as its tenant.
+# Nothing at all when the map directory is not mounted (a stack with no Tor domain).
+# MAP_SKIP=<slug> leaves that domain out (a rotation withdrawing its old name).
+write_map() {
+  [ -d "$MAP_DIR" ] || return 0
+  primary="$(tr -d '[:space:]' < "$HS_DIR/hostname")"
+  valid_onion "$primary" || return 1
+  tmp="$MAP_DIR/.onion-hosts.map.$$"
+  {
+    echo "# written by hugmesh-tor (tests/stack/tor/entrypoint.sh), hugmesh-generator#582"
+    echo "${primary}=default"
+    printf '%s' "$DOMAIN_LINES" | while read -r slug tenant; do
+      [ -n "$slug" ] && [ "$slug" != "${MAP_SKIP:-}" ] || continue
+      [ -s "$DOMAIN_HS_ROOT/$slug/hostname" ] || continue
+      name="$(tr -d '[:space:]' < "$DOMAIN_HS_ROOT/$slug/hostname")"
+      valid_onion "$name" || continue
+      echo "${name}=${tenant}"
+    done
+  } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$MAP_FILE"
+}
+
+# ── rotate <slug>: a new onion address for ONE Tor domain (hugmesh-generator#652) ──
+# Runs inside the RUNNING container (`docker exec … hugmesh-tor-rotate <slug>`), as
+# the design's D31 order: withdraw the old name (readout and gateway map first, so the
+# edge stops admitting it), move ONLY that domain's key folder aside, reload tor once
+# (a reload mints a key only where key files are missing), wait for the new name,
+# then publish it (map, readout). The mesh's own (primary) address is never rotated
+# here. The old key folder is kept ROTATE_RETAIN_DAYS days (default 7) under
+# .retired/ and then pruned. On any failure the old key is put back and served again.
+# Exit: 0 rotated | 2 refused (not a Tor domain, bad slug) | 3 busy | 4 nothing to
+# rotate yet | 5 tor did not mint a new name (the old one is back).
+ROTATE_WAIT_S="${HUGMESH_TOR_ROTATE_WAIT_S:-120}"
+ROTATE_RETAIN_DAYS="${HUGMESH_TOR_ROTATE_RETAIN_DAYS:-7}"
+rotate_domain() {
+  slug="$1"
+  valid_key "$slug" || { echo "[hugmesh-tor] REFUSED: '${slug}' is not a Tor domain key name" >&2; return 2; }
+  tenant="$(printf '%s' "$DOMAIN_LINES" | while read -r s t; do [ "$s" = "$slug" ] && echo "$t"; done)"
+  [ -n "$tenant" ] || { echo "[hugmesh-tor] REFUSED: '${slug}' is not one of this mesh's Tor domains (TOR_ONION_DOMAINS)" >&2; return 2; }
+  dir="$DOMAIN_HS_ROOT/$slug"
+  old="$(tr -d '[:space:]' < "$dir/hostname" 2>/dev/null || true)"
+  valid_onion "$old" || { echo "[hugmesh-tor] '${slug}' has no published address yet; nothing to rotate" >&2; return 4; }
+  [ -s "$TOR_PIDFILE" ] && tpid="$(cat "$TOR_PIDFILE")" && kill -0 "$tpid" 2>/dev/null \
+    || { echo "[hugmesh-tor] tor is not running in this container; nothing was changed" >&2; return 5; }
+  lock="$DATA_DIR/.rotate.lock"
+  mkdir "$lock" 2>/dev/null || { echo "[hugmesh-tor] BUSY: another rotation is running" >&2; return 3; }
+  trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+  retired="$DOMAIN_HS_ROOT/.retired"
+  mkdir -p "$retired"
+  chmod 700 "$retired"
+  aside="$retired/${slug}-$(date -u +%Y%m%dT%H%M%SZ)"
+  # 1. withdraw the old name: no readout, and the gateway map without it
+  rm -f "$OUT_DIR/$slug.hostname"
+  MAP_SKIP="$slug" write_map || true
+  # 2. only this domain's key folder moves; tor gets an empty one to mint into.
+  # Each step is checked by hand: `set -e` does not reach into a function called
+  # from `||`, and a restore below must never remove a key that was not moved aside.
+  if ! mv "$dir" "$aside"; then
+    write_map || true
+    cp "$dir/hostname" "$OUT_DIR/$slug.hostname" 2>/dev/null && chmod 644 "$OUT_DIR/$slug.hostname" 2>/dev/null || true
+    echo "[hugmesh-tor] FAILED: could not move '${slug}' key folder aside; nothing was changed" >&2
+    return 5
+  fi
+  if ! mkdir "$dir"; then
+    mv "$aside" "$dir" 2>/dev/null || true
+    write_map || true
+    echo "[hugmesh-tor] FAILED: could not create a fresh key folder for '${slug}'; the old key is back" >&2
+    return 5
+  fi
+  chmod 700 "$dir"
+  chown tor:tor "$dir" 2>/dev/null || true
+  # 3. one reload
+  kill -HUP "$tpid"
+  i=0; new=""
+  while [ "$i" -lt "$ROTATE_WAIT_S" ]; do
+    new="$(tr -d '[:space:]' < "$dir/hostname" 2>/dev/null || true)"
+    if valid_onion "$new" && [ "$new" != "$old" ]; then break; fi
+    new=""; sleep 1; i=$((i + 1))
+  done
+  if [ -z "$new" ]; then
+    # put the old key back and serve it again (only if it really is aside)
+    if [ -d "$aside" ]; then
+      rm -rf "$dir"
+      mv "$aside" "$dir"
+    fi
+    kill -HUP "$tpid" 2>/dev/null || true
+    sleep 1
+    write_map || true
+    cp "$dir/hostname" "$OUT_DIR/$slug.hostname" 2>/dev/null && chmod 644 "$OUT_DIR/$slug.hostname" 2>/dev/null || true
+    echo "[hugmesh-tor] FAILED: tor minted no new address for '${slug}' within ${ROTATE_WAIT_S}s; the old address is served again" >&2
+    return 5
+  fi
+  # 4. publish the new name: the map, then the readout
+  write_map || echo "[hugmesh-tor] WARNING: the gateway host map could not be written to $MAP_FILE" >&2
+  cp "$dir/hostname" "$OUT_DIR/$slug.hostname"
+  chmod 644 "$OUT_DIR/$slug.hostname" 2>/dev/null || true
+  # 5. prune key folders retired longer than the retention window
+  find "$retired" -mindepth 1 -maxdepth 1 -type d -mtime +"$ROTATE_RETAIN_DAYS" -exec rm -rf {} + 2>/dev/null || true
+  echo "ROTATED ${slug} ${old} -> ${new}"
+  echo "[hugmesh-tor] domain onion '${slug}' (tenant '${tenant}') has a new address; the old key is kept ${ROTATE_RETAIN_DAYS} days in $retired"
+  return 0
+}
+if [ "${MODE}" = "rotate" ]; then
+  rc=0
+  rotate_domain "${2:-}" || rc=$?
+  exit "$rc"
+fi
+
 mkdir -p "$HS_DIR" "$OUT_DIR"
+# Every per-domain readout and the host map (#582) go first, by the #581 rule below:
+# a domain dropped from TOR_ONION_DOMAINS since the last start must not keep
+# announcing its onion, and the gateway must not keep a map this start never wrote.
+rm -f "$OUT_DIR"/*.hostname "$MAP_FILE"
 # hugmesh-generator#581: the published hostname is a READOUT of this container's
 # key, so it must never outlive the container. Remove whatever an earlier run left
 # BEFORE anything can read it as current: after `make stack-down` (down -v drops
@@ -103,12 +305,52 @@ Log notice stdout
 Log notice file $NOTICE_LOG
 TORRC_EOF
 
-# Publish the hostname out once tor mints it (first boot ~1s; already present on a
-# restart). The hostname is PUBLIC; only the key stays inside the named volume.
+# One more stanza per Tor domain (#582): its own key, the SAME two upstreams.
+if [ -n "$DOMAIN_LINES" ]; then
+  mkdir -p "$DOMAIN_HS_ROOT"
+  chmod 700 "$DOMAIN_HS_ROOT"
+  printf '%s' "$DOMAIN_LINES" | while read -r slug tenant; do
+    [ -n "$slug" ] || continue
+    mkdir -p "$DOMAIN_HS_ROOT/$slug"
+    chmod 700 "$DOMAIN_HS_ROOT/$slug"
+    # printf, not a second heredoc: the primary stanza above stays the one literal
+    # spelling of each directive (tests/stack/test-tor-flip-wiring.sh mutates it).
+    printf '%s\n' "# domain onion '$slug' -> tenant '$tenant' (hugmesh-generator#582)" \
+      "HiddenServiceDir $DOMAIN_HS_ROOT/$slug" "HiddenServiceVersion 3" \
+      "HiddenServicePort 80 $UPSTREAM" "HiddenServicePort 443 $TLS_UPSTREAM" >> "$TORRC"
+  done
+  # tor (after `User tor`) must own every key directory it serves.
+  chown -R tor:tor "$DOMAIN_HS_ROOT"
+fi
+
+# all_minted: the primary key and every domain's key have a hostname.
+all_minted() {
+  [ -s "$HS_DIR/hostname" ] || return 1
+  printf '%s' "$DOMAIN_LINES" | while read -r slug _t; do
+    [ -z "$slug" ] || [ -s "$DOMAIN_HS_ROOT/$slug/hostname" ] || exit 1
+  done
+}
+
+# Publish the hostnames out once tor mints them (first boot ~1s; already present on a
+# restart). The hostnames are PUBLIC; only the keys stay inside the named volumes.
+# ORDER MATTERS: the host map, then every domain's readout, then the primary's LAST —
+# the healthcheck and every reader key off the primary, so "published" means the
+# domains and the map are already in place.
 (
   i=0
-  while [ ! -s "$HS_DIR/hostname" ] && [ "$i" -lt 120 ]; do sleep 1; i=$((i + 1)); done
+  while ! all_minted && [ "$i" -lt 120 ]; do sleep 1; i=$((i + 1)); done
   if [ -s "$HS_DIR/hostname" ]; then
+    write_map || echo "[hugmesh-tor] WARNING: the gateway host map could not be written to $MAP_FILE" >&2
+    printf '%s' "$DOMAIN_LINES" | while read -r slug tenant; do
+      [ -n "$slug" ] || continue
+      if [ -s "$DOMAIN_HS_ROOT/$slug/hostname" ]; then
+        cp "$DOMAIN_HS_ROOT/$slug/hostname" "$OUT_DIR/$slug.hostname"
+        chmod 644 "$OUT_DIR/$slug.hostname" 2>/dev/null || true
+        echo "[hugmesh-tor] domain onion '${slug}' (tenant '${tenant}') published -> $(cat "$OUT_DIR/$slug.hostname")"
+      else
+        echo "[hugmesh-tor] WARNING: domain onion '${slug}' not minted within 120s" >&2
+      fi
+    done
     cp "$HS_DIR/hostname" "$OUT_DIR/hostname"
     chmod 644 "$OUT_DIR/hostname" 2>/dev/null || true
     echo "[hugmesh-tor] onion published for :80->${UPSTREAM} :443->${TLS_UPSTREAM} -> $(cat "$OUT_DIR/hostname")"
@@ -125,11 +367,12 @@ PUBLISHER_PID=$!
 # up publishes a NEW one — either way nothing reads a hostname tor is not serving.
 "$TOR_BIN" -f "$TORRC" &
 TOR_PID=$!
+echo "$TOR_PID" > "$TOR_PIDFILE"
 
 unpublish() {
   kill "$PUBLISHER_PID" 2>/dev/null || true
   wait "$PUBLISHER_PID" 2>/dev/null || true
-  rm -f "$OUT_DIR/hostname"
+  rm -f "$OUT_DIR/hostname" "$OUT_DIR"/*.hostname "$MAP_FILE" "$TOR_PIDFILE"
 }
 on_stop() {
   kill -TERM "$TOR_PID" 2>/dev/null || true

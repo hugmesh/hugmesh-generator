@@ -396,18 +396,22 @@ def test_save_mesh_delegates_planner_rows_to_emulation_save(deploy_plan, monkeyp
     seen = {}
 
     def _spy_save(generator_dir, items=None, *, work_dir="", session="", stamp="",
-                  overwrite=False, budget_bytes=0, run=None, disk_usage=None):
+                  overwrite=False, budget_bytes=0, run=None, disk_usage=None,
+                  read_posture=None):
         seen.update(generator_dir=generator_dir, items=items, work_dir=work_dir,
-                    session=session, overwrite=overwrite)
+                    session=session, overwrite=overwrite, read_posture=read_posture)
         return emulation_save.MeshSaveReport(session=session, session_dir="",
                                              work_dir=work_dir)
 
     monkeypatch.setattr(emulation_save, "save_mesh", _spy_save)
-    em.save_mesh(deploy_plan, session="mesh-x", overwrite=True)
+    reader = object()
+    em.save_mesh(deploy_plan, session="mesh-x", overwrite=True, read_posture=reader)
     assert seen["generator_dir"] == deploy_plan.generator_dir
     assert seen["work_dir"] == deploy_plan.work_dir
     assert [i.label for i in seen["items"]] == deploy_plan.labels
     assert seen["session"] == "mesh-x" and seen["overwrite"] is True
+    # the go-live posture read (before each pause) is the orchestrator's, passed through
+    assert seen["read_posture"] is reader
 
 
 def test_plan_mesh_save_surfaces_unbootable_planned_rows(deploy_plan):
@@ -708,11 +712,26 @@ def test_every_run_envelope_field_is_routed_somewhere_on_purpose(session):
 
 # ── the honest refusal (no sudo, ever) ───────────────────────────────────────────────
 
-def test_root_blocker_names_the_container_and_never_reaches_for_sudo():
+def _linux_host(monkeypatch, euid):
+    """Pin a Linux host with this euid, so both branches run on any CI box instead
+    of whichever one the runner's account happens to reach. The real
+    native_windows_blocker still runs, told osname="posix" (the native-Windows
+    sentence is test_windows_sentences'); os.geteuid is absent on Windows, hence
+    raising=False."""
+    real = em.platform_info.native_windows_blocker
+    monkeypatch.setattr(em.platform_info, "native_windows_blocker",
+                        lambda action, osname=None, **kw: real(action, "posix", **kw))
+    monkeypatch.setattr(os, "geteuid", lambda: euid, raising=False)
+
+
+def test_root_blocker_is_silent_for_root(monkeypatch):
+    _linux_host(monkeypatch, 0)
+    assert em.playwright_root_blocker() == ""
+
+
+def test_root_blocker_names_the_container_and_never_reaches_for_sudo(monkeypatch):
+    _linux_host(monkeypatch, 1000)
     blocker = em.playwright_root_blocker()
-    if os.geteuid() == 0:
-        assert blocker == ""
-        pytest.skip("running as root: the non-root refusal cannot be exercised here")
     assert "--privileged" in blocker and "hugmesh-qemu-runner" in blocker
     assert "root" in blocker
     # It must never TELL the operator (or a caller) to sudo: the Studio cannot

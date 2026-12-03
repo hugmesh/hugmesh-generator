@@ -47,7 +47,9 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 . "${SCRIPT_DIR}/_first-run-lib.sh"
 
 # ── Colours (only when stderr is a TTY, matching scripts/_download-lib.sh) ──────
-if [ -t 2 ]; then
+# NO_COLOR (https://no-color.org): any value, even empty, turns colour off — checked
+# with `+x` so a set-but-empty NO_COLOR= still counts (a plain `-n` would not).
+if [ -t 2 ] && [ -z "${NO_COLOR+x}" ]; then
     C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YEL=$'\033[33m'; C_CYN=$'\033[36m'
     C_BLD=$'\033[1m';  C_DIM=$'\033[2m';  C_RST=$'\033[0m'
 else
@@ -161,7 +163,11 @@ OPT_FRITE_DESKTOP="light"     # light (LEAN LXDE desktop) | none (headless base)
 OPT_RPI_BOARD="rpi5"          # rpi5 (DEFAULT, BCM2712/Cortex-A76) | rpi4 (BCM2711/Cortex-A72) | rpi3 (BCM2837/Cortex-A53, desktop-only)
 # ── Jetson Orin (arm64 Tegra234; EXPERIMENTAL — hardware validation pending) ────
 OPT_JETSON_BOARD="orin-nano"  # orin-nano | orin-nano-4gb | orin-nx-8gb | orin-nx-16gb
-OPT_JETSON_KFLAVOR="mainline" # mainline (buildable; NO CUDA) | l4t (documented stub)
+OPT_JETSON_KFLAVOR="mainline" # mainline (buildable; NO CUDA) — the ONLY offered flavour
+# l4t is NOT offered: build-jetson-stage4.sh exits 1 on it by design. It is listed in
+# the Jetson kernel menu with this reason and can never be selected (the Studio shows
+# it greyed with the same reason, KERNEL_FLAVOR_REFUSED in core/config.py).
+JETSON_L4T_REASON="not offered: the builder exits non-zero on it by design. NVIDIA's L4T kernel and CUDA userspace are EULA-gated downloads it does not fetch; flash them out of band (specs-jetson/installer/TEGRAFLASH.md). mainline builds, without CUDA."
 # ── Orange Pi 5 (arm64 Rockchip RK3588/RK3588S; EXPERIMENTAL — hardware
 # validation pending) ────────────────────────────────────────────────────────
 OPT_ORANGEPI5_BOARD="orange-pi-5-plus"   # orange-pi-5-plus (DEFAULT) | orange-pi-5
@@ -189,6 +195,9 @@ OPT_ORANGEPI3LTS_FLAVOR="both"          # both (DEFAULT) | live | installer
 # appliances above, but this board IS a desktop client (enabled Mali-T860 +
 # HDMI in the mainline DTB it boots — see specs-orangepi4-lts/README.md). ──
 OPT_ORANGEPI4LTS_FLAVOR="both"          # both (DEFAULT) | live | installer
+# GB of RAM on the Pi / Orange Pi board a NODE image is for (--ram-gb via RAM_GB).
+# "" = not stated (fine for pki/backend/frontend); omnibus REQUIRES it (16 GB+).
+OPT_RAM_GB=""
 # ── Standalone hardened NVIDIA desktop options (NON-secret; persisted) ──────────
 OPT_SA_GPU="all-free"         # all-free|nvidia-free|nvidia|amd-free|amd-pro|intel-free|intel-pro
 OPT_SA_STEAM="native"         # native | flatpak | none
@@ -220,6 +229,9 @@ OPT_ROOT_LOGIN="no"       # no (DEFAULT, hardened) | prohibit-password | yes  (P
 # Restore saved options from a previous session (best-effort; ignore a bad file).
 # shellcheck disable=SC1090
 [ -f "${CONF_FILE}" ] && source "${CONF_FILE}" 2>/dev/null || true
+# A menu.conf saved before l4t stopped being offered may still name it; the fleet path
+# would pass it straight to make, so it falls back to the one flavour that builds.
+[ "${OPT_JETSON_KFLAVOR}" = mainline ] || OPT_JETSON_KFLAVOR="mainline"
 
 save_conf() {
     {
@@ -280,6 +292,7 @@ save_conf() {
         printf 'OPT_ORANGEPIZERO3_FLAVOR=%q\n' "${OPT_ORANGEPIZERO3_FLAVOR}"
         printf 'OPT_ORANGEPI3LTS_FLAVOR=%q\n' "${OPT_ORANGEPI3LTS_FLAVOR}"
         printf 'OPT_ORANGEPI4LTS_FLAVOR=%q\n' "${OPT_ORANGEPI4LTS_FLAVOR}"
+        printf 'OPT_RAM_GB=%q\n' "${OPT_RAM_GB}"
         # Standalone-desktop NON-secret options (passwords are NEVER persisted).
         printf 'OPT_SA_GPU=%q\n'        "${OPT_SA_GPU}"
         printf 'OPT_SA_STEAM=%q\n'      "${OPT_SA_STEAM}"
@@ -307,6 +320,13 @@ if [ -z "${NO_TUI:-}" ] && [ -t 0 ] && [ -t 1 ] \
     HAVE_TUI=1
 fi
 WT_TITLE="HugMesh Image Builder"
+
+# have_ctty — true if /dev/tty is actually openable for reading right now. A non-tty
+# stdin (piped, redirected, cron/CI) still has a controlling terminal reachable via
+# /dev/tty; a truly detached session (setsid, no controlling terminal at all) does
+# not, and opening it there is what prints bash's own "No such device or address" —
+# callers check this FIRST so they can fail with their own clear message instead.
+have_ctty() { : < /dev/tty; } 2>/dev/null
 
 # _u STRING… — return STRING with the handful of non-ASCII glyphs the menu labels
 # use (em/en dash, ellipsis, guillemets, arrows, star, box-art, bullets) folded to
@@ -358,16 +378,41 @@ ui_menu() {
     printf '%b\n' "${prompt}" >&2
     for i in "${!items[@]}"; do printf '  %2d) %s\n' "$((i+1))" "${items[$i]}" >&2; done
     printf '   q) back / cancel\n' >&2
+    # No controlling terminal at all (detached/setsid, or a bare headless run): the
+    # read below can never succeed, and `</dev/tty` on its own would fail the open()
+    # and print bash's own "No such device or address" instead of ours. Say so
+    # plainly and treat it as cancel (the 2>/dev/null on the read is a belt-and-
+    # braces fallback in case the terminal goes away mid-read instead of up front).
+    have_ctty || { warn "no interactive terminal (/dev/tty) available — treating as cancel"; return 1; }
     # Loop on INVALID input (a typo must not be mistaken for Cancel, which would
     # quit the program from the main menu); only 'q' / empty returns the cancel rc.
     local choice
     while true; do
-        read -r -p "choice: " choice </dev/tty || return 1
+        read -r -p "choice: " choice </dev/tty 2>/dev/null || return 1
         { [ "${choice}" = q ] || [ -z "${choice}" ]; } && return 1
         if [[ "${choice}" =~ ^[0-9]+$ ]] && [ "${choice}" -ge 1 ] && [ "${choice}" -le "${#tags[@]}" ]; then
             printf '%s' "${tags[$((choice-1))]}"; return 0
         fi
         warn "invalid choice — enter 1-${#tags[@]} or q"
+    done
+}
+
+# jetson_kernel_menu — pick the Jetson --kernel-flavor. Only mainline is offered. The
+# l4t row is listed with its reason (the builder exits non-zero on it by design) under
+# a tag that is not a flavour, and choosing it explains why and asks again, so
+# OPT_JETSON_KFLAVOR can never become l4t here. rc=1 on back/cancel.
+jetson_kernel_menu() {
+    local kflavor
+    while true; do
+        kflavor="$(ui_menu "Jetson kernel" "Kernel route (--kernel-flavor; current: ${OPT_JETSON_KFLAVOR}):" \
+            mainline "mainline — gentoo-sources, buildable (DEFAULT; NO CUDA)" \
+            l4t-not-offered "l4t      — not offered: exits non-zero by design (select for why)" \
+            back "‹ back")" || return 1
+        case "${kflavor}" in
+            mainline) OPT_JETSON_KFLAVOR=mainline; return 0 ;;
+            l4t-not-offered) ui_msg "l4t is not offered" "l4t ${JETSON_L4T_REASON}" ;;
+            *) return 1 ;;
+        esac
     done
 }
 
@@ -397,7 +442,7 @@ ui_checklist() {
             printf '  %2d) [%s] %s\n' "$((i+1))" "$([ "${states[$i]}" = on ] && echo x || echo ' ')" "${items[$i]}" >&2
         done
         printf '   d) done (keep this selection)   q) cancel\n' >&2
-        read -r -p "toggle: " choice </dev/tty || return 1
+        read -r -p "toggle: " choice </dev/tty 2>/dev/null || return 1
         [ "${choice}" = q ] && return 1
         if [ "${choice}" = d ] || [ -z "${choice}" ]; then
             local out=""
@@ -422,7 +467,7 @@ ui_yesno() {
         return $?
     fi
     printf '\n%b\n' "${text}" >&2          # %b so embedded \n render as line breaks
-    local a; read -r -p "[y/N]: " a </dev/tty || return 1
+    local a; read -r -p "[y/N]: " a </dev/tty 2>/dev/null || return 1
     [[ "${a}" =~ ^[Yy] ]]
 }
 
@@ -435,7 +480,7 @@ ui_input() {
             || { printf '%s' "${def}"; return 0; }
         printf '%s' "${val}"; return 0
     fi
-    read -r -e -i "${def}" -p "${text}: " val </dev/tty || val="${def}"
+    read -r -e -i "${def}" -p "${text}: " val </dev/tty 2>/dev/null || val="${def}"
     printf '%s' "${val:-${def}}"
 }
 
@@ -452,29 +497,62 @@ ui_password() {
             || { printf '%s' "${def}"; return 0; }
         printf '%s' "${val}"; return 0
     fi
-    read -r -s -p "${text}: " val </dev/tty || val="${def}"
+    read -r -s -p "${text}: " val </dev/tty 2>/dev/null || val="${def}"
     printf '\n' >&2
     printf '%s' "${val:-${def}}"
 }
 
-# arm_secrets_prompt LABEL — masked, non-persisted --local-pass/--luks-pass
+# ui_password_confirmed TITLE TEXT [DEFAULT] -> a LOGIN password, typed twice.
+# A single masked entry bakes a typo in silently: the image then refuses the
+# password the operator believes they set. On a mismatch nothing changes (DEFAULT
+# is returned) and the operator is told so. Cancel on either box = DEFAULT.
+ui_password_confirmed() {
+    local title="$1" text="$2" def="${3:-}" p1 p2 none=$'\001'
+    p1="$(ui_password "${title}" "${text}" "${none}")"
+    [ "${p1}" = "${none}" ] && { printf '%s' "${def}"; return 0; }
+    p2="$(ui_password "${title}" "Type the same password again to confirm" "${none}")"
+    [ "${p2}" = "${none}" ] && { printf '%s' "${def}"; return 0; }
+    if [ "${p1}" != "${p2}" ]; then
+        ui_msg "${title}" "The two passwords did not match. Nothing was changed." >&2
+        printf '%s' "${def}"; return 0
+    fi
+    printf '%s' "${p1}"
+}
+
+# arm_secrets_prompt LABEL [required] — masked, non-persisted --local-pass/--luks-pass
 # entry point for the 8 platforms whose --standalone posture has no dedicated
 # screen of its own (rpi5 desktop / frite / jetson desktop / orangepi5 /
 # orangepizero2 / orangepizero2w / orangepizero3 / orangepi3-lts / orangepi4-lts — unlike x86, which has standalone_screen()). Without this,
 # the only way to set these secrets on those platforms is typing them into
 # the unmasked, persisted "Extra builder flags" field — see
 # _arm_standalone_flags() for how these fold into STANDALONE_FLAGS instead.
+#
+# "required" (the DESKTOP images: rpi5/jetson desktop, frite with a desktop,
+# orangepi5, orangepi4-lts): the login password is the local account the desktop
+# greeter logs in with on every image (standalone, tailnet-only and mesh — first
+# boot applies it either way), so a blank one is refused the way standalone_screen
+# refuses it; returns 1 (the caller does not build) when the operator leaves
+# without one. The headless appliances keep blank = a one-time password on their
+# serial console, which IS their login surface.
 arm_secrets_prompt() {
-    local label="$1" choice
+    local label="$1" required="${2:-}" choice unset_txt
+    unset_txt='(unset -> random at first boot)'
+    [ "${required}" = required ] && unset_txt='(unset — REQUIRED to build)'
     while :; do
-        choice="$(ui_menu "${label}: standalone secrets" "Only takes effect together with --standalone (via a role that forces it, or typed into Extra builder flags). Masked input; never saved to ${CONF_FILE}." \
-            pass "Local password ..... $([ -n "${ARM_LOCAL_PASS}" ] && echo '(set)' || echo '(unset -> random at first boot)')" \
+        choice="$(ui_menu "${label}: login & secrets" "The Login Password is the local account's desktop login (first boot applies it on standalone, tailnet-only and mesh images). Masked input; never saved to ${CONF_FILE}." \
+            pass "Local password ..... $([ -n "${ARM_LOCAL_PASS}" ] && echo '(set)' || echo "${unset_txt}")" \
             luks "Unattended LUKS pass $([ -n "${ARM_LUKS_PASS}" ] && echo '(set — advanced)' || echo '(prompts at build/install — recommended)')" \
-            done "‹ done")" || return 0
+            done "‹ done")" || choice=done
         case "${choice}" in
-            pass) ARM_LOCAL_PASS="$(ui_password "Password" "Local login password (blank = random one-time at first boot)" "${ARM_LOCAL_PASS}")" ;;
+            pass) ARM_LOCAL_PASS="$(ui_password_confirmed "Password" "Local login password$([ "${required}" = required ] && echo ' (you log in with this at the desktop greeter; hashed at build time, never saved)' || echo ' (blank = random one-time at first boot, shown once on the console)')" "${ARM_LOCAL_PASS}")" ;;
             luks) ARM_LUKS_PASS="$(ui_password "Unattended LUKS" "Bake an unattended LUKS passphrase (ADVANCED; blank = prompt at build/install)" "${ARM_LUKS_PASS}")" ;;
-            *) return 0 ;;
+            *)
+                if [ "${required}" = required ] && [ -z "${ARM_LOCAL_PASS}" ]; then
+                    ui_msg "Login required" "Set the 'Local password' before building ${label}: it is the account you log in with at the desktop greeter. Without it the image's only login is a one-time password printed to a console that sits behind the greeter."
+                    ui_yesno "Login required" "Go back and set the password? (No = do not build)" || return 1
+                    continue
+                fi
+                return 0 ;;
         esac
     done
 }
@@ -488,7 +566,7 @@ ui_msg() {
     else
         printf '\n%s== %s ==%s\n' "${C_BLD}" "${title}" "${C_RST}" >&2
         printf '%b\n' "${text}" >&2          # %b so embedded \n render as line breaks
-        read -r -p "press Enter…" _ </dev/tty || true
+        read -r -p "press Enter…" _ </dev/tty 2>/dev/null || true
     fi
 }
 
@@ -606,6 +684,29 @@ _redacted_run_make() {
     printf '%s' "${arr[*]}"
 }
 
+# _stage_login_pass VALUE — the login password goes to the builder as a FILE
+# (--local-pass-file), never as --local-pass on argv: `make … STANDALONE_FLAGS=…`
+# and the builder's own argv are world-readable in /proc/<pid>/cmdline for the
+# whole build, and the docker hop also leaves them in `docker inspect`. VALUE is
+# written 0600 into a 0700 dir under the checkout, and LOGIN_PASS_REL is set to its
+# path RELATIVE to the checkout: the same spelling resolves for a native make (cwd =
+# the checkout) and inside the builder container (whose /src is the checkout), so
+# no extra mount is needed. Runs in the PARENT shell (build_make_cmd), never in a
+# $(...) — the dir it records must survive into launch_build, which removes it when
+# the detached build ends. Blank VALUE -> LOGIN_PASS_REL="" (no flag).
+LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""
+_stage_login_pass() {
+    local v="$1"
+    LOGIN_PASS_REL=""
+    [ -n "${v}" ] || return 0
+    if [ -z "${LOGIN_PASS_DIR}" ] || [ ! -d "${LOGIN_PASS_DIR}" ]; then
+        ( umask 077; mkdir -p "${REPO_DIR}/.hugmesh-secrets" ) || return 1
+        LOGIN_PASS_DIR="$(umask 077; mktemp -d "${REPO_DIR}/.hugmesh-secrets/login.XXXXXX")" || { LOGIN_PASS_DIR=""; return 1; }
+    fi
+    ( umask 077; printf '%s' "${v}" > "${LOGIN_PASS_DIR}/local-pass" ) || return 1
+    LOGIN_PASS_REL=".hugmesh-secrets/${LOGIN_PASS_DIR##*/}/local-pass"
+}
+
 # _arm_standalone_flags — compose STANDALONE_FLAGS for the 9 ARM single-role
 # targets (rpi-%/frite/jetson-%/orangepi5/orangepizero2/orangepizero2w/
 # orangepizero3/orangepi3-lts/orangepi4-lts): folds the masked
@@ -615,10 +716,313 @@ _redacted_run_make() {
 # ordering (STANDALONE_FLAGS block above).
 _arm_standalone_flags() {
     local bf=""
-    [ -n "${ARM_LOCAL_PASS}" ] && bf+=" --local-pass $(_shell_quote "${ARM_LOCAL_PASS}")"
+    [ -n "${ARM_LOCAL_PASS}" ] && [ -n "${LOGIN_PASS_REL}" ] && bf+=" --local-pass-file ${LOGIN_PASS_REL}"
     [ -n "${ARM_LUKS_PASS}" ]  && bf+=" --luks-pass $(_shell_quote "${ARM_LUKS_PASS}")"
+    # The Desktop options (desktop_screen), before the escape hatch so it can override.
+    [ -n "${DESKTOP_FLAGS}" ] && bf+=" ${DESKTOP_FLAGS}"
     [ -n "${OPT_EXTRA_FLAGS}" ] && bf+=" ${OPT_EXTRA_FLAGS}"
     printf '%s' "${bf# }"
+}
+
+# ── Desktop step (the Studio's, shared) ─────────────────────────────────────────
+# The Desktop options (environment, Steam, window managers and compositors, default
+# session, GPU driver, VIDEO_CARDS, login account, extra accounts, apps native or
+# Flatpak, Flatpak remotes, Python, portage overlay, the emerge --pretend check) are
+# the Studio's Desktop step, read from ONE model: studio/hugmesh_studio/core/
+# desktop_spec.py through core/desktop_menu.py (Qt-free, stdlib only), the way
+# local_mesh_screen runs core.local_mesh. So this menu offers the same options, greys
+# the same ones with the same reasons (Steam/i3/VIDEO_CARDS on an ARM board, ...) and
+# emits the same builder flags as the GUI, the text UI and the CLI; nothing about them
+# is re-typed here. studio/tests/test_desktop_option_parity.py drives every option
+# through this menu too.
+#
+# The choices live per make target in ${STATE_DIR}/desktop/<target>.json (no secret).
+# The extra accounts' first-login passwords are typed masked into DESK_PASSES (memory
+# only, never menu.conf) and reach the builder as a 0600 NAME:PASSWORD file beside the
+# login password (_stage_desk_passes), never on argv.
+DESK_STATE_DIR="${STATE_DIR}/desktop"
+declare -A DESK_PASSES=()
+DESK_LOCAL_PASS=""            # x86 laptop/chromebook/desktop login password (masked, never saved)
+DESKTOP_FLAGS=""; DESKTOP_BLOCK=""; DESK_PASS_REL=""
+
+# _desk_target TARGET — is TARGET one the Desktop step knows (a desktop image)?
+_desk_target() {
+    case "$1" in
+        x86-standalone-thin|x86-standalone-thick|x86-standalone-unaffiliated|x86-laptop|x86-chromebook|x86-desktop) return 0 ;;
+        rpi-desktop|jetson-desktop|frite|orangepi5|orangepi4-lts) return 0 ;;
+    esac
+    return 1
+}
+_desk_state() { printf '%s/%s.json' "${DESK_STATE_DIR}" "$1"; }
+
+# _desk_unavailable — prints why the Desktop options cannot run here (rc 0), or
+# nothing (rc 1) when they can.
+_desk_unavailable() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf '%s' "python3 is required for the Desktop options (they share the Studio's model, studio/hugmesh_studio/core/desktop_spec.py). Install python3, or use 'Extra builder flags'."
+        return 0
+    fi
+    if ! PYTHONPATH="${REPO_DIR}/studio" python3 -c 'import hugmesh_studio.core.desktop_menu' >/dev/null 2>&1; then
+        printf '%s' "python3 cannot import hugmesh_studio.core.desktop_menu from ${REPO_DIR}/studio, so the Desktop options cannot be read here. Use 'Extra builder flags'."
+        return 0
+    fi
+    return 1
+}
+
+# _desk TARGET CMD ARGS... — run the shared model for TARGET. The fields the x86
+# standalone screen already owns (GPU driver, Steam, login user) are handed in, and
+# left out of its flags, so each flag has ONE owner.
+_desk() {
+    local target="$1"; shift
+    local -a o=()
+    case "${target}" in
+        x86-standalone*) o+=(--owned gpu,steam,user --gpu "${OPT_SA_GPU}" --steam "${OPT_SA_STEAM}" --user "${OPT_SA_USER}") ;;
+        frite) o+=(--frite-desktop "${OPT_FRITE_DESKTOP}") ;;
+    esac
+    case " ${OPT_EXTRA_FLAGS} " in *" --standalone "*) o+=(--standalone) ;; esac
+    mkdir -p "${DESK_STATE_DIR}" 2>/dev/null || true
+    ( cd "${REPO_DIR}" && PYTHONPATH="${REPO_DIR}/studio" python3 -m hugmesh_studio.core.desktop_menu \
+        "${target}" "$(_desk_state "${target}")" "$@" "${o[@]}" )
+}
+
+# _desk_set TARGET TAG VALUE... — change one option; on a refusal say why (inline in
+# the next screen's prompt via DESK_SAID) and return 1.
+DESK_SAID=""
+_desk_set() {
+    local target="$1" out rc
+    out="$(_desk "$@" 2>&1)"; rc=$?
+    DESK_SAID="${out}"
+    [ "${rc}" -eq 0 ]
+}
+
+# _stage_desk_passes — write the extra accounts' first-login passwords (DESK_PASSES)
+# as NAME:PASSWORD lines into a 0600 file in the login-password dir (0700, under the
+# checkout so the docker leg sees it at the same relative path). Parent shell only.
+_stage_desk_passes() {
+    DESK_PASS_REL=""
+    [ "${#DESK_PASSES[@]}" -gt 0 ] || return 0
+    if [ -z "${LOGIN_PASS_DIR}" ] || [ ! -d "${LOGIN_PASS_DIR}" ]; then
+        ( umask 077; mkdir -p "${REPO_DIR}/.hugmesh-secrets" ) || return 1
+        LOGIN_PASS_DIR="$(umask 077; mktemp -d "${REPO_DIR}/.hugmesh-secrets/login.XXXXXX")" || { LOGIN_PASS_DIR=""; return 1; }
+    fi
+    local n
+    ( umask 077; for n in "${!DESK_PASSES[@]}"; do printf '%s:%s\n' "${n}" "${DESK_PASSES[${n}]}"; done \
+        > "${LOGIN_PASS_DIR}/extra-local-pass" ) || return 1
+    DESK_PASS_REL=".hugmesh-secrets/${LOGIN_PASS_DIR##*/}/extra-local-pass"
+}
+
+# _desktop_compose TARGET — DESKTOP_FLAGS (the Desktop step's builder flags, one
+# shell-quoted string) or DESKTOP_BLOCK (why the build must not start). Nothing runs,
+# and nothing changes on the make command line, until the Desktop options were opened
+# and changed for TARGET (its state file exists).
+_desktop_compose() {
+    local target="$1" errf out rc
+    DESKTOP_FLAGS=""; DESKTOP_BLOCK=""
+    _desk_target "${target}" || return 0
+    [ -f "$(_desk_state "${target}")" ] || return 0
+    if DESKTOP_BLOCK="$(_desk_unavailable)"; then
+        DESKTOP_BLOCK="Desktop options are saved for ${target}, but ${DESKTOP_BLOCK}"
+        return 0
+    fi
+    DESKTOP_BLOCK=""
+    _stage_desk_passes || { DESKTOP_BLOCK="could not stage the extra accounts' passwords"; return 0; }
+    errf="$(mktemp "${STATE_DIR}/desk-err.XXXXXX")"
+    out="$(_desk "${target}" flags --pass-file "${DESK_PASS_REL}" 2>"${errf}")"; rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        DESKTOP_BLOCK="$(cat "${errf}")"
+        [ -n "${DESKTOP_BLOCK}" ] || DESKTOP_BLOCK="the Desktop options could not be read (rc ${rc})"
+    else
+        DESKTOP_FLAGS="${out}"
+    fi
+    rm -f "${errf}"
+    # --packages-add is read last-wins by every builder: one in 'Extra builder flags'
+    # would silently drop the native apps picked here.
+    case " ${DESKTOP_FLAGS} " in *" --packages-add "*)
+        case " ${OPT_EXTRA_FLAGS} " in *" --packages-add "*)
+            DESKTOP_BLOCK="'Extra builder flags' carries --packages-add too, and the builder keeps only the LAST one, so the native apps picked in the Desktop options would be dropped. Move those atoms into the Desktop options (Apps, native -> add by hand), or drop the native apps there." ;;
+        esac ;;
+    esac
+    return 0
+}
+
+# desktop_label TARGET — one line for the menu item that opens the Desktop options.
+desktop_label() {
+    local why
+    if why="$(_desk_unavailable)"; then printf 'Desktop options .... (unavailable: python3)'; return 0; fi
+    if [ -f "$(_desk_state "$1")" ]; then printf 'Desktop options .... (changed; window managers, apps, accounts, Python, overlay)'
+    else printf 'Desktop options .... (defaults; window managers, apps, accounts, Python, overlay)'; fi
+}
+
+# desktop_screen TARGET LABEL — the Desktop step for one make target.
+desktop_screen() {
+    local target="$1" label="$2" why rows probs choice tag st lbl text
+    if why="$(_desk_unavailable)"; then ui_msg "Desktop options" "${why}"; return 0; fi
+    DESK_SAID=""
+    while :; do
+        rows="$(_desk "${target}" rows 2>&1)" || { ui_msg "Desktop options" "${rows}"; return 0; }
+        probs="$(_desk "${target}" problems 2>/dev/null)"
+        local -a items=()
+        while IFS=$'\t' read -r tag st lbl text; do
+            [ -n "${tag}" ] || continue
+            case "${st}" in
+                live) items+=("${tag}" "${lbl} ..... ${text}") ;;
+                info) items+=("${tag}" "${lbl} ..... (information)") ;;
+                *)    items+=("${tag}" "${lbl} ..... (not on this image: select for why)") ;;
+            esac
+        done <<< "${rows}"
+        items+=(done "‹ done")
+        local prompt="Desktop options for ${label}: the Studio's Desktop step (same options, rules and builder flags)."
+        [ -n "${DESK_SAID}" ] && prompt+=$'\n'"Last change: ${DESK_SAID}"
+        [ -n "${probs}" ] && prompt+=$'\n'"${probs}"
+        choice="$(ui_menu "Desktop — ${label}" "${prompt}" "${items[@]}")" || return 0
+        DESK_SAID=""
+        [ "${choice}" = done ] && return 0
+        st="$(printf '%s\n' "${rows}" | awk -F'\t' -v t="${choice}" '$1 == t { print $2; exit }')"
+        text="$(printf '%s\n' "${rows}" | awk -F'\t' -v t="${choice}" '$1 == t { print $4; exit }')"
+        lbl="$(printf '%s\n' "${rows}" | awk -F'\t' -v t="${choice}" '$1 == t { print $3; exit }')"
+        case "${st}" in
+            live) _desk_edit "${target}" "${choice}" "${lbl}" ;;
+            *)    ui_msg "${lbl}" "${text}" ;;
+        esac
+    done
+}
+
+# _desk_choices TARGET TAG — the TAG's choices (VALUE\tLABEL\tSTATE\tREASON lines,
+# without the kind line).
+_desk_choices() { _desk "$1" choices "$2" 2>/dev/null | tail -n +2; }
+
+# _desk_pick_list TARGET TAG TITLE PROMPT — a checklist over TAG's choices; greyed
+# choices are listed in the prompt with their reason, never offered. Prints the pick.
+_desk_pick_list() {
+    local target="$1" tag="$2" title="$3" prompt="$4" v l s r
+    local -a items=()
+    while IFS=$'\t' read -r v l s r; do
+        [ -n "${v}" ] || continue
+        case "${s}" in
+            grey) prompt+=$'\n'"Not here: ${l}: ${r}" ;;
+            *)    items+=("${v}" "${l}" "${s}") ;;
+        esac
+    done <<< "$(_desk_choices "${target}" "${tag}")"
+    [ "${#items[@]}" -gt 0 ] || { ui_msg "${title}" "${prompt}"; return 1; }
+    ui_checklist "${title}" "${prompt}" "${items[@]}"
+}
+
+# _desk_pick_one TARGET TAG TITLE PROMPT — a menu over TAG's choices. Prints the pick.
+_desk_pick_one() {
+    local target="$1" tag="$2" title="$3" prompt="$4" v l s r
+    local -a items=()
+    while IFS=$'\t' read -r v l s r; do
+        [ -n "${v}" ] || continue
+        [ "${s}" = grey ] && { prompt+=$'\n'"Not here: ${l}: ${r}"; continue; }
+        items+=("${v}" "${l}$([ "${s}" = on ] && echo '   (current)')")
+    done <<< "$(_desk_choices "${target}" "${tag}")"
+    [ "${#items[@]}" -gt 0 ] || return 1
+    ui_menu "${title}" "${prompt}" "${items[@]}"
+}
+
+# _desk_edit TARGET TAG LABEL — change one live option.
+_desk_edit() {
+    local target="$1" tag="$2" lbl="$3" kind v sub name pw
+    kind="$(_desk "${target}" choices "${tag}" 2>/dev/null | head -n 1)"
+    case "${kind}" in
+        menu)
+            v="$(_desk_pick_one "${target}" "${tag}" "${lbl}" "${lbl}:")" || return 0
+            _desk_set "${target}" set "${tag}" "${v}" || return 0
+            # The x86 standalone screen owns these two: keep its value in step.
+            case "${target}:${tag}" in
+                x86-standalone*:gpu_driver) OPT_SA_GPU="${v}" ;;
+                x86-standalone*:steam)      OPT_SA_STEAM="${v}" ;;
+            esac ;;
+        checklist)
+            v="$(_desk_pick_list "${target}" "${tag}" "${lbl}" "${lbl} (tick what this image carries):")" || return 0
+            _desk_set "${target}" set "${tag}" ${v} ;;
+        apps)
+            sub="$(ui_menu "${lbl}" "${lbl}:" pick "Pick from the catalog" add "Add one by hand ($([ "${tag}" = apps_native ] && echo 'category/name atom' || echo 'REMOTE:app.id'))" rm "Remove one added by hand" back "‹ back")" || return 0
+            case "${sub}" in
+                pick) v="$(_desk_pick_list "${target}" "${tag}" "${lbl}" "${lbl}: an app picked here leaves the other delivery.")" || return 0
+                      _desk_set "${target}" set "${tag}" ${v} ;;
+                add)  v="$(ui_input "${lbl}" "$([ "${tag}" = apps_native ] && echo 'Atom (category/name)' || echo 'REMOTE:app.id (e.g. flathub:org.gimp.GIMP)')" "")"
+                      [ -n "${v}" ] && _desk_set "${target}" set "${tag}" add "${v}" ;;
+                rm)   v="$(_desk_pick_one "${target}" "${tag}" "${lbl}" "Remove which?")" || return 0
+                      _desk_set "${target}" set "${tag}" rm "${v}" ;;
+            esac ;;
+        python)
+            sub="$(ui_menu "${lbl}" "Python targets only ever WIDEN the stage3 seed's set:" extra "Extra PYTHON_TARGETS" single "PYTHON_SINGLE_TARGET" back "‹ back")" || return 0
+            case "${sub}" in
+                extra)  v="$(_desk_pick_list "${target}" python "${lbl}" "Extra PYTHON_TARGETS:")" || return 0
+                        _desk_set "${target}" set python ${v} ;;
+                single) v="$(ui_menu "${lbl}" "PYTHON_SINGLE_TARGET:" - "the seed's own" python3_12 python3_12 python3_13 python3_13 python3_14 python3_14 python3_15 python3_15)" || return 0
+                        _desk_set "${target}" set python single "${v}" ;;
+            esac ;;
+        lines)
+            sub="$(ui_menu "${lbl}" "${lbl}:" add "Add NAME=https://…flatpakrepo" rm "Remove one" back "‹ back")" || return 0
+            case "${sub}" in
+                add) v="$(ui_input "${lbl}" "NAME=https://URL.flatpakrepo" "")"; [ -n "${v}" ] && _desk_set "${target}" set "${tag}" add "${v}" ;;
+                rm)  v="$(_desk_pick_one "${target}" "${tag}" "${lbl}" "Remove which?")" || return 0
+                     _desk_set "${target}" set "${tag}" rm "${v}" ;;
+            esac ;;
+        overlay)
+            sub="$(ui_menu "${lbl}" "One line each; no wildcards, no video_cards_*/python_* flags, only this image's testing keyword:" use "Add a package.use line (ATOM FLAG ...)" kw "Add an accept_keywords line (ATOM ~ARCH)" rm "Remove a line" back "‹ back")" || return 0
+            case "${sub}" in
+                use|kw) v="$(ui_input "${lbl}" "$([ "${sub}" = use ] && echo 'package.use line' || echo 'accept_keywords line')" "")"
+                        [ -n "${v}" ] && _desk_set "${target}" set overlay "${sub}" add "${v}" ;;
+                rm) local -a lines=(); local k l s r i=0
+                    while IFS=$'\t' read -r k l s r; do [ -n "${k}" ] && { lines+=("${k}:${l#* }"); }; done <<< "$(_desk_choices "${target}" overlay)"
+                    [ "${#lines[@]}" -gt 0 ] || return 0
+                    local -a it=(); for i in "${!lines[@]}"; do it+=("${i}" "${lines[${i}]}"); done
+                    v="$(ui_menu "${lbl}" "Remove which line?" "${it[@]}")" || return 0
+                    k="${lines[${v}]%%:*}"; l="${lines[${v}]#*:}"
+                    _desk_set "${target}" set overlay "${k}" rm "${l}" ;;
+            esac ;;
+        users)
+            sub="$(ui_menu "${lbl}" "Extra local accounts: NOT administrators unless you say so; each must choose a new password at first login. Passwords are typed masked and never saved." add "Add an account" pass "Type an account's first-login password again" rm "Remove an account" back "‹ back")" || return 0
+            case "${sub}" in
+                add)  name="$(ui_input "${lbl}" "Login name (lowercase letters, digits, _ and -)" "")"; [ -n "${name}" ] || return 0
+                      local adm=noadmin; ui_yesno "${lbl}" "Make ${name} an administrator (sudo)? Default: no." && adm=admin
+                      pw="$(ui_password_confirmed "${lbl}" "First-login password for ${name} (hashed at build time, never saved)" "")"
+                      _desk_set "${target}" set extra_users add "${name}" "${adm}" || return 0
+                      [ -n "${pw}" ] && DESK_PASSES["${name}"]="${pw}" ;;
+                pass) name="$(_desk_pick_one "${target}" extra_users "${lbl}" "Which account?")" || return 0
+                      pw="$(ui_password_confirmed "${lbl}" "First-login password for ${name}" "")"
+                      [ -n "${pw}" ] && DESK_PASSES["${name}"]="${pw}" ;;
+                rm)   name="$(_desk_pick_one "${target}" extra_users "${lbl}" "Remove which?")" || return 0
+                      _desk_set "${target}" set extra_users rm "${name}" && unset 'DESK_PASSES[$name]' ;;
+            esac
+            pw="" ;;
+        account)
+            local cur; cur="$(_desk_choices "${target}" primary_account | awk -F'\t' '$1 == "name" { print $2 }')"
+            case "${target}" in x86-standalone*) cur="${OPT_SA_USER}" ;; esac
+            name="$(ui_input "${lbl}" "Login account name (the desktop greeter's local login)" "${cur}")"; [ -n "${name}" ] || return 0
+            local adm=noadmin; ui_yesno "${lbl}" "Make ${name} an administrator (sudo)? Default: no." && adm=admin
+            _desk_set "${target}" set primary_account "${name}" "${adm}" || return 0
+            case "${target}" in
+                x86-standalone*) OPT_SA_USER="${name}" ;;
+                x86-laptop|x86-chromebook|x86-desktop)
+                    DESK_LOCAL_PASS="$(ui_password_confirmed "${lbl}" "Login password for ${name} (blank = keep the KEYS/SSO default; hashed at build time, never saved)" "${DESK_LOCAL_PASS}")" ;;
+            esac ;;
+        action)
+            sub="$(ui_menu "${lbl}" "Runs the builder's own emerge --pretend for this configuration in its container (minutes; one check or build at a time on this machine). Nothing is built or installed." check "Check" apply "Check, and record portage's own suggested lines in the overlay" back "‹ back")" || return 0
+            [ "${sub}" = back ] && return 0
+            local -a pa=(pretend --generator-dir "${REPO_DIR}"); [ "${sub}" = apply ] && pa+=(--apply)
+            local res; res="$(_desk "${target}" "${pa[@]}" 2>&1)"
+            ui_msg "${lbl}" "${res}" ;;
+        *) ui_msg "${lbl}" "Nothing to choose here." ;;
+    esac
+    return 0
+}
+
+# desktop_prebuild TARGET LABEL — the last stop before a desktop target builds: open
+# the Desktop options, build, or go back. rc 0 = build.
+desktop_prebuild() {
+    local target="$1" label="$2" c
+    while :; do
+        c="$(ui_menu "${label}" "Ready to build ${label}." desktop "$(desktop_label "${target}")" build "★ BUILD this image" back "‹ back")" || return 1
+        case "${c}" in
+            desktop) desktop_screen "${target}" "${label}" ;;
+            build)   return 0 ;;
+            *)       return 1 ;;
+        esac
+    done
 }
 
 # ── Compose the make command for a given selection ──────────────────────────────
@@ -629,6 +1033,15 @@ build_make_cmd() {
     local target="$1" desc="$2" roles_total="$3"
     RUN_DESC="${desc}"; RUN_ROLES_TOTAL="${roles_total}"
     RUN_MAKE=("${target}")
+    # The login password for THIS target, as a private file (see _stage_login_pass).
+    case "${target}" in
+        x86-standalone*) _stage_login_pass "${SA_LOCAL_PASS}" ;;
+        x86-laptop|x86-chromebook|x86-desktop) _stage_login_pass "${DESK_LOCAL_PASS}" ;;
+        *)               _stage_login_pass "${ARM_LOCAL_PASS}" ;;
+    esac
+    # The Desktop options for this target (DESKTOP_FLAGS / DESKTOP_BLOCK); nothing at
+    # all unless they were opened and changed for it.
+    _desktop_compose "${target}"
     # standalone-unaffiliated: the role PRESETS a neutral (brand-free) identity and
     # the builder HARD-ERRORS on any brand/branding/seed-code flag — so this menu
     # must never emit them for that one target (not even the BRAND= profile
@@ -651,7 +1064,7 @@ build_make_cmd() {
     # macros already contain $(IMG_FLAGS)).
     local imgflags="${OPT_IMGFLAGS}"
     case "${target}" in
-        x86-*|jetson-*|frite|orangepi5|orangepizero2|orangepizero2w|orangepizero3|orangepi3-lts|orangepi4-lts|rpi-*|build-all|build-everything) ;;   # STANDALONE_FLAGS channel / no passthrough
+        x86-*|jetson-*|frite|orangepi5|orangepi5-*|orangepizero2|orangepizero2w|orangepizero3|orangepi3-lts|orangepi4-lts|orangepi4-lts-*|rpi-*|build-all|build-everything) ;;   # STANDALONE_FLAGS channel / no passthrough
         *) [ -n "${OPT_EXTRA_FLAGS}" ] && imgflags="${imgflags:+${imgflags} }${OPT_EXTRA_FLAGS}" ;;
     esac
     # Shared READ-ONLY distfiles (shared-binpkg Lane 3): a --distdir cache path is
@@ -703,8 +1116,22 @@ build_make_cmd() {
     # fleet target does NOT (it has no single role to apply a standalone-shaped
     # flag to — same reasoning as x86's plain fleet target).
     if [[ "${target}" == rpi-* ]]; then
+        # RAM of the board (--ram-gb via RAM_GB) — node roles only; omnibus needs it.
+        [ -n "${OPT_RAM_GB}" ] && [ "${target}" != rpi-desktop ] && RUN_MAKE+=("RAM_GB=${OPT_RAM_GB}")
         { local _armflags; _armflags="$(_arm_standalone_flags)"; [ -n "${_armflags}" ] && RUN_MAKE+=("STANDALONE_FLAGS=${_armflags}"); }
     fi
+    # ── Orange Pi cluster NODE targets (orangepi5-<role> / orangepi4-lts-<role>;
+    # EXPERIMENTAL): the board (Orange Pi 5 family only), the RAM, and the escape
+    # hatch. No flavor: node images are installer-only (the builder forces it).
+    case "${target}" in
+        orangepi5-*)
+            RUN_MAKE+=("ORANGEPI5_BOARD=${OPT_ORANGEPI5_BOARD}")
+            [ -n "${OPT_RAM_GB}" ] && RUN_MAKE+=("RAM_GB=${OPT_RAM_GB}")
+            { local _armflags; _armflags="$(_arm_standalone_flags)"; [ -n "${_armflags}" ] && RUN_MAKE+=("STANDALONE_FLAGS=${_armflags}"); } ;;
+        orangepi4-lts-*)
+            [ -n "${OPT_RAM_GB}" ] && RUN_MAKE+=("RAM_GB=${OPT_RAM_GB}")
+            { local _armflags; _armflags="$(_arm_standalone_flags)"; [ -n "${_armflags}" ] && RUN_MAKE+=("STANDALONE_FLAGS=${_armflags}"); } ;;
+    esac
     # Frite board/flavor/desktop only matter for the frite target but are harmless
     # else. FRITE_BOARD/FRITE_FLAVOR/FRITE_DESKTOP map onto the builder's --board /
     # --flavor / --desktop light|none knobs, which the Makefile frite target
@@ -794,10 +1221,10 @@ build_make_cmd() {
     case "${target}" in x86-*)
         local bf=""
         # Standalone hardened NVIDIA desktop: the collected desktop options.
-        # NOTE: --local-pass lands in the process argv (visible to `ps` on this box);
-        # acceptable on a single-user build host. The builder hashes it immediately and
-        # never bakes the plaintext. The LUKS root passphrase is NOT passed here unless
-        # the user opts into an unattended one — the installer prompts at install time.
+        # The login password rides --local-pass-file (_stage_login_pass), never argv.
+        # The builder hashes it immediately and never bakes the plaintext. The LUKS
+        # root passphrase is NOT passed here unless the user opts into an unattended
+        # one — the installer prompts at install time.
         if [[ "${target}" == x86-standalone* ]]; then
             bf+=" --gpu-driver ${OPT_SA_GPU}"
             bf+=" --steam ${OPT_SA_STEAM}"
@@ -805,7 +1232,7 @@ build_make_cmd() {
             # match the media data device by FS LABEL (only meaningful with media ON)
             [ "${OPT_SA_MEDIA}" = yes ] && [ -n "${OPT_SA_MEDIA_LABEL}" ] && bf+=" --media-label $(_word "${OPT_SA_MEDIA_LABEL}")"
             [ -n "${OPT_SA_USER}" ] && bf+=" --local-user $(_shell_quote "${OPT_SA_USER}")"
-            [ -n "${SA_LOCAL_PASS}" ] && bf+=" --local-pass $(_shell_quote "${SA_LOCAL_PASS}")"
+            [ -n "${SA_LOCAL_PASS}" ] && [ -n "${LOGIN_PASS_REL}" ] && bf+=" --local-pass-file ${LOGIN_PASS_REL}"
             [ -n "${SA_LUKS_PASS}" ]  && bf+=" --luks-pass $(_shell_quote "${SA_LUKS_PASS}")"
             [ "${OPT_SA_KEYFILE}" != none ] && bf+=" --unlock-keyfile ${OPT_SA_KEYFILE}"
             [ "${OPT_SA_YUBIKEY}" != none ] && bf+=" --unlock-yubikey ${OPT_SA_YUBIKEY}"
@@ -940,6 +1367,15 @@ build_make_cmd() {
             esac
             bf+=" --installer-ui ${OPT_INSTALLER_UI}"
         fi
+        # The login password a client desktop's Desktop options took (masked, never
+        # saved), as a private file like the standalone one.
+        case "${target}" in
+            x86-laptop|x86-chromebook|x86-desktop)
+                [ -n "${DESK_LOCAL_PASS}" ] && [ -n "${LOGIN_PASS_REL}" ] && bf+=" --local-pass-file ${LOGIN_PASS_REL}" ;;
+        esac
+        # The Desktop options (desktop_screen: the Studio's Desktop step), before the
+        # escape hatch.
+        [ -n "${DESKTOP_FLAGS}" ] && bf+=" ${DESKTOP_FLAGS}"
         # Extra builder flags — the verbatim escape hatch, LAST so they can override.
         [ -n "${OPT_EXTRA_FLAGS}" ] && bf+=" ${OPT_EXTRA_FLAGS}"
         [ -n "${bf}" ] && RUN_MAKE+=("STANDALONE_FLAGS=${bf# }")
@@ -983,6 +1419,14 @@ _warn_dropped_opts() {
 launch_build() {
     local runlog="${STATE_DIR}/run-$(date +%Y%m%d-%H%M%S).log"
     local -a launch=()
+    # The Desktop options said this build must not start (build_make_cmd ->
+    # _desktop_compose): say why, drop the staged secrets, start nothing.
+    if [ -n "${DESKTOP_BLOCK}" ]; then
+        ui_msg "Desktop options" "Not started: ${DESKTOP_BLOCK}"
+        [ -n "${LOGIN_PASS_DIR}" ] && rm -rf -- "${LOGIN_PASS_DIR}"
+        LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""; DESKTOP_BLOCK=""
+        return 1
+    fi
     # A NATIVE build runs as root. We must NOT let an inner, no-tty `sudo` (under
     # setsid) try to re-authenticate — with sudo's default tty-scoped credential
     # timestamp it cannot, and the detached build would die instantly. Instead:
@@ -1001,9 +1445,14 @@ launch_build() {
     say "launching: ${launch[*]:-} make $(_redacted_run_make "${RUN_MAKE[@]}")"
     (
         cd "${REPO_DIR}" || exit 1
-        exec "${launch[@]}" setsid nohup make "${RUN_MAKE[@]}" \
+        # The staged login-password dir (if any) is removed when make ends —
+        # success, failure or stop — by the wrapper, which owns it from here on.
+        exec "${launch[@]}" setsid nohup bash -c \
+            'd="$1"; shift; make "$@"; rc=$?; [ -n "${d}" ] && rm -rf -- "${d}"; exit "${rc}"' \
+            build-menu "${LOGIN_PASS_DIR}" "${RUN_MAKE[@]}" \
             > "${runlog}" 2>&1 < /dev/null
     ) &
+    LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""   # the running build owns that dir now
     local pid=$!
     printf '%s\n' "${pid}" > "${PID_FILE}"
     {
@@ -1173,7 +1622,7 @@ monitor_build() {
     # (cron/CI/piped/redirected), `read … </dev/tty` returns instantly instead of
     # honouring -t, which would spin the loop at 100% CPU and spam errors. In that
     # case just print one snapshot and return.
-    if [ ! -t 1 ] || ! { : < /dev/tty; } 2>/dev/null; then
+    if [ ! -t 1 ] || ! have_ctty; then
         draw_monitor "${log}"
         return 0
     fi
@@ -1182,11 +1631,11 @@ monitor_build() {
         draw_monitor "${log}"
         if ! menu_build_alive && [ -z "$(foreign_build_pid)" ]; then
             printf '\n  %sBuild process has exited.%s Showing final state — press Enter to return.\n' "${C_YEL}" "${C_RST}"
-            read -r _ </dev/tty || true
+            read -r _ </dev/tty 2>/dev/null || true
             rm -f "${PID_FILE}"
             return 0
         fi
-        if read -rsn1 -t 2 key </dev/tty; then
+        if read -rsn1 -t 2 key </dev/tty 2>/dev/null; then
             case "${key}" in
                 q|Q) return 0 ;;
                 s|S) stop_build; return 0 ;;
@@ -1509,7 +1958,7 @@ options_screen() {
             fritefleet "Frite in full fleet . ${frite_fleet_l}   (adds Frite to full fleet; FRITE=1)" \
             jetsonfleet "Jetson in full fleet  ${jetson_fleet_l}   (adds Jetson to full fleet; JETSON=1)" \
             orangepi5fleet "Orange Pi 5 in fleet  ${orangepi5_fleet_l}   (adds Orange Pi 5 to full fleet; ORANGEPI5=1; EXPERIMENTAL)" \
-            pentest  "OWASP pen-test ...... ${pen_l}   (full-fleet build only)" \
+            pentest  "OWASP pen-test ...... ${pen_l}   (full-fleet build only; SCA needs NVD_API_KEY_FILE — nvd.nist.gov/developers/request-an-api-key)" \
             edge-ai  "Edge-AI service ..... $([ "${OPT_X86_EDGE_AI}" = yes ] && echo on || echo off)   (backend-gpu/omnibus; edge-ai role always on)" \
             services "Optional services ... ${OPT_SERVICES:-<default: akkoma,tuwunel,phpbb>}" \
             managed  "Managed backing svcs  ${OPT_MANAGED_SERVICES:-<all self-hosted>}   (point a datastore at a hosted cloud endpoint; default self-hosted)" \
@@ -1573,6 +2022,37 @@ options_screen() {
     done
 }
 
+# ram_screen <role> <board> — pick the GB of RAM on the board a NODE image is for
+# (OPT_RAM_GB -> RAM_GB -> --ram-gb). Offers the board's RAM sizes from
+# scripts/_roles-lib.sh (HUGMESH_BOARD_RAM_GB) that meet the role's floor
+# (HUGMESH_ROLE_MIN_RAM_GB), plus "not stated" for the roles that do not require it.
+# omnibus requires a size. rc=1 on back. Same rule the builder enforces, so a size
+# offered here is one the build accepts.
+ram_screen() {
+    local role="$1" board="$2" floor skus items=() sz pick
+    # shellcheck source=scripts/_roles-lib.sh
+    . "${REPO_DIR}/scripts/_roles-lib.sh"
+    floor="$(hugmesh_role_min_ram_gb "${role}" 2>/dev/null || echo 0)"
+    skus="$(_hm_role_lookup "${HUGMESH_BOARD_RAM_GB}" "${board}" 2>/dev/null || echo "4,8,16")"
+    [ "${role}" = omnibus ] || items+=(none "not stated — the build does not check the RAM")
+    local offered=0
+    for sz in ${skus//,/ }; do
+        [ "${sz}" -ge "${floor}" ] && { items+=("${sz}" "${sz} GB"); offered=1; }
+    done
+    # A board not sold with enough RAM for the role (a Pi 4 omnibus: 8 GB at most,
+    # omnibus needs 16) gets the builder's own refusal, not an empty picker.
+    if [ "${offered}" = 0 ]; then
+        warn "${board} is not sold with the ${floor} GB of RAM --role ${role} needs, so the build refuses it. Pick another board or another role."
+        return 1
+    fi
+    pick="$(ui_menu "Board RAM" "How much RAM does the ${board} you will flash have? (--ram-gb; ${role} needs at least ${floor} GB$([ "${role}" = omnibus ] && echo ', and omnibus requires you to say'); sizes below that are not offered):" \
+        "${items[@]}" back "‹ back")" || return 1
+    [ "${pick}" = back ] && return 1
+    [ "${pick}" = none ] && pick=""
+    OPT_RAM_GB="${pick}"
+    return 0
+}
+
 # Build a single role (pick arch then role).
 single_role_screen() {
     local arch role board kflavor
@@ -1593,6 +2073,7 @@ single_role_screen() {
                 pki "pki      — cluster PKI / control" \
                 backend "backend  — backend services node" \
                 frontend "frontend — gateway / UI node" \
+                omnibus "omnibus  — every cluster role on ONE 16 GB Pi 5 (you pick the RAM next; a Pi 4 is too small)" \
                 desktop "desktop  — arm64 client image (compose with --standalone for FDE)" \
                 back "‹ back")" || return 0
             [ "${role}" = back ] && return 0
@@ -1610,10 +2091,16 @@ single_role_screen() {
                 warn "--board rpi3 only composes onto --role desktop (1GB RAM is not enough headroom for the k8s cluster-node stack) — the build will hard-error for role '${role}'. Pick 'desktop', or choose rpi4/rpi5 for ${role}."
             fi
             OPT_RPI_BOARD="${board}"
+            if [ "${role}" != desktop ]; then
+                ram_screen "${role}" "${board}" || return 0
+            fi
             # --standalone only composes onto --role desktop — the masked secrets
             # prompt is only meaningful there (a cluster-node role would just
             # ignore/reject --local-pass/--luks-pass).
-            [ "${role}" = desktop ] && arm_secrets_prompt "Pi ${role} (${OPT_RPI_BOARD})"
+            if [ "${role}" = desktop ]; then
+                arm_secrets_prompt "Pi ${role} (${OPT_RPI_BOARD})" required || return 0
+                desktop_prebuild rpi-desktop "Pi desktop (${OPT_RPI_BOARD})" || return 0
+            fi
             save_conf
             build_make_cmd "rpi-${role}" "Pi ${role} (${OPT_RPI_BOARD}, ${OPT_PATH}, ENV=${OPT_ENV})" 1
             launch_build ;;
@@ -1635,6 +2122,11 @@ single_role_screen() {
             [ "${role}" = back ] && return 0
             case "${role}" in
                 standalone-thin|standalone-thick|standalone-unaffiliated) standalone_screen "${role}" ;;
+                laptop|chromebook|desktop)
+                   desktop_prebuild "x86-${role}" "x86 ${role}" || return 0
+                   save_conf
+                   build_make_cmd "x86-${role}" "x86 ${role} (${OPT_PATH}, ENV=${OPT_ENV})" 1
+                   launch_build ;;
                 *) build_make_cmd "x86-${role}" "x86 ${role} (${OPT_PATH}, ENV=${OPT_ENV})" 1
                    launch_build ;;
             esac ;;
@@ -1661,14 +2153,12 @@ x86-only options (cluster services, edge-AI models, branding overrides) do not a
                 back "‹ back")" || return 0
             [ "${board}" = back ] && return 0
             OPT_JETSON_BOARD="${board}"
-            kflavor="$(ui_menu "Jetson kernel" "Kernel route (--kernel-flavor; current: ${OPT_JETSON_KFLAVOR}):" \
-                mainline "mainline — gentoo-sources, buildable (DEFAULT; NO CUDA)" \
-                l4t "l4t      — NVIDIA L4T/CUDA kernel (documented STUB, not buildable yet)" \
-                back "‹ back")" || return 0
-            [ "${kflavor}" = back ] && return 0
-            OPT_JETSON_KFLAVOR="${kflavor}"
+            jetson_kernel_menu || return 0
             # --standalone only composes onto --role desktop, same reasoning as rpi5.
-            [ "${role}" = desktop ] && arm_secrets_prompt "Jetson ${role} (${OPT_JETSON_BOARD})"
+            if [ "${role}" = desktop ]; then
+                arm_secrets_prompt "Jetson ${role} (${OPT_JETSON_BOARD})" required || return 0
+                desktop_prebuild jetson-desktop "Jetson desktop (${OPT_JETSON_BOARD})" || return 0
+            fi
             save_conf
             build_make_cmd "jetson-${role}" "Jetson ${role} (${OPT_JETSON_BOARD}, ${OPT_PATH}, ENV=${OPT_ENV}) [EXPERIMENTAL]" 1
             launch_build ;;
@@ -1683,12 +2173,27 @@ x86-only options (cluster services, edge-AI models, branding overrides) do not a
             # --standalone/--encrypt-root) stays reachable via 'Extra builder
             # flags' (the escape hatch).
             local flavor
+            role="$(ui_menu "Orange Pi 5 role" "What should this Orange Pi 5 / 5 Plus be? EXPERIMENTAL — hardware validation pending:" \
+                desktop "desktop  — the light desktop (live and/or installer)" \
+                pki "pki      — cluster PKI / control plane node (installer only)" \
+                backend "backend  — backend services node (installer only)" \
+                frontend "frontend — gateway / UI node (installer only)" \
+                omnibus "omnibus  — every cluster role on ONE board (16 GB+ RAM; installer only)" \
+                back "‹ back")" || return 0
+            [ "${role}" = back ] && return 0
             board="$(ui_menu "Orange Pi 5 board" "Board variant (--board; current: ${OPT_ORANGEPI5_BOARD}). EXPERIMENTAL — hardware validation pending, see specs-orangepi5/README.md:" \
                 orange-pi-5-plus "orange-pi-5-plus — RK3588: dual 2.5GbE, PCIe3.0x4 NVMe, dual HDMI+HDMI-in (DEFAULT)" \
                 orange-pi-5 "orange-pi-5      — RK3588S: fewer PCIe lanes, single NIC, single HDMI" \
                 back "‹ back")" || return 0
             [ "${board}" = back ] && return 0
             OPT_ORANGEPI5_BOARD="${board}"
+            if [ "${role}" != desktop ]; then
+                ram_screen "${role}" "${board}" || return 0
+                save_conf
+                build_make_cmd "orangepi5-${role}" "Orange Pi 5 ${board} ${role} node (installer, ${OPT_PATH}, ENV=${OPT_ENV}) [EXPERIMENTAL]" 1
+                launch_build
+                return 0
+            fi
             flavor="$(ui_menu "Orange Pi 5 flavor" "Image flavor (--flavor; current: ${OPT_ORANGEPI5_FLAVOR}):" \
                 both "both       — live + installer (DEFAULT)" \
                 live "live       — ephemeral USB/microSD boot" \
@@ -1696,7 +2201,8 @@ x86-only options (cluster services, edge-AI models, branding overrides) do not a
                 back "‹ back")" || return 0
             [ "${flavor}" = back ] && return 0
             OPT_ORANGEPI5_FLAVOR="${flavor}"
-            arm_secrets_prompt "Orange Pi 5 ${board}"
+            arm_secrets_prompt "Orange Pi 5 ${board}" required || return 0
+            desktop_prebuild orangepi5 "Orange Pi 5 ${board} desktop" || return 0
             save_conf
             build_make_cmd orangepi5 "Orange Pi 5 ${board} (${flavor}, ${OPT_PATH}, ENV=${OPT_ENV}) [EXPERIMENTAL]" 1
             launch_build ;;
@@ -1802,6 +2308,18 @@ x86-only options (cluster services, edge-AI models, branding overrides) do not a
             # --standalone/--encrypt-root) stays reachable via 'Extra builder
             # flags' (the escape hatch).
             local wflavor
+            role="$(ui_menu "Orange Pi 4 LTS role" "What should this Orange Pi 4 LTS be? EXPERIMENTAL — hardware validation pending. It has 4 GB of RAM and 16 GB of eMMC, so frontend is its only cluster node role (no pki, backend or omnibus):" \
+                desktop "desktop  — the light desktop (live and/or installer)" \
+                frontend "frontend — gateway / UI node (installer only)" \
+                back "‹ back")" || return 0
+            [ "${role}" = back ] && return 0
+            if [ "${role}" = frontend ]; then
+                ram_screen "${role}" orange-pi-4-lts || return 0
+                save_conf
+                build_make_cmd "orangepi4-lts-${role}" "Orange Pi 4 LTS ${role} node (installer, ${OPT_PATH}, ENV=${OPT_ENV}) [EXPERIMENTAL]" 1
+                launch_build
+                return 0
+            fi
             wflavor="$(ui_menu "Orange Pi 4 LTS flavor" "Image flavor (--flavor; current: ${OPT_ORANGEPI4LTS_FLAVOR}). EXPERIMENTAL — hardware validation pending, see specs-orangepi4-lts/README.md:" \
                 both "both       — live + installer (DEFAULT)" \
                 live "live       — ephemeral microSD/USB boot" \
@@ -1809,7 +2327,8 @@ x86-only options (cluster services, edge-AI models, branding overrides) do not a
                 back "‹ back")" || return 0
             [ "${wflavor}" = back ] && return 0
             OPT_ORANGEPI4LTS_FLAVOR="${wflavor}"
-            arm_secrets_prompt "Orange Pi 4 LTS light desktop"
+            arm_secrets_prompt "Orange Pi 4 LTS light desktop" required || return 0
+            desktop_prebuild orangepi4-lts "Orange Pi 4 LTS light desktop" || return 0
             save_conf
             build_make_cmd orangepi4-lts "Orange Pi 4 LTS light desktop (${wflavor}, ${OPT_PATH}, ENV=${OPT_ENV}) [EXPERIMENTAL]" 1
             launch_build ;;
@@ -1841,7 +2360,7 @@ standalone_screen() {
         [ "${unaff}" = yes ] && home_l="mode=${OPT_HOME_MODE:-default} enc=${OPT_HOME_ENCRYPTED}   (no source seed)"
         local -a items=(
             user    "Local user ......... ${OPT_SA_USER}"
-            pass    "Local password ..... $([ -n "${SA_LOCAL_PASS}" ] && echo '(set)' || echo '(unset → random at first boot)')"
+            pass    "Local password ..... $([ -n "${SA_LOCAL_PASS}" ] && echo '(set)' || echo '(unset — REQUIRED to build)')"
             gpu     "GPU driver ......... ${OPT_SA_GPU}"
             steam   "Steam delivery ..... ${OPT_SA_STEAM}  (library on /media/Steam)"
             media   "Media data ......... ${media_l}"
@@ -1861,13 +2380,14 @@ standalone_screen() {
             kernel  "Kernel built-in .... ${OPT_SA_KBUILTIN}   (=y vs modules)"
             egress  "Egress VPN ......... ${OPT_SA_EGRESS:-<none>}"
             luks    "Unattended LUKS pass $([ -n "${SA_LUKS_PASS}" ] && echo '(set — advanced)' || echo '(installer prompts — recommended)')"
+            desktop "$(desktop_label "x86-${role}")"
             build   "★ BUILD this image (live ISO + stage4 + .fs.tar.xz + installer ISO)"
             back    "‹ back"
         )
         choice="$(ui_menu "Standalone ${weight}" "${prompt}" "${items[@]}")" || return 0
         case "${choice}" in
             user)    OPT_SA_USER="$(ui_input "User" "Local login user name" "${OPT_SA_USER}")" ;;
-            pass)    SA_LOCAL_PASS="$(ui_password "Password" "Password for ${OPT_SA_USER} (blank = random one-time at first boot)" "${SA_LOCAL_PASS}")" ;;
+            pass)    SA_LOCAL_PASS="$(ui_password_confirmed "Password" "Login password for ${OPT_SA_USER} (you log in with this at the desktop greeter; hashed at build time, never saved)" "${SA_LOCAL_PASS}")" ;;
             gpu)     OPT_SA_GPU="$(ui_menu "GPU driver" "Video card / driver (FREE = open, no EULA — the default):" \
                          all-free "All free (any GPU; NVIDIA=nouveau) — default" \
                          nvidia-free "NVIDIA free (nouveau)" \
@@ -1901,7 +2421,15 @@ standalone_screen() {
             kernel)  OPT_SA_KBUILTIN="$([ "${OPT_SA_KBUILTIN}" = yes ] && echo no || echo yes)" ;;
             egress)  OPT_SA_EGRESS="$(ui_input "Egress VPN" "Path to a WireGuard .conf / OpenVPN .ovpn (empty = none)" "${OPT_SA_EGRESS}")" ;;
             luks)    SA_LUKS_PASS="$(ui_password "Unattended LUKS" "Bake an unattended LUKS passphrase into the installer ISO (ADVANCED; blank = installer prompts at install)" "${SA_LUKS_PASS}")" ;;
+            desktop) desktop_screen "x86-${role}" "x86 ${role}" ;;
             build)   save_conf
+                     # A standalone image has no KEYS stick and no SSO: this password
+                     # IS the only way in (root is locked). Refuse rather than build an
+                     # image whose login is a random one-time password on a console.
+                     if [ -z "${OPT_SA_USER}" ] || [ -z "${SA_LOCAL_PASS}" ]; then
+                         ui_msg "Login required" "Set the local user and its password (the 'Local password' item) before building. A standalone image has no other login: root is locked and there is no KEYS stick or SSO."
+                         continue
+                     fi
                      if [ "${unaff}" = yes ]; then
                          build_make_cmd "x86-${role}" "x86 ${role} UNAFFILIATED plain Gentoo desktop (${OPT_PATH}, ENV=${OPT_ENV})" 1
                      else
@@ -2277,7 +2805,7 @@ _deploy_run() {
             if [ "${rc}" -eq 0 ]; then say "cloud-deploy ${verb}: OK"; else warn "cloud-deploy ${verb}: exit ${rc}"; fi
             # Pause so the driver's output survives the next menu redraw — but only
             # when a human is actually attached (tests call this with stdin redirected).
-            if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty || true; fi
+            if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty 2>/dev/null || true; fi
             ;;
         *)
             local out
@@ -2369,7 +2897,10 @@ frite_screen() {
         back "‹ back")" || return 0
     [ "${desk}" = back ] && return 0
     OPT_FRITE_DESKTOP="${desk}"
-    arm_secrets_prompt "Frite ${board}"
+    if [ "${OPT_FRITE_DESKTOP}" = none ]; then arm_secrets_prompt "Frite ${board}"; else
+        arm_secrets_prompt "Frite ${board}" required || return 0
+        desktop_prebuild frite "Frite ${board} light desktop" || return 0
+    fi
     save_conf
     build_make_cmd frite "Frite ${board} (${flavor}, desktop=${OPT_FRITE_DESKTOP})" 1
     launch_build
@@ -2611,7 +3142,7 @@ _phone_run() {
     if [ "${rc}" -eq 0 ]; then say "phone-wizard ${verb}: OK"; else warn "phone-wizard ${verb}: exit ${rc}"; fi
     # Pause so the driver's output survives the next menu redraw — but only when a
     # human is actually attached (tests call this with stdin redirected).
-    if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty || true; fi
+    if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty 2>/dev/null || true; fi
     return 0
 }
 
@@ -2817,7 +3348,7 @@ _quest_run() {
     if [ "${rc}" -eq 0 ]; then say "phone-wizard ${verb} (quest): OK"; else warn "phone-wizard ${verb} (quest): exit ${rc}"; fi
     # Pause so the driver's output survives the next menu redraw — but only when a
     # human is actually attached (tests call this with stdin redirected).
-    if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty || true; fi
+    if [ -t 0 ]; then read -r -p "press Enter to return to the menu… " _ </dev/tty 2>/dev/null || true; fi
     return 0
 }
 

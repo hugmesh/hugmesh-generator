@@ -106,7 +106,7 @@ spring:
             - id: remote-deeplink-to-host-shell
               uri: http://hugmesh-host-shell:8080
               predicates:
-                - Path=/social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/admin/**,/mod/**,/user/**
+                - Path=/social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/admin/**,/mod/**,/user/**,/games/**
                 - Header=Accept, .*text/html.*
             - id: matrix-ui
               uri: http://hugmesh-matrix-ui:80
@@ -410,14 +410,57 @@ spring:
             # Deliberately NO gateway_route_access row (optional-services.yaml
             # games.routeAccessRows has no /_remotes entry): per-slug access is
             # the gateway's own ResourceAccessFilter "game" pattern on this very
-            # path — ROLE_ADMIN/ROLE_GAME-MASTER pass, others need a
-            # resource_access grant (none seeded locally; see stack docs).
+            # path. Since the games member screens (2026-10-28) that filter has
+            # a ROLE_GAMES FLOOR: a ROLE_GAMES holder passes for resource_type
+            # 'game' with no per-slug grant (next to the ROLE_ADMIN /
+            # ROLE_GAME-MASTER bypass); 'session' tuples and non-holders stay
+            # grant-gated (none seeded locally). Per-game visibility is the
+            # games BFF's game_access (catalog filter + launch 403), not a
+            # per-slug gateway grant — no writer for those exists.
             - id: wasm-fragment
               uri: http://hugmesh-wasm-fragment:8080
               predicates:
                 - Path=/_remotes/wasm-fragment/**
               filters:
                 - StripPrefix=2
+            # The games BFF + the `games` federation remote (`games` profile —
+            # make stack-up GAMES=1; compose.games.yaml). Like wasm-fragment
+            # above, BOTH resolve only when that profile is up: with the profile
+            # off the upstream names do not resolve and the gateway answers 503
+            # on /games/api/** and /games/**, which the remote's screens surface
+            # as "The games service is not reachable on this deployment".
+            #
+            # ORDER MATTERS, twice. games-bff (/games/api/**) must precede
+            # games-ui (/games/**) or the remote's nginx would swallow every API
+            # call; and both sit after remote-deeplink-to-host-shell (whose Path
+            # list carries /games/**) so an HTML navigation to /games/... boots
+            # the SHELL (which then mounts the remote's routes), while
+            # remoteEntry.json, chunks and fetch() calls — no Accept: text/html
+            # — fall through to the two routes here. The remote is built with
+            # --base-href=/games/ and the BFF serves /api/**, so StripPrefix=1
+            # on both: /games/remoteEntry.json -> /remoteEntry.json on the
+            # remote's docroot, /games/api/games -> /api/games on the BFF.
+            #
+            # Route-access rows (optional-services.yaml games.routeAccessRows +
+            # 20-schema.sql): /games/api/admin/** ROLE_GAMES_ADMIN;
+            # /games/api/** and /games/** ROLE_GAMES|ROLE_ADMIN. The
+            # remote's bundle bytes live under /games/, never /games/admin/, so
+            # the pre-existing /games/admin/** ROLE_GAMES_ADMIN row keeps gating
+            # only the admin HTML path. The id MUST stay `games-ui`:
+            # tests/scripts/test-deeplink-remote-coverage.sh derives the
+            # deep-link contract from `*-ui` route ids.
+            - id: games-bff
+              uri: http://hugmesh-games-bff:8080
+              predicates:
+                - Path=/games/api/**
+              filters:
+                - StripPrefix=1
+            - id: games-ui
+              uri: http://hugmesh-games-ui:8080
+              predicates:
+                - Path=/games/**
+              filters:
+                - StripPrefix=1
             # DB-hosted module-federation FRAGMENT bundles (static fleet).
             #
             # TARGETS THE WEB HALF, NOT THE SYNC APP. This route used to read
@@ -487,6 +530,16 @@ spring:
             # with the mTLS tuwunel-proxy:4443 — specs/cluster/apps/20-gateway-be.yaml).
             # Resolves only when the social tier is up (`make stack-up SOCIAL=1`),
             # exactly like the phpbb/mastodon routes above.
+            # The browser hops of the homeserver's single sign-on (m.login.sso) for a person's own Matrix app. A browser that
+            # is also signed in to the site carries the platform session, which this gateway turns into an Authorization header;
+            # tuwunel would read that as a (wrong) Matrix access token and answer M_UNKNOWN_TOKEN. These hops are anonymous to
+            # the homeserver, so the header goes off (the homeserver's own nonce cookie must still reach it). Declared BEFORE matrix-cs-api (first match wins).
+            - id: matrix-sso-hops
+              uri: http://tuwunel:8008
+              predicates:
+                - Path=/_matrix/client/v3/login/sso/**,/_matrix/client/r0/login/sso/**,/_matrix/client/unstable/login/sso/**,/_matrix/client/unstable/org.matrix.msc2858/login/sso/**
+              filters:
+                - RemoveRequestHeader=Authorization
             - id: matrix-cs-api
               uri: http://tuwunel:8008
               predicates:
@@ -555,10 +608,42 @@ spring:
                 - Path=/api/v1/**,/api/v2/**
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
+            # Sign-in for a person's OWN Matrix app (m.login.sso). The homeserver sends the browser here; user-bff checks the
+            # site session and the Matrix external-client right and sends it back to the homeserver with a code. The
+            # homeserver's own token + userinfo calls go straight to user-bff on the internal network, never this door.
+            - id: matrix-sso-authorize
+              uri: http://hugmesh-user-bff-api:8080
+              predicates:
+                - Path=/oauth/matrix/authorize
+              filters:
+                - SetPath=/bff/user/matrix-sso/authorize
             - id: mastodon-oauth
               uri: http://mastodon-web:3000
               predicates:
                 - Path=/oauth/**
+              filters:
+                - SetRequestHeader=X-Forwarded-Proto, https
+            # ── Browser-based OAuth for a person's OWN Mastodon app (Tusky, Ivory) ─────
+            # The app registers (/api/v1/apps) and then opens /oauth/authorize in the user's browser. Mastodon
+            # bounces a browser that has no Mastodon session to /auth/sign_in, and a person who came in through the
+            # platform's single sign-on has no Mastodon password. Before this route /auth/sign_in fell through to the
+            # SPA shell (200 text/html, then a client-side hop to /user): the app's sign-in just never finished.
+            # The sign-in page is answered by user-bff instead: it checks, from the platform session, who the person
+            # is and that they were GRANTED the external-client right, signs that one account in to Mastodon and
+            # sends the browser back to /oauth/authorize carrying Mastodon's own session cookie. Mastodon's own
+            # consent screen, code and token endpoint then run unchanged. A person without the right gets a 403.
+            # (The compose lane has real Mastodon; the cluster lane's Akkoma has its own OAuth form.)
+            - id: mastodon-web-sign-in
+              uri: http://hugmesh-user-bff-api:8080
+              predicates:
+                - Path=/auth/sign_in
+              filters:
+                - SetPath=/bff/user/mastodon/web-sign-in
+            # Mastodon's authorize / consent page loads its own scripts and styles from these.
+            - id: mastodon-web-assets
+              uri: http://mastodon-web:3000
+              predicates:
+                - Path=/packs/**,/custom.css
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
             # hugmesh.net/be/** -> the backend gateway (StripPrefix drops /be).

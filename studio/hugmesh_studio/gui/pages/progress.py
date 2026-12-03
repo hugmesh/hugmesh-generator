@@ -65,18 +65,24 @@ from .. import build_supervisor
 from .. import console
 from .. import flag_badges
 from ..tray import write_build_status
-from ...core import build_sessions
+from ...core import build_sessions, domain_ca_keys
 from ...core.build_driver import ElevationRefused, guard_elevation
 from ...core import flash_targets, flash_validate
 from ...core import qemu_tests
 from ...core import secret_files
+from ...core.config import standalone_login_problem
 from ...core.emerge_packages import (
     EmergePackageParser, GROUP_UNKNOWN, PackageProgress, STEP_DONE, STEP_FAILED,
     STEP_QUEUED, find_package_log)
 from ...core.progress_parse import ProgressParser, platform_phases, strip_ansi
-from ...core.stage_tracker import StageTracker
+from ...core.stage_tracker import DONE as STAGE_DONE, StageTracker
+from ...core import kernel_reconfig
+from ...core import rerun_step
 from ...core.worklist_driver import WorklistDriver
+from ._images_mesh import LocalMeshPanel
+from ._kernel_reconfig_panel import KernelReconfigPanel
 from ._widgets import hold_thread, label_finish_as_exit
+from ._scroll import scrollable
 
 # Residual control bytes AFTER strip_ansi() — a bare ESC that formed no complete
 # SGR/CSI sequence, plus BEL/BS/CR/VT/FF (the x86 emerge stream carries CR from its
@@ -92,6 +98,33 @@ def _display_safe(line: str) -> str:
     paints a BOX (the operator's 2026-07-17 report). Idempotent and lossless for real
     text — it only removes bytes that could never render."""
     return _C0_RE.sub("", strip_ansi(line))
+
+
+# PowerShell treats all four of these as a single quote inside a '...' string, and a
+# quote in that string is escaped by doubling it (CodeGeneration's own rule).
+_PS_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
+def powershell_quote(text: str) -> str:
+    """``text`` as a PowerShell single-quoted literal: nothing in it expands ($name,
+    backtick escapes), unlike the double-quoted form."""
+    return "'" + "".join(ch * 2 if ch in _PS_SINGLE_QUOTES else ch for ch in text) + "'"
+
+
+def powershell_follow_command(path: str, *, exists: bool = True) -> str:
+    """The Windows twin of ``tail -F -n +1 PATH`` for the log help and its Copy button.
+
+    -LiteralPath, not the positional -Path: -Path is a wildcard, so an output dir such
+    as ``D:\\Builds [2026]`` resolved to nothing and PowerShell then even rejected -Wait
+    ("A parameter cannot be found that matches parameter name 'Wait'"). Get-Content
+    also fails on a file that does not exist yet, where tail -F waits for it; a queued
+    image's log is created only when its build starts, so that case waits first."""
+    q = powershell_quote(path)
+    follow = f"Get-Content -LiteralPath {q} -Wait -Tail 50"
+    if exists:
+        return follow
+    return (f"while (-not (Test-Path -LiteralPath {q})) {{ Start-Sleep -Seconds 1 }}; "
+            + follow)
 
 
 # THE flash confirmation (#337). A module-level override point on purpose: headless tests
@@ -228,6 +261,25 @@ _LOG_MAX_BLOCKS = 20000
 # (Qt greys a disabled QToolButton; the :disabled rule below pins the grey rather than
 # trusting the active style) and carries the honest reason as its tooltip. It enables per
 # job, the moment THAT job's emerge phase really starts — see ProgressPage._sync_pkg_expand.
+# "Kernel config…" (core/kernel_reconfig.py) — on the Build kernel STAGE row's Flags cell
+# (only package rows write flag text there). Same one-way latch as the package button:
+# created disabled, enabled once THIS job's kernel stage is DONE (_sync_kernel_btn).
+_KERNEL_BTN_TEXT = "Kernel config…"
+_RERUN_BTN_TEXT = "↻"      # icon only: the stage row also holds "Kernel config…" in a 180px cell; the
+                            # accessible name and tooltip say "Rerun from <stage>"
+_KERNEL_BTN_HINT = "available once this image's Build kernel step has finished"
+_KERNEL_BTN_READY_HINT = ("Open menuconfig for this image's kernel in its own terminal "
+                          "window, then rebuild + re-sign + repackage with the change")
+
+
+def _kernel_stage_index(platform: str) -> int | None:
+    """Index of the "kernel" phase in the platform's progress table (None: it has none)."""
+    for i, ph in enumerate(platform_phases(platform or "x86")):
+        if ph.get("id") == kernel_reconfig.KERNEL_STAGE:
+            return i
+    return None
+
+
 _PKG_EXPAND_TEXT = "Packages ▸"
 _PKG_EXPAND_HINT = "packages appear once the build reaches the emerge phase"
 _PKG_EXPAND_READY_HINT = ("Show this image's packages — expands its emerge groups "
@@ -390,6 +442,53 @@ class _DetachedLogWindow(QtWidgets.QWidget):
         ev.accept()
 
 
+class _FloorSplitter(QtWidgets.QSplitter):
+    """The tree/log splitter. Its preferred height is its MINIMUM.
+
+    The page lives in a scroll area (pages/_scroll.scrollable). When a word-wrapped
+    label is shown on the page, the content layout has height-for-width. This happens
+    with the saved-mesh banner, the flash progress label or the "flashing cannot work
+    here" note. QScrollArea then sizes the content to the layout's heightForWidth(),
+    and QBoxLayout adds up PREFERRED heights for that. The tree and the log each prefer
+    about 200 px, so the splitter asked for 649 px against a 299 px minimum.
+
+    Measured: after an all-ok mesh run with the banner shown, the content was 941 px
+    tall at EVERY window size. There was a page scrollbar even at 1920x1040, and the log
+    and the Flash group were below the fold. With the splitter preferring its minimum,
+    the content is its real minimum when the window is small and the viewport when it
+    is not. The splitter is the one stretch item, so it still takes all the spare
+    height, as before."""
+
+    def sizeHint(self):
+        return self.minimumSizeHint()
+
+
+class _WrapLabel(QtWidgets.QLabel):
+    """A word-wrapped label whose MINIMUM height is what its text needs at its width.
+
+    Used for the two wrapped labels inside the splitter's panes: the footer under the
+    tree and the watch-it-in-a-terminal help under the log. QSplitter does no
+    height-for-width. It never gives a pane less than the pane's minimumSizeHint, but a
+    wrapped QLabel's minimumSizeHint is computed at a width Qt picks, not the label's
+    real width. So the tree pane's minimum did not include the footer's real lines. With
+    the pane at its minimum, the three-line footer ("mesh manifest written: ...", one
+    key-zip per node) was drawn over the job rows (GUI-13).
+
+    Here the minimum follows heightForWidth(width()). A width change re-asks the layout,
+    so the floor stays right when the window is resized."""
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        if self.text() and self.width() > 0:
+            hint.setHeight(max(hint.height(), self.heightForWidth(self.width())))
+        return hint
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.updateGeometry()
+
+
 class _Row:
     """The per-image UI + parse state (one worklist entry)."""
 
@@ -460,6 +559,19 @@ class _Row:
         # finished build keeps its packages browsable). See ProgressPage._sync_pkg_expand.
         self.pkg_btn: QtWidgets.QToolButton | None = None
         self.pkg_expandable = False
+        # the "Kernel config…" affordance on the Build kernel stage row + its one-way latch
+        self.platform = platform or "x86"
+        self.kernel_btn: QtWidgets.QToolButton | None = None
+        self.kernel_stage: int | None = None
+        self.kernel_ready = False
+        # the per-stage rerun icons (core/rerun_step.py), keyed by stage index
+        self.rerun_btns: dict[int, QtWidgets.QToolButton] = {}
+
+
+def _stage_id(row: "_Row", j: int) -> str:
+    """The progress-table id of ``row``'s stage ``j`` (the table its tracker was built from)."""
+    phases = platform_phases(row.platform or "x86")
+    return phases[j].get("id", "") if 0 <= j < len(phases) else ""
 
 
 class ProgressPage(QtWidgets.QWizardPage):
@@ -481,7 +593,16 @@ class ProgressPage(QtWidgets.QWizardPage):
         # button starts nothing and writes nothing, it only closes the Studio, so it
         # says Exit (_widgets.label_finish_as_exit).
         label_finish_as_exit(self)
-        lay = QtWidgets.QVBoxLayout(self)
+        # The page scrolls (pages/_scroll.py); the tree and the log inside it still
+        # scroll themselves. Its minimum is the total-bar block, the tree's minimum, the
+        # log header and, after a run, the saved-mesh banner, the footer lines and the
+        # Flash group. Before an outer scroll area that came to 462-671 px, in the 405 px
+        # page of the 942x552 netbook window. Qt grew the window past a 600 px screen,
+        # or laid the page out below its minimum and drew the footer over the job rows
+        # (GUI-13). With the scroll area the content keeps its minimum and the page
+        # scrolls. Where the page has room, the content fills the viewport and the
+        # splitter below still takes all the spare height.
+        lay = scrollable(self)
 
         # ── view controls: a single "Configure view" entry point above everything
         # else, so the operator can add/remove columns without hunting for a header
@@ -501,6 +622,76 @@ class ProgressPage(QtWidgets.QWizardPage):
         view_row.addWidget(self.configure_view_btn)
         lay.addLayout(view_row)
 
+        # ── RESTART: re-enter the Login Password IN PLACE (PR #860 round 1) ──────────
+        # The login password is never saved (SECRET_FIELDS), so a restarted session
+        # whose dispatch carried one comes back with it EMPTY. That used to end at
+        # "Preflight FAILED" for a standalone image (the operator had to Redo the whole
+        # walk) and, for the cloud/mesh desktops, silently built an image whose local
+        # account had no build-time password. Ask for it here, inline (never a modal:
+        # this runs from initializePage), and dispatch once it is typed twice.
+        self.relogin = QtWidgets.QGroupBox("Login Password needed to restart")
+        rl = QtWidgets.QVBoxLayout(self.relogin)
+        self.relogin_note = QtWidgets.QLabel(
+            "This build used a Login Password — the password the image's local account "
+            "logs in with. It is never saved with a session or config, so type it again "
+            "to restart. Nothing has been dispatched yet.")
+        self.relogin_note.setWordWrap(True)
+        rl.addWidget(self.relogin_note)
+        form = QtWidgets.QFormLayout()
+        self.relogin_pass = QtWidgets.QLineEdit()
+        self.relogin_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.relogin_pass.setPlaceholderText("you log in with this; hashed at build time")
+        self.relogin_confirm = QtWidgets.QLineEdit()
+        self.relogin_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.relogin_confirm.setPlaceholderText("type the same password again")
+        self.relogin_pass_label = QtWidgets.QLabel("Login Password")
+        self.relogin_confirm_label = QtWidgets.QLabel("Confirm Password")
+        form.addRow(self.relogin_pass_label, self.relogin_pass)
+        form.addRow(self.relogin_confirm_label, self.relogin_confirm)
+        #: which never-saved secret the box asks for: "local_pass" or "root_password"
+        self._relogin_field = "local_pass"
+        rl.addLayout(form)
+        self.relogin_err = QtWidgets.QLabel("")
+        self.relogin_err.setWordWrap(True)
+        self.relogin_err.setStyleSheet("color: #c62828;")
+        rl.addWidget(self.relogin_err)
+        brow = QtWidgets.QHBoxLayout()
+        brow.addStretch(1)
+        self.relogin_btn = QtWidgets.QPushButton("Start build")
+        self.relogin_btn.setEnabled(False)
+        self.relogin_btn.clicked.connect(self._relogin_submit)
+        brow.addWidget(self.relogin_btn)
+        rl.addLayout(brow)
+        self.relogin_pass.textChanged.connect(self._relogin_sync)
+        self.relogin_confirm.textChanged.connect(self._relogin_sync)
+        self.relogin_confirm.returnPressed.connect(self._relogin_submit)
+        self.relogin.setVisible(False)
+        lay.addWidget(self.relogin)
+
+        # RERUN FROM A STEP (core/rerun_step.py): the operator's "rerun icon after each
+        # finished step, to stop and prompt to be sure, then retry the build from that
+        # point". The icon on a stage row opens this inline confirmation (never a modal:
+        # page logic must not block the offscreen suite); confirming stops a running
+        # build first, then dispatches the session again from that step.
+        self.rerun_box = QtWidgets.QGroupBox("Rerun from a step")
+        rr = QtWidgets.QVBoxLayout(self.rerun_box)
+        self.rerun_note = QtWidgets.QLabel("")
+        self.rerun_note.setWordWrap(True)
+        rr.addWidget(self.rerun_note)
+        rrow = QtWidgets.QHBoxLayout()
+        rrow.addStretch(1)
+        self.rerun_cancel_btn = QtWidgets.QPushButton("Cancel")
+        self.rerun_cancel_btn.clicked.connect(self._rerun_cancel)
+        rrow.addWidget(self.rerun_cancel_btn)
+        self.rerun_go_btn = QtWidgets.QPushButton("Rerun from here")
+        self.rerun_go_btn.clicked.connect(self._rerun_confirm)
+        rrow.addWidget(self.rerun_go_btn)
+        rr.addLayout(rrow)
+        self.rerun_box.setVisible(False)
+        self._rerun_ask: tuple[int, int] | None = None       # (row index, stage index) shown
+        self._rerun_pending: tuple[int, int] | None = None   # confirmed; waiting for the stop
+        lay.addWidget(self.rerun_box)
+
         # ── OVERALL / TOTAL progress (across the WHOLE worklist) — a prominent block
         # ABOVE the per-image rows. It is a pure READER of the existing
         # _aggregate_percent() (the same number the #339 tray badge uses), so it invents
@@ -519,6 +710,11 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.total_bar.setMinimumHeight(26)
         self.total_bar.setStyleSheet(self._TOTAL_BAR_QSS.format(chunk="#1a73e8"))  # blue
         lay.addWidget(self.total_bar)
+        # THIS MESH (operator ask 2026-11-09): the dispatch save of the node-image
+        # mesh, and its local copy while the images build. Hidden unless the Build
+        # screen asked for either; nothing in it can fail or stop the build.
+        self.local_mesh = LocalMeshPanel()
+        lay.addWidget(self.local_mesh)
 
         # ── NESTED, DRILLABLE job/stage tree (GitHub-Actions style) — replaces the flat
         # QVBoxLayout-of-QFrames. A QTreeWidget (the established Studio idiom, cf.
@@ -549,7 +745,13 @@ class ProgressPage(QtWidgets.QWizardPage):
         # per-badge child widgets — a real build has 300+ packages) and keeps every column
         # hidden until a row gives it content.
         self.flag_columns = flag_badges.FlagColumns(self.tree, _FLAG_COLS)
-        self.tree.setMinimumHeight(180)
+        # 100, down from 180: the header and about three job rows. The splitter gives
+        # the tree two shares of any spare height, so this is a FLOOR and not its size.
+        # Every pixel of it is page minimum, though. Measured on a finished mesh run (the
+        # Flash group shown, no saved-mesh banner) in the 1040x780 window of a 1080p
+        # screen: 648 px of content at 180, in a 592 px viewport, so the page scrolled.
+        # At 100 the content is 498 px and fits (GUI-13; tests/test_wizard_netbook_fit.py).
+        self.tree.setMinimumHeight(100)
         # NO setMaximumHeight: the tree is the PRIMARY surface and must grow with the
         # window. It used to be capped at 340px, which (once the stretch below was fixed)
         # left a growing band of dead grey space under it inside its own splitter pane at
@@ -558,7 +760,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
 
-        self.footer = QtWidgets.QLabel("")
+        self.footer = _WrapLabel("")
         self.footer.setWordWrap(True)
         self.footer.setStyleSheet("color: gray;")
 
@@ -573,13 +775,42 @@ class ProgressPage(QtWidgets.QWizardPage):
         # A QSplitter fixes the proportions AND hands the operator the drag handle: the
         # tree pane gets stretch 2, the log pane stretch 1 (~2:1, log <= 1/3), and only the
         # LOG pane is collapsible — the tree can never be dragged shut.
-        self.splitter = QtWidgets.QSplitter(Qt.Orientation.Vertical)
+        self.splitter = _FloorSplitter(Qt.Orientation.Vertical)
 
         tree_pane = QtWidgets.QWidget()
         tree_lay = QtWidgets.QVBoxLayout(tree_pane)
         tree_lay.setContentsMargins(0, 0, 0, 0)
         tree_lay.addWidget(self.tree, 1)      # stretch 1: the tree absorbs the pane
         tree_lay.addWidget(self.footer)       # the footer rides directly under the tree
+        # ── "Kernel config…" pane (hidden until a job's button or context entry opens it)
+        # Under the tree, in the TREE pane; opening it collapses the docked log body to
+        # its header (the existing collapse control — Hide restores what was there).
+        # Measured at the smallest window (942x552): a group added under the splitter, or
+        # a third splitter pane, raised the page's minimum height from 466 to 597 px —
+        # past the window. With the log collapsed while it is open the page stays inside
+        # it. The splitter itself stays the two-pane tree/log splitter its sizing code is
+        # written for.
+        self.kernel_group = QtWidgets.QGroupBox("Kernel config")
+        kg = QtWidgets.QVBoxLayout(self.kernel_group)
+        kg.setContentsMargins(6, 4, 6, 4)
+        self.kernel_panel = KernelReconfigPanel(
+            self.wiz.generator_dir, show_title=False,
+            driver_factory=lambda: self._kernel_driver())
+        # scrolled: at the smallest window the panel's controls scroll inside the pane
+        # instead of adding their whole height to the page's minimum
+        kscroll = QtWidgets.QScrollArea()
+        kscroll.setWidgetResizable(True)
+        kscroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        kscroll.setMinimumHeight(90)
+        kscroll.setWidget(self.kernel_panel)
+        self.kernel_scroll = kscroll
+        kg.addWidget(kscroll, 1)
+        kclose = QtWidgets.QPushButton("Hide (back to the log)")
+        kclose.clicked.connect(self._hide_kernel_panel)
+        kg.addWidget(kclose, 0, Qt.AlignmentFlag.AlignRight)
+        self.kernel_group.setVisible(False)
+        self._kernel_log_was_collapsed: bool | None = None
+        tree_lay.addWidget(self.kernel_group, 1)
         self.splitter.addWidget(tree_pane)
 
         # the log PANEL (header row + log + watch-help) is the unit that collapses and
@@ -631,7 +862,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.log_help_row = QtWidgets.QWidget()
         help_lay = QtWidgets.QHBoxLayout(self.log_help_row)
         help_lay.setContentsMargins(0, 0, 0, 0)
-        self.log_help = QtWidgets.QLabel("")
+        self.log_help = _WrapLabel("")
         self.log_help.setWordWrap(True)
         self.log_help.setStyleSheet("color: gray;")      # greyed, like self.footer
         # greyed help the operator cannot copy is useless — make it a real selection.
@@ -652,6 +883,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.splitter.setStretchFactor(1, 1)      # log pane:  1 share  -> ~1/3
         self.splitter.setCollapsible(0, False)    # the tree can never be dragged shut
         self.splitter.setCollapsible(1, True)     # the log can
+
         lay.addWidget(self.splitter, 1)           # the splitter absorbs ALL spare height
 
         # ── post-build "Flash to a device" group (hidden until an all-ok run finishes) ──
@@ -711,6 +943,15 @@ class ProgressPage(QtWidgets.QWizardPage):
         fg.addWidget(self.flash_check_out)
         self.flash_group.setVisible(False)
         lay.addWidget(self.flash_group)          # below the splitter, beside the action bar
+        # Where flashing cannot work on this host (native Windows; WSL with no USB
+        # attached) there are never any targets, so the group above never appears.
+        # After an all-ok run this note takes its place and says why, with the fix.
+        self.flash_blocked_note = QtWidgets.QLabel()
+        self.flash_blocked_note.setWordWrap(True)
+        self.flash_blocked_note.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.flash_blocked_note.setVisible(False)
+        lay.addWidget(self.flash_blocked_note)
 
         # ── post-build FLASH PLAN table (#415, mesh / multi-entry) ────────────────
         # The Review page plans entry -> device. Until #415 the IMAGE half of that was
@@ -774,7 +1015,13 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.next_fail_btn.clicked.connect(self._next_failure)
         btns.addWidget(self.next_fail_btn)
         btns.addStretch(1)
-        lay.addLayout(btns)
+        # UNDER the scroll area, not in it. In the 942x552 netbook window a running
+        # build's content is taller than the page (413 px in a 364 px viewport), so it
+        # scrolls. Stop all must not be what scrolls off. Here the row is on screen at
+        # any window size, like the wizard's own buttons, and lines up with the content.
+        m = lay.contentsMargins()
+        btns.setContentsMargins(m.left(), 0, m.right(), m.bottom())
+        self.layout().addLayout(btns)
 
         self.driver: WorklistDriver | None = None
         self.worker: _WorklistWorker | None = None
@@ -1057,11 +1304,12 @@ class ProgressPage(QtWidgets.QWizardPage):
         `tail -F`, not `tail -f`: a queued/pre-dispatch job has no log file yet, and
         `tail -f` exits on a missing file while `-F` retries by name — so the command is
         copy-paste-correct BEFORE the job starts. `-n +1` starts at the top, so the
-        terminal shows the same stream from the beginning. Windows has no tail at all.
+        terminal shows the same stream from the beginning. Windows has no tail at all:
+        see powershell_follow_command.
         """
         host = getattr(self.wiz, "host", None)
         if getattr(host, "os", "linux") == "windows":
-            return f'Get-Content -Wait -Tail 50 "{path}"'
+            return powershell_follow_command(path, exists=os.path.isfile(path))
         return f"tail -F -n +1 {shlex.quote(path)}"
 
     def _refresh_log_help(self) -> None:
@@ -1163,11 +1411,31 @@ class ProgressPage(QtWidgets.QWizardPage):
         # Declining aborts honestly: nothing is dispatched, nothing is written
         # (new_session/start never run), the record keeps its prior truth.
         abort = self._collect_missing_held_files(wl)
+        if not abort and generate_keys:
+            abort = self._missing_domain_ca()
         if abort:
             self.log.setPlainText(abort)
             self._all_terminal = True
             self.completeChanged.emit()
             self._sync_back_button()
+            return
+        # RESTART Login Password re-entry (see the panel in __init__): in place, before
+        # anything is dispatched or written.
+        self.relogin.setVisible(False)
+        if self._login_pass_needed(wl):
+            self._show_relogin(
+                "This build used a Login Password — the password the image's local "
+                "account logs in with. It is never saved with a session or config, so "
+                "type it again to restart. Nothing has been dispatched yet.")
+            return
+        # ...and the node images' baked ROOT password (the System step's console/rescue
+        # login), with the same two-box guard: never saved, so a restart without it
+        # would silently build a node with no root password.
+        if self._secret_needed(wl, "root_password"):
+            self._show_relogin(
+                "This build set a root password for its node images (the console/rescue "
+                "login). It is never saved with a session or config, so type it again "
+                "to restart. Nothing has been dispatched yet.", field="root_password")
             return
         # per-session artifact dir + durable record: the id BuildPage minted for its
         # preview (pending_session_id) is consumed here so preview == dispatch; a
@@ -1202,6 +1470,19 @@ class ProgressPage(QtWidgets.QWizardPage):
                                 "var", "log", "portage", "build"))
         self._select_row(0)
         self._refresh_overall()             # seed the K-of-N label before the run starts
+        if problems and not getattr(wl.base, "local_pass", "") and any(
+                standalone_login_problem(cfg) and "Login Password" in standalone_login_problem(cfg)
+                for _e, cfg in materialized):
+            # The one preflight refusal the operator can fix right here: a standalone
+            # image whose login password is missing (a reloaded config or session).
+            others = [p for p in problems
+                      if not any(p == standalone_login_problem(cfg) for _e, cfg in materialized)]
+            if not others:
+                self._show_relogin(
+                    "This standalone image's only login is the local account, and its "
+                    "Login Password is not set (it is never saved with a session or "
+                    "config). Type it to start the build.")
+                return
         if problems:
             # never launch a build preflight says cannot run (the Review page already gates
             # its Build button on the same check; this defends the direct/back-nav path).
@@ -1222,7 +1503,95 @@ class ProgressPage(QtWidgets.QWizardPage):
             self.log.appendPlainText(f"WARNING: {w}")
         self._start_worker()
 
+    # ---- RESTART: the Login Password, re-entered in place ---------------------------
+    def _login_pass_needed(self, wl) -> bool:
+        """True when the pending session's PRIOR dispatch carried a Login Password
+        (its record's ``blanked_secrets`` names ``local_pass``) and this restart's
+        worklist has none: the password is never persisted, so without asking the
+        restart would dead-end on preflight (standalone) or quietly build an image
+        whose local account has no build-time password (cloud/mesh desktops)."""
+        return self._secret_needed(wl, "local_pass")
+
+    def _secret_needed(self, wl, field: str) -> bool:
+        """True when the pending session's PRIOR dispatch carried the never-saved secret
+        ``field`` (its record's ``blanked_secrets`` names it) and this restart's worklist
+        has none."""
+        if getattr(wl.base, field, ""):
+            return False
+        sid = getattr(self.wiz, "pending_session_id", None)
+        if not sid:
+            return False
+        try:
+            prior = build_sessions.load(
+                os.path.join(build_sessions.sessions_dir(), f"{sid}.json"))
+        except (OSError, ValueError):
+            return False
+        return field in (getattr(prior, "blanked_secrets", None) or [])
+
+    _RELOGIN_WORDS = {
+        "local_pass": ("Login Password needed to restart", "Login Password",
+                       "you log in with this; hashed at build time"),
+        "root_password": ("Root password needed to restart", "Root password",
+                          "the node images' root login; hashed at build time"),
+    }
+
+    def _show_relogin(self, why: str, field: str = "local_pass") -> None:
+        self._relogin_field = field
+        title, label, hint = self._RELOGIN_WORDS[field]
+        self.relogin.setTitle(title)
+        self.relogin_pass_label.setText(label)
+        self.relogin_confirm_label.setText("Confirm " + label[:1].lower() + label[1:]
+                                           if field == "root_password" else "Confirm Password")
+        self.relogin_pass.setPlaceholderText(hint)
+        self.relogin_note.setText(why)
+        self.relogin_err.setText("")
+        self.relogin_pass.clear()
+        self.relogin_confirm.clear()
+        self.relogin.setVisible(True)
+        self.log.setPlainText(f"Waiting for the {self._RELOGIN_WORDS[field][1]} (above) — "
+                              "nothing has been dispatched.")
+        self._all_terminal = True                  # Back stays usable while waiting
+        self.completeChanged.emit()
+        self._sync_back_button()
+        self.relogin_pass.setFocus()
+
+    def _relogin_sync(self) -> None:
+        a, b = self.relogin_pass.text(), self.relogin_confirm.text()
+        ok = bool(a) and a == b
+        self.relogin_btn.setEnabled(ok)
+        self.relogin_err.setText("" if ok or not b else
+                                 "The two passwords do not match.")
+
+    def _relogin_submit(self) -> None:
+        a = self.relogin_pass.text()
+        if not a or a != self.relogin_confirm.text():
+            self._relogin_sync()
+            return
+        wl = getattr(self.wiz, "worklist", None)
+        if wl is None:
+            return
+        # The secret lives on the worklist BASE (materialize copies it onto each entry —
+        # system.default_user_is_local_user's note), like the walk sets it.
+        setattr(wl.base, self._relogin_field, a)
+        self.relogin_pass.clear()
+        self.relogin_confirm.clear()
+        self.relogin.setVisible(False)
+        self.initializePage()
+
     # ---- held-in-memory secret files: the RESTART re-collection gate --------------
+    def _missing_domain_ca(self) -> str:
+        """RESTART: the prior dispatch's Domain CA keys must be held again (same
+        fingerprints) or the restart refuses; never a silent throwaway CA."""
+        sid = getattr(self.wiz, "pending_session_id", None)
+        if not sid:
+            return ""
+        try:
+            prior = build_sessions.load(
+                os.path.join(build_sessions.sessions_dir(), f"{sid}.json"))
+        except (OSError, ValueError):
+            return ""
+        return domain_ca_keys.restart_refusal(getattr(prior, "held_domain_ca", []))
+
     def _collect_missing_held_files(self, wl) -> str:
         """Ensure every secret file the pending session's PRIOR dispatch consumed from
         the vault is in THIS process's vault, prompting the operator to re-select each
@@ -1331,6 +1700,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         self._manifest_path = ""
         self._keys_done = []
         self.footer.setText("")
+        self.local_mesh.reset()
         self.log_header.setText("Log")
         self.log.setPlainText("")       # the DOCUMENT clears; the widget itself is alive
         self._refresh_log_help()        # back to "no build session yet"
@@ -1364,6 +1734,8 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.flash_plan_table.setRowCount(0)
         self.flash_plan_box.setVisible(False)
         self.flash_group.setVisible(False)        # only an all-ok finish reveals it
+        self._hide_kernel_panel()                  # only a job's Kernel config… reopens it
+        self.flash_blocked_note.setVisible(False)  # ... or, where flashing cannot work, this
         self.total_bar.setRange(0, 100)
         self.total_bar.setValue(0)
         # put the chunk back to blue: a prior all-ok run turned it green, and a second
@@ -1415,6 +1787,40 @@ class ProgressPage(QtWidgets.QWizardPage):
             child.setData(_COL_NAME, Qt.ItemDataRole.UserRole, (index, j))
             row.stage_items.append(child)
             self._render_stage(row, j, now)
+        kidx = _kernel_stage_index(platform)
+        if kidx is not None and kidx < len(row.stage_items):
+            kb = QtWidgets.QToolButton()
+            kb.setText(_KERNEL_BTN_TEXT)
+            kb.setAutoRaise(True)
+            kb.setStyleSheet(_PKG_EXPAND_QSS)
+            kb.setEnabled(False)
+            kb.setToolTip(_KERNEL_BTN_HINT if row.platform == "x86"
+                          else kernel_reconfig.NOT_X86.format(board=row.platform))
+            kb.clicked.connect(lambda _=False, i=index: self._open_kernel_panel(i))
+            row.kernel_btn, row.kernel_stage = kb, kidx
+        # a rerun icon on every stage row (hidden until that stage has run); on the
+        # kernel stage it shares the Flags cell with "Kernel config…"
+        for j, child in enumerate(row.stage_items):
+            rb = QtWidgets.QToolButton()
+            rb.setText(_RERUN_BTN_TEXT)
+            rb.setAutoRaise(True)
+            rb.setStyleSheet(_PKG_EXPAND_QSS)
+            rb.setAccessibleName(f"Rerun from {row.tracker.stages[j].label}")
+            rb.clicked.connect(lambda _=False, i=index, k=j: self._ask_rerun(i, k))
+            rb.setVisible(False)
+            row.rerun_btns[j] = rb
+            if row.kernel_btn is not None and j == row.kernel_stage:
+                cell = QtWidgets.QWidget()
+                hl = QtWidgets.QHBoxLayout(cell)
+                hl.setContentsMargins(0, 0, 0, 0)
+                hl.setSpacing(2)
+                hl.addWidget(row.kernel_btn)
+                hl.addWidget(rb)
+                hl.addStretch(1)
+                self.tree.setItemWidget(child, _COL_FLAGS, cell)
+            else:
+                self.tree.setItemWidget(child, _COL_FLAGS, rb)
+            self._sync_rerun(row, j)
         self._set_status(row, "queued")
         self._rows.append(row)
 
@@ -1430,6 +1836,12 @@ class ProgressPage(QtWidgets.QWizardPage):
         self._write_status()                  # building 0% -> the tray shows a badge
         if self._session is not None:         # START record: status "running" + pid
             build_sessions.start(self._session)
+        # Save the mesh these images make (and start its local copy) — off-thread and
+        # exception-guarded inside the panel, so neither can delay or fail the build.
+        try:
+            self.local_mesh.begin(self.wiz, self._session)
+        except Exception:                     # noqa: BLE001
+            traceback.print_exc()
         # ASK 16 — hand the run to the process-wide supervisor BEFORE starting it. From
         # here the worker's Qt parent is the supervisor (not this page, not the window)
         # and the supervisor pins the window alive until the run ends, so closing the
@@ -1443,11 +1855,14 @@ class ProgressPage(QtWidgets.QWizardPage):
                      else self._work_dir()),
             kind=(getattr(self._session, "kind", "wizard")
                   if self._session is not None else "wizard"),
+            # followed by the Studio panel's Image builds tab (its live tail)
+            log_path=(getattr(self._session, "log_path", "") or ""
+                      if self._session is not None else ""),
             # A REAL exit (aboutToQuit -> cancel_all) genuinely stops this run, so the
             # record must say "stopped". Without this hook the old close-abort's
             # _finalize_session was simply lost when the abort moved off the window
             # close, and a quit-interrupted build stayed "running" with a dead pid —
-            # rendered as "running (stale?)" in the build list forever.
+            # rendered as "running (process gone ...)" in the build list forever.
             on_cancelled=lambda: self._finalize_session(status="stopped"))
         # a builder is really launching now, so the per-image log files are real (or are
         # about to be — `tail -F` handles the not-yet-created case): show the paths.
@@ -1559,6 +1974,7 @@ class ProgressPage(QtWidgets.QWizardPage):
             self._apply_state(row, row.parser.state())
             self._render_scheduler(row)
             self._sync_pkg_expand(row)
+            self._sync_kernel_btn(row)
         if touched_rows:
             self._write_status()
             self._refresh_overall()
@@ -1684,6 +2100,9 @@ class ProgressPage(QtWidgets.QWizardPage):
             self._render_stage(row, j, now)
         self._set_status(row, status)
         row.terminal = True
+        self._sync_kernel_btn(row)
+        if self.kernel_panel.image_id == row.label and not self.kernel_group.isHidden():
+            self.kernel_panel.set_running(False)
         if status == "ok" and self.driver is not None:
             # record the artifact THIS entry produced (diff vs its start baseline);
             # "" (nothing new / compressed-only output) stays unrecorded, so a flash
@@ -1761,6 +2180,10 @@ class ProgressPage(QtWidgets.QWizardPage):
             self._maybe_qemu_tests()
         self.completeChanged.emit()
         self._sync_back_button()
+        if self._rerun_pending is not None:
+            # the stop a confirmed rerun asked for has landed: dispatch it now (deferred,
+            # so this slot returns before the wizard rebuilds its pages)
+            QtCore.QTimer.singleShot(0, self._do_rerun)
 
     def _finalize_session(self, status: str | None = None) -> None:
         """FINISH write for the session record (once per run): status from the driver
@@ -1901,6 +2324,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         item.setForeground(_COL_NAME, QtGui.QBrush(QtGui.QColor(colour)))
         item.setText(_COL_PROGRESS, st.state)
         item.setText(_COL_TIME, _fmt_elapsed(st.elapsed(now)))
+        self._sync_rerun(row, j)
 
     # ---- per-package rendering (JOB -> STAGE -> GROUP -> PACKAGE) -----------------
     def _group_item(self, row: _Row, group: str) -> QtWidgets.QTreeWidgetItem:
@@ -2044,6 +2468,59 @@ class ProgressPage(QtWidgets.QWizardPage):
             # only realistic fault here is a widget whose C++ object went away with the
             # page, and a log line about that would be noise on top of a teardown.
             return
+
+    def _sync_kernel_btn(self, row: _Row) -> None:
+        """Flip one job's "Kernel config…" from greyed to live, ONCE: the x86 kernel stage
+        is DONE (the build kept the final .config right there, before the next banner).
+        A Qt slot path on PyQt6, so every step is guarded (see _sync_pkg_expand)."""
+        if row.kernel_ready or row.kernel_btn is None or row.platform != "x86":
+            return
+        try:
+            if row.tracker.stages[row.kernel_stage].state != STAGE_DONE:
+                return
+            row.kernel_ready = True
+            row.kernel_btn.setEnabled(True)
+            row.kernel_btn.setToolTip(_KERNEL_BTN_READY_HINT)
+        except Exception:                # noqa: BLE001 - see _sync_pkg_expand
+            return
+
+    def _live_container(self, i: int) -> str:
+        """The docker container still building image ``i`` ("" when none): menuconfig
+        mid-build goes into IT (docker exec), never into a second container."""
+        try:
+            d = getattr(self.driver, "_drivers", {}).get(i)
+            if d is not None and getattr(d, "_backend", "") == "docker" and not self._rows[i].terminal:
+                return d.container_name
+        except Exception:                # noqa: BLE001
+            pass
+        return ""
+
+    def _open_kernel_panel(self, i: int) -> None:
+        """Show the inline kernel panel for job ``i`` (button and context menu)."""
+        try:
+            if not (0 <= i < len(self._rows)) or self._session is None:
+                return
+            row = self._rows[i]
+            self.kernel_group.setTitle(f"Kernel config — {row.label}")
+            self.kernel_panel.bind(self._session, row.label, image_running=not row.terminal,
+                                   live_container=self._live_container(i))
+            if self._kernel_log_was_collapsed is None:
+                self._kernel_log_was_collapsed = self.log_collapse_btn.isChecked()
+            if self._log_window is None:            # docked log: collapse to its header
+                self.log_collapse_btn.setChecked(True)
+            self.kernel_group.setVisible(True)
+        except Exception:                # noqa: BLE001 - a slot: never abort the Studio
+            traceback.print_exc()
+
+    def _hide_kernel_panel(self) -> None:
+        try:
+            self.kernel_group.setVisible(False)
+            was = self._kernel_log_was_collapsed
+            self._kernel_log_was_collapsed = None
+            if was is not None and self._log_window is None:
+                self.log_collapse_btn.setChecked(was)
+        except Exception:                # noqa: BLE001 - a slot
+            traceback.print_exc()
 
     def _expand_packages(self, i: int) -> None:
         """Open job `i`'s package list — the action behind the affordance.
@@ -2504,6 +2981,9 @@ class ProgressPage(QtWidgets.QWizardPage):
         if not self._rows[i].terminal:
             act = menu.addAction(f"Stop {self._rows[i].label}")
             act.triggered.connect(lambda _=False, idx=i: self._stop_one(idx))
+        if self._rows[i].kernel_ready:
+            kact = menu.addAction("Kernel config…")
+            kact.triggered.connect(lambda _=False, idx=i: self._open_kernel_panel(idx))
         # §5's copy-paste guarantee: what lands on the clipboard is the KEY="…" text
         # portage itself printed, never a re-rendering of our badges.
         flags = self.flag_columns.copy_text_for(item)
@@ -2512,6 +2992,11 @@ class ProgressPage(QtWidgets.QWizardPage):
             cact.triggered.connect(lambda _=False, t=flags: self._copy_to_clipboard(t))
         if menu.actions():
             menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _kernel_driver(self):
+        from ...core.build_driver import BuildDriver
+        return BuildDriver(self.wiz.generator_dir, getattr(self.wiz, "host", None),
+                           graphical=True)
 
     def _copy_to_clipboard(self, text: str) -> None:
         """Clipboard write, guarded: a headless/clipboard-less session must never take
@@ -2534,6 +3019,93 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.footer.setText("\n".join(parts))
 
     # ---- stop -------------------------------------------------------------------
+    # ---- rerun from a step (core/rerun_step.py) ------------------------------------
+    def _rerun_refusal(self) -> str:
+        s = self._session
+        return rerun_step.refusal(len(self._rows), s is not None,
+                                  getattr(s, "kind", "wizard") if s is not None else "")
+
+    def _sync_rerun(self, row: _Row, j: int) -> None:
+        """Show stage ``j``'s rerun icon once that stage has run (done, failed or
+        stopped), with what a click would do — or greyed with why it cannot."""
+        rb = row.rerun_btns.get(j)
+        if rb is None:
+            return
+        try:
+            st = row.tracker.stages[j]
+            rb.setVisible(st.state in rerun_step.RERUNNABLE_STATES)
+            why = self._rerun_refusal()
+            rb.setEnabled(not why and self._rerun_pending is None)
+            rb.setToolTip(why or rerun_step.plan(row.platform, _stage_id(row, j), st.label).sentence)
+        except Exception:                # noqa: BLE001 - a Qt slot path (see _sync_pkg_expand)
+            return
+
+    def _sync_all_rerun(self) -> None:
+        for row in self._rows:
+            for j in row.rerun_btns:
+                self._sync_rerun(row, j)
+
+    def _ask_rerun(self, i: int, j: int) -> None:
+        """The icon was clicked: say what the rerun does and ask to be sure (inline)."""
+        why = self._rerun_refusal()
+        if why or not (0 <= i < len(self._rows)):
+            return
+        row = self._rows[i]
+        st = row.tracker.stages[j]
+        p = rerun_step.plan(row.platform, _stage_id(row, j), st.label)
+        running = not self._all_terminal
+        self._rerun_ask = (i, j)
+        self.rerun_note.setText(
+            f"Rerun {row.label} from “{st.label}”? {p.sentence}"
+            + (" The build that is running now is stopped first." if running else ""))
+        self.rerun_go_btn.setText("Stop and rerun from here" if running else "Rerun from here")
+        self.rerun_go_btn.setEnabled(True)
+        self.rerun_box.setVisible(True)
+        # the panel takes height from the tree: keep the row that was clicked in view
+        QtCore.QTimer.singleShot(0, lambda it=row.stage_items[j]: self.tree.scrollToItem(it))
+
+    def _rerun_cancel(self) -> None:
+        self._rerun_ask = None
+        self.rerun_box.setVisible(False)
+
+    def _rerun_confirm(self) -> None:
+        if self._rerun_ask is None:
+            return
+        self._rerun_pending, self._rerun_ask = self._rerun_ask, None
+        self.rerun_go_btn.setEnabled(False)
+        self.rerun_cancel_btn.setEnabled(False)
+        self._sync_all_rerun()
+        if self._all_terminal:
+            QtCore.QTimer.singleShot(0, self._do_rerun)
+        else:
+            self.rerun_note.setText(self.rerun_note.text().replace(
+                " The build that is running now is stopped first.", "")
+                + " Stopping the running build…")
+            self._stop_all()
+
+    def _do_rerun(self) -> None:
+        """Dispatch the confirmed rerun: the session again, into the same work dir,
+        with --resume and (for a step a builder can start at) --from-step."""
+        pend, self._rerun_pending = self._rerun_pending, None
+        self.rerun_box.setVisible(False)
+        self.rerun_cancel_btn.setEnabled(True)
+        self._sync_all_rerun()             # the icons come back if nothing is dispatched
+        if pend is None or self._session is None:
+            return
+        i, j = pend
+        row = self._rows[i]
+        st = row.tracker.stages[j]
+        p = rerun_step.plan(row.platform, _stage_id(row, j), st.label)
+        try:
+            session = build_sessions.load(os.path.join(build_sessions.sessions_dir(),
+                                                       f"{self._session.id}.json"))
+        except (OSError, ValueError) as exc:
+            self.log.appendPlainText(f"\n=== rerun from “{st.label}” not started: "
+                                     f"the session record could not be read ({exc}) ===")
+            return
+        self.log.appendPlainText(f"\n=== rerun from “{st.label}” ===")
+        self.wiz.start_build_from_session(session, resume=True, from_step=p.from_step)
+
     def _stop_one(self, i: int) -> None:
         if self.driver is not None:
             self.driver.cancel(i)
@@ -3051,8 +3623,16 @@ class ProgressPage(QtWidgets.QWizardPage):
         busy = self.flash_worker is not None and self.flash_worker.isRunning()
         self.flash_btn.setEnabled(bool(targets) and not busy)
         # only reveal post-build on an all-ok run (never before completion, never on fail)
-        if self._all_terminal and self._run_all_ok() and targets:
+        settled_ok = self._all_terminal and self._run_all_ok()
+        if settled_ok and targets:
             self.flash_group.setVisible(True)
+        # No targets because this host cannot flash at all: say so rather than nothing.
+        # flash_blocker() is "" on a Linux host that can flash, where a missing stick
+        # keeps the old silence (plug one in and the timer reveals the group).
+        host = getattr(self.wiz, "host", None)
+        blocker = "" if targets or host is None else host.flash_blocker()
+        self.flash_blocked_note.setText(blocker)
+        self.flash_blocked_note.setVisible(bool(settled_ok and blocker))
 
     def _selected_target(self):
         path = self.flash_combo.currentData()
@@ -3447,6 +4027,12 @@ class ProgressPage(QtWidgets.QWizardPage):
         the blast radius, not the opt-in: this boots images in a container and writes no
         block device, so there is nothing to destroy."""
         if not getattr(self.wiz.cfg, "qemu_device_tests", False):
+            return
+        blocker = qemu_tests.native_blocker()
+        if blocker:
+            # The runner is a bash script: on native Windows the spawn IS the failure,
+            # and _qemu_tests_done would then blame "failures" for tests that never ran.
+            self.log.appendPlainText(f"QEMU device tests: skipped. {blocker}")
             return
         workdir = self._session.workdir if self._session is not None else ""
         if not workdir or not os.path.isdir(workdir):

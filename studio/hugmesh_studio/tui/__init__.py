@@ -29,7 +29,9 @@ Phase-1 flows (the #49 audit's GUI-only capabilities, closed here first):
 
 * **sessions review** — the durable build-session records (core/build_sessions.py):
   per-session status (crash-honest, ``is_stale`` rendered but never written back),
-  the artifact listing, and delete-with-confirm;
+  the artifact listing, and delete-with-confirm — an unreadable record is listed and
+  deletable too; restart (the GUI's gate, then a hand-over: the TUI runs no builds),
+  redo (the recorded configuration into the journey) and delete all finished;
 * **worklist table** — a read-only view of an existing session's mesh worklist
   (rows + per-image status).
 
@@ -40,6 +42,9 @@ flow, catching the TUI up to the GUI features merged after the scaffold:
 * the **welcome flow** with its three journey entry points and the
   journey-ordered mode menu (GUI PR #67);
 * the **Themes screen** (:mod:`.themes` — a screen, not a popup; GUI PR #63);
+* the **Local AI** status line on every screen and the Local AI screen (:mod:`.local_ai`;
+  F2 in the urwid face, ``local-ai`` in either) — the terminal twin of the Studio window's
+  Local AI bar, over the same Qt-free ``core.local_ai_status``;
 * the **create-nodes-for-local-cloud** abbreviated wizard (:mod:`.localcloud`,
   GUI PR #65) with the laptop+node worklist restriction;
 * the **whole-mesh emulation** per-device status list with copy-ready ssh /

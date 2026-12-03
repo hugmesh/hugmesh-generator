@@ -25,18 +25,125 @@ import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from . import devops_tools, e2e_catalogue, own_casdoor, proc_group, proc_text
-from . import resource_limits, stack_limits
+from . import devops_tools, e2e_catalogue, own_casdoor, platform_info, proc_group, proc_text
+from . import brand_look, look_serving, resource_limits, stack_limits
+from .domain_services import TOR_SLUG_RE as _TOR_SLUG_RE_SHARED
 from .local_services import (KIND_ADDONS_ENV, KIND_ADDONS_NONE, federation_env,
                              kind_addon_default_selection, kind_addon_env,
                              validate_kind_addons)
 
 _COMPOSE_FILE = os.path.join("tests", "stack", "compose.local.yaml")
 
+#: compose's OWN auto-loaded env file for compose.local.yaml (it sits next to it).
+#: tests/stack/gen-route-access-env.sh owns ONE key in it, ROUTE_ACCESS_DB_PASSWORD:
+#: the route-access-db owner password the compose file no longer spells. Any other
+#: line is the operator's.
+_STACK_DOTENV = os.path.join("tests", "stack", ".env")
+_ROUTE_ACCESS_KEY = "ROUTE_ACCESS_DB_PASSWORD"
+_ROUTE_ACCESS_GEN = os.path.join("tests", "stack", "gen-route-access-env.sh")
+_ROUTE_ACCESS_LINE_RE = re.compile(
+    r"^\s*(?:export\s+)?" + _ROUTE_ACCESS_KEY + r"\s*=\s*(.*?)\s*$")
+_URL_UNRESERVED_RE = re.compile(r"^[A-Za-z0-9._~-]+$")
+
+
+def route_access_password(generator_dir: str) -> str:
+    """The ROUTE_ACCESS_DB_PASSWORD tests/stack/.env holds, or "" — READ ONLY.
+
+    Parsed the way compose's dotenv reads it (last assignment wins, an optional
+    ``export``, one pair of matching quotes) and returned only when URL-unreserved,
+    since it is interpolated into r2dbc URLs. Anything else is "" so the caller
+    adds nothing rather than handing compose a value the generator would refuse."""
+    try:
+        with open(os.path.join(generator_dir, _STACK_DOTENV), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    value = ""
+    for line in lines:
+        m = _ROUTE_ACCESS_LINE_RE.match(line)
+        if m:
+            value = m.group(1)
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value if _URL_UNRESERVED_RE.match(value) else ""
+
+
+#: tests/stack/gen-stack-db-env.sh owns the local stack's per-role DB passwords and
+#: the brokers' SVC_PASSWORD (hugmesh-generator#857), one key per row of this table,
+#: in the same tests/stack/.env. The compose files read each one as ${KEY:?...}, so
+#: until the resolver has run once a missing key stops EVERY compose command on
+#: them, `ps` and `logs` included. A tree without the table (a checkout older than
+#: #857) spells its passwords inline and has no keys.
+_STACK_DB_TABLE = os.path.join("tests", "stack", "stack-db-passwords.tsv")
+_STACK_DB_GEN = os.path.join("tests", "stack", "gen-stack-db-env.sh")
+#: What a READ-ONLY compose call (ps, logs) passes for a DB key the process env does
+#: not set. `ps`/`logs` interpolate the whole file but never create a container, so
+#: the value goes nowhere; it only gets past `${KEY:?}`. Never passed to a call that
+#: can create one (`up`, the scale, make): those run the resolver instead.
+STACK_DB_READ_PLACEHOLDER = "read-only-placeholder-not-a-password"
+
+
+def stack_db_keys(generator_dir: str) -> list[str]:
+    """The key names in tests/stack/stack-db-passwords.tsv, or [] without the table."""
+    try:
+        with open(os.path.join(generator_dir, _STACK_DB_TABLE), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    keys = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key = line.split("\t", 1)[0].strip()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            keys.append(key)
+    return keys
+
+
+def _stack_dotenv(generator_dir: str) -> dict[str, str]:
+    """tests/stack/.env as compose's dotenv reads it (last assignment wins, an
+    optional ``export``, one pair of matching quotes) — READ ONLY, {} without it."""
+    try:
+        with open(os.path.join(generator_dir, _STACK_DOTENV), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    out: dict[str, str] = {}
+    for line in lines:
+        m = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[m.group(1)] = value
+    return out
+
+
+def stack_db_read_env(generator_dir: str, base) -> dict[str, str]:
+    """``base`` plus STACK_DB_READ_PLACEHOLDER for every DB key it does not set to a
+    non-empty value — for READ-ONLY compose calls only (ps, logs).
+
+    Without it the Studio reported a running mesh as stopped (status() is `compose
+    ps -q`, and a `${KEY:?}` error is an empty stdout), showed empty logs, and the
+    Mesh Monitor fell back to `docker ps`, whenever tests/stack/.env did not hold the
+    keys yet: the operator's state the day #857 lands, since only `make stack-*`
+    runs the resolver. The placeholder is set whether or not .env holds the key:
+    the legacy `docker-compose` fallback does not read tests/stack/.env at all, and
+    a read never needs the real value."""
+    env = dict(base)
+    for key in stack_db_keys(generator_dir):
+        if not env.get(key):
+            env[key] = STACK_DB_READ_PLACEHOLDER
+    return env
+
 # Where the OPT-IN hugmesh-tor service copies the minted v3 .onion hostname
 # (PUBLIC — never the key) for the host/GUI to read. Bind-mounted from ./tor-onion
 # in the compose file; written ~30s after `make stack-up TOR=1`.
 _TOR_ONION_HOSTNAME_FILE = os.path.join("tests", "stack", "tor-onion", "hostname")
+#: The compose overlay a TOR=1 stack with Tor domains is brought up with (#582; the
+#: Makefile's STACK_TOR_DOMAINS_COMPOSE — a test pins the two spellings together).
+_TOR_DOMAINS_COMPOSE_FILE = os.path.join("tests", "stack", "compose.tor-domains.yaml")
 #: The compose service that mints and publishes the onion (compose.local.yaml).
 _TOR_SERVICE = "hugmesh-tor"
 #: How far a hostname copy may PRE-date the container's recorded StartedAt and still
@@ -47,6 +154,13 @@ _TOR_SERVICE = "hugmesh-tor"
 #: whole `stack-down`/`stack-up` (tens of seconds), which is what the check exists
 #: to refuse (#581).
 _ONION_START_SKEW_S = 2.0
+#: The node contract's per-domain slug (#599) — THE one spelling, core.domain_services'
+#: (a second compile here drifted from it once; a test pins the two names to one
+#: object) — and a v3 onion hostname (56 base32 characters). A per-domain readout is
+#: read out of a root-owned shared directory, so both are checked before anything
+#: hands it out.
+_TOR_SLUG_RE = _TOR_SLUG_RE_SHARED
+_ONION_V3_RE = re.compile(r"^[a-z2-7]{56}\.onion$")
 _DOCKER_TIME_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$")
 
@@ -99,6 +213,52 @@ _M2_PROBE_TIMEOUT_S = 3.0
 # <project>-<service>. These four services resolve PRIVATE maven artifacts at
 # image-build time — a cold build of any of them needs the m2 registry.
 _COMPOSE_PROJECT = "hugmesh-local"
+#: Compose project prefix of a mesh the Studio's node-image lane starts beside a build
+#: (``hugmesh-img-<id>``, core/images_mesh.py imports it from here). The ONLY projects
+#: a label-based stop may ever name, and the ones a clean of hugmesh-local keeps the
+#: shared private-maven registry for while any of them is up.
+IMG_PROJECT_PREFIX = "hugmesh-img-"
+#: The one private-maven registry container per host (Makefile M2_REGISTRY_NAME).
+M2_REGISTRY_CONTAINER = "hugmesh-m2-registry"
+
+
+def running_img_projects() -> list[str] | None:
+    """The ``hugmesh-img-*`` compose projects with a RUNNING container on this host
+    (:func:`probe_running_img_projects`); the one name callers and tests use."""
+    return probe_running_img_projects()
+
+
+def probe_running_img_projects() -> list[str] | None:
+    """The ``hugmesh-img-*`` compose projects with a RUNNING container on this host,
+    by compose label (``docker ps``, read-only). ``None`` = docker did not answer."""
+    try:
+        r = subprocess.run(["docker", "ps", "--format",
+                            '{{.Label "com.docker.compose.project"}}'],
+                           capture_output=True, text=True, **proc_text.TEXT_IO,
+                           timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return sorted({ln.strip() for ln in (r.stdout or "").splitlines()
+                   if ln.strip().startswith(IMG_PROJECT_PREFIX)})
+#: `docker ps` filters that select the RUNNING hugmesh-tor container of the stack — by
+#: compose LABEL (project + service), never by container name.
+_TOR_PS_FILTERS = (
+    "--filter", f"label=com.docker.compose.project={_COMPOSE_PROJECT}",
+    "--filter", f"label=com.docker.compose.service={_TOR_SERVICE}",
+    "--filter", "status=running",
+)
+
+
+def _tor_ps_filters(project: str) -> tuple[str, ...]:
+    """:data:`_TOR_PS_FILTERS` for another compose project (the node-images lane's
+    own mesh runs beside the checkout's, under its own project name)."""
+    if project == _COMPOSE_PROJECT:
+        return _TOR_PS_FILTERS
+    return ("--filter", f"label=com.docker.compose.project={project}",
+            "--filter", f"label=com.docker.compose.service={_TOR_SERVICE}",
+            "--filter", "status=running")
 PRIVATE_ARTIFACT_SERVICES = (
     "hugmesh-admin-bff-api",
     "hugmesh-user-bff-api",
@@ -141,6 +301,12 @@ GITOPS_REPO_URL = "https://github.com/hugmesh/hugmesh-generator.git"
 #: The kind cluster bootstrap-kind.sh creates, and the name every probe below asks
 #: about. ONE reader of the override so a probe can never disagree with the verb.
 KIND_CLUSTER_DEFAULT = "hugmesh-local"
+#: scripts/kind-halt.sh's refusal for a cluster that ALREADY holds a completed halt
+#: record: its die() prints `REFUSED (exit <code>): <message>`, and this is the one
+#: exit-4 message `halt` emits (the other exit 4 belongs to `resume`). Pinned against
+#: the script's text by tests/test_devops_halt_already_halted.py.
+_KIND_HALT_ALREADY_HALTED = re.compile(
+    r"REFUSED \(exit 4\): cluster '[^'\n]*' is ALREADY halted")
 # Read-only seeded-stack probe (verified live 2026-08-14): seed-e2e.sh leg 1
 # creates org 'hugmesh' + persona e2e-admin, and Casdoor answers this GET
 # WITHOUT auth — data.name == "<user>" when seeded, data: null when not.
@@ -185,7 +351,8 @@ class LocalStackNode:
                  public_host_port: int = 8088, public_https_port: int = 8488,
                  domain: str = "",
                  source_mode: str = "clone", source_dir: str = "",
-                 web_locales: tuple[str, ...] = (), login_theme_css: str = "",
+                 web_locales: tuple[str, ...] = (), member_default_roles: tuple[str, ...] = (),
+                 login_theme_css: str = "",
                  with_tor: bool = False, with_phpbb: bool = False,
                  with_akkoma: bool = False, with_anubis: bool = False,
                  with_games: bool = False, with_tts: bool = False,
@@ -195,8 +362,32 @@ class LocalStackNode:
                  idp_issuer: str = "", idp_client_id: str = "", idp_jwks: str = "",
                  services=None,
                  own_idp_domains: tuple[str, ...] = (),
-                 kind_addons=None):
+                 kind_addons=None,
+                 tor_domains=(),
+                 external_idp_domains=(),
+                 superbrand_look=None,
+                 look_brands=None,
+                 project: str = _COMPOSE_PROJECT,
+                 host_ports: dict | None = None):
         self.generator_dir = os.path.abspath(generator_dir)
+        # The COMPOSE PROJECT this node drives. The default is the name the compose
+        # files pin (``name: hugmesh-local``) and threads NOTHING new: the env, the
+        # argv and every label filter stay byte-identical. Another name (the node-
+        # images lane's own mesh, core/images_mesh.py) is exported as
+        # COMPOSE_PROJECT_NAME, which compose ranks above the files' ``name:``, so its
+        # containers, networks, volumes and built images are all its own.
+        self.project = (project or _COMPOSE_PROJECT).strip() or _COMPOSE_PROJECT
+        # Extra host ports beyond the two front doors (TOR_SOCKS_HOST_PORT,
+        # ANUBIS_HOST_PORT): exported only when given, so a default node's env is
+        # unchanged. A second mesh beside the checkout's needs every published port
+        # of its own (compose.local.yaml publishes exactly these four).
+        self.host_ports = {str(k): str(v) for k, v in (host_ports or {}).items()}
+        # the two front doors are named on this node too (web_url, the plan), so a
+        # port given here moves them as well — one value, never two that disagree
+        if "PUBLIC_HOST_PORT" in self.host_ports:
+            public_host_port = int(self.host_ports["PUBLIC_HOST_PORT"])
+        if "PUBLIC_HTTPS_PORT" in self.host_ports:
+            public_https_port = int(self.host_ports["PUBLIC_HTTPS_PORT"])
         self.compose_file = os.path.join(self.generator_dir, _COMPOSE_FILE)
         self.env = env
         self.social = social
@@ -269,6 +460,7 @@ class LocalStackNode:
         # bytes. (Which catalog a given browser LOADS is a separate, runtime question
         # the app answers by locale detection.)
         self.web_locales = tuple(web_locales)
+        self.member_default_roles = tuple(member_default_roles)
         # ALREADY-DERIVED snap-theme.css text (studio core/theme.py css_root() is the
         # single derivation; this class only carries the text). RUNTIME on purpose —
         # the mirror image of web_locales' build-time reasoning above: the login-ui
@@ -320,6 +512,37 @@ class LocalStackNode:
         # ports 8001+), flips OWN_CASDOOR=1 (the Makefile's `own-casdoor`
         # profile) and exports the multi-issuer APP_TENANCY_* registry.
         self.own_idp_domains = tuple(own_idp_domains or ())
+        # Domains that sign in through their OWN external provider (2026-10-21,
+        # config.has_external_signin): ``((name, issuer, brand id), ...)``. No Casdoor
+        # and no overlay for them: each is one more issuer=brand pair (and Host=brand)
+        # in the same APP_TENANCY_* registry the own Casdoors use. Empty (the default,
+        # every caller before) threads nothing new.
+        self.external_idp_domains = tuple(tuple(e) for e in (external_idp_domains or ()))
+        # The domains with their OWN Tor front door (#582, decision 68 = A):
+        # ``((name, slug, tenant), ...)`` from core.domain_services.tor_domain_entries.
+        # Passed to `make stack-up` as TOR_ONION_DOMAINS="<slug>=<tenant> ..." ONLY on
+        # a TOR=1 stack — the tor entrypoint mints one onion per slug and registers
+        # each in the gateway's host map (hugmesh-gateway#38). Empty (the default, and
+        # every caller from before this existed) passes nothing new.
+        self.tor_domains = tuple(tuple(e) for e in (tor_domains or ()))
+        # A domain's own look on the HTTPS front door (theme survey item B,
+        # core/look_serving.py): the superbrand's recorded look and the added domains
+        # (``look_serving.ServedBrand``, record order). At bring-up they become
+        # tests/stack/.looks/ — per-domain stylesheets, one by-host/<name>/ folder per
+        # domain with its own look, and the extra `make view` rows; an EMPTY list
+        # (a mesh the Studio configured with no added domain) removes an old folder.
+        # Written by start() only (see _write_looks).
+        # None (the default: the stack tray, the pod views and every caller that knows
+        # nothing about domains) leaves tests/stack/.looks/ exactly as it is, so a
+        # tray Start/Stop keeps serving the looks the last Studio start wrote.
+        self.superbrand_look = dict(superbrand_look or {})
+        self.look_brands = None if look_brands is None else tuple(look_brands)
+        #: Why the looks could not be written at the last bring-up ("" when they were).
+        #: Every `make` this node runs afterwards prints it as a "[looks] ..." line at
+        #: the top of the run log (and of the returned message); the bring-up itself
+        #: goes on (best-effort, like .theme.css), and the domains then show the mesh's
+        #: own look.
+        self.looks_error = ""
 
     @property
     def web_url(self) -> str:
@@ -368,17 +591,14 @@ class LocalStackNode:
             return None
         try:
             r = subprocess.run(
-                ["docker", "ps", "-q", "--no-trunc",
-                 "--filter", f"label=com.docker.compose.project={_COMPOSE_PROJECT}",
-                 "--filter", f"label=com.docker.compose.service={_TOR_SERVICE}",
-                 "--filter", "status=running"],
-                capture_output=True, text=True, timeout=5)
+                ["docker", "ps", "-q", "--no-trunc", *_tor_ps_filters(self.project)],
+                capture_output=True, text=True, **proc_text.TEXT_IO, timeout=5)
             ids = r.stdout.split() if r.returncode == 0 else []
             if not ids:
                 return None
             r = subprocess.run(
                 ["docker", "inspect", "-f", "{{.State.Running}} {{.State.StartedAt}}",
-                 ids[0]], capture_output=True, text=True, timeout=5)
+                 ids[0]], capture_output=True, text=True, **proc_text.TEXT_IO, timeout=5)
         except (OSError, subprocess.SubprocessError):
             return None
         running, _, started = r.stdout.strip().partition(" ")
@@ -386,14 +606,67 @@ class LocalStackNode:
             return None
         return _parse_docker_time(started)
 
-    def onion_url(self) -> str:
+    def _running_tor_has_domains(self) -> bool:
+        """Whether the RUNNING ``hugmesh-tor`` container of this compose project was
+        started with a non-empty ``TOR_ONION_DOMAINS`` — i.e. the stack really is a
+        TOR=1 stack with Tor domains, whoever brought it up (the Studio, or a person at
+        the command line with ``make stack-up TOR=1 BRAND_B=1``). False when it cannot
+        be told: no docker, no such container, an unreadable answer. Blocking (two
+        docker calls, 5 s each at most), like :meth:`_tor_started_at`; never raises."""
+        if not shutil.which("docker"):
+            return False
+        try:
+            r = subprocess.run(["docker", "ps", "-q", "--no-trunc", *_tor_ps_filters(self.project)],
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=5)
+            ids = r.stdout.split() if r.returncode == 0 else []
+            if not ids:
+                return False
+            r = subprocess.run(
+                ["docker", "inspect", "-f",
+                 "{{range .Config.Env}}{{println .}}{{end}}", ids[0]],
+                capture_output=True, text=True, **proc_text.TEXT_IO, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if r.returncode != 0:
+            return False
+        for line in r.stdout.splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key == "TOR_ONION_DOMAINS" and value.strip():
+                return True
+        return False
+
+    @property
+    def tor_domains_overlay(self) -> str:
+        """The compose overlay this node's stack is brought up with when it is a TOR=1
+        stack with Tor domains (the Makefile's STACK_TOR_DOMAINS_FLAGS), else "". A
+        command that creates containers for this stack outside `make stack-up` (the
+        monitor's scale) must load it too, or a new fe-gateway replica would come up
+        without the onion host map and serve every onion as the default brand.
+
+        A node object the Studio built for ITS OWN start knows (``with_tor`` and
+        ``tor_domains``). A bare ``LocalStackNode(generator_dir)`` — the QEMU and mesh
+        emulation pod views build one — and a stack a person started at the command
+        line know nothing, so for them the running tor container is asked: if it
+        carries ``TOR_ONION_DOMAINS`` the stack has the overlay, whoever started it."""
+        path = os.path.join(self.generator_dir, _TOR_DOMAINS_COMPOSE_FILE)
+        if self.with_tor and self.tor_domains:
+            return path
+        if self._running_tor_has_domains():
+            return path
+        return ""
+
+    def onion_url(self, domain: str = "") -> str:
         """``https://<onion>/`` for the onion the RUNNING tor container published, or
-        "" when there is none to hand out.
+        "" when there is none to hand out. With ``domain`` — a Tor domain's name
+        ("shop.example") or its key directory name ("shop-example") — that DOMAIN's
+        own onion instead (#582 — :meth:`onion_urls`, same freshness rule); without,
+        the mesh's primary onion, which serves the mesh's own domain.
 
         HTTPS, like ``make stack-onion``: the compose onion publishes ``:443`` to the
-        TLS front (tests/stack/tor/entrypoint.sh, #598), which is the door that boots
-        the SPA; its plain ``:80`` goes to the fe-gateway (or the Anubis gate) and an
-        http page cannot boot the app (#586). The monitor's door, the Copy .onion
+        TLS front (tests/stack/tor/entrypoint.sh, #598) — a secure context, a Secure
+        session cookie on a production-configured mesh, and the node agent's own port
+        (docs/TOR-HIDDEN-SERVICE.md "Why :443"; the older "an http page cannot boot the
+        app" reason was false, #628). The monitor's door, the Copy .onion
         button and a saved record's ``doors.onion`` all hand out this one string.
 
         The hostname file is a bind-mount copy that OUTLIVES the key it names (#581):
@@ -408,6 +681,8 @@ class LocalStackNode:
         :data:`_ONION_START_SKEW_S`). The entrypoint copies without ``-p`` on every
         start, so a live container always refreshes the mtime.
         ``onion_hostname()`` stays the raw, probe-free file read."""
+        if domain:
+            return self.onion_url_for(domain)
         h = self.onion_hostname()
         if not h:
             return ""
@@ -423,7 +698,68 @@ class LocalStackNode:
             return ""                     # a previous container's copy — stale
         return f"https://{h}/"
 
+    def onion_urls(self) -> dict[str, str]:
+        """``{slug: "https://<onion>/"}`` for every PER-DOMAIN onion (#582) the RUNNING
+        tor container published — ``tests/stack/tor-onion/<slug>.hostname``, one per
+        ``TOR_ONION_DOMAINS`` entry — or ``{}``.
+
+        The SAME freshness rule as :meth:`onion_url` (#581, per-domain half): a file
+        counts only when a ``hugmesh-tor`` container is running AND the copy is no
+        older than that container's StartedAt. ONE container probe for all of them. A
+        file whose slug the node contract would refuse, or whose content is not a v3
+        onion, is not an onion and is skipped — the directory is root-owned and
+        shared, so it is read as data, never trusted."""
+        out_dir = os.path.dirname(os.path.join(self.generator_dir,
+                                               _TOR_ONION_HOSTNAME_FILE))
+        try:
+            names = sorted(os.listdir(out_dir))
+        except OSError:
+            return {}
+        candidates: dict[str, str] = {}
+        for fn in names:
+            if not fn.endswith(".hostname"):
+                continue
+            slug = fn[:-len(".hostname")]
+            if not _TOR_SLUG_RE.match(slug):
+                continue
+            candidates[slug] = os.path.join(out_dir, fn)
+        if not candidates:
+            return {}
+        started = self._tor_started_at()
+        if started is None:
+            return {}                     # nothing running can be serving those keys
+        out: dict[str, str] = {}
+        for slug, path in candidates.items():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    h = "".join(f.read().split())
+                written = os.stat(path).st_mtime
+            except OSError:
+                continue
+            if not _ONION_V3_RE.match(h) or written + _ONION_START_SKEW_S < started:
+                continue                  # not an onion, or a previous container's copy
+            out[slug] = f"https://{h}/"
+        return out
+
+    def onion_url_for(self, domain: str) -> str:
+        """One Tor domain's own onion, or "" — the per-domain twin of
+        :meth:`onion_url`, whose primary onion serves the mesh's own domain.
+        ``domain`` is the domain's name or its key directory name: the readouts are
+        keyed by the key directory name, ``core.domain_services.onion_slug`` of the
+        name (which leaves a key directory name as it is)."""
+        key = (domain or "").strip()
+        if not key:
+            return ""
+        from .domain_services import onion_slug
+        urls = self.onion_urls()
+        return urls.get(key) or urls.get(onion_slug(key), "")
+
     def available(self) -> tuple[bool, str]:
+        # FIRST, before the make check: on native Windows "make is required" sends the
+        # operator to install make, which still cannot run the bash recipes.
+        blocker = platform_info.native_windows_blocker("The local stack")
+        if blocker:
+            return False, blocker
         if not shutil.which("make"):
             return False, "make is required to run the local stack (make stack-up)."
         if not _compose_base():
@@ -431,6 +767,22 @@ class LocalStackNode:
         if not os.path.exists(self.compose_file):
             return False, f"stack compose file missing: {self.compose_file}"
         return True, ""
+
+    def _native_windows_refusal(self, action: str, on_line=None) -> str:
+        """The WSL2 sentence for ``action`` on native Windows ("" anywhere else),
+        streamed to ``on_line`` too: the GUI's streaming worker drops a returned
+        message, so a reason that is only returned never reaches the log.
+
+        Every make verb asks this BEFORE :meth:`_make`, not only start/devops_up:
+        without it Stop, clean, seed, the DevOps teardown verbs and the e2e run
+        wrote the limits overlay into the checkout and then failed with a bare
+        "[WinError 2]", which names neither make nor WSL2. It sits on the verbs
+        rather than inside _make, so _make stays the plain mechanism its own
+        streaming/timeout tests drive."""
+        blocker = platform_info.native_windows_blocker(action)
+        if blocker and on_line is not None:
+            on_line(blocker)
+        return blocker
 
     # ---- cold-build preflight ----------------------------------------------------
     # Each probe is a tiny method so tests can mock it both ways; every docker call
@@ -442,7 +794,19 @@ class LocalStackNode:
     def _probe(self, cmd: list[str], timeout: int = 15) -> tuple[int, str]:
         try:
             r = subprocess.run(cmd, env=self._build_env(write_overlays=False),
-                               capture_output=True, text=True, timeout=timeout)
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=timeout)
+            return r.returncode, (r.stdout or r.stderr).strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            return 1, str(e)
+
+    def _read_probe(self, cmd: list[str], timeout: int = 15) -> tuple[int, str]:
+        """``_probe`` for a READ-ONLY compose call (ps, logs): the same env plus the
+        DB-key placeholders (stack_db_read_env). Never for a verb that creates
+        containers — the Mesh Monitor's scale goes through ``_probe``."""
+        try:
+            r = subprocess.run(cmd, env=stack_db_read_env(
+                                   self.generator_dir, self._build_env(write_overlays=False)),
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=timeout)
             return r.returncode, (r.stdout or r.stderr).strip()
         except (OSError, subprocess.SubprocessError) as e:
             return 1, str(e)
@@ -618,7 +982,7 @@ class LocalStackNode:
                             f"cold stack build needs ~{PREFLIGHT_MIN_FREE_GIB} GiB; free "
                             f"space (e.g. `docker system prune`) and retry.")
         missing = [s for s in PRIVATE_ARTIFACT_SERVICES
-                   if not self._image_present(f"{_COMPOSE_PROJECT}-{s}")]
+                   if not self._image_present(f"{self.project}-{s}")]
         if missing:
             ready, why = self.m2_registry_ready()
             if not ready:
@@ -672,6 +1036,19 @@ class LocalStackNode:
         # TOR=1 in the operator's shell can't silently flip it, exactly like SOCIAL —
         # and `$(strip $(TOR))` empty leaves the unprofiled env byte-identical.
         env["TOR"] = "1" if self.with_tor else ""
+        # The per-domain onions (#582): passed only for a TOR=1 stack that HAS Tor
+        # domains. In every other case the variable is REMOVED rather than set empty:
+        # an inherited TOR_ONION_DOMAINS must not mint onions this mesh never chose
+        # (the SOCIAL/TOR rule), and a mesh with no Tor domain — TOR=1 or not — keeps
+        # exactly the env it had before this existed.
+        tor_doms = ""
+        if self.with_tor and self.tor_domains:
+            from .domain_services import tor_onion_domains_env
+            tor_doms = tor_onion_domains_env(self.tor_domains)
+        if tor_doms:
+            env["TOR_ONION_DOMAINS"] = tor_doms
+        else:
+            env.pop("TOR_ONION_DOMAINS", None)
         # Set explicitly ("" = off) for the same reason as SOCIAL/TOR: an
         # inherited PHPBB=1/AKKOMA=1 in the operator's shell must not silently
         # flip a stack the picker said nothing about.
@@ -689,6 +1066,15 @@ class LocalStackNode:
             # container refuses — the terminal fail-closed layer.)
             env["EGRESS_VPN_CONF"] = os.path.abspath(self.egress_vpn_conf)
         env["PUBLIC_HOST_PORT"] = str(self.public_host_port)
+        # Another compose project (see __init__): set only then, so the default
+        # node's env is byte-identical to before the parameter existed. With it the
+        # TLS front door and the other published ports must move too, or `up` fails
+        # on a port the checkout's own mesh already holds.
+        if self.project != _COMPOSE_PROJECT:
+            env["COMPOSE_PROJECT_NAME"] = self.project
+            env["PUBLIC_HTTPS_PORT"] = str(self.public_https_port)
+        for k, v in self.host_ports.items():
+            env[k] = v
         # Only export DOMAIN when set, so existing callers (and ENV=test) keep the
         # Makefile's own default. In prod this pins the Casdoor issuer to the same
         # apex the minted secrets use (Makefile: CASDOOR_ISSUER = https://id.$(DOMAIN)).
@@ -716,6 +1102,12 @@ class LocalStackNode:
         # operator's chosen locales silently dropped. Both names cost two bytes of env
         # and remove that entire direction of skew; phase 4 deletes the mirror once no
         # Makefile in the field reads it.
+        # Default service roles for new members: set only when chosen, and popped otherwise so an
+        # inherited MEMBER_DEFAULT_ROLES in the operator's shell cannot switch it on unasked.
+        if self.member_default_roles:
+            env["MEMBER_DEFAULT_ROLES"] = ",".join(self.member_default_roles)
+        else:
+            env.pop("MEMBER_DEFAULT_ROLES", None)
         if self.web_locales:
             _web_locales = ",".join(self.web_locales)
             env["HUG_WEB_LOCALES"] = _web_locales
@@ -800,9 +1192,11 @@ class LocalStackNode:
         # the wildcard -f empty and the stack comes up single-Casdoor, honest
         # in `docker compose ps` rather than half-wired.
         env["OWN_CASDOOR"] = "1" if self.own_idp_domains else ""
-        if self.own_idp_domains:
+        if self.own_idp_domains or self.external_idp_domains:
             env.update(own_casdoor.tenancy_env(
-                self.own_idp_domains, self._central_issuer()))
+                self.own_idp_domains, self._central_issuer(),
+                external=self.external_idp_domains))
+        if self.own_idp_domains:
             try:
                 if write_overlays:
                     path = own_casdoor.overlay_path(self.generator_dir)
@@ -818,12 +1212,96 @@ class LocalStackNode:
         # registry ships — so the untouched bring-up's env is byte-identical, which is
         # what tests/test_local_mesh_tor.py's env-equality guard rests on.
         env.update(federation_env(self.services))
+        # The route-access-db OWNER password, from tests/stack/.env (read only; the
+        # generator writes it). compose would load that file by itself, but not
+        # under the legacy `docker-compose` fallback (it reads .env from the CWD)
+        # and not when the inherited env carries the variable, even EMPTY — an
+        # environment variable beats .env. Every docker call made with this dict
+        # (the Mesh Monitor's `up --scale` included) therefore gets the value the
+        # route-access-pg volume was initialised with. Set only when the file holds
+        # one, so a tree without it keeps the env byte-identical.
+        _ra_pw = route_access_password(self.generator_dir)
+        if _ra_pw:
+            env[_ROUTE_ACCESS_KEY] = _ra_pw
         # extra_env carries per-target overrides (e.g. the bridged
         # E2E_SUPERADMIN_PASSWORD for `stack-seed`). Values ride the subprocess env
         # only — never argv — mirroring the golive/token-file secret discipline.
         if extra_env:
             env.update(extra_env)
         return env
+
+    def ensure_route_access_env(self, project: str = "", timeout: int = 60
+                                ) -> tuple[bool, str]:
+        """Run tests/stack/gen-route-access-env.sh so tests/stack/.env holds
+        ROUTE_ACCESS_DB_PASSWORD before a compose call that CREATES containers
+        outside make (the Mesh Monitor's `up --scale`). ``(ok, text)``: ``ok`` False
+        is a refusal with the generator's own reason (docker could not say whether
+        the volume exists, an unsafe value); ``text`` on success is its stderr, the
+        adoption warning when it adopted an existing volume's value, else "".
+
+        `make stack-up` already runs it (the Makefile's
+        stack-route-access-env prerequisite). A generator checkout older than the
+        script spells the password in its compose file, so there is nothing to
+        ensure and the answer is ``(True, "")``; so is a tree whose tests/stack/.env
+        already holds a valid key (nothing is spawned). ``project`` pins the compose
+        project whose volume and container the generator probes (the scale passes
+        its ``-p``)."""
+        # The key is already there and valid (any `make stack-up` or stack-up.ps1 run
+        # wrote it): _build_env carries it, so no bash is spawned per click — which
+        # also keeps a scale working where bash is absent (a stack-up.ps1 box).
+        if route_access_password(self.generator_dir):
+            return True, ""
+        script = os.path.join(self.generator_dir, _ROUTE_ACCESS_GEN)
+        if not os.path.exists(script):
+            return True, ""
+        env = self._build_env(write_overlays=False)
+        if project:
+            env["ROUTE_ACCESS_DB_PROJECT"] = project
+        try:
+            r = subprocess.run(["bash", script], cwd=self.generator_dir, env=env,
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"{type(e).__name__}: {e}"
+        err = (r.stderr or "").strip()
+        if r.returncode != 0:
+            return False, (err or (r.stdout or "").strip()
+                           or f"gen-route-access-env.sh exited {r.returncode}")[:600]
+        return True, err[:600]
+
+    def ensure_stack_db_env(self, project: str = "", timeout: int = 60
+                            ) -> tuple[bool, str]:
+        """Run tests/stack/gen-stack-db-env.sh so tests/stack/.env holds every
+        local-stack DB password (hugmesh-generator#857) before a compose call that
+        CREATES containers outside make (the Mesh Monitor's `up --scale`). Same
+        contract as ``ensure_route_access_env``: ``(ok, text)``, ``ok`` False is a
+        refusal with the resolver's own reason, ``text`` on success is its stderr
+        (the adoption warnings when it adopted an existing volume's value).
+
+        The compose files read these keys as ${KEY:?}, so without them the scale
+        fails on interpolation. ``(True, "")`` with nothing spawned when every key
+        is already in the file with a connection-string-safe value, and on a
+        checkout older than #857 (no table or no script). ``project`` is the
+        compose project whose volumes and containers adoption probes."""
+        keys = stack_db_keys(self.generator_dir)
+        script = os.path.join(self.generator_dir, _STACK_DB_GEN)
+        if not keys or not os.path.exists(script):
+            return True, ""
+        held = _stack_dotenv(self.generator_dir)
+        if all(_URL_UNRESERVED_RE.match(held.get(k, "")) for k in keys):
+            return True, ""
+        env = self._build_env(write_overlays=False)
+        if project:
+            env["STACK_DB_PROJECT"] = project
+        try:
+            r = subprocess.run(["bash", script], cwd=self.generator_dir, env=env,
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"{type(e).__name__}: {e}"
+        err = (r.stderr or "").strip()
+        if r.returncode != 0:
+            return False, (err or (r.stdout or "").strip()
+                           or f"gen-stack-db-env.sh exited {r.returncode}")[:600]
+        return True, err[:600]
 
     def _make(self, target: str, timeout: int,
               extra_env: dict[str, str] | None = None,
@@ -857,13 +1335,20 @@ class LocalStackNode:
         replays, so streaming them cannot double anything."""
         env = self._build_env(extra_env)
         argv = ["make", target, *[str(a) for a in (args or ())]]
+        # A domain look the Studio refused to write (core/look_serving.py) is said
+        # here, first, in the log the operator watches: the folder was cleared, so the
+        # domains show the mesh's own look although their Look tabs hold their own.
+        looks_note = f"[looks] {self.looks_error}" if self.looks_error else ""
+        if looks_note and on_line is not None:
+            on_line(looks_note)
         if on_line is None and cancel is None:
             try:
                 r = subprocess.run(argv, cwd=self.generator_dir, env=env,
-                                   capture_output=True, text=True, timeout=timeout)
-                return (r.returncode == 0), (r.stderr or r.stdout).strip()
+                                   capture_output=True, text=True, **proc_text.TEXT_IO, timeout=timeout)
+                out = (r.stderr or r.stdout).strip()
+                return (r.returncode == 0), (f"{looks_note}\n{out}" if looks_note else out)
             except (OSError, subprocess.SubprocessError) as e:
-                return False, str(e)
+                return False, (f"{looks_note}\n{e}" if looks_note else str(e))
         try:
             proc = subprocess.Popen(
                 argv, cwd=self.generator_dir, env=env,
@@ -878,6 +1363,8 @@ class LocalStackNode:
                 on_line(why)
             return False, why
         tail: collections.deque[str] = collections.deque(maxlen=400)
+        if looks_note:
+            tail.append(looks_note)
         deadline = time.monotonic() + timeout
         cancelled = timed_out = False
 
@@ -929,8 +1416,42 @@ class LocalStackNode:
     def cold_build_expected(self) -> bool:
         """True when any private-maven service image is absent — the first stack-up
         will COMPILE the fleet (hours-scale) instead of restarting it (minutes)."""
-        return any(not self._image_present(f"{_COMPOSE_PROJECT}-{s}")
+        return any(not self._image_present(f"{self.project}-{s}")
                    for s in PRIVATE_ARTIFACT_SERVICES)
+
+    def _write_looks(self) -> None:
+        """A DOMAIN'S OWN LOOK (core/look_serving.py): write tests/stack/.looks/ for
+        THIS bring-up, best-effort like .theme.css (a failure never blocks the start;
+        it is kept in ``looks_error`` and :meth:`_make` prints it at the top of the
+        run log). The Makefile adds the mount overlay while .looks/by-host exists, so
+        a mesh configured with no added domain clears the folder and comes up exactly
+        as before.
+
+        Called by :meth:`start` only, never from :meth:`_build_env`: every other verb
+        (stop, seed, e2e, clean) runs with whatever config its page happened to hold,
+        and the e2e page's is the empty default, so writing there would delete the
+        looks the last start wrote. And only a node that was TOLD the domains
+        (``look_brands`` not None) touches the folder: "knows nothing about domains"
+        (the tray's bare node) is not "configured zero domains"."""
+        if self.look_brands is None:
+            return
+        self.looks_error = ""
+        try:
+            look_serving.write(self.generator_dir, self.superbrand_look, self.look_brands)
+        except brand_look.LookError as exc:
+            # write() has cleared the folder: no look from an earlier start is
+            # served under this record
+            self.looks_error = (f"domain looks not served: {str(exc).rstrip('.')}. "
+                                "Every domain shows the mesh's own look on this start.")
+        except OSError as exc:
+            # a half-written folder could serve an earlier start's look under this
+            # record: clear it too (best effort), so the sentence below stays true
+            try:
+                look_serving.clear(self.generator_dir)
+            except OSError:
+                pass
+            self.looks_error = (f"domain looks not written: {str(exc).rstrip('.')}. "
+                                "Every domain shows the mesh's own look on this start.")
 
     def start(self, on_line=None, cancel=None) -> tuple[bool, str]:
         # Fail-fast for EVERY caller — the tray's "start" invokes start() directly
@@ -943,6 +1464,7 @@ class LocalStackNode:
         # stack-clone + build + up -d. COLD (service images absent) compiles ~24
         # images and needs the generous ceiling — the flat 1800 s here used to kill
         # every healthy first bring-up at minute 30 and report it FAILED.
+        self._write_looks()
         cold = self.cold_build_expected()
         if cold and on_line is not None:
             on_line("[stack-up] COLD BUILD: service images are absent, so this first "
@@ -969,6 +1491,9 @@ class LocalStackNode:
         flag off by default because the e2e suite needs personas that are still
         gated (spec 17 drives the pending-registration UI); an explicit caller
         override in ``extra_env`` still wins."""
+        blocker = self._native_windows_refusal("The local stack", on_line)
+        if blocker:
+            return False, blocker
         env = {"SEED_COMPLETE_REGISTRATION": "1"}
         env.update(extra_env or {})
         return self._make("stack-seed", timeout=timeout, extra_env=env,
@@ -980,6 +1505,9 @@ class LocalStackNode:
         registry container. This is the action preflight's "run `make
         stack-m2-bootstrap` first" hint names — callable from the GUI so a
         from-scratch bring-up never needs a terminal."""
+        blocker = self._native_windows_refusal("The local stack", on_line)
+        if blocker:
+            return False, blocker
         return self._make("stack-m2-bootstrap", timeout=M2_BOOTSTRAP_TIMEOUT_S,
                           on_line=on_line, cancel=cancel)
 
@@ -997,17 +1525,18 @@ class LocalStackNode:
         if not base or not os.path.exists(self.compose_file):
             return ""
         try:
-            r = subprocess.run([*base, "-f", self.compose_file, "ps", "-q",
-                                "hugmesh-fe-gateway"],
+            r = subprocess.run([*base, *self._project_args(), "-f", self.compose_file,
+                                "ps", "-q", "hugmesh-fe-gateway"],
                                cwd=self.generator_dir, capture_output=True,
-                               text=True, timeout=30)
+                               env=self._read_env(),
+                               text=True, **proc_text.TEXT_IO, timeout=30)
             cid = r.stdout.strip().splitlines()[0].strip() if r.stdout.strip() else ""
             if not cid:
                 return ""
             r = subprocess.run(
                 ["docker", "inspect", "-f",
                  "{{range .Config.Env}}{{println .}}{{end}}", cid],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, **proc_text.TEXT_IO, timeout=30)
             for ln in r.stdout.splitlines():
                 if ln.startswith("CASDOOR_ISSUER_URI="):
                     issuer = ln.partition("=")[2]
@@ -1068,6 +1597,13 @@ class LocalStackNode:
         is how they come to disagree."""
         from . import e2e_environments as _e2e_env
         env_def = _e2e_env.environment(environment)   # raises on an unknown id
+        # The run is `make stack-e2e-*`, so on native Windows this is the one true
+        # blocker for every environment: the checks below would say "Ready" (kind)
+        # or advise `make playwright-deps` / bringing the stack up, none of which
+        # the Windows build can do. Before them, so no docker probe runs either.
+        blocker = platform_info.native_windows_blocker("The e2e suite")
+        if blocker:
+            return [blocker]
         problems: list[str] = []
         e2e_dir = os.path.join(self.generator_dir, "tests", "e2e")
         if not os.path.isdir(e2e_dir):
@@ -1190,6 +1726,11 @@ class LocalStackNode:
         user-local tools dir (out/tools/bin), which the Install prerequisites
         verb fills and _build_env() prepends to PATH — so a lane started right
         after that install works without a shell restart."""
+        # The lane is `make kind-up` -> bootstrap-kind.sh: installing kind and kubectl
+        # natively would not make it runnable, so say the real blocker instead.
+        blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        if blocker:
+            return [blocker]
         problems: list[str] = []
         for tool, why in (("kind", "create the local Kubernetes cluster"),
                           ("kubectl", "apply the cluster's app tree")):
@@ -1463,15 +2004,31 @@ class LocalStackNode:
         binary that creates it, and an unestablished reason must never be reported as
         a running cluster (the same tri-state rule the e2e gate follows: unknown is
         rendered as unknown, never as a blocker)."""
+        return self.devops_running_state() is True
+
+    def devops_running_state(self) -> bool | None:
+        """The same question as :meth:`devops_running`, as a TRI-STATE for a caller
+        that RECORDS the answer rather than gating on it (``mesh-save``): True the
+        cluster is listed, False it is not (or no ``kind`` binary resolves — a
+        cluster this lane created cannot exist without the binary that creates it),
+        **None** the probe itself failed (non-zero exit, a timeout, a binary that
+        will not run), so nothing was established either way. A saved mesh must
+        never file "the DevOps lane was not running" on a probe that did not
+        answer (saved-meshes fix round, 2026-10-21)."""
         kind = devops_tools.which("kind", self.generator_dir)
         if not kind:
             return False
         rc, out = self._probe([kind, "get", "clusters"])
-        return rc == 0 and _kind_cluster_name() in out.split()
+        if rc != 0:
+            return None
+        return _kind_cluster_name() in out.split()
 
     def devops_down(self, on_line=None, cancel=None) -> tuple[bool, str]:
         """`make kind-down` — delete the local Kubernetes cluster. Destructive for
         the DevOps lane ONLY: the docker mesh and its volumes are untouched."""
+        blocker = self._native_windows_refusal("The DevOps (Kubernetes) lane", on_line)
+        if blocker:
+            return False, blocker
         return self._make("kind-down", timeout=600,
                           on_line=on_line, cancel=cancel)
 
@@ -1489,9 +2046,36 @@ class LocalStackNode:
 
         The cluster, its PVCs, its Vault KV and its Casdoor identities are all KEPT.
         Streams, because it names every Application it suspends and the sync/health
-        state each was in when it froze — that list is the output's whole point."""
-        return self._make("kind-halt", timeout=900,
-                          on_line=on_line, cancel=cancel)
+        state each was in when it froze — that list is the output's whole point.
+
+        ALREADY HALTED IS THE GOAL, NOT A FAILURE. kind-halt.sh refuses (exit 4) when
+        the cluster already holds a COMPLETED halt record, and that refusal is right:
+        a second halt would file the zeroed cluster as its own 'before' and lose the
+        real replica counts. But the operator asked for a halted lane and has one, so
+        the Studio reports the run as done and says so, instead of filing it as
+        FAILED (operator log 20261030-060710). Only that exact refusal is mapped: an
+        INCOMPLETE record is finished by the script itself (exit 0), an unreadable
+        record is exit 5, and both of those stay what they are. The script's own
+        refusal is used rather than a separate status read first, because it is the
+        one answer taken atomically with the decision and it alone distinguishes a
+        completed record from an interrupted one."""
+        blocker = self._native_windows_refusal("The DevOps (Kubernetes) lane", on_line)
+        if blocker:
+            return False, blocker
+        ok, msg = self._make("kind-halt", timeout=900,
+                             on_line=on_line, cancel=cancel)
+        if ok or (cancel is not None and cancel.is_set()):
+            return ok, msg
+        if not _KIND_HALT_ALREADY_HALTED.search(msg or ""):
+            return ok, msg
+        note = ("[devops] already halted — nothing to do. The lane holds a completed "
+                "halt record, so its workloads are already at 0 and ArgoCD auto-sync "
+                "is already suspended. The record was left untouched (it holds the "
+                "pre-halt replica counts). Resume DevOps lane undoes it; "
+                "`make kind-halt-status` shows what it froze.")
+        if on_line is not None:
+            on_line(note)
+        return True, f"{msg}\n{note}"
 
     def devops_resume(self, on_line=None, cancel=None) -> tuple[bool, str]:
         """`make kind-resume` — undo ``devops_halt``, restoring EXACTLY what it
@@ -1500,6 +2084,9 @@ class LocalStackNode:
         was never the halt's to touch and stays suspended. The record lives in a
         ConfigMap inside the cluster, so this works whether or not the Studio that
         pressed Halt is still running."""
+        blocker = self._native_windows_refusal("The DevOps (Kubernetes) lane", on_line)
+        if blocker:
+            return False, blocker
         return self._make("kind-resume", timeout=900,
                           on_line=on_line, cancel=cancel)
 
@@ -1513,6 +2100,9 @@ class LocalStackNode:
         used to leave the operator unable to log in, post or open the forum after a
         restart, because their whole identity tier had been wiped and never
         re-seeded. `clean()` below remains the destructive one, and says so."""
+        blocker = self._native_windows_refusal("The local stack")
+        if blocker:
+            return False, blocker
         return self._make("stack-halt", timeout=300)
 
     def clean(self, on_line=None, cancel=None) -> tuple[bool, str]:
@@ -1522,15 +2112,77 @@ class LocalStackNode:
         images (postgres/cassandra/mastodon/…) that other projects may share are
         KEPT, and no `docker system prune` is ever issued. Streams like the other
         long actions — removing ~28 images is not instant."""
-        return self._make("stack-clean", timeout=900, on_line=on_line, cancel=cancel)
+        blocker = self._native_windows_refusal("The local stack", on_line)
+        if blocker:
+            return False, blocker
+        args, kept = self._clean_args()
+        if kept and on_line is not None:
+            try:
+                on_line(kept)
+            except Exception:                    # noqa: BLE001 — a viewer never sinks it
+                pass
+        ok, msg = self._make("stack-clean", timeout=900, on_line=on_line, cancel=cancel,
+                             args=args)
+        # a buffered caller sees only the return: the sentence ends it there too (the
+        # END, which a caller that keeps only the tail of a make transcript still has)
+        return ok, (f"{msg}\n{kept}" if kept else msg)
+
+    def _clean_args(self) -> tuple[list[str], str]:
+        """``(make variables, sentence)`` for `make stack-clean`. The private-maven
+        registry container is ONE per host (``hugmesh-m2-registry``, m2-bootstrap.sh's
+        fixed name) and every mesh on it builds from it, so ``STACK_CLEAN_KEEP_M2=1``
+        keeps it (and its env file):
+
+        * a node that is NOT the checkout's own mesh (the node-image lane's
+          ``hugmesh-img-<id>``) always passes it (PR #937 round 3); the sentence is
+          "" — the Makefile's own echo says it was kept;
+        * the checkout's own hugmesh-local passes it while any ``hugmesh-img-*``
+          project is UP (PR #937 round 4: its build pulls from that registry) — or
+          when docker cannot say whether one is (fail closed: the registry is a
+          rebuildable cache, a build starved of it mid-run is not) — and the
+          sentence says why. With none up the argv is unchanged ([], "")."""
+        if self.project != _COMPOSE_PROJECT:
+            return ["STACK_CLEAN_KEEP_M2=1"], ""
+        up = running_img_projects()
+        if up == []:
+            return [], ""
+        if up is None:
+            why = ("docker could not say whether a mesh started beside a node-image "
+                   f"build ({IMG_PROJECT_PREFIX}*) is running")
+            once = "once you know no such mesh is running"
+        elif len(up) == 1:
+            why = (f"{up[0]} is running (a mesh started beside a node-image build) and "
+                   "builds from it")
+            once = "once that mesh is stopped"
+        else:
+            why = (", ".join(up[:-1]) + f" and {up[-1]} are running (meshes started "
+                   "beside node-image builds) and build from it")
+            once = "once those meshes are stopped"
+        return ["STACK_CLEAN_KEEP_M2=1"], (
+            f"[stack-clean] the private-maven registry {M2_REGISTRY_CONTAINER} is KEPT, "
+            f"not removed: {why}. Everything else of {_COMPOSE_PROJECT} is cleaned; "
+            f"clean again {once} to remove the registry too.")
+
+    def _project_args(self) -> list[str]:
+        """``-p <project>`` for a node that is not the checkout's own mesh; [] for the
+        default, whose argv stays what it was (the file's ``name:`` decides)."""
+        return [] if self.project == _COMPOSE_PROJECT else ["-p", self.project]
+
+    def _read_env(self) -> dict[str, str]:
+        """The env status()/logs()/running_env() run `compose ps|logs` with: the
+        inherited one, as before #857, plus the DB-key placeholders
+        (stack_db_read_env) so a tree whose .env lacks the keys still reads."""
+        return stack_db_read_env(self.generator_dir, os.environ)
 
     def status(self) -> StackStatus:
         base = _compose_base()
         if not base or not os.path.exists(self.compose_file):
             return StackStatus(running=False, detail="not started")
         try:
-            r = subprocess.run([*base, "-f", self.compose_file, "ps", "-q"],
-                               cwd=self.generator_dir, capture_output=True, text=True, timeout=30)
+            r = subprocess.run([*base, *self._project_args(), "-f", self.compose_file,
+                                "ps", "-q"],
+                               cwd=self.generator_dir, capture_output=True, text=True,
+                               env=self._read_env(), **proc_text.TEXT_IO, timeout=30)
             ids = [x for x in r.stdout.splitlines() if x.strip()]
             return StackStatus(running=bool(ids), detail=f"{len(ids)} container(s)")
         except (OSError, subprocess.SubprocessError) as e:
@@ -1541,8 +2193,10 @@ class LocalStackNode:
         if not base:
             return "docker compose not available"
         try:
-            r = subprocess.run([*base, "-f", self.compose_file, "logs", "--tail", str(tail)],
-                               cwd=self.generator_dir, capture_output=True, text=True, timeout=30)
+            r = subprocess.run([*base, *self._project_args(), "-f", self.compose_file,
+                                "logs", "--tail", str(tail)],
+                               cwd=self.generator_dir, capture_output=True, text=True,
+                               env=self._read_env(), **proc_text.TEXT_IO, timeout=30)
             return r.stdout
         except (OSError, subprocess.SubprocessError) as e:
             return str(e)

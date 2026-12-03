@@ -29,15 +29,18 @@ from __future__ import annotations
 
 from ..qt import Qt, QtGui, QtWidgets
 from ...core import device_catalog
+from ...core import roles as role_vocab
 from ...core.config import (
     FRITE_BOARDS, FRITE_FLAVORS, JETSON_BOARDS, OPTIONAL_SERVICES_BY_PLATFORM,
     ORANGEPI5_BOARDS, ORANGEPI5_FLAVORS, ORANGEPIZERO2_FLAVORS, ORANGEPIZERO2W_FLAVORS,
     ORANGEPIZERO3_FLAVORS, ORANGEPI3LTS_FLAVORS, ORANGEPI4LTS_FLAVORS,
     PLATFORM_LABELS,
-    ROLE_CHOICES, RPI_BOARDS, image_class, normalize_user_roles, rpi_boards_for_role,
+    ROLE_CHOICES, RPI_BOARDS, image_class, normalize_user_roles, orangepi_flavors_for_role,
+    rpi_boards_for_role,
 )
 from ...core.worklist import (
-    WORKLIST_INFRA_SERVICES, WorklistConfig, WorklistEntry, entry_id,
+    RAM_PLATFORM_NAMES, RAM_PLATFORMS, WORKLIST_INFRA_SERVICES, WorklistConfig,
+    WorklistEntry, entry_id, person_problem, takes_person,
 )
 from ._desktop_user_dialog import DesktopUserDialog
 
@@ -61,7 +64,7 @@ def _infra_service_options(platform: str) -> list[tuple[str, tuple[str, ...]]]:
     if len(expr) > 1:                                   # a "both" option (rpi5)
         opts.append((" + ".join(labels[s] for s in expr), tuple(expr)))
     return opts
-from ._widgets import NoWheelComboBox, status_badge
+from ._widgets import NoWheelComboBox, page_intro, status_badge
 
 # The GPU-bearing mesh roles (Notes-column callout); mirrors the builder's GPU roles.
 _GPU_ROLES = ("backend-gpu", "edge-ai", "be+gpu", "edge_ai", "gpu-host")
@@ -87,11 +90,33 @@ _FLAVOR_CHOICES = {
     "orangepi4-lts": ORANGEPI4LTS_FLAVORS,
 }
 
-_COL_CHECK, _COL_ROLE, _COL_PLATFORM, _COL_BOARD, _COL_FLAVOR, _COL_ENC, _COL_SERVICES, _COL_NOTES = range(8)
+_COL_CHECK, _COL_ROLE, _COL_PLATFORM, _COL_BOARD, _COL_RAM, _COL_FLAVOR, _COL_ENC, _COL_SERVICES, _COL_NOTES = range(9)
+
+# The platforms whose NODE rows carry a RAM combo (--ram-gb): the Raspberry Pi and the
+# two Orange Pi node boards. x86/jetson builders do not take --ram-gb.
+_RAM_PLATFORMS = RAM_PLATFORMS        # core/worklist.py, shared with the TUI
+# The single-board platforms' RAM-table key (the Orange Pi 4 LTS has no --board).
+_RAM_BOARD_FALLBACK = {"orangepi4-lts": "orange-pi-4-lts", "rpi5": "rpi5",
+                       "orangepi5": "orange-pi-5-plus"}
+# Short board names for the inline RAM message (PLATFORM_LABELS are a sentence each).
+_RAM_PLATFORM_NAMES = RAM_PLATFORM_NAMES
+# The RAM combo's "not stated" item text (data ""). omnibus shows a prompt instead.
+_RAM_UNSTATED = "—"
+_RAM_PROMPT = "choose…"
 
 # per-entry encrypt_root override values (worklist.WorklistEntry.encrypt_root):
 # "default" inherits the worklist-wide Home-step encrypt_root; on/off force it.
 _ENC_CHOICES = ("default", "on", "off")
+
+# A jetson row's Encryption cell: a fixed, disabled "off". The cell used to hold the whole
+# sentence "off — jetson cannot encrypt", which the 90 px column cut to "off — jetson", so
+# the part that says WHY was the part that was never on screen (GUI-29). The cell now
+# shows only the value, which fits; the reason is its tooltip, and the row's Notes cell
+# says it in words ("no root encryption — jetson builder limitation").
+_JETSON_ENC_TEXT = "off"
+_JETSON_ENC_REASON = (
+    "off — jetson cannot encrypt: the Orin's single boot+root partition has no separate "
+    "LUKS path, so its builder refuses --encrypt-root (docs/STANDALONE-DESKTOP.md).")
 
 
 def _row_notes(role: str, platform: str) -> str:
@@ -133,17 +158,21 @@ class WorklistPage(QtWidgets.QWizardPage):
         # row is one server node image, that pki+be+fe are required together, and that
         # GPU / Edge-AI nodes can wait — the core "make each step clear" ask.
         self.setTitle("Choose the images to build")
+        # Two lines at most: the wizard header clips the rest mid-sentence (GUI-14). The
+        # desktop-people sentence is the body's, under the root-domain header it is about.
         self.setSubTitle(
             "Select every server node this mesh needs — PKI + Backend + Frontend are "
             "required together; GPU / Edge-AI nodes can be built later from a provided "
-            "config. Desktop devices can be added for the mesh's people: checking one "
-            "asks who uses it (the account is created on the internal domain).")
+            "config.")
         lay = QtWidgets.QVBoxLayout(self)
 
         self.header = QtWidgets.QLabel("")
         self.header.setWordWrap(True)
         self.header.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.header)
+        lay.addWidget(page_intro(
+            "Desktop devices can be added for the mesh's people: checking one asks who "
+            "uses it (the account is created on the internal domain)."))
 
         # spec 2c convenience: one click checks the pki+be+fe trio (the minimum
         # buildable-together set) on whichever architectures the arch filter admits,
@@ -192,7 +221,7 @@ class WorklistPage(QtWidgets.QWizardPage):
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setRootIsDecorated(True)
         self.tree.setHeaderLabels(
-            ["", "Role", "Platform", "Board", "Flavor/Desktop", "Encryption",
+            ["", "Role", "Platform", "Board", "RAM", "Flavor/Desktop", "Encryption",
              "Services", "Notes"])
         # COLUMN SIZING. The check column is this page's PRIMARY control (it is what
         # selects a node to build), so it must be fully visible on arrival with no
@@ -209,29 +238,54 @@ class WorklistPage(QtWidgets.QWizardPage):
         # Role/Platform are NOT ResizeToContents on purpose: their longest cells want
         # 391px/627px, which would push the rest of the row off-screen. Explicit widths
         # that fit the medium window instead.
-        # 210px fits the family-group labels that head each block ("x86 PCs — x86-64
-        # (Intel/AMD)") and every buildable role id. The longest cells are ~467px (the
-        # grey unbuildable device rows' prose names) — no width fits those without eating
-        # the row, so they truncate and keep their tooltip; that text is informational,
-        # while the check/board/flavor controls are what the operator has to act on.
-        self.tree.setColumnWidth(_COL_ROLE, 210)
-        self.tree.setColumnWidth(_COL_PLATFORM, 110)
-        # TRAP: _COL_BOARD/_COL_FLAVOR/_COL_ENC hold setItemWidget() combos, so the
-        # ITEM TEXT is empty and sizeHintForColumn() reports 0 for them. Giving these
-        # ResizeToContents collapses them to ~0 and HIDES the combos — trading this
-        # report for a worse one. They must stay Interactive with explicit widths.
-        # Sized to the COMBO each column carries. Budget: check + these + the Notes
-        # stretch floor (100 = defaultSectionSize; Stretch will not go below it) fit
-        # inside the medium window's ~980px viewport with ~330px left for Notes. On a
-        # much narrower window the row does scroll horizontally — that is deliberate:
-        # squeezing 3 combo columns + Role/Platform under ~576px would starve them into
-        # uselessness, and a scrollbar is the honest answer. The CHECK column is
-        # unaffected either way: it is section 0 at viewport x=0, so it stays visible
-        # without dragging at any width, which is what the report was about.
-        self.tree.setColumnWidth(_COL_BOARD, 100)
-        self.tree.setColumnWidth(_COL_FLAVOR, 120)
+        # 170px holds every buildable role id (the longest, "jetson-desktop", is ~80px)
+        # with room. The family-group labels that head each block are wider than any
+        # width this row can spare (bold: 196px for x86 and 300px or more for the ARM
+        # families in Liberation Sans, 230px and up in DejaVu Sans), so they truncate, as
+        # every one but x86 already did at the old 210px. So do the grey unbuildable
+        # device rows' prose names (~467px), which keep their tooltip; that text is
+        # informational, while the check/board/flavor controls are what the operator has
+        # to act on. Platform's buildable-row label is a sentence that truncates at any
+        # width that fits; 90px keeps "x86_64 host" whole and the start of the rest.
+        self.tree.setColumnWidth(_COL_ROLE, 170)
+        self.tree.setColumnWidth(_COL_PLATFORM, 90)
+        # The combo columns are Interactive with explicit widths, never ResizeToContents.
+        # When this page was written sizeHintForColumn() measured 0 for a column of
+        # setItemWidget() combos (their item text is empty), so ResizeToContents
+        # collapsed the column and HID the combos. On Qt 6.11 (PyQt6 and PySide6) it
+        # measures each combo's sizeHint instead, which is its LONGEST item ("Tor onion
+        # + Egress VPN"), so ResizeToContents would push the row off-screen. Either way,
+        # no.
+        # Board, RAM and Flavor/Desktop are then MEASURED, once the rows exist
+        # (_fit_combo_columns, below the row loop): each as wide as the widest combo it
+        # carries and as its header label, in the style and font this page is built with.
+        # A pixel width fits only the font it was measured in: "orange-pi-5-plus" wants
+        # 118px in Liberation Sans under Fusion and 137px in DejaVu Sans under Breeze, so
+        # the 128px Board had cut it there, and the RAM column's 84px cut "choose…" under
+        # Breeze. The widths set here are floors.
+        #   Encryption 90 (fixed): "default" fits, and the header wants 67-85px. Its
+        #     jetson cell shows only "off" and keeps the reason in its tooltip (GUI-29).
+        #   Services 100 (fixed): "Egress VPN" and "Tor onion" show whole (75px of text
+        #     room); "Tor onion + Egress VPN", its longest item, did not at 120 either.
+        # BUDGET at the default 1040x780 window (a ~975-980px viewport), measured
+        # 2026-11-11 offscreen at 9 pt: the check column (60px Fusion, 72px Breeze) + Role
+        # + Platform + the three measured columns + these two leave Notes 181px (Fusion,
+        # Liberation Sans), 150px (Fusion, DejaVu Sans), 140px (Breeze, Liberation) and
+        # 109px (Breeze, DejaVu): over the 100px a Stretch section stops at, so nothing
+        # scrolls sideways on arrival. The RAM column was added without re-budgeting:
+        # the row overflowed by 42px, Notes sat at that floor and a horizontal scrollbar
+        # showed (tests/test_pages_worklist_columns.py). A new column takes its width
+        # FROM these, or that happens again. On a much narrower window, or a much bigger
+        # font, the row does scroll horizontally — that is deliberate: squeezing the
+        # combo columns would starve them into uselessness, and a scrollbar is the honest
+        # answer. The CHECK column is unaffected either way: it is section 0 at viewport
+        # x=0, so it stays visible without dragging at any width, which is what the
+        # original report was about.
+        self.tree.setColumnWidth(_COL_BOARD, 60)
+        self.tree.setColumnWidth(_COL_RAM, 60)
+        self.tree.setColumnWidth(_COL_FLAVOR, 60)
         self.tree.setColumnWidth(_COL_ENC, 90)
-        self.tree.setColumnWidth(_COL_SERVICES, 120)
+        self.tree.setColumnWidth(_COL_SERVICES, 100)
         # Notes absorbs the slack, replacing the accidental stretchLastSection outcome
         # that handed Notes 452px while Role starved at 100.
         hdr_view.setSectionResizeMode(_COL_NOTES, QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -240,6 +294,13 @@ class WorklistPage(QtWidgets.QWizardPage):
         # per-node root-disk choice (spec 4); Notes is auto-derived.
         hdr = self.tree.headerItem()
         hdr.setToolTip(_COL_BOARD, "Per-node hardware: the target board for ARM nodes.")
+        hdr.setToolTip(_COL_RAM,
+                       "Per-node hardware: the GB of RAM on the Raspberry Pi / Orange Pi "
+                       "board (--ram-gb). One image serves every RAM size a board is sold "
+                       "with, so the build cannot see it. Omnibus REQUIRES it ("
+                       f"{role_vocab.min_ram_gb('omnibus')} GB or more; backend "
+                       f"{role_vocab.min_ram_gb('backend')} GB); sizes below a role's floor "
+                       "are not offered.")
         hdr.setToolTip(_COL_FLAVOR,
                        "Per-node hardware: image flavor (live / installer) or desktop variant.")
         hdr.setToolTip(_COL_ENC,
@@ -254,6 +315,13 @@ class WorklistPage(QtWidgets.QWizardPage):
         hdr.setToolTip(_COL_NOTES,
                        "Auto: this node's encryption reality, GPU, and client-brand caveats.")
         lay.addWidget(self.tree, 1)
+        # Inline refusal for the RAM rule (no modal in page logic): set and shown by
+        # validatePage when a checked omnibus row on a Pi / Orange Pi has no RAM.
+        self.ram_error = QtWidgets.QLabel("")
+        self.ram_error.setWordWrap(True)
+        self.ram_error.setStyleSheet("color: #c0392b;")
+        self.ram_error.setVisible(False)
+        lay.addWidget(self.ram_error)
 
         # ── the mesh's desktop PEOPLE (operator ask 2026-08-14) ──────────────────
         # Checking a desktop-class row pops DesktopUserDialog; the collected pairs
@@ -295,8 +363,8 @@ class WorklistPage(QtWidgets.QWizardPage):
         # hardware, and point forward to the SERVICES / domains / users steps that
         # follow (STEP 3-6) so the mesh-node path reads as an obvious sequence.
         self.hint = QtWidgets.QLabel(
-            "Each row is one server node image, grouped by device family. The Board and "
-            "Flavor/Desktop columns set that node's hardware; the Notes column is filled "
+            "Each row is one server node image, grouped by device family. The Board, RAM "
+            "and Flavor/Desktop columns set that node's hardware; the Notes column is filled "
             "in automatically. Grayed rows are devices with no mesh role — shown so the "
             "answer is honest, never buildable from here. Next you'll choose the cluster "
             "services this mesh runs (once, for every node — they are baked into the "
@@ -317,6 +385,8 @@ class WorklistPage(QtWidgets.QWizardPage):
         # id -> per-row Services combo (None where the platform expresses no per-node
         # infra service). Each item's data is the infra_services tuple it selects.
         self._services_combos: dict[str, QtWidgets.QComboBox | None] = {}
+        # per-row board RAM combo (Pi / Orange Pi node rows only; None elsewhere)
+        self._ram_combos: dict[str, QtWidgets.QComboBox | None] = {}
         self._id_axes: dict[str, tuple[str, str]] = {}   # id -> (role, platform)
         # family id -> group header item; per-item arch (for the arch filter).
         self._family_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
@@ -325,6 +395,7 @@ class WorklistPage(QtWidgets.QWizardPage):
         for role, platforms, _label in ROLE_CHOICES["mesh"]:
             for platform in platforms:
                 self._build_row(role, platform)
+        self._fit_combo_columns()
 
         # ASK 18, verbatim: "image/roles that cant be a mesh should be excluded from mesh
         # generation options."
@@ -416,7 +487,11 @@ class WorklistPage(QtWidgets.QWizardPage):
         item.setCheckState(_COL_CHECK, Qt.CheckState.Unchecked)
         item.setText(_COL_ROLE, role)
         item.setText(_COL_PLATFORM, PLATFORM_LABELS.get(platform, platform))
-        item.setText(_COL_NOTES, _row_notes(role, platform))
+        notes = _row_notes(role, platform)
+        item.setText(_COL_NOTES, notes)
+        # Notes stretches into what is left, which is 100 px at the netbook size: the
+        # whole text is the cell's tooltip, as on the read-only device rows below.
+        item.setToolTip(_COL_NOTES, notes)
         item.setData(_COL_CHECK, Qt.ItemDataRole.UserRole, rid)
         self._item_arch[id(item)] = self._catalog.device(
             device_catalog.default_device_for_platform(platform)).arch
@@ -440,8 +515,31 @@ class WorklistPage(QtWidgets.QWizardPage):
             self.tree.setItemWidget(item, _COL_BOARD, board_combo)
         if _FLAVOR_CHOICES.get(platform):
             flavor_combo = NoWheelComboBox()
-            flavor_combo.addItems(list(_FLAVOR_CHOICES[platform]))
+            if platform in ("orangepi5", "orangepi4-lts"):
+                # An Orange Pi NODE is installer-only (live runs from RAM; the builder
+                # refuses it), so the only honest choice is offered.
+                flavor_combo.addItems(list(orangepi_flavors_for_role(platform, role)))
+            else:
+                flavor_combo.addItems(list(_FLAVOR_CHOICES[platform]))
             self.tree.setItemWidget(item, _COL_FLAVOR, flavor_combo)
+
+        # per-node board RAM (--ram-gb) for Pi / Orange Pi NODE rows.
+        ram_combo = None
+        if platform in _RAM_PLATFORMS and image_class("mesh", role) == "node" \
+                and role_vocab.min_ram_gb(role) is not None:
+            ram_combo = NoWheelComboBox()
+            ram_combo.setToolTip(
+                "GB of RAM on this board (--ram-gb). "
+                + ("Required: omnibus runs every cluster role on one node and needs "
+                   f"{role_vocab.min_ram_gb(role)} GB or more." if role_vocab.ram_required(role)
+                   else "Optional: when given, below "
+                   f"{role_vocab.min_ram_gb(role)} GB is refused."))
+            self.tree.setItemWidget(item, _COL_RAM, ram_combo)
+            self._fill_ram_combo(ram_combo, role, platform,
+                                 board_combo.currentText() if board_combo is not None else "")
+            if board_combo is not None:
+                board_combo.currentTextChanged.connect(
+                    lambda b, c=ram_combo, r=role, p=platform: self._fill_ram_combo(c, r, p, b))
 
         # per-node root-disk encryption (spec 4). jetson cannot encrypt (its builder
         # forces off, _resolve_encrypt_root), so its cell is a disabled display; every
@@ -450,8 +548,10 @@ class WorklistPage(QtWidgets.QWizardPage):
         enc_combo = None
         if platform == "jetson":
             disp = NoWheelComboBox()
-            disp.addItem("off — jetson cannot encrypt")
+            disp.addItem(_JETSON_ENC_TEXT)
+            disp.setToolTip(_JETSON_ENC_REASON)
             disp.setEnabled(False)
+            item.setToolTip(_COL_ENC, _JETSON_ENC_REASON)
             self.tree.setItemWidget(item, _COL_ENC, disp)
         else:
             enc_combo = NoWheelComboBox()
@@ -471,6 +571,7 @@ class WorklistPage(QtWidgets.QWizardPage):
 
         self.rows[rid] = item
         self._combos[rid] = (board_combo, flavor_combo)
+        self._ram_combos[rid] = ram_combo
         self._enc_combos[rid] = enc_combo
         self._services_combos[rid] = services_combo
         self._id_axes[rid] = (role, platform)
@@ -558,7 +659,7 @@ class WorklistPage(QtWidgets.QWizardPage):
     def _sync_combo_enabled(self, rid: str) -> None:
         on = self._is_checked(self.rows[rid])
         for combo in (*self._combos[rid], self._enc_combos[rid],
-                      self._services_combos[rid]):
+                      self._services_combos[rid], self._ram_combos.get(rid)):
             if combo is not None:
                 combo.setEnabled(on)
 
@@ -575,7 +676,7 @@ class WorklistPage(QtWidgets.QWizardPage):
         # so the interactive flow still asks the moment the box is ticked.
         if rid in self._id_axes:
             role, _platform = self._id_axes[rid]
-            if image_class("mesh", role) == "desktop":
+            if takes_person(role):
                 if self._is_checked(item) and rid not in self._desktop_people:
                     self._desktop_people[rid] = ("", ["user"])
                     self._refresh_people_table()
@@ -668,6 +769,13 @@ class WorklistPage(QtWidgets.QWizardPage):
                 continue
             if arch and self._item_arch.get(id(item), "") != arch:
                 continue
+            # EXPERIMENTAL boards (the Orange Pi node rows — no Orange Pi has booted an
+            # image from this repo) are opt-in row by row, never part of the one-click
+            # "required trio".
+            _role, platform = self._id_axes[rid]
+            if self._catalog.device(
+                    device_catalog.default_device_for_platform(platform)).status == "experimental":
+                continue
             item.setCheckState(_COL_CHECK, Qt.CheckState.Checked)
         self.tree.blockSignals(False)
         for rid in self.rows:
@@ -681,6 +789,36 @@ class WorklistPage(QtWidgets.QWizardPage):
         if not any(self._is_checked(it) for it in self.rows.values()):
             return False
         return all(user for user, _roles in self._desktop_people.values())
+
+    @staticmethod
+    def _contents_width(combo) -> int:
+        """The width ``combo`` asks for to show its longest item. Not its plain
+        sizeHint(): these combos adjust to their contents on FIRST SHOW, and until then
+        the hint is a placeholder (measured: 72px for every RAM combo, whose "choose…"
+        wants 80 once shown). Asking under AdjustToContents computes it now."""
+        policy = combo.sizeAdjustPolicy()
+        combo.ensurePolished()
+        combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        try:
+            return combo.sizeHint().width()
+        finally:
+            combo.setSizeAdjustPolicy(policy)
+
+    def _fit_combo_columns(self) -> None:
+        """Board, RAM and Flavor/Desktop: as wide as the widest combo each column carries
+        and as its header label, measured in the style and font the page is built with
+        (the sizing block in __init__ says why not ResizeToContents, and why not a fixed
+        pixel width). Never narrower than the floor __init__ set."""
+        hdr = self.tree.header()
+        for col in (_COL_BOARD, _COL_RAM, _COL_FLAVOR):
+            need = max(hdr.sectionSize(col), hdr.sectionSizeHint(col))
+            it = QtWidgets.QTreeWidgetItemIterator(self.tree)
+            while it.value():
+                combo = self.tree.itemWidget(it.value(), col)
+                if combo is not None:
+                    need = max(need, self._contents_width(combo))
+                it += 1
+            self.tree.setColumnWidth(col, need)
 
     # ---- (de)serialize the check/axes state against the worklist -----------------
     def initializePage(self) -> None:
@@ -714,6 +852,7 @@ class WorklistPage(QtWidgets.QWizardPage):
                         if j >= 0:
                             enc_combo.setCurrentIndex(j)
                     self._apply_infra_to_combo(rid, e.infra_services)
+                    self._apply_ram_to_combo(rid, e.ram_gb)
         else:
             # fresh mesh entry: pre-check the mode-default row so the flow is navigable
             # (like RolePage preselecting MODE_DEFAULT_ROLE) — the superadmin adds more.
@@ -746,7 +885,7 @@ class WorklistPage(QtWidgets.QWizardPage):
         # visible reason — and an unchecked row's person is forgotten.
         for rid, item in self.rows.items():
             role, _p = self._id_axes[rid]
-            if image_class("mesh", role) != "desktop":
+            if not takes_person(role):
                 continue
             if self._is_checked(item) and rid not in self._desktop_people:
                 self._desktop_people[rid] = ("", ["user"])
@@ -769,6 +908,30 @@ class WorklistPage(QtWidgets.QWizardPage):
                 combo.setCurrentIndex(i)
                 return
         combo.setCurrentIndex(0)                       # unknown/inexpressible -> none
+
+    def _fill_ram_combo(self, combo, role: str, platform: str, board: str) -> None:
+        """(Re)fill a row's RAM combo for ``board``: the board's RAM sizes at or above
+        the role's floor (scripts/_roles-lib.sh), plus "—" (not stated) for the roles
+        that do not require it, or a "choose…" prompt for omnibus. Keeps the current
+        size when the new board still offers it."""
+        keep = combo.currentData()
+        key = board or _RAM_BOARD_FALLBACK.get(platform, "")
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(_RAM_PROMPT if role_vocab.ram_required(role) else _RAM_UNSTATED, "")
+        for gb in role_vocab.ram_choices(role, key):
+            combo.addItem(f"{gb} GB", str(gb))
+        i = combo.findData(keep) if keep else -1
+        combo.setCurrentIndex(i if i >= 0 else 0)
+        combo.blockSignals(False)
+
+    def _apply_ram_to_combo(self, rid: str, ram_gb: str) -> None:
+        combo = self._ram_combos.get(rid)
+        if combo is None or not ram_gb:
+            return
+        i = combo.findData(str(ram_gb))
+        if i >= 0:
+            combo.setCurrentIndex(i)
 
     def _apply_axes_to_combos(self, rid: str, board: str, flavor: str) -> None:
         board_combo, flavor_combo = self._combos[rid]
@@ -831,6 +994,8 @@ class WorklistPage(QtWidgets.QWizardPage):
             # materialize: the TIER as --person-role on this image + a manifest User
             # holding the full role set on the internal Tailscale root domain. The
             # entry derives desktop_user_role (the tier) from the set (issue #228).
+            ram_combo = self._ram_combos.get(rid)
+            ram_gb = (ram_combo.currentData() or "") if ram_combo is not None else ""
             person_user, person_roles = self._desktop_people.get(rid, ("", ["user"]))
             entries.append(WorklistEntry(
                 role=role, platform=platform, board=board, flavor=flavor,
@@ -845,12 +1010,27 @@ class WorklistPage(QtWidgets.QWizardPage):
                 # staying checked keeps the name it was given there, a new row starts
                 # blank (= the builder's role-derived name).
                 hostname=keep.hostname if keep else "",
+                ram_gb=ram_gb,
             ))
         if not entries:
             return False   # isComplete() already blocks Next; guard the collect path too
-        if any(image_class("mesh", e.role) == "desktop" and not e.desktop_user
-               for e in entries):
+        if any(person_problem(e.role, e.desktop_user) for e in entries):
             return False   # a checked desktop must name its person (isComplete mirror)
+        # The RAM rule (inline, never a modal): an omnibus row on a Pi / Orange Pi must
+        # say how much RAM its board has — the builder refuses it otherwise.
+        missing = [f"{e.role} on the {_RAM_PLATFORM_NAMES.get(e.platform, e.platform)}"
+                   for e in entries
+                   if e.platform in _RAM_PLATFORMS and role_vocab.ram_required(e.role)
+                   and not e.ram_gb]
+        if missing:
+            self.ram_error.setText(
+                "Pick the board's RAM in the RAM column for: " + ", ".join(missing)
+                + ". Omnibus runs every cluster role on one node and needs "
+                f"{role_vocab.min_ram_gb('omnibus')} GB or more; "
+                "the image cannot tell how much RAM the board has.")
+            self.ram_error.setVisible(True)
+            return False
+        self.ram_error.setVisible(False)
 
         checked = {e.id for e in entries}
         # dangling-ref reconciliation: an unchecked row's id can no longer be attached.
@@ -862,5 +1042,14 @@ class WorklistPage(QtWidgets.QWizardPage):
         # a stale base field a no-op). role is the first checked row's (primary).
         cfg.role = entries[0].role
         cfg.platform = "x86"
+        # The Desktop step's per-row spec lives on the entry and is not a column here:
+        # carry it across this rebuild by row id, so Back to the worklist and Next again
+        # never loses what was chosen on the Desktop step.
+        prev = getattr(self.wiz, "worklist", None)
+        if prev is not None:
+            kept = {e.id: e.desktop_spec for e in prev.entries if getattr(e, "desktop_spec", None)}
+            for e in entries:
+                if e.id in kept and not e.desktop_spec:
+                    e.desktop_spec = kept[e.id]
         self.wiz.worklist = WorklistConfig(base=cfg, entries=entries)
         return True

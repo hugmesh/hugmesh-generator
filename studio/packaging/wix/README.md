@@ -122,21 +122,40 @@ The Studio is a front end over scripts in a `hugmesh-generator` checkout (`build
   Qt-free commands never import it, so `--print-specs` alone does not). The timezone list needs
   the bundled tzdata (checked present, not exercised).
 * **From the code:** building an image, cluster and go-live actions and e2e runs need a
-  checkout. The default `--generator-dir` is `os.getcwd()` when the repo root cannot be
-  derived, and `BuildDriver.preflight` then reports `builder script build-x86-host-stage4.sh
-  not found in <dir>` (measured by running that code against an empty folder).
-* **From the code: there is no way to point it at a checkout from the GUI.** `--generator-dir`
-  is the only switch; no dialog in the GUI chooses the generator directory (the one picker that
-  mentions a checkout seeds home code). The Start Menu shortcut sets the working directory to
-  the install folder, which has no scripts, and passes no arguments. So the release notes'
-  "point it at one on first run" has no GUI behind it. Not changed here: it is application
-  code, and `Package.wxs`'s shortcut is the other half.
+  checkout. The Start Menu shortcut starts in the install folder, which has no scripts, and
+  passes no arguments.
+* **Choosing the checkout (#827):** `--generator-dir` wins, then `$HUGMESH_GENERATOR_DIR`, then
+  the working directory, then the folder last picked in the GUI (saved as `generator-dir.txt`
+  in the Studio state dir, `%USERPROFILE%\.hugmesh\studio`); the variable, the working
+  directory and the saved folder count only when they are a checkout. When none is, the GUI
+  says so on start and opens a folder picker; a cancel keeps the install folder, and the pages
+  then say what is missing. Only a folder picked there is saved. The default launch asks after
+  the already-running check, so a second default launch never asks; `--go-live` and `--fleet`
+  skip that check and do ask, and `--tray`/`--stack-tray` do not ask when a system tray
+  exists; with none, the wizard opens instead and they ask first. The same picker appears
+  on Linux for a pip, Flatpak or release-tarball install started outside a checkout, and for
+  a source run given a `--generator-dir` that is no checkout; there it says the Studio itself
+  does not include the scripts. See `core/generator_dir.py`.
 * **From the code:** `core/build_driver.py` writes a `sudo` askpass helper that runs
   `sys.executable -m hugmesh_studio --askpass-gui`, which cannot work in a frozen exe. It only
   serves native `sudo` builds on Linux, which Windows never does; noted, not a Windows defect.
 * **Measured (warn file):** `cryptography` is not bundled (it is not a dependency), so a base
   CA certificate file is accepted on its PEM framing alone, without an X.509 parse.
 * Building images on Windows needs Docker Desktop.
+* **Measured on Windows 11 (2026-10-29):** `hugmesh-studio.exe` is a windowed program, so
+  started from cmd or PowerShell it has no stdout: every command-line flag printed nothing
+  and the shell did not wait for its exit code. The MSI therefore also installs
+  `hugmesh-studio-cli.exe`, the same app frozen as a console program, for the flags
+  (`hugmesh-studio-cli.exe --print-specs`, `--list-sessions`, `--help`, ...). The Start
+  Menu shortcut still opens the windowed one.
+* **Measured on Windows 11 (2026-10-29):** the local-mesh and DevOps lanes (`make` targets
+  whose recipes are bash) cannot run natively. They now refuse with one sentence that
+  names WSL2, the supported way to run the Studio on Windows, instead of "make is
+  required" (`core/platform_info.native_windows_blocker`).
+* Building the MSI by hand on Windows from a deep folder fails inside WiX's cabinet
+  helper ("The pipe has been ended"): the deepest PySide6 file passes 260 characters and
+  `wixnative.exe` is not long-path aware. Build from a short path; the hosted runner's
+  `D:\a\...` checkout is short enough.
 
 ## Per-user install
 

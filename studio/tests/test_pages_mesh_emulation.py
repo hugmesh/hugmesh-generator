@@ -65,6 +65,7 @@ not answer" so the on-disk registry is the only source. Desktop-side launches
 windows on the developer's desktop mid-test.
 """
 import dataclasses
+import functools
 import inspect
 import json
 import os
@@ -83,6 +84,7 @@ from hugmesh_studio.core import emulation, emulation_save              # noqa: E
 from hugmesh_studio.core import mesh_emulation as me                   # noqa: E402
 from hugmesh_studio.core import mesh_monitor as mm                     # noqa: E402
 from hugmesh_studio.core import qemu_devices, qemu_tests               # noqa: E402
+from hugmesh_studio.core import platform_info                          # noqa: E402
 from hugmesh_studio.core.platform_info import HostInfo                 # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod                    # noqa: E402
 from hugmesh_studio.gui.pages import _emulation_common as common       # noqa: E402
@@ -97,11 +99,17 @@ HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
 
 GIB = 1024 ** 3
 
+_REAL_BLOCKER = platform_info.native_windows_blocker
+
 
 @pytest.fixture(autouse=True)
 def _pinned_host(monkeypatch):
     monkeypatch.setattr(wizard_mod, "detect",
                         lambda builder_image="hugmesh-builder": HOST)
+    # The fake host above is Linux; the WSL2 refusal reads the REAL os.name, so on a
+    # Windows host every lane would refuse. Answer as the pinned host does.
+    monkeypatch.setattr(platform_info, "native_windows_blocker",
+                        functools.partial(_REAL_BLOCKER, osname="posix"))
 
 
 @pytest.fixture(autouse=True)
@@ -351,7 +359,8 @@ _DEFAULT = object()
 
 def _device(label, state="running", port=22355, key="/w/keys/id_ed25519",
             users=("tester", "alice"), container=_DEFAULT, qmp="/w/q.sock",
-            started_at="2999-01-01T00:00:00Z"):
+            started_at="2999-01-01T00:00:00Z", display_port=0, display_web_port=0,
+            display_password_file="", display_resize="", display_protocol=""):
     platform, _, role = label.partition("/")
     # A sentinel, not "" or None: container="" is a REAL registry shape (a record
     # written before the container was named) and the save tests below depend on
@@ -362,7 +371,10 @@ def _device(label, state="running", port=22355, key="/w/keys/id_ed25519",
         label=label, platform=platform, role=role, board="",
         container=container,
         ssh_host_port=port, ssh_user="tester", ssh_key=key, users=list(users),
-        qmp=qmp, state=state, started_at=started_at)
+        qmp=qmp, state=state, started_at=started_at,
+        display_protocol=display_protocol or ("spice" if display_port else ""),
+        display_port=display_port, display_web_port=display_web_port,
+        display_password_file=display_password_file, display_resize=display_resize)
 
 
 def _page(wiz):
@@ -464,9 +476,9 @@ def branded_generator(tmp_path):
     for log in ("build-pki.rpi5.log", "build-be.rpi5.log", "build-fe.rpi5.log"):
         (sess / log).write_text("=== Post-install ===\n")
     (sess / qemu_tests.MESH_MANIFEST_NAME).write_text(json.dumps({
-        "format": 2, "brand": "sdhm", "brand_title": "Snapdragon Hugmesh",
-        "org": "sdhm", "cluster_domain": "snapdragon.systems",
-        "superdomain": "snapdragon.local", "domains": [], "users": [],
+        "format": 2, "brand": "sdhm", "brand_title": "Example Hugmesh",
+        "org": "sdhm", "cluster_domain": "mesh.example",
+        "superdomain": "example.local", "domains": [], "users": [],
         "images": [{"id": "pki.rpi5", "role": "pki", "platform": "rpi5",
                     "board": "rpi5", "flavor": "", "encrypt_root": True},
                    # ids keep their real on-disk spelling; the `role` values are
@@ -1284,6 +1296,65 @@ def test_web_ui_waits_for_the_gateway_then_tunnels_and_opens(
     assert page.tunnel_close_btn.isEnabled()
 
 
+def test_the_front_door_note_never_calls_an_untunnelled_url_ready(
+        wiz, registry, spawned, monkeypatch):
+    """#1180: the note said "Front door ready: https://127.0.0.1:<port>/" as soon as
+    the gateway's ssh was up, but nothing binds that port until the tunnel exists, so
+    the address an operator copied from the note did not load. Until a tunnel is open
+    the note is an instruction; with one open it names the tunnel and what the tunnel
+    cannot vouch for; once it closes, the instruction is back."""
+    monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: None))
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    url = f"https://127.0.0.1:{page.plan.mesh.gateway.ui_port}/"
+
+    before = page.web_note.text()
+    assert "ready" not in before.lower(), before
+    assert url in before and "Open web UI" in before and "only through" in before
+
+    page.web_btn.click()
+    during = page.web_note.text()
+    assert url in during and "through the open web tunnel" in during
+    assert ":443 is not serving yet" in during
+    assert "Open web UI" not in during
+
+    page.tunnel_close_btn.click()
+    after = page.web_note.text()
+    assert "through the open web tunnel" not in after
+    assert "Open web UI" in after
+
+
+def test_a_tunnel_that_died_on_its_own_is_not_described_as_open(
+        wiz, registry, spawned, monkeypatch):
+    monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: None))
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    page.web_btn.click()
+    spawned[0].terminate()                         # ssh exited behind the page's back
+    page._sync_controls()
+    assert "through the open web tunnel" not in page.web_note.text()
+    assert "Open web UI" in page.web_note.text()
+
+
+def test_a_busy_page_does_not_call_a_running_front_door_not_up(wiz, registry):
+    """While another verb runs the button greys, but the gateway is still up: the
+    note used to say "is not up yet — start the mesh", which was false."""
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    page._set_running(True)
+    try:
+        assert not page.web_btn.isEnabled()
+        assert "not up yet" not in page.web_note.text()
+        assert "another action" in page.web_btn.toolTip()
+    finally:
+        page._set_running(False)
+
+
 def test_a_second_press_reuses_the_tunnel_and_says_so(wiz, registry, spawned,
                                                       monkeypatch):
     monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
@@ -1564,7 +1635,7 @@ def test_the_monitor_is_mounted_collapsed_greyed_and_starts_no_shell(wiz):
     page = _page(wiz)
     sec = page.monitor
     assert sec.monitor.scaling is True
-    assert sec.monitor.table.columnCount() == 7
+    assert sec.monitor.table.columnCount() == 8          # + Domain (2026-10-21)
     assert not sec.section.is_expanded()
     assert not sec.monitor.isEnabled()
     assert not sec.timer.isActive()
@@ -1590,6 +1661,17 @@ def test_this_page_offers_no_second_make_view_launcher(wiz):
     assert not w.view_up_btn.isVisibleTo(w)
     assert not w.view_down_btn.isVisibleTo(w)
     assert "local-mesh page" in w.view_up_btn.toolTip()
+
+
+def test_the_monitor_names_kind_slugs_from_the_wizards_domains(wiz):
+    """2026-10-21 round 2: the section reads with the wizard's domain names, so a
+    kind pod labelled acme-example reads acme.example on this page too."""
+    from hugmesh_studio.core.config import Domain
+    page = _page(wiz)
+    wiz.cfg.domains = [Domain(name="acme.example")]
+    hints = page.monitor._hints_fn()
+    assert isinstance(hints, mm.DomainHints)
+    assert hints.names.get("acme-example") == "acme.example"
 
 
 def test_leaving_and_hiding_the_page_stop_the_monitors_clock(wiz, qapp, registry):
@@ -1845,6 +1927,224 @@ def test_a_parseable_but_malformed_record_does_not_take_the_page_down(
     assert page.start_btn.isEnabled()
 
 
+
+# ---- the display door: Display beside SSH, loopback + per-run secret, never a modal -----
+
+_SECRET = "cd" * 24
+
+
+@pytest.fixture
+def secret_file(tmp_path):
+    p = tmp_path / "display.secret"
+    p.write_text(_SECRET + "\n", encoding="utf-8")
+    p.chmod(0o600)
+    return str(p)
+
+
+@pytest.fixture
+def viewers(monkeypatch, tmp_path):
+    """Which viewer binaries the core finds, and a private runtime dir for the .vv."""
+    present: set[str] = set()
+    monkeypatch.setattr(qemu_devices, "_viewer_binary",
+                        lambda name: f"/usr/bin/{name}" if name in present else None)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "rt"))
+    (tmp_path / "rt").mkdir()
+    return present
+
+
+@pytest.fixture
+def not_wsl(monkeypatch):
+    monkeypatch.setattr(platform_info, "detect_wsl", lambda: (False, 0))
+
+
+def _desktop(secret_file, **kw):
+    kw.setdefault("display_port", 22401)
+    kw.setdefault("display_resize", "scale")
+    return _device("x86/frontend", display_password_file=secret_file, **kw)
+
+
+def test_display_button_sits_beside_ssh_in_the_actions_strip(wiz):
+    page = _page(wiz)
+    row = _row(page, "rpi5/pki")
+    assert row.display_btn.text() == "Display"
+    assert row.display_btn.parent() is row.ssh_btn.parent(), "same button strip"
+    strip = row.ssh_btn.parent().layout()
+    order = [strip.itemAt(i).widget() for i in range(strip.count())]
+    assert order.index(row.display_btn) == order.index(row.ssh_btn) + 1
+    assert not row.display_btn.isEnabled()
+    assert "not running" in row.display_btn.toolTip()
+
+
+def test_display_is_disabled_for_a_serial_only_device(wiz, registry):
+    page = _page(wiz)
+    registry(_device("rpi5/pki"))                       # no display fields at all
+    page._refresh_reality()
+    row = _row(page, "rpi5/pki")
+    assert row.ssh_btn.isEnabled(), "the row is up: only the display is missing"
+    assert not row.display_btn.isEnabled()
+    tip = row.display_btn.toolTip()
+    assert "serial only" in tip and "virtio-gpu" in tip
+    assert "scale" not in tip
+
+
+def test_display_requires_the_per_run_secret(wiz, registry):
+    page = _page(wiz)
+    registry(_device("x86/frontend", display_port=22401))   # a port, no secret file
+    page._refresh_reality()
+    row = _row(page, "x86/frontend")
+    assert not row.display_btn.isEnabled()
+    assert "secret" in row.display_btn.toolTip()
+
+
+@pytest.mark.parametrize(("resize", "phrase"), [
+    ("guest", "resizes with the window"), ("scale", "scales to the window"),
+    ("", "scales to the window")])
+def test_display_is_enabled_when_running_with_a_door_and_says_what_resizing_does(
+        wiz, registry, secret_file, resize, phrase):
+    page = _page(wiz)
+    registry(_desktop(secret_file, display_resize=resize))
+    page._refresh_reality()
+    row = _row(page, "x86/frontend")
+    assert row.display_btn.isEnabled()
+    tip = row.display_btn.toolTip()
+    assert phrase in tip and "127.0.0.1:22401" in tip
+    assert _SECRET not in tip
+
+
+def test_display_stays_enabled_while_paused_but_not_while_a_verb_runs(
+        wiz, registry, secret_file):
+    page = _page(wiz)
+    registry(_desktop(secret_file))
+    page._refresh_reality()
+    row = _row(page, "x86/frontend")
+    row.run_state = page_mod._RUN_PAUSED
+    page._sync_controls()
+    assert row.display_btn.isEnabled(), "SPICE is served by QEMU: a frozen guest still shows"
+    assert not row.ssh_btn.isEnabled()
+    page._set_running(True)
+    assert not row.display_btn.isEnabled()
+    page._set_running(False)
+    assert row.display_btn.isEnabled()
+
+
+def test_display_opens_remote_viewer_detached_through_a_0600_vv_file(
+        wiz, registry, secret_file, viewers, spawned, not_wsl, tmp_path):
+    viewers.update({"remote-viewer", "spicy", "xdg-open"})
+    page = _page(wiz)
+    registry(_desktop(secret_file, display_web_port=22501))
+    page._refresh_reality()
+    _row(page, "x86/frontend").display_btn.click()
+    assert len(spawned) == 1
+    proc = spawned[0]
+    assert proc.argv[0] == "remote-viewer" and len(proc.argv) == 2
+    assert proc.kw.get("start_new_session") is True
+    vv = proc.argv[1]
+    assert os.path.dirname(vv) == str(tmp_path / "rt")
+    assert os.stat(vv).st_mode & 0o777 == 0o600
+    body = open(vv, encoding="utf-8").read()
+    assert "host=127.0.0.1\n" in body and "port=22401\n" in body
+    assert f"password={_SECRET}\n" in body and "delete-this-file=1\n" in body
+    # the secret went into the file and NOWHERE this page shows or logs
+    assert _SECRET not in page.note.text()
+    assert _SECRET not in page.log.toPlainText()
+    assert "x86/frontend" in page.note.text() and "scales to the window" in page.note.text()
+    assert "remote-viewer" in page.log.toPlainText()
+
+
+def test_display_without_a_viewer_surfaces_the_command_copy_ready(
+        wiz, registry, secret_file, viewers, spawned, not_wsl):
+    page = _page(wiz)
+    registry(_desktop(secret_file))
+    page._refresh_reality()
+    _row(page, "x86/frontend").display_btn.click()
+    assert not spawned
+    note = page.note.text()
+    assert "No SPICE viewer" in note and "virt-viewer" in note
+    assert "127.0.0.1:22401" in note and secret_file in note
+    assert _SECRET not in note and _SECRET not in page.log.toPlainText()
+
+
+def test_display_falls_back_to_the_browser_on_the_ip_literal(
+        wiz, registry, secret_file, viewers, spawned, not_wsl):
+    viewers.update({"spicy", "xdg-open"})                   # spicy is never auto-picked
+    page = _page(wiz)
+    registry(_desktop(secret_file, display_web_port=22501))
+    page._refresh_reality()
+    _row(page, "x86/frontend").display_btn.click()
+    assert len(spawned) == 1
+    assert spawned[0].argv[0] == "xdg-open"
+    url = spawned[0].argv[1]
+    assert url.startswith("http://127.0.0.1:22501/vnc.html?") and "resize=scale" in url
+    assert "localhost" not in url and _SECRET not in url
+    assert spawned[0].kw.get("start_new_session") is True
+
+
+def test_display_launch_failure_is_an_inline_note_and_leaves_no_vv_file(
+        wiz, registry, secret_file, viewers, monkeypatch, not_wsl, tmp_path):
+    viewers.add("remote-viewer")
+    seen: list[list[str]] = []
+
+    def boom(argv, **kw):
+        seen.append(list(argv))
+        raise OSError("remote-viewer: exec format error")
+    monkeypatch.setattr(page_mod.subprocess, "Popen", boom)
+    page = _page(wiz)
+    registry(_desktop(secret_file))
+    page._refresh_reality()
+    _row(page, "x86/frontend").display_btn.click()
+    note = page.note.text()
+    assert "Could not open the display viewer" in note and "exec format error" in note
+    assert "127.0.0.1:22401" in note and secret_file in note, \
+        "the by-hand pointer names the door and the secret's PATH"
+    assert _SECRET not in note and _SECRET not in page.log.toPlainText()
+    # delete-this-file=1 only fires when a viewer READS the file; a viewer that never
+    # started must not leave a password-bearing .vv behind in the runtime dir.
+    assert seen and seen[0][1].endswith(".vv")
+    assert not os.path.exists(seen[0][1])
+    assert not [n for n in os.listdir(tmp_path / "rt") if n.endswith(".vv")]
+
+
+def test_display_with_an_unreadable_secret_says_the_path_not_the_value(
+        wiz, registry, viewers, spawned, not_wsl, tmp_path):
+    viewers.add("remote-viewer")
+    page = _page(wiz)
+    gone = str(tmp_path / "gone.secret")
+    registry(_desktop(gone))
+    page._refresh_reality()
+    row = _row(page, "x86/frontend")
+    assert row.display_btn.isEnabled(), "the record is complete; the file is the problem"
+    row.display_btn.click()
+    assert not spawned
+    assert "Could not prepare the display" in page.note.text()
+    assert "gone.secret" in page.note.text()
+
+
+def test_display_adds_the_wsl2_hint(wiz, registry, secret_file, viewers, spawned,
+                                    monkeypatch):
+    monkeypatch.setattr(platform_info, "detect_wsl", lambda: (True, 2))
+    page = _page(wiz)
+    registry(_desktop(secret_file))
+    page._refresh_reality()
+    _row(page, "x86/frontend").display_btn.click()
+    assert not spawned
+    note = page.note.text()
+    assert "WSLg" in note and "remote-viewer.exe" in note
+    viewers.add("remote-viewer")
+    _row(page, "x86/frontend").display_btn.click()
+    assert len(spawned) == 1
+    assert "WSLg" in page.note.text()
+
+
+def test_display_click_on_a_blocked_row_is_an_inline_refusal(wiz, registry, spawned):
+    page = _page(wiz)
+    registry(_device("rpi5/pki"))
+    page._refresh_reality()
+    page._open_display(_index(page, "rpi5/pki"))        # the belt to the grey button
+    assert not spawned
+    assert "has no display to open" in page.note.text()
+    assert "serial only" in page.note.text()
+
+
 # ---- #647 / #656 rule: the refusal note is LOOKED AT, two styles, 8 pt as well -------
 from _look import (LOOK_CASES, LOOK_IDS, DEFAULT_WINDOW,  # noqa: E402
                    assert_inside, assert_seen_without_scrolling, assert_whole,
@@ -1878,3 +2178,216 @@ def test_look_the_refusal_note_is_drawn_whole_under_the_session_picker(
             w.close()
             w.deleteLater()
             settle(qapp)
+
+
+@pytest.mark.parametrize(("style", "pt"), LOOK_CASES, ids=LOOK_IDS)
+def test_look_the_display_button_is_drawn_beside_ssh(qapp, fake_generator, style, pt,
+                                                     tmp_path):
+    """The 'look at the UI you built' rule for the Display button: it is drawn whole,
+    beside SSH, lit for a running desktop with a door and grey for a serial-only
+    board — measured on the table's viewport, not assumed from the model."""
+    child_only()
+    gen, _sess, _abort = fake_generator
+    secret = tmp_path / "display.secret"
+    secret.write_text("ef" * 24 + "\n", encoding="utf-8")
+    work = os.path.join(str(gen), qemu_tests.DEFAULT_WORK_SUBDIR)
+    devdir = os.path.join(work, "devices")
+    os.makedirs(devdir, exist_ok=True)
+    for dev in (_device("rpi5/pki"),
+                _device("x86/frontend", display_port=22401, display_resize="scale",
+                        display_password_file=str(secret))):
+        safe = dev.label.replace("/", "_").replace("+", "_")
+        with open(os.path.join(devdir, f"{safe}.json"), "w", encoding="utf-8") as fh:
+            json.dump(dataclasses.asdict(dev), fh)
+    with looking(qapp, style, pt):
+        w = wizard_mod.StudioWizard(str(gen))
+        w.show()
+        try:
+            page = _page(w)
+            page._refresh_reality()
+            settle(qapp)
+            # Measured at whatever size the wizard opened at (the sibling test above
+            # pins DEFAULT_WINDOW; this one is about the table's viewport, which is
+            # narrower than the 12-column table at ANY window size).
+            assert w.width() > 0 and w.height() > 0
+            lit = _row(page, "x86/frontend")
+            grey = _row(page, "rpi5/pki")
+            assert lit.display_btn.isEnabled() and not grey.display_btn.isEnabled()
+            table = page.devices
+            # The 12-column table is wider than the window: bring the actions
+            # column into view the way a person would (scroll sideways), then
+            # measure what the table's viewport shows.
+            table.scrollTo(table.model().index(_index(page, "x86/frontend"),
+                                               page_mod._MCOL_ACTIONS))
+            settle(qapp)
+            vp = table.viewport()
+            for row, what in ((lit, "the lit Display button"),
+                              (grey, "the grey Display button")):
+                btn = row.display_btn
+                assert btn.isVisible(), f"{what} is not visible"
+                need = btn.fontMetrics().horizontalAdvance(btn.text()) + 8
+                assert btn.width() >= need, \
+                    f"{what}: {btn.width()}px wide, its text needs {need}px"
+                assert btn.height() >= 16, f"{what}: {btn.height()}px tall"
+                left = vp.mapFromGlobal(btn.mapToGlobal(btn.rect().topLeft()))
+                right = vp.mapFromGlobal(btn.mapToGlobal(btn.rect().bottomRight()))
+                assert 0 <= left.x() and right.x() + 1 <= vp.width(), \
+                    f"{what}: spans {left.x()}..{right.x() + 1}px of a " \
+                    f"{vp.width()}px table viewport"
+                assert 0 <= left.y() and right.y() + 1 <= vp.height(), \
+                    f"{what}: rows {left.y()}..{right.y() + 1}px of a " \
+                    f"{vp.height()}px table viewport"
+                ssh_right = vp.mapFromGlobal(
+                    row.ssh_btn.mapToGlobal(row.ssh_btn.rect().topRight())).x()
+                assert left.x() > ssh_right, f"{what} is not to the right of SSH"
+            assert "scales to the window" in lit.display_btn.toolTip()
+            assert "serial only" in grey.display_btn.toolTip()
+            snap(w, "meshemu-display", style, pt)
+        finally:
+            w.close()
+            w.deleteLater()
+            settle(qapp)
+
+
+@pytest.mark.parametrize(("style", "pt"), LOOK_CASES, ids=LOOK_IDS)
+def test_look_the_front_door_note_is_drawn_whole_in_every_tunnel_state(
+        qapp, fake_generator, style, pt, monkeypatch):
+    """#1180's three wordings (gateway down, no tunnel yet, tunnel open) are longer
+    than the old "Front door ready" line and share a row with three buttons: each is
+    drawn whole, inside the page, and wide enough to read — measured, then snapped."""
+    child_only()
+    monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: None))
+    gen, _sess, _abort = fake_generator
+    devdir = os.path.join(str(gen), qemu_tests.DEFAULT_WORK_SUBDIR, "devices")
+    with looking(qapp, style, pt):
+        w = wizard_mod.StudioWizard(str(gen))
+        w.show()
+        try:
+            page = _page(w)
+            area = page.web_note.parentWidget()
+            while area is not None and not isinstance(area, QtWidgets.QScrollArea):
+                area = area.parentWidget()
+
+            def check(state, needle):
+                settle(qapp)
+                if area is not None:
+                    area.ensureWidgetVisible(page.web_note)
+                    settle(qapp)
+                note = page.web_note
+                assert needle in note.text(), f"{state}: {note.text()!r}"
+                assert_inside(page, note, f"the front-door note ({state})")
+                assert_whole(note, f"the front-door note ({state})")
+                assert note.width() >= 200, \
+                    f"the front-door note ({state}) is squeezed to {note.width()}px"
+                snap(w, f"meshemu-frontdoor-{state}", style, pt)
+
+            check("down", "not up yet")
+            os.makedirs(devdir, exist_ok=True)
+            dev = _device("x86/frontend", port=22357)
+            with open(os.path.join(devdir, "x86_frontend.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(dataclasses.asdict(dev), fh)
+            page._refresh_reality()
+            check("no-tunnel", "Open web UI")
+            # Popen faked for the click ONLY: the real wizard runs its own
+            # subprocesses, which a module-wide fake would break.
+            with monkeypatch.context() as m:
+                m.setattr(page_mod.subprocess, "Popen",
+                          lambda argv, **kw: _FakeProc(list(argv), kw))
+                page.web_btn.click()
+            check("tunnel-open", "through the open web tunnel")
+        finally:
+            page._close_tunnels("look test")
+            w.close()
+            w.deleteLater()
+            settle(qapp)
+
+
+# ---- go live FROM this mesh: the front door as a go-live target --------------------------
+
+@pytest.fixture
+def opened_go_live(monkeypatch):
+    """Capture the Go-Live wizard the button opens (the real one is its own window,
+    tested in test_golive_wizard.py)."""
+    from hugmesh_studio.gui.pages import golive as golive_page
+    got = []
+
+    def fake_open(generator_dir, domain="", current=None, target=None, work_dir=""):
+        got.append({"generator_dir": generator_dir, "target": target,
+                    "work_dir": work_dir, "current": current})
+        return object()
+    monkeypatch.setattr(golive_page, "open_go_live", fake_open)
+    return got
+
+
+def test_go_live_is_greyed_with_the_reason_until_the_front_door_runs(wiz, registry):
+    page = _page(wiz)
+    assert page.golive_btn.text() == "Go live from this mesh…"
+    assert not page.golive_btn.isEnabled()
+    assert page.golive_note.isVisible()
+    assert "x86/frontend" in page.golive_note.text()
+    assert "not running" in page.golive_note.text()
+    assert page.golive_btn.toolTip() in page.golive_note.text()
+    registry(_device("rpi5/pki"))                     # up, but not the front door
+    page._refresh_reality()
+    assert not page.golive_btn.isEnabled()
+
+
+def test_go_live_opens_the_wizard_on_the_front_door(wiz, registry, opened_go_live):
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    assert page.golive_btn.isEnabled()
+    assert not page.golive_note.isVisible()
+    assert "over ssh" in page.golive_btn.toolTip()
+    page.golive_btn.click()
+    (call,) = opened_go_live
+    t = call["target"]
+    assert t.label == "x86/frontend" and t.kind == "emulated-docker"
+    assert t.ssh_port == 22357 and t.ssh_base_argv[0] == "ssh"
+    assert call["work_dir"] == page.plan.work_dir == t.work_dir
+    assert "opened the Go-Live wizard on x86/frontend" in page.log.toPlainText()
+
+
+def test_a_front_door_with_no_ssh_channel_is_refused_with_the_core_sentence(
+        wiz, registry, opened_go_live):
+    from hugmesh_studio.core import golive_target
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=0))
+    page._refresh_reality()
+    assert not page.golive_btn.isEnabled()
+    why = golive_target.refusal(page._golive_target())
+    assert why and "published no ssh port" in why
+    assert why in page.golive_note.text()
+    page._go_live()                                   # even if it were clicked
+    assert not opened_go_live
+
+
+def test_the_go_live_button_and_its_note_are_drawn_whole_in_the_window(
+        wiz, registry, tmp_path):
+    """Measured, not just "enabled": the button sits in the front-door row beside a
+    word-wrapping note, which is the shape that squeezes a button's text."""
+    from hugmesh_studio.gui.qt import QtCore
+
+    def rect_in(w):
+        return QtCore.QRect(w.mapTo(wiz, QtCore.QPoint(0, 0)), w.size())
+
+    page = _page(wiz)
+    QtWidgets.QApplication.processEvents()
+    note = page.golive_note                          # greyed: the reason is drawn
+    assert note.isVisible() and wiz.rect().contains(rect_in(note))
+    assert note.heightForWidth(note.width()) <= note.height() + 1
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    QtWidgets.QApplication.processEvents()
+    img = wiz.grab().toImage()
+    out = os.environ.get("GOLIVE_SHOTS_DIR") or str(tmp_path)
+    os.makedirs(out, exist_ok=True)
+    assert img.save(os.path.join(out, "mesh-emulation-go-live-button.png"))
+    btn = page.golive_btn
+    assert btn.isVisible() and btn.isEnabled()
+    assert wiz.rect().contains(rect_in(btn)), (rect_in(btn), wiz.size())
+    assert btn.width() >= btn.fontMetrics().horizontalAdvance(btn.text())
+    # in the front door's row: level with Open web UI
+    assert abs(rect_in(btn).center().y() - rect_in(page.web_btn).center().y()) <= 4

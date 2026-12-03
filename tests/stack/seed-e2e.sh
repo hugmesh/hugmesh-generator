@@ -37,7 +37,12 @@
 # service, which bring-up command). It never prints success for something it
 # did not verify. The ONLY soft leg is the second tenant (WARN unless
 # SEED_STRICT=1), because the standard compose stack simply has no brand-B
-# Casdoor — that limitation is documented in docs/LOCAL-STACK.md.
+# Casdoor — that limitation is documented in docs/LOCAL-STACK.md. Leg 1c
+# (opt-in onboarding) is fail-honest too: a persona that cannot sign in is a
+# FAILED onboard, a refusal carrying Casdoor's sign-in-throttle text is named
+# LOCKOUT (password must NOT be rotated; no retry this run), and any FAILED
+# onboard stops the seed non-zero (exit 3 when nothing signed in, 4 when some
+# did) so an e2e run never starts against a half-seeded stack.
 #
 # NOTE for suite authors (documented in docs/LOCAL-STACK.md): the compose
 # social tier is tuwunel + MAINLINE Mastodon — the Matrix half now matches the
@@ -51,20 +56,27 @@
 # controls) render.
 #
 # ENV (all optional; defaults target the compose stack):
-#   FRONT_DOOR            default http://localhost:8088   (fe-gateway)
+#   FRONT_DOOR            default http://localhost:${PUBLIC_HOST_PORT:-8088}   (fe-gateway)
 #   CASDOOR_URL           default http://localhost:8000
 #   CASDOOR_ADMIN_USER    default admin
-#   CASDOOR_ADMIN_PASS    default 123      (the casbin/casdoor FRESH-BOOT dev
-#                                           default — override for anything else)
-#                         DELIBERATE DIVERGENCE FROM THE CLUSTER: this stack keeps
-#                         casdoor's default because it is a throwaway local
-#                         Casdoor bound to localhost with a throwaway volume. The
-#                         cluster must NOT: manifests/casdoor/init-job.yaml applies
-#                         the Vault/ESO password via /api/set-password and then
-#                         proves "123" no longer logs in. So this leg is one the
-#                         compose stack will never exercise — see
-#                         tests/scripts/test-casdoor-init-honesty.sh, which runs
-#                         the real cluster script offline instead.
+#   CASDOOR_ADMIN_PASS    NO DEFAULT VALUE (NEW-15). Unset, it is this checkout's
+#                         generated CASDOOR_ADMIN_PASSWORD in tests/stack/.env,
+#                         minted there on the first seed by
+#                         tests/stack/gen-casdoor-admin-env.sh
+#                         (CASDOOR_ADMIN_ENV_FILE overrides the file). Exported, it
+#                         wins. Casdoor's factory default is refused as a value.
+#                         casdoor_admin_session() below signs in with it, and a
+#                         Casdoor still on the upstream factory default (a fresh
+#                         volume, or a stack created before this change) is MOVED
+#                         onto it with /api/set-password, after which the default
+#                         is proven to be refused: the compose twin of
+#                         manifests/casdoor/init-job.yaml's
+#                         reconcile_admin_password(). Until 2026-11-11 this
+#                         stack kept the factory default while publishing Casdoor
+#                         on every host interface, so any machine on the LAN could
+#                         sign in as the identity provider's admin.
+#   CASDOOR_ADMIN_ENV_FILE  default tests/stack/.env (where the generated admin
+#                         password lives; tests point it at a scratch file)
 #   CASDOOR_ORG           default hugmesh
 #   CASDOOR_BRAND_B_URL   unset            (second-tenant Casdoor; enables leg 1b)
 #   SYNAPSE_URL           default http://localhost:8008   (tuwunel; the env NAME
@@ -73,15 +85,17 @@
 #   MATRIX_SERVER_NAME    default localhost    (must match up-real.sh / the
 #                                           tuwunel service's TUWUNEL_SERVER_NAME)
 #   MASTODON_URL          default http://localhost:3000
-#   E2E_PASSWORD          GENERATED per run when unset (per-user E2E_<UPPER>_
+#   E2E_PASSWORD          ROTATED on every run when unset (per-user E2E_<UPPER>_
 #                                           PASSWORD still wins — the seed-accounts.sh
 #                                           convention). See tests/stack/e2e-password.sh:
-#                                           a fresh CSPRNG value is minted the first time
-#                                           any process in this run needs one, persisted to
+#                                           this script STARTS the compose run, so it mints
+#                                           a fresh CSPRNG value every time, persists it to
 #                                           ${E2E_CREDENTIALS_FILE:-<repo-root>/.e2e-credentials},
-#                                           and every other seeder in the same run (tests/
-#                                           qemu/seed-accounts.sh, bootstrap-kind.sh) loads
-#                                           that same file instead of re-deriving. The
+#                                           and every later process of the run (run.sh, the
+#                                           Playwright helpers) loads that same file. Set
+#                                           E2E_PASSWORD (kept, never written) or
+#                                           E2E_PASSWORD_KEEP=1 (reuse the file) to keep
+#                                           the previous value. The
 #                                           literal "e2e-pass" no longer exists as a default
 #                                           anywhere — printed by `make stack-seed` at the
 #                                           end of a run so it reaches the operator.
@@ -102,10 +116,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GEN_DIR="$(cd "${HERE}/../.." && pwd)"
 SEED_ACCOUNTS="${GEN_DIR}/tests/qemu/seed-accounts.sh"
 
-FRONT_DOOR="${FRONT_DOOR:-http://localhost:8088}"
+# The front door the stack is published on: FRONT_DOOR when given, else the port the stack was
+# started with (PUBLIC_HOST_PORT, which `make stack-up` and `make stack-seed` both take), else
+# 8088. Without the middle step `make stack-seed PUBLIC_HOST_PORT=18088` waited 180 s on
+# :8088 for a door that was never there (the Studio sets FRONT_DOOR itself and never hit it).
+FRONT_DOOR="${FRONT_DOOR:-http://localhost:${PUBLIC_HOST_PORT:-8088}}"
 CASDOOR_URL="${CASDOOR_URL:-http://localhost:8000}"
 CASDOOR_ADMIN_USER="${CASDOOR_ADMIN_USER:-admin}"
-CASDOOR_ADMIN_PASS="${CASDOOR_ADMIN_PASS:-123}"
+# No literal default (NEW-15): resolved below, once die() exists, from the exported
+# value or this checkout's generated one (tests/stack/gen-casdoor-admin-env.sh).
+CASDOOR_ADMIN_PASS="${CASDOOR_ADMIN_PASS:-}"
 CASDOOR_ORG="${CASDOOR_ORG:-hugmesh}"
 # The confidential OAuth app user-bff drives NATIVE login through: user-bff POSTs the
 # username/password to the INTERNAL Casdoor /api/login with this app's OIDC/PKCE params,
@@ -148,15 +168,35 @@ log()  { echo "[seed-e2e] $*"; }
 warn() { echo "[seed-e2e] WARN: $*" >&2; }
 die()  { echo "${PROG}: UNMET DEPENDENCY: $*" >&2; exit 2; }
 
-# GENERATE-never-require (see e2e-password.sh's header): resolves an explicit
-# override, else the run-state credentials file, else mints + persists a fresh
-# CSPRNG value — this is very likely the FIRST process in a compose run to need
-# one, so it is usually the one doing the persisting. seed-accounts.sh below
-# inherits it via the explicit E2E_PASSWORD="${E2E_PASSWORD}" on its invocation.
+# The password casbin/casdoor gives the built-in admin when it bootstraps an EMPTY
+# database. Public knowledge (upstream docs; manifests/casdoor/init-job.yaml names it
+# CASDOOR_BOOTSTRAP_PASSWORD too), so a bootstrap value and not a secret: it is NEVER
+# the admin password this seed leaves behind, only the credential
+# casdoor_admin_session() uses to take a factory-fresh admin over, exactly once.
+CASDOOR_BOOTSTRAP_PASSWORD="123"
+# The Casdoor admin password this run converges on (NEW-15): exported, or this
+# checkout's generated value (minted on first use; never printed).
+if [ -z "${CASDOOR_ADMIN_PASS}" ]; then
+  CASDOOR_ADMIN_PASS="$(bash "${HERE}/gen-casdoor-admin-env.sh" --print)" \
+    || die "could not resolve this checkout's Casdoor admin password (tests/stack/gen-casdoor-admin-env.sh; its message is above)"
+  [ -n "${CASDOOR_ADMIN_PASS}" ] \
+    || die "tests/stack/gen-casdoor-admin-env.sh printed no Casdoor admin password"
+fi
+[ "${CASDOOR_ADMIN_PASS}" != "${CASDOOR_BOOTSTRAP_PASSWORD}" ] \
+  || die "CASDOOR_ADMIN_PASS is Casdoor's public factory-default password. Refusing to leave the identity provider's admin on it: unset CASDOOR_ADMIN_PASS (this checkout's generated value is used) or export a value of your own."
+
+# THIS IS WHERE A COMPOSE RUN STARTS (see e2e-password.sh, "WHERE A RUN
+# STARTS"): every `make stack-seed` mints a NEW password, persists it and
+# exports it — unless $E2E_PASSWORD is set (override, kept) or
+# E2E_PASSWORD_KEEP=1 (reuse the file's value). seed-accounts.sh below inherits
+# it via the explicit E2E_PASSWORD="${E2E_PASSWORD}" on its invocation, and the
+# legs below RECONCILE every stored identity to it (leg 1: Casdoor set-password
+# in the apply hook; leg 2: the tuwunel users change their own password from
+# E2E_PASSWORD_PREVIOUS), so a persisted volume does not 401 after rotation.
 # The literal "e2e-pass" no longer exists as a default anywhere in this chain.
 # shellcheck source=./e2e-password.sh
 . "${HERE}/e2e-password.sh"
-e2e_password_ensure || die "could not resolve/generate E2E_PASSWORD (see tests/stack/e2e-password.sh)"
+e2e_password_start_run || die "could not start this run's E2E_PASSWORD (see tests/stack/e2e-password.sh)"
 
 # ── Preflight: tools + the running stack, each named on failure ──────────────
 command -v curl   >/dev/null 2>&1 || die "curl is required"
@@ -213,13 +253,99 @@ fi
 mkdir -p "${SEED_WORKDIR}"
 
 # ── Casdoor helpers (same admin-session transport as apply-systems-roles.sh) ──
-CJ="$(mktemp)"; trap 'rm -f "${CJ}"' EXIT
+CJ="$(mktemp)"; trap 'rm -f "${CJ}" "${CJ}.probe"' EXIT
 
-casdoor_login() { # <base-url>
-  curl -sf -c "${CJ}" "$1/api/login" -H 'content-type: application/json' \
-    -d "{\"application\":\"app-built-in\",\"organization\":\"built-in\",\"username\":\"${CASDOOR_ADMIN_USER}\",\"password\":\"${CASDOOR_ADMIN_PASS}\",\"type\":\"login\",\"autoSignin\":true}" \
-    | jq -e '.status == "ok"' >/dev/null \
-    || die "Casdoor admin login failed at $1 (CASDOOR_ADMIN_USER/CASDOOR_ADMIN_PASS — the compose default is admin/123 on a FRESH casdoor volume)"
+# Casdoor's sign-in throttle: after a handful of wrong passwords it refuses EVERY
+# login, the correct one included, with HTTP 200 + {"status":"error"} and this text
+# (i18n key check."You have entered the wrong password or code too many times...").
+# Same fragment as manifests/casdoor/init-job.yaml's LOCKOUT_MARKER and leg 1c's
+# CASDOOR_LOCKOUT_MARKER below (that one classifies the PERSONAS' front-door
+# logins and is defined where leg 1c needs it; this one, the ADMIN's, is needed
+# before leg 1 starts).
+CASDOOR_ADMIN_LOCKOUT_MARKER="too many times"
+CASDOOR_LOGIN_MSG=""
+
+# casdoor_try_login <base-url> <password> <cookie-jar> — one admin login.
+#   rc 0  an admin session is in the jar, PROVEN by /api/get-account (an "ok" from
+#         /api/login alone is not one: casdoor-init once reconciled anonymously)
+#   rc 1  refused; casdoor's own message is in CASDOOR_LOGIN_MSG
+# The password reaches jq through its environment and curl on stdin, never argv
+# (argv is world-readable in /proc), and is never printed.
+casdoor_try_login() {
+  local base="$1"
+  local pw="$2"
+  local jar="$3"
+  local body
+  local name
+  CASDOOR_LOGIN_MSG=""
+  : > "${jar}"
+  body="$(SEED_CD_USER="${CASDOOR_ADMIN_USER}" SEED_CD_PW="${pw}" jq -nc \
+            '{application:"app-built-in",organization:"built-in",username:env.SEED_CD_USER,password:env.SEED_CD_PW,type:"login",autoSignin:true}' \
+          | curl -s --max-time 15 -c "${jar}" -b "${jar}" "${base}/api/login" \
+              -H 'content-type: application/json' --data-binary @- 2>/dev/null)" \
+    || die "Casdoor at ${base} did not answer POST /api/login"
+  CASDOOR_LOGIN_MSG="$(printf '%s' "${body}" | jq -r '.msg // ""' 2>/dev/null || true)"
+  printf '%s' "${body}" | jq -e '.status == "ok"' >/dev/null 2>&1 || return 1
+  name="$(curl -s --max-time 15 -b "${jar}" -c "${jar}" "${base}/api/get-account" 2>/dev/null \
+            | jq -r '.data.name // .name // empty' 2>/dev/null || true)"
+  [ "${name}" = "${CASDOOR_ADMIN_USER}" ] \
+    || die "Casdoor at ${base} accepted the admin login, but the session resolves to '${name:-nobody}', not ${CASDOOR_ADMIN_USER}"
+  return 0
+}
+
+casdoor_locked_out() { [[ "${CASDOOR_LOGIN_MSG}" == *"${CASDOOR_ADMIN_LOCKOUT_MARKER}"* ]]; }
+
+die_casdoor_lockout() { # <base-url> <what was already done>
+  die "Casdoor at $1 is refusing EVERY admin login: its sign-in throttle has banned ${CASDOOR_ADMIN_USER} ('${CASDOOR_LOGIN_MSG}'). That is NOT evidence of a wrong password (the right one is refused too while the ban holds), so do NOT change CASDOOR_ADMIN_PASS or tests/stack/.env on the strength of it. $2Wait for the ban to expire (casdoor names the minutes) and re-run make stack-seed."
+}
+
+# casdoor_admin_session <base-url> — leave an admin session for CASDOOR_ADMIN_PASS in
+# ${CJ}, first moving an admin still on Casdoor's factory default onto it (NEW-15).
+# The compose twin of manifests/casdoor/init-job.yaml reconcile_admin_password():
+#   1. CASDOOR_ADMIN_PASS signs in      -> done (a seeded stack: one login, no write)
+#   2. else the factory default does    -> POST /api/set-password (the ONLY endpoint
+#      that changes a password; form-encoded, on stdin), then PROVE it: the factory
+#      default is refused (a scratch jar) and CASDOOR_ADMIN_PASS signs in (${CJ})
+#   3. else                              -> die, naming the two ways out; no retry
+# The throttle is classified at every step and stops the run as a lockout, never as
+# a wrong password. At most two wrong-password attempts per call, and a run makes
+# this call once per Casdoor before any other admin login (the child scripts below
+# inherit the password it converged on).
+casdoor_admin_session() { # <base-url>
+  local base="$1"
+  local resp
+  local probe
+  if casdoor_try_login "${base}" "${CASDOOR_ADMIN_PASS}" "${CJ}"; then
+    return 0
+  fi
+  casdoor_locked_out && die_casdoor_lockout "${base}" ""
+  if ! casdoor_try_login "${base}" "${CASDOOR_BOOTSTRAP_PASSWORD}" "${CJ}"; then
+    casdoor_locked_out && die_casdoor_lockout "${base}" ""
+    die "Casdoor admin login failed at ${base} with BOTH this checkout's admin password and Casdoor's factory default, so this Casdoor's admin was moved onto a value this checkout does not hold (its tests/stack/.env lost CASDOOR_ADMIN_PASSWORD, or another checkout seeded it). Put that value back in tests/stack/.env (or export CASDOOR_ADMIN_PASS), or run make stack-down (DROPS the stack's data) for a fresh Casdoor. Nothing was changed."
+  fi
+  log "Casdoor admin at ${base} still has the upstream factory-default password; moving it onto this checkout's generated value"
+  resp="$(SEED_CD_USER="${CASDOOR_ADMIN_USER}" SEED_CD_OLD="${CASDOOR_BOOTSTRAP_PASSWORD}" SEED_CD_NEW="${CASDOOR_ADMIN_PASS}" \
+          jq -jn '"userOwner=built-in&userName=\(env.SEED_CD_USER|@uri)&oldPassword=\(env.SEED_CD_OLD|@uri)&newPassword=\(env.SEED_CD_NEW|@uri)"' \
+          | curl -s --max-time 15 -b "${CJ}" -c "${CJ}" -X POST "${base}/api/set-password" \
+              -H 'content-type: application/x-www-form-urlencoded' --data-binary @- 2>/dev/null)" \
+    || die "Casdoor at ${base} did not answer POST /api/set-password"
+  printf '%s' "${resp}" | jq -e '.status == "ok"' >/dev/null 2>&1 \
+    || die "Casdoor at ${base} refused to change its admin password ($(printf '%s' "${resp}" | jq -r '.msg // "no message"' 2>/dev/null || echo 'unparseable response')). The admin is STILL on the factory default."
+  # PROOF 1: the factory default no longer signs in. A scratch jar, so the refusal
+  # cannot clobber the session below; an "ok" here means the write did not persist.
+  probe="${CJ}.probe"   # removed by the EXIT trap too, should a check below die
+  if casdoor_try_login "${base}" "${CASDOOR_BOOTSTRAP_PASSWORD}" "${probe}"; then
+    rm -f "${probe}"
+    die "Casdoor at ${base} answered ok to set-password, but its factory-default admin password STILL signs in. The admin is exposed; nothing below runs."
+  fi
+  rm -f "${probe}"
+  casdoor_locked_out && die_casdoor_lockout "${base}" "The new admin password WAS applied, but the throttle tripped before the factory default could be proven refused. "
+  # PROOF 2: the new value signs in; this is the session the seed continues with.
+  if ! casdoor_try_login "${base}" "${CASDOOR_ADMIN_PASS}" "${CJ}"; then
+    casdoor_locked_out && die_casdoor_lockout "${base}" "The new admin password WAS applied and the factory default is refused. "
+    die "Casdoor at ${base} answered ok to set-password, but this checkout's admin password does not sign in afterwards. The admin credential is NOT what tests/stack/.env holds."
+  fi
+  log "Casdoor admin at ${base}: moved off the factory default (factory default refused, this checkout's value signs in)"
 }
 
 # A fresh compose Casdoor has NO hugmesh org and NO ROLE_* objects (the
@@ -352,9 +478,33 @@ ensure_fragment_sync_client() { # <base-url> <org>
   log "machine app ${FRAGMENT_SYNC_CLIENT_ID} mint self-check OK"
 }
 
+# ══ LEG 0: the per-domain Casdoors' admins (hugmesh-generator#1034) ═════════════
+# The Studio starts one Casdoor per own-idp domain on :8001+ (core/own_casdoor.py, published
+# in tests/stack/.compose.own-domains.yaml). Each is a fresh Casdoor whose built-in admin
+# has the upstream factory password; this seed used to move only the central one (and the
+# brand-b one below). Move every one of them onto this checkout's generated value (the
+# same tests/stack/.env password the central Casdoor gets; never printed). Only the admin is
+# touched here: no org, no personas. CASDOOR_OWN_URLS overrides the list (space separated);
+# a listed Casdoor that is not running is skipped with a note (a stale overlay, or a
+# profile that is off), and lan-bind-preflight.sh refuses a LAN bind for one it cannot reach.
+# Done BEFORE the central session so ${CJ} ends on the central Casdoor, which leg 1 uses.
+OWN_URLS=()
+if [ -n "${CASDOOR_OWN_URLS:-}" ]; then
+  # shellcheck disable=SC2206  # a space-separated list by contract
+  OWN_URLS=(${CASDOOR_OWN_URLS})
+elif [ -r "${HERE}/.compose.own-domains.yaml" ]; then
+  while IFS= read -r _p; do [ -n "${_p}" ] && OWN_URLS+=("http://localhost:${_p}"); done \
+    < <(sed -n 's/.*:\([0-9][0-9]*\):8000".*/\1/p' "${HERE}/.compose.own-domains.yaml" | sort -un)
+fi
+for _u in "${OWN_URLS[@]}"; do
+  [ "${_u}" = "${CASDOOR_URL}" ] && continue
+  if http_up "${_u}/"; then casdoor_admin_session "${_u}"
+  else log "per-domain Casdoor ${_u} is not answering: its admin was NOT moved (start it, then re-run make stack-seed)"; fi
+done
+
 # ══ LEG 1: Casdoor personas (reuses seed-accounts.sh --roles + its apply hook) ══
 log "leg 1: Casdoor personas at ${CASDOOR_URL} (org ${CASDOOR_ORG})"
-casdoor_login "${CASDOOR_URL}"
+casdoor_admin_session "${CASDOOR_URL}"
 ensure_org    "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_roles  "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_app    "${CASDOOR_URL}" "${CASDOOR_ORG}"
@@ -422,10 +572,13 @@ EXTRA_SPECS="${E2E_EXTRA_PERSONAS}"
 # suite's role matrix is untouched — spec 15 walks rbac-roles.ts, not Casdoor, so
 # an extra account is invisible to it.
 #
-# ROLE_GAMES_ADMIN and ROLE_FORUM_MOD are NEVER granted directly (both are DERIVED
-# by their reconcile Jobs — seed-accounts.sh declares them present-but-empty), and
-# the *_DOMAINLOCKED / *_EXTERNAL_CLIENT markers are RESTRICTIONS, not grants, so
-# handing them to an operator would take capability away.
+# ROLE_GAMES_ADMIN and ROLE_FORUM_MOD are NEVER granted directly (both are DERIVED:
+# ROLE_GAMES_ADMIN is computed by derive-games-admin.sh on compose — called below,
+# right after the persona grants — and by games-admin-sync on cluster;
+# seed-accounts.sh declares both present-but-empty), and the *_DOMAINLOCKED /
+# *_EXTERNAL_CLIENT markers are RESTRICTIONS, not grants, so handing them to an
+# operator would take capability away. mesh-operator holds ROLE_GAMES + ROLE_ADMIN,
+# so the derivation below makes it a games admin without a direct grant.
 LOCAL_OPERATOR_USER="${LOCAL_OPERATOR_USER:-mesh-operator}"
 LOCAL_OPERATOR_ROLES="${LOCAL_OPERATOR_ROLES:-ROLE_SUPERADMIN,ROLE_ADMIN,ROLE_MOD,ROLE_MATRIX,ROLE_MASTODON,ROLE_FORUM,ROLE_WIKI,ROLE_GAMES,ROLE_FLEET_ADMIN,ROLE_USER}"
 if [ "${SEED_COMPLETE_REGISTRATION:-0}" = "1" ]; then
@@ -470,6 +623,24 @@ PREMINT_CLIENT_SECRET="${CASDOOR_APP_SECRET}" \
   bash "${ROLES_DIR}/roles/apply-systems-roles.sh" \
   || die "apply-systems-roles.sh failed against ${CASDOOR_URL}"
 
+# ── DERIVED: ROLE_GAMES_ADMIN = ROLE_GAMES ∩ (ROLE_ADMIN ∪ ROLE_MOD) ──────────
+# apply-systems-roles.sh sends ROLE_GAMES_ADMIN EMPTY on purpose (it is never
+# granted directly); on the cluster the games-admin-sync Job materialises it, and
+# on compose that is derive-games-admin.sh — a standalone script so the games
+# screens' deploy step can re-derive it on a running stack WITHOUT re-running
+# this seed (which would rotate every persona to this run's rendered
+# credentials). Without it e2e-gamesadmin and mesh-operator hold both halves of
+# the AND and still 403 at /games/admin/** and /games/api/admin/**: the gateway
+# keys those rows on the composite alone. Read-back verified, dies on any denied
+# call, prints counts + handles only.
+log "deriving ${CASDOOR_ORG}/ROLE_GAMES_ADMIN (games ∩ (admin ∪ mod)) via derive-games-admin.sh"
+CASDOOR_URL="${CASDOOR_URL}" \
+CASDOOR_ADMIN_USER="${CASDOOR_ADMIN_USER}" \
+CASDOOR_ADMIN_PASS="${CASDOOR_ADMIN_PASS}" \
+CASDOOR_ORG="${CASDOOR_ORG}" \
+  bash "${HERE}/derive-games-admin.sh" \
+  || die "derive-games-admin.sh failed against ${CASDOOR_URL} — ROLE_GAMES_ADMIN is NOT materialised, every games admin 403s at the gateway"
+
 # VERIFY (fail-honest): every persona the UI suites assume must now resolve.
 for persona in e2e-user e2e-mod e2e-admin "${SUPERADMIN_PERSONA}" e2e-banned \
                e2e-fleet e2e-mastodon-domainlocked e2e-matrix-domainlocked; do
@@ -478,6 +649,14 @@ for persona in e2e-user e2e-mod e2e-admin "${SUPERADMIN_PERSONA}" e2e-banned \
     || die "persona ${persona} did not land in Casdoor ${CASDOOR_URL} (apply hook incomplete)"
 done
 log "leg 1 OK: standard persona set verified in Casdoor"
+# SEED STAMP (e2e-password.sh, e2e_password_stamp_seeded): Casdoor now holds THIS
+# file's value. Written here, not only at the end, because this is the point the
+# identities that sign in were reconciled; a later leg failing does not undo it.
+# The Studio's saved-mesh warm start reads it so it never puts an OLDER saved copy
+# back over the file a completed seed reconciled the kept volumes to (every
+# persona would 401), and its credentials check reads it as a completed seed.
+e2e_password_stamp_seeded identities \
+  || warn "could not write the seed stamp beside ${E2E_CREDENTIALS_FILE} (the Studio will call this seed unverified)"
 
 # ── LEG 1c: registration stage 2 (OPT-IN) ────────────────────────────────────
 # Seeding a Casdoor identity is only STAGE 1. Until stage 2 (`POST
@@ -552,10 +731,50 @@ provision_platform() {  # <username> <matrix|mastodon> <jar>
   esac
 }
 
+# ── Casdoor's SIGN-IN THROTTLE, seen from the front door ─────────────────────
+# After a handful of wrong passwords Casdoor BANS the account for a fixed window
+# and refuses EVERY login — the correct password included — with its i18n text
+# "You have entered the wrong password or code too many times, please wait for
+# %d minutes and try again". user-bff relays that as
+#   401 {"error":"invalid_credentials","message":"<Casdoor's own text>"}
+# (SsoAuthController.LoginError), the SAME status a wrong password gets. A
+# reader that only sees the status code therefore reports "wrong password" about
+# an account whose password is perfectly right — and the documented remedy for a
+# uniform 401 here (re-seed, rotate E2E_PASSWORD) is exactly the wrong move: a
+# rotation during the ban changes nothing Casdoor will accept and burns the next
+# run's attempts too. The kind lane's casdoor init Jobs (manifests/casdoor/
+# init-job.yaml LOCKOUT_MARKER) and tests/e2e/specs/helpers.ts
+# (CASDOOR_LOCKOUT_MARKER) key on the same invariant fragment; %d makes the whole
+# sentence unmatchable and the text is translated, so the English fragment is
+# matched case-insensitively and nothing more.
+# Classifying is all this does: it never waits the ban out and never retries. A
+# throttled account is a FINDING (its password must NOT be rotated), and once an
+# account is seen throttled this run makes NO further login attempt for it —
+# every one would be refused anyway and each keeps the ban window hot.
+CASDOOR_LOCKOUT_MARKER="too many times"
+LOCKED_OUT=""   # space-separated usernames seen throttled THIS run (the latch)
+locked_out() { # <username> -> 0 when the account was seen throttled this run
+  case " ${LOCKED_OUT} " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+# <username> <body-file> -> 0 when the refusal body carries Casdoor's throttle text
+login_refusal_is_lockout() {
+  local body
+  body="$(tr -d '\000' < "$2" 2>/dev/null || true)"
+  case "${body,,}" in *"${CASDOOR_LOCKOUT_MARKER}"*) return 0 ;; esac
+  return 1
+}
+
 # rc 0 = onboarded, 2 = deliberately left gated, 1 = attempted and failed.
 onboard_persona() {  # <username>
   local u="$1" jar="${SEED_WORKDIR}/.reg-${1}.cookies" code roles rc=0
   case " ${SEED_REGISTRATION_SKIP} " in *" ${u} "*) return 2 ;; esac
+  # The lockout latch: an account seen throttled this run gets NO second login
+  # attempt (see CASDOOR_LOCKOUT_MARKER above). Counted as failed, never retried.
+  if locked_out "${u}"; then
+    warn "onboard: ${u} is throttled by Casdoor (seen earlier this run) — not attempting another login"
+    return 1
+  fi
   # NEVER onboard an EMAIL-shaped handle. Those are the invite-flow fixtures
   # (mallory@, frank@, rbac-pending@, rbac-approved@ …) that the specs drive through
   # the registration UI themselves — spec 03 registers frank@gmail.com and asserts the
@@ -569,14 +788,26 @@ onboard_persona() {  # <username>
   # `rbac-pending-gmail-com`. A name-list written in either spelling silently misses
   # the other — which is exactly how this regressed.
   case "${u}" in *@*) return 2 ;; esac
-  # Stage 1: a real session cookie, exactly as the browser gets one.
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -c "${jar}" \
+  # Stage 1: a real session cookie, exactly as the browser gets one. The response
+  # BODY is kept (not /dev/null) because a Casdoor lockout and a wrong password
+  # share the status code and differ only there.
+  code="$(curl -s -o "${jar}.body" -w '%{http_code}' --max-time 15 -c "${jar}" \
             -X POST "${FRONT_DOOR}/bff/login" -H 'content-type: application/json' \
             -d "$(jq -nc --arg u "${u}" --arg p "$(persona_password "${u}")" \
                     '{username:$u,password:$p}')" 2>/dev/null || echo 000)"
   # A login that does not return 200 is a REAL failure, not a skip: the persona was
-  # just seeded, so it must be able to log in.
-  [ "${code}" = "200" ] || { warn "onboard: login for ${u} -> ${code}"; rm -f "${jar}"; return 1; }
+  # just seeded, so it must be able to log in. A refusal carrying Casdoor's throttle
+  # text is named as a LOCKOUT (and latched), everything else by its status.
+  if [ "${code}" != "200" ]; then
+    if login_refusal_is_lockout "${u}" "${jar}.body"; then
+      LOCKED_OUT="${LOCKED_OUT} ${u}"
+      echo "[seed-e2e] LOCKOUT: ${u} -> ${code}: Casdoor's sign-in throttle refused the login (\"${CASDOOR_LOCKOUT_MARKER}\"). The account is throttled after repeated wrong passwords, NOT misconfigured: its password must NOT be rotated (a re-seed changes nothing Casdoor will accept inside the ban window). No further login attempts for ${u} this run; wait the window out, then re-run." >&2
+    else
+      warn "onboard: login for ${u} -> ${code}"
+    fi
+    rm -f "${jar}" "${jar}.body"; return 1
+  fi
+  rm -f "${jar}.body"
   # Stage 2: admin-bff's public AuthController, through the gateway, with that
   # cookie — the same call tests/e2e/specs/29-mfa-privileged-floor.spec.ts makes.
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -b "${jar}" -c "${jar}" \
@@ -588,9 +819,14 @@ onboard_persona() {  # <username>
     *)   warn "onboard: ${u} -> ${code}" ; rm -f "${jar}"; return 1 ;;
   esac
   # Stage 3: the platform accounts, only for the roles this persona actually holds.
+  # SEED_CASDOOR_ONLY=1 means the social tier is not up (that is what the mode is for: a
+  # stack-up without SOCIAL=1), so asking it to provision would 502 for every Matrix/Mastodon
+  # persona and fail the whole onboard leg (exit 2) for a reason the operator chose.
   roles=",$(persona_roles "${u}"),"
-  case "${roles}" in *,ROLE_MATRIX,*)   provision_platform "${u}" matrix   "${jar}" || rc=1 ;; esac
-  case "${roles}" in *,ROLE_MASTODON,*) provision_platform "${u}" mastodon "${jar}" || rc=1 ;; esac
+  if [ "${SEED_CASDOOR_ONLY}" != "1" ]; then
+    case "${roles}" in *,ROLE_MATRIX,*)   provision_platform "${u}" matrix   "${jar}" || rc=1 ;; esac
+    case "${roles}" in *,ROLE_MASTODON,*) provision_platform "${u}" mastodon "${jar}" || rc=1 ;; esac
+  fi
   rm -f "${jar}"
   return "${rc}"
 }
@@ -711,14 +947,26 @@ if [ "${SEED_COMPLETE_REGISTRATION}" = "1" ]; then
     echo "    'reconciled' summary — then a 401 means the FRONT DOOR path, not Casdoor." >&2
     echo "  * uniform 5xx/000/404: the front door ${FRONT_DOOR} or the user-bff behind it is not" >&2
     echo "    serving logins — check the gateway/bff logs, not the identities." >&2
+    if [ -n "${LOCKED_OUT// /}" ]; then
+      echo "  * LOCKOUT lines above (${LOCKED_OUT# }): those accounts are throttled by Casdoor's sign-in" >&2
+      echo "    ban, which refuses the CORRECT password too — do NOT rotate E2E_PASSWORD for them;" >&2
+      echo "    wait the ban window out and re-run." >&2
+    fi
     exit 3
   fi
   if [ "${reg_fail}" -gt 0 ]; then
     log "leg 1c PARTIAL: ${reg_ok} onboarded, ${reg_gated} left gated on purpose (${SEED_REGISTRATION_SKIP}), ${reg_fail} FAILED"
-    # A PARTIAL failure is NOT fatal: leg 1's identities are seeded either way,
-    # and the operator can still complete registration from the UI. Say it
-    # plainly instead — but never under an "OK" label.
-    warn "leg 1c: ${reg_fail} persona(s) could not be fully onboarded (see the WARNs above)"
+    # A PARTIAL failure STOPS the seed (#473 box 4). It used to be non-fatal —
+    # "leg 1's identities are seeded either way, the operator can finish in the
+    # UI" — and that let an e2e run start against a half-seeded stack: the
+    # personas that did not onboard fail their specs much later with a bare 401
+    # or 403 that points nowhere near this leg. Leg 1's identities ARE seeded
+    # and stay seeded (the stamp above is already written), so a re-run after
+    # fixing the named personas costs nothing; continuing would only move the
+    # failure somewhere less honest. Exit 4 is distinct from the uniform-failure
+    # 3 so a caller can tell "nothing signs in" from "these N did not".
+    echo "${PROG}: leg 1c PARTIAL FAILED: ${reg_fail} persona(s) could not be fully onboarded (see the WARN/LOCKOUT lines above) — stopping here rather than continuing against a half-seeded stack." >&2
+    exit 4  # PARTIAL-FAILED-STOP
   else
     log "leg 1c OK: ${reg_ok} onboarded, ${reg_gated} left gated on purpose (${SEED_REGISTRATION_SKIP}), 0 failed"
   fi
@@ -733,7 +981,7 @@ if [ -n "${CASDOOR_BRAND_B_URL}" ]; then
   log "leg 1b: second-tenant persona at ${CASDOOR_BRAND_B_URL}"
   curl -sf -o /dev/null --max-time 5 "${CASDOOR_BRAND_B_URL}/" \
     || die "CASDOOR_BRAND_B_URL=${CASDOOR_BRAND_B_URL} set but not answering"
-  casdoor_login "${CASDOOR_BRAND_B_URL}"
+  casdoor_admin_session "${CASDOOR_BRAND_B_URL}"
   ensure_org    "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
   ensure_roles  "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
   ensure_app    "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
@@ -752,7 +1000,7 @@ if [ -n "${CASDOOR_BRAND_B_URL}" ]; then
     | jq -e '.data.name // empty | length > 0' >/dev/null \
     || die "e2e-tenant2-user did not land in brand-B Casdoor"
   log "leg 1b OK: e2e-tenant2-user verified in brand-B Casdoor"
-  casdoor_login "${CASDOOR_URL}"   # restore the brand-A admin session
+  casdoor_admin_session "${CASDOOR_URL}"   # restore the brand-A admin session
 else
   MSG="second-tenant persona NOT seeded — the standard compose stack runs a SINGLE Casdoor, so cross-tenant (brand-wall) scenarios are unverifiable here. Set CASDOOR_BRAND_B_URL (e.g. the tests/pentest two-brand profile) to seed e2e-tenant2-user."
   if [ "${SEED_STRICT}" = "1" ]; then die "${MSG}"; else warn "${MSG}"; fi
@@ -872,13 +1120,69 @@ matrix_token() { # <user>
     || die "Matrix login failed for $1 (password mismatch? re-run with the E2E_PASSWORD the user was registered with)"
 }
 
+matrix_login_token() { # <user> <password> -> access token on stdout, or empty
+  curl -s "${SYNAPSE_URL}/_matrix/client/v3/login" -X POST \
+    -H 'content-type: application/json' \
+    -d "$(jq -nc --arg u "$1" --arg p "$2" \
+          '{type:"m.login.password",identifier:{type:"m.id.user",user:$u},password:$p}')" \
+    2>/dev/null | jq -r '.access_token // empty' 2>/dev/null || true
+}
+
+# RECONCILE, NOT ONLY CREATE. matrix_register() treats M_USER_IN_USE as "present"
+# and never touches the stored password, so on a persisted tuwunel volume a user
+# keeps the password of the run that first registered it. Since every
+# `make stack-seed` now STARTS a run with a NEW E2E_PASSWORD (e2e-password.sh),
+# that user would 401 at matrix_token() on the very next seed. The compose
+# tuwunel has no admin account (grant_admin_to_first_user=false) and no admin
+# reset path, so the user changes its OWN password: log in with one of the
+# superseded values the rotation kept (E2E_PASSWORD_PREVIOUS, newest first), POST
+# /account/password with UIAA m.login.password proving that old value, then PROVE
+# the change by logging in with this run's value. A user that answers to none of
+# them is a hard, named failure — never a silent "present".
+matrix_reconcile_password() { # <user>
+  local u="$1" old tok body first session code n=0
+  if [ -n "$(matrix_login_token "${u}" "${E2E_PASSWORD}")" ]; then
+    log "matrix user ${u}: password is this run's"
+    return 0
+  fi
+  for old in ${E2E_PASSWORD_PREVIOUS//,/ }; do
+    n=$((n + 1))
+    tok="$(matrix_login_token "${u}" "${old}")"
+    [ -n "${tok}" ] || continue
+    body="$(jq -nc --arg u "${u}" --arg o "${old}" --arg n "${E2E_PASSWORD}" \
+      '{new_password:$n,logout_devices:false,auth:{type:"m.login.password",identifier:{type:"m.id.user",user:$u},password:$o}}')"
+    first="$(curl -s -w '\n%{http_code}' "${SYNAPSE_URL}/_matrix/client/v3/account/password" -X POST \
+      -H "authorization: Bearer ${tok}" -H 'content-type: application/json' -d "${body}" || true)"
+    code="${first##*$'\n'}"
+    if [ "${code}" = "401" ]; then
+      # A server that wants the UIAA session echoed back first: retry with it.
+      session="$(printf '%s' "${first%$'\n'*}" | jq -r '.session // empty' 2>/dev/null || true)"
+      if [ -n "${session}" ]; then
+        body="$(printf '%s' "${body}" | jq -c --arg s "${session}" '.auth.session = $s')"
+        code="$(curl -s -o /dev/null -w '%{http_code}' "${SYNAPSE_URL}/_matrix/client/v3/account/password" -X POST \
+          -H "authorization: Bearer ${tok}" -H 'content-type: application/json' -d "${body}" || echo 000)"
+      fi
+    fi
+    if [ -n "$(matrix_login_token "${u}" "${E2E_PASSWORD}")" ]; then
+      log "matrix user ${u}: password reconciled to this run's value (it held the value from ${n} run(s) ago)"
+      return 0
+    fi
+    die "matrix user ${u}: logged in with a previous run's password, but changing it to this run's answered HTTP ${code} and this run's value still does not log in"
+  done
+  die "matrix user ${u} exists on ${SYNAPSE_URL} but logs in with neither this run's E2E_PASSWORD nor any of the ${n} previous value(s) kept in E2E_PASSWORD_PREVIOUS (${E2E_CREDENTIALS_FILE}). The tuwunel volume was seeded by a run this file no longer remembers. Re-run with E2E_PASSWORD=<the value it was seeded with>, or recreate the tuwunel volume."
+}
+
 matrix_room_by_alias() { # <alias-localpart> -> room_id or empty
   curl -s "${SYNAPSE_URL}/_matrix/client/v3/directory/room/%23$1%3A${MATRIX_SERVER_NAME}" \
     | jq -r '.room_id // empty'
 }
 
+# The superseded values the run start kept (env wins, for a hand-driven repair).
+E2E_PASSWORD_PREVIOUS="${E2E_PASSWORD_PREVIOUS:-$(e2e_password_read E2E_PASSWORD_PREVIOUS)}"
 matrix_register e2e-mod
 matrix_register e2e-user
+matrix_reconcile_password e2e-mod
+matrix_reconcile_password e2e-user
 MOD_TOK="$(matrix_token e2e-mod)"
 USER_TOK="$(matrix_token e2e-user)"
 
@@ -982,6 +1286,8 @@ end
 RUBY
 log "leg 3 OK: follow + pending moderation-queue item verified"
 
+e2e_password_stamp_seeded complete \
+  || warn "could not write the seed stamp beside ${E2E_CREDENTIALS_FILE}"
 log "DONE. Seeded against ${FRONT_DOOR} / ${CASDOOR_URL} / ${SYNAPSE_URL} / ${MASTODON_URL}"
 log "JWT pre-mint cache (for SNAP_PREMINT_DIR): ${SEED_WORKDIR}/jwt-cache"
 log "Re-run any time — every leg is idempotent."

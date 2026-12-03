@@ -6,14 +6,16 @@
 # template + a synthetic signed-export body using the REAL renderer functions
 # (sourced from specs/usr/sbin/gen-headscale-policy.sh), then evaluates each
 # scenario against headscale's documented SSH semantics: SSH is DEFAULT-DENY and
-# ONLY the listed `ssh[]` accepts apply. The src side is ADVISORY until OIDC users
-# land (see the Background note) — these scenarios assert the DESTINATION cut +
-# the default-deny that ship NOW, which is the real Layer-A hardening.
+# ONLY the listed `ssh[]` accepts apply. Every rule's src is tag:superadmin until
+# per-operator identities land (see the Background note).
 #
 # NOT covered here (needs a LIVE headscale + a running admin-bff /export — see the
-# NEEDS-HEADSCALE matrix in the PR body): that a real control node REJECTS a node
-# self-advertising tag:dev_<otherfp>/tag:dom_<other> (forced-tag override), and
-# that :22 is genuinely unreachable on a booted node for a denied edge.
+# NEEDS-HEADSCALE matrix in the PR body): that :22 is genuinely unreachable on a
+# booted node for a denied edge. That a real headscale REJECTS a self-advertised
+# security tag (because it has no owner — a forced tag does NOT override a
+# different advertised one), and that only the force-tagged superadmin gets a
+# Tailscale SSH session, are proven against the pinned headscale by
+# test-headscale-security-tag-live.sh.
 
 Feature: Layer-A headscale SSH ACL is generated from the signed device-license export
 
@@ -22,16 +24,24 @@ Feature: Layer-A headscale SSH ACL is generated from the signed device-license e
     And the export contains ONLY explicit ADMIN licenses (superadmin/core nodes are absent by design)
     And the headscale policy is rendered from policy.hujson.tmpl by gen-headscale-policy.sh
     And headscale SSH is default-deny — only the rendered ssh[] accepts apply
-    # SOURCE-SIDE CAVEAT (FIX-OIDC-USERS deferred): every generated edge uses the
-    # advisory src tag:hugmesh until per-tenant Casdoor->headscale OIDC users
-    # land; the load-bearing per-operator SOURCE authenticity + per-key %f pinning
-    # stay in Layer-B. These scenarios assert the DESTINATION cut + default-deny.
+    # SOURCE SIDE (FIX-OIDC-USERS deferred): there is no per-operator tailnet
+    # identity until per-tenant Casdoor->headscale OIDC users land, so every
+    # generated rule's src is tag:superadmin. It is NEVER tag:hugmesh: Tailscale SSH
+    # answers :22 itself (the device's sshd key checks are not on that path), and
+    # every node holding a pre-auth key self-applies tag:hugmesh.
 
-  Scenario: A licensed admin operator reaches a licensed own-domain node on :22 (ALLOW)
+  Scenario: A licensed node still gets its export edge, sourced from tag:superadmin
     Given node "node-a" (machine_key_fp "fpA") appears in the export with a DEVICE-LICENSE for operator "alice"
     When the policy is rendered
     Then there is exactly one ssh accept whose dst is the server-forced tag:dev_<hash(fpA)>
-    And its users list is the node-local privileged ssh account (not the operator name)
+    And its src is tag:superadmin and its users list is the node-local privileged ssh account (not the operator name)
+
+  Scenario: A member (tag:hugmesh, a role tag) reaches no node on :22, licensed or not (DENY)
+    When the policy is rendered
+    Then no ssh rule names tag:hugmesh, a role tag, autogroup:member or "*" as its src
+    And a licensed admin who is only a member gets no Tailscale SSH session until operator identities land
+    # proven live (a member with a member-to-member :22 accept is REFUSED, the
+    # force-tagged superadmin gets a session) by test-headscale-security-tag-live.sh
 
   Scenario: The same admin cannot reach a superadmin/core node on :22 (DENY)
     Given node "core-1" is SUPERADMIN-owned and therefore ABSENT from the export
@@ -59,19 +69,26 @@ Feature: Layer-A headscale SSH ACL is generated from the signed device-license e
 
   Scenario: Non-:22 fleet traffic still rides the CIDR data-plane only (k8s, not SSH)
     When the policy is rendered
-    Then the acls[] keeps exactly the {src:[tag:hugmesh], dst:[10.244.0.0/16:*,10.96.0.0/12:*]} rule
+    Then the acls[] keeps the {src:[tag:hugmesh], dst:[10.244.0.0/16:*,10.96.0.0/12:*]} rule
     And the acls[] contains NO any-to-any tag:hugmesh -> tag:hugmesh:* rule
+    And the only other acl is {src:[tag:superadmin], dst:[tag:hugmesh:22]}, the one way to :22
 
   Scenario: The bootstrap policy already drops the any-to-any :22 hole (pre-export)
     Given the baked policy.bootstrap.hujson applied during provisioning
     Then it has NO any-to-any tag:hugmesh -> tag:hugmesh:* rule
     And it keeps the 10.244/10.96 data-plane rule
-    And it has a single conservative @@TS_SSH_USER@@ ssh accept for the bootstrap window
+    And it has a single conservative @@TS_SSH_USER@@ ssh accept for the bootstrap window, from tag:superadmin only
+    And its only :22 accept is from tag:superadmin
 
   Scenario: Server-forced destination tags are not self-applyable (FIX-SERVERTAG)
-    Then tag:dev_*, tag:superadmin (and tag:mesh_*/tag:dom_* when present) are listed in tagOwners as owned by the control "hugmesh" user only
-    And no preauth key is minted that would let a node self-advertise them
-    # the live-rejection of a forged advertise-tags is a NEEDS-HEADSCALE assertion
+    Then tag:superadmin, tag:mesh_<id> and every tag:dev_* are listed in tagOwners with the EMPTY owner list []
+    And tag:dom_* is not listed at all
+    And only tag:hugmesh and the role tags pki/be/fe/host are owned by the "hugmesh" user
+    # every node registers as the "hugmesh" user, so an owner of ["hugmesh"] is every node
+    And a node that self-advertises tag:superadmin gets it in invalid_tags, not valid_tags
+    And a forced tag (preauth-key tags, `headscale nodes tag -t`) still applies
+    And a self-advertised tag:superadmin is not an SSH principal of the superadmin rule
+    # proven live against headscale 0.23.0 by test-headscale-tag-ownership.sh
 
   # ── COMPILE-SIDE RECONCILIATION (added 2026-07-30) ─────────────────────────
   # Layer-A has TWO would-be writers of one headscale policy: the node-side
@@ -96,7 +113,7 @@ Feature: Layer-A headscale SSH ACL is generated from the signed device-license e
   Scenario: The compiled policy keeps superadmin's reach to the core nodes
     When the BFF compiles an export that (by design) omits the core nodes
     Then ssh[] still carries src:[tag:superadmin] dst:[tag:mesh_<id>]
-    And every dst tag it names is declared control-owned in tagOwners
+    And every dst tag it names is listed in tagOwners with the EMPTY owner list []
     And no src names a group:op-<operator> principal headscale does not know
 
   Scenario: A file-mode vs DB-mode push mismatch fails loudly, not silently
@@ -113,3 +130,26 @@ Feature: Layer-A headscale SSH ACL is generated from the signed device-license e
     And the Noop policy client is the wired client, issuing no HTTP at all
     # enabling is cluster-gated: live CANONICAL-FP confirmation + an API key +
     # the file-vs-DB single-writer decision
+
+  Scenario: A revocation survives a headscale that will not load the new policy
+    Given the running policy grants operators alice and bob an ssh edge
+    And the next export generation revokes bob
+    When headscale refuses to load (or is too late loading) the rendered policy
+    Then headscale keeps running the previous policy MINUS bob's edge, never bob's edge back
+    And the refused policy is retried on later ticks without a new export generation
+    And an alarm stays raised until the exported policy is loaded
+    And loading the fallback on a later tick neither clears the alarm nor drops the refused policy
+    # the cursor has already advanced, so a plain rollback would never be corrected
+
+  Scenario: The fallback cannot be computed
+    Given the running policy grants operators alice and bob an ssh edge
+    And the next export generation revokes bob and headscale refuses it
+    When the previous policy cannot be narrowed
+    Then the previous policy is NOT restored, the refused one stays and headscale stays down
+    And the narrowing itself needs no temp file, so an unusable TMPDIR cannot turn it off
+
+  Scenario: The policy cannot be written into /etc/headscale
+    Given the next export generation revokes bob
+    When its policy cannot be staged or installed (disk full, read-only)
+    Then an alarm is raised and the policy is kept pending
+    And the export cursor is not advanced, so the same generation is installed again next tick

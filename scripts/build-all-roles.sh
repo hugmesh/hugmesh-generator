@@ -52,18 +52,23 @@
 #   JETSON_ROLES="edge-ai desktop" JETSON=1 ./scripts/build-all-roles.sh   # role subset
 #   JETSON_ONLY=1 ./scripts/build-all-roles.sh  # ONLY the Jetson (skip Pi + x86 + Frite)
 #   JETSON_BOARD=orin-nx-16gb JETSON=1 ./scripts/build-all-roles.sh        # other module
-#   JETSON_KERNEL_FLAVOR=l4t JETSON=1 ./scripts/build-all-roles.sh  # (stubbed) L4T/CUDA path
+#   (JETSON_KERNEL_FLAVOR=l4t is NOT a build route: the builder exits 1 on it by design —
+#    NVIDIA's L4T/CUDA stack is an EULA-gated, out-of-band flash, see specs-jetson/README.md.)
 # (build-jetson-stage4.sh — roles: edge-ai (default) | backend-gpu | omnibus | desktop.)
 #
 # The Orange Pi 5 / Orange Pi 5 Plus (Rockchip RK3588/RK3588S) light-desktop
 # client image is OPT-IN too — EXPERIMENTAL: hardware validation pending
 # (specs-orangepi5/README.md). Knobs mirror the FRITE family exactly (board +
-# flavor, no role axis — this is a ONE-role client device, like Frite):
+# flavor; its desktop has no role axis — ORANGEPI5_ROLES below adds the node roles):
 #   ORANGEPI5=1      ./scripts/build-all-roles.sh  # ALSO build it (orange-pi-5-plus, both flavors)
 #   ORANGEPI5_BOARD=orange-pi-5 ORANGEPI5=1 ./scripts/build-all-roles.sh   # the smaller-I/O sibling
 #   ORANGEPI5_ONLY=1 ./scripts/build-all-roles.sh  # ONLY it (skip Pi + x86 + Frite + Jetson)
 #   ORANGEPI5_FLAVOR=live ORANGEPI5=1 ./scripts/build-all-roles.sh          # live image only
 # (build-orangepi5-stage4.sh — see specs-orangepi5/README.md.)
+# ORANGEPI5_ROLES (default "desktop") also builds the Orange Pi 5 / 5 Plus as a
+# cluster NODE — EXPERIMENTAL, installer flavor only; omnibus needs RAM_GB (16+):
+#   ORANGEPI5=1 ORANGEPI5_ROLES="pki backend frontend" ./scripts/build-all-roles.sh
+#   ORANGEPI5=1 ORANGEPI5_ROLES=omnibus RAM_GB=16 ./scripts/build-all-roles.sh
 #
 # The Orange Pi Zero 2 (Allwinner H616) HEADLESS appliance image is OPT-IN too —
 # EXPERIMENTAL: hardware validation pending (specs-orangepi-zero2/README.md).
@@ -107,6 +112,17 @@
 #   ORANGEPI4LTS=1      ./scripts/build-all-roles.sh  # ALSO build it (both flavors)
 #   ORANGEPI4LTS_ONLY=1 ./scripts/build-all-roles.sh  # ONLY it (skip everything else)
 #   ORANGEPI4LTS_FLAVOR=live ORANGEPI4LTS=1 ./scripts/build-all-roles.sh   # live image only
+# ORANGEPI4LTS_ROLES (default "desktop") may also name `frontend` — the one node role
+# the 4 GB / 16 GB-eMMC Orange Pi 4 LTS builds (EXPERIMENTAL, installer only):
+#   ORANGEPI4LTS=1 ORANGEPI4LTS_ROLES=frontend ./scripts/build-all-roles.sh
+#
+# RAM_GB=N is the GB of RAM on the boards being built for; it is passed as --ram-gb to
+# every Raspberry Pi and Orange Pi NODE role. REQUIRED when a role list holds omnibus
+# (one node running every cluster role, 16 GB minimum; backend 8, pki/frontend 4),
+# e.g. a 16 GB Pi 5 (a Pi 4 is never an omnibus):
+#   RPI_ROLES=omnibus RAM_GB=16 ./scripts/build-all-roles.sh
+# (The build-orangepi3-lts-stage4.sh note below belongs to the Orange Pi 3 LTS block
+# above.)
 # (build-orangepi3-lts-stage4.sh — see specs-orangepi3-lts/README.md. Headless
 # by SCOPE decision (H6 display support exists in mainline but is partial and
 # the DTB is the PLAIN OPi3's — mainline has no -lts variant); onboard GbE is
@@ -123,6 +139,10 @@
 #         PENTEST_SCAN  = baseline (default) | full             (run-pentest --scan)
 #         PENTEST_PIPELINE = main (default) | games             (run-pentest --pipeline)
 # PENTEST_ONLY=1 runs ONLY the pen-test (skips the image builds + keys).
+# The SCA step (OWASP Dependency-Check) NEEDS an activated NVD API key:
+#   NVD_API_KEY_FILE=/path/to/0600-file (preferred; the Studio passes its per-run
+#   copy this way) or NVD_API_KEY. Request one at
+#   https://nvd.nist.gov/developers/request-an-api-key — see docs/NVD-API-KEY.md.
 #
 # Tor v3 onion NODE service (net-vpn/tor + hugmesh-tor-reconcile) — OPT-IN, fleet-wide:
 #   WITH_TOR=1 ./scripts/build-all-roles.sh   # every CLUSTER-NODE image of the run carries it
@@ -307,6 +327,7 @@ elif [ "${ORANGEPI5:-0}" = "1" ]; then
 fi
 ORANGEPI5_BOARD_SEL="${ORANGEPI5_BOARD:-orange-pi-5-plus}"
 ORANGEPI5_FLAVOR_SEL="${ORANGEPI5_FLAVOR:-both}"
+read -r -a ORANGEPI5_BUILD_ROLES <<< "${ORANGEPI5_ROLES:-desktop}"
 
 # Orange Pi Zero 2 (Allwinner H616) headless appliance is OPT-IN (EXPERIMENTAL
 # — hardware validation pending). ORANGEPIZERO2_ONLY=1 builds ONLY it (skip
@@ -364,8 +385,8 @@ ORANGEPI3LTS_FLAVOR_SEL="${ORANGEPI3LTS_FLAVOR:-both}"
 # hardware validation pending). ORANGEPI4LTS_ONLY=1 builds ONLY it (skip
 # everything else) — same shape as ORANGEPI3LTS_ONLY above. No board axis (one
 # mainline DTB/defconfig for the whole RK3399 Orange Pi family). UNLIKE every
-# other Orange Pi platform here this one IS a desktop client, but it still has
-# no role axis: one role, and no headless variant to gate.
+# other Orange Pi platform here this one IS a desktop client; its node axis is
+# ORANGEPI4LTS_ROLES (frontend only), and there is no headless variant to gate.
 BUILD_ORANGEPI4LTS_IMG=false
 if [ "${ORANGEPI4LTS_ONLY:-0}" = "1" ]; then
     BUILD_ORANGEPI4LTS_IMG=true
@@ -374,6 +395,12 @@ elif [ "${ORANGEPI4LTS:-0}" = "1" ]; then
     BUILD_ORANGEPI4LTS_IMG=true
 fi
 ORANGEPI4LTS_FLAVOR_SEL="${ORANGEPI4LTS_FLAVOR:-both}"
+read -r -a ORANGEPI4LTS_BUILD_ROLES <<< "${ORANGEPI4LTS_ROLES:-desktop}"
+# --ram-gb for the Pi / Orange Pi NODE roles (REQUIRED by omnibus; see the header).
+RAM_ARGS=()
+[ -n "${RAM_GB:-}" ] && RAM_ARGS=(--ram-gb "${RAM_GB}")
+# _is_node_role <role> — a cluster node role (any spelling) per scripts/_roles-lib.sh.
+_is_node_role() { hugmesh_role_is_node_role "$(hugmesh_role_canonicalize "$1" 2>/dev/null || echo "$1")"; }
 
 # ── WITH_TOR=1: resolve the per-builder Tor channel ONCE, fail closed before any build ──
 WITH_TOR="${WITH_TOR:-0}"
@@ -437,17 +464,82 @@ if ${_rpi_tor}; then
 fi
 unset _r _rpi_tor
 
+# ── Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): resolved ONCE, ──
+# checked BEFORE any image is built. The transport reaches the builders three ways,
+# and the keys step must see the same one, or the images bake Tor while the sticks say
+# lan (the node then fails closed and never joins):
+#   * the environment (the Makefile's MESH_CONTROL_TRANSPORT=...);
+#   * the brand profile the builders source (--config/-C, else ./brand.conf, else the
+#     repo's brand.conf that gen-provision-keys.sh sources), read here in a subshell
+#     the way they read it (a profile's assignment beats the environment);
+#   * a pass-through --mesh-control-transport, which the builders parse last.
+_mc_cfg=""
+for ((_i = 1; _i <= $#; _i++)); do
+    case "${!_i}" in -C|--config) _j=$((_i + 1)); _mc_cfg="${!_j}" ;; esac
+done
+[ -z "${_mc_cfg}" ] && [ -f "$(pwd)/brand.conf" ] && _mc_cfg="$(pwd)/brand.conf"
+[ -z "${_mc_cfg}" ] && [ -f "${REPO_DIR}/brand.conf" ] && _mc_cfg="${REPO_DIR}/brand.conf"
+if [ -n "${_mc_cfg}" ] && [ -f "${_mc_cfg}" ]; then
+    _mc_from_cfg="$( set +eu; . "${_mc_cfg}" >/dev/null 2>&1; printf '%s|%s' "${MESH_CONTROL_TRANSPORT:-}" "${MESH_CONTROL_ONION_MINT:-}" )"
+    [ -n "${_mc_from_cfg%%|*}" ] && MESH_CONTROL_TRANSPORT="${_mc_from_cfg%%|*}"
+    [ -n "${_mc_from_cfg#*|}" ] && MESH_CONTROL_ONION_MINT="${_mc_from_cfg#*|}"
+fi
+for ((_i = 1; _i <= $#; _i++)); do
+    case "${!_i}" in --mesh-control-transport) _j=$((_i + 1)); MESH_CONTROL_TRANSPORT="${!_j}" ;; esac
+done
+unset _mc_cfg _mc_from_cfg
+MESH_CONTROL_TRANSPORT="${MESH_CONTROL_TRANSPORT:-lan}"
+case "${MESH_CONTROL_TRANSPORT}" in
+    lan|lan+onion|onion) ;;
+    *) echo "!! MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')" >&2; exit 2 ;;
+esac
+if [ "${MESH_CONTROL_TRANSPORT}" != lan ]; then
+    # Only the x86 and rpi5 builders can bake Tor; every other builder exits 1 on a Tor
+    # transport, which would end this run after the x86/rpi5 builds.
+    _mc_refuse=()
+    for _b in FRITE JETSON ORANGEPI5 ORANGEPIZERO2 ORANGEPIZERO2W ORANGEPIZERO3 ORANGEPI3LTS ORANGEPI4LTS; do
+        _v="BUILD_${_b}_IMG"; [ "${!_v}" = true ] && _mc_refuse+=("${_b}")
+    done
+    if [ "${#_mc_refuse[@]}" -gt 0 ]; then
+        echo "!! mesh control transport ${MESH_CONTROL_TRANSPORT}: only the x86 and rpi5 builders can bake Tor, and this" >&2
+        echo "!!   run also builds ${_mc_refuse[*]}. Build those in a separate lan run, or use lan here." >&2
+        exit 2
+    fi
+    unset _mc_refuse _b _v
+    export MESH_CONTROL_TRANSPORT
+    export MESH_CONTROL_ONION_DIR="${MESH_CONTROL_ONION_DIR:-${WORK_DIR}/mesh-control-onion}"
+    [ -n "${MESH_CONTROL_ONION_MINT:-}" ] && export MESH_CONTROL_ONION_MINT
+    # The control onion is minted NOW, where tor is, not at the keys step after every
+    # image: the builder image carries no tor (the Makefile's docker leg mints on the
+    # host before it starts the container, so the directory is already minted there).
+    if [ "${SKIP_KEYS:-0}" != "1" ] && [ ! -s "${MESH_CONTROL_ONION_DIR}/hostname" ]; then
+        case "${MESH_CONTROL_ONION_MINT:-}" in
+            true|1|yes|on)
+                bash "${SCRIPT_DIR}/mint-control-onion.sh" "${MESH_CONTROL_ONION_DIR}" \
+                    || { echo "!! mesh control: the control onion could not be minted — nothing was built. In the" >&2
+                         echo "!!   builder container (no tor), pass MESH_CONTROL_TRANSPORT and MESH_CONTROL_ONION_MINT=1" >&2
+                         echo "!!   to make itself, which mints on this computer first, or set MESH_CONTROL_ONION_DIR" >&2
+                         echo "!!   to a directory an earlier run minted." >&2; exit 2; } ;;
+            *)
+                echo "!! mesh control transport ${MESH_CONTROL_TRANSPORT}: ${MESH_CONTROL_ONION_DIR} holds no control onion." >&2
+                echo "!!   Set MESH_CONTROL_ONION_MINT=1 to mint it on this computer, or MESH_CONTROL_ONION_DIR to the" >&2
+                echo "!!   directory an earlier run minted. Nothing was built." >&2
+                exit 2 ;;
+        esac
+    fi
+fi
+
 
 echo "==> RPi5 roles:  ${RPI_ROLES[*]:-(none)}  (board=${RPI_BOARD_SEL})"
 echo "==> x86 roles:   ${X86_BUILD_ROLES[*]:-(none)}"
 echo "==> Frite:       $([ "${BUILD_FRITE_IMG}" = true ] && echo "${FRITE_BOARD_SEL} (flavor=${FRITE_FLAVOR_SEL}, desktop=${FRITE_DESKTOP_SEL})" || echo '(off — set FRITE=1)')"
 echo "==> Jetson:      $([ "${BUILD_JETSON_IMG}" = true ] && echo "${JETSON_BOARD_SEL} roles: ${JETSON_BUILD_ROLES[*]} (kernel=${JETSON_KFLAVOR_SEL}; EXPERIMENTAL)" || echo '(off — set JETSON=1)')"
-echo "==> Orange Pi 5: $([ "${BUILD_ORANGEPI5_IMG}" = true ] && echo "${ORANGEPI5_BOARD_SEL} (flavor=${ORANGEPI5_FLAVOR_SEL}; EXPERIMENTAL)" || echo '(off — set ORANGEPI5=1)')"
+echo "==> Orange Pi 5: $([ "${BUILD_ORANGEPI5_IMG}" = true ] && echo "${ORANGEPI5_BOARD_SEL} (roles=${ORANGEPI5_BUILD_ROLES[*]}; desktop flavor=${ORANGEPI5_FLAVOR_SEL}; EXPERIMENTAL)" || echo '(off — set ORANGEPI5=1)')"
 echo "==> OPi Zero 2:  $([ "${BUILD_ORANGEPIZERO2_IMG}" = true ] && echo "(flavor=${ORANGEPIZERO2_FLAVOR_SEL}; EXPERIMENTAL, headless)" || echo '(off — set ORANGEPIZERO2=1)')"
 echo "==> OPi Zero 2W: $([ "${BUILD_ORANGEPIZERO2W_IMG}" = true ] && echo "(flavor=${ORANGEPIZERO2W_FLAVOR_SEL}; EXPERIMENTAL, headless)" || echo '(off — set ORANGEPIZERO2W=1)')"
 echo "==> OPi Zero 3: $([ "${BUILD_ORANGEPIZERO3_IMG}" = true ] && echo "(flavor=${ORANGEPIZERO3_FLAVOR_SEL}; EXPERIMENTAL, headless)" || echo '(off — set ORANGEPIZERO3=1)')"
 echo "==> OPi 3 LTS:  $([ "${BUILD_ORANGEPI3LTS_IMG}" = true ] && echo "(flavor=${ORANGEPI3LTS_FLAVOR_SEL}; EXPERIMENTAL, headless)" || echo '(off — set ORANGEPI3LTS=1)')"
-echo "==> OPi 4 LTS:  $([ "${BUILD_ORANGEPI4LTS_IMG}" = true ] && echo "(flavor=${ORANGEPI4LTS_FLAVOR_SEL}; EXPERIMENTAL, light desktop)" || echo '(off — set ORANGEPI4LTS=1)')"
+echo "==> OPi 4 LTS:  $([ "${BUILD_ORANGEPI4LTS_IMG}" = true ] && echo "(roles=${ORANGEPI4LTS_BUILD_ROLES[*]}; desktop flavor=${ORANGEPI4LTS_FLAVOR_SEL}; EXPERIMENTAL)" || echo '(off — set ORANGEPI4LTS=1)')"
 if [ "${WITH_TOR}" = "1" ]; then
     echo "==> Tor onion:   ON — x86 node roles: --with-tor; rpi5 node roles: --optional-services \"${RPI_TOR_SERVICES}\"; client roles and frite/jetson/orangepi: none (no Tor on those builders)"
 else
@@ -480,7 +572,9 @@ for role in "${RPI_ROLES[@]}"; do
     echo "############################################################"
     TOR_ARGS=()
     while IFS= read -r -d '' _t; do TOR_ARGS+=("${_t}"); done < <(_tor_args_for rpi5 "${role}")
-    "${BUILD_RPI}" --role "${role}" --board "${RPI_BOARD_SEL}" "$@" "${TOR_ARGS[@]+"${TOR_ARGS[@]}"}" \
+    _ram=()
+    if _is_node_role "${role}"; then _ram=("${RAM_ARGS[@]+"${RAM_ARGS[@]}"}"); fi
+    "${BUILD_RPI}" --role "${role}" --board "${RPI_BOARD_SEL}" "${_ram[@]+"${_ram[@]}"}" "$@" "${TOR_ARGS[@]+"${TOR_ARGS[@]}"}" \
         || { echo "!! RPi role '${role}' (board=${RPI_BOARD_SEL}) build FAILED — continuing with the remaining roles" >&2; BUILDS_FAILED+=("rpi-${RPI_BOARD_SEL}:${role}"); }
 done
 
@@ -530,11 +624,21 @@ if [ "${BUILD_JETSON_IMG}" = true ]; then
 fi
 
 if [ "${BUILD_ORANGEPI5_IMG}" = true ]; then
-    echo "############################################################"
-    echo "#  Building Orange Pi 5 light desktop: ${ORANGEPI5_BOARD_SEL} (flavor=${ORANGEPI5_FLAVOR_SEL}) — EXPERIMENTAL"
-    echo "############################################################"
-    "${BUILD_ORANGEPI5}" --board "${ORANGEPI5_BOARD_SEL}" --flavor "${ORANGEPI5_FLAVOR_SEL}" "$@" \
-        || { echo "!! Orange Pi 5 build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi5:${ORANGEPI5_BOARD_SEL}"); }
+    for role in "${ORANGEPI5_BUILD_ROLES[@]}"; do
+        if ! _is_node_role "${role}"; then
+            echo "############################################################"
+            echo "#  Building Orange Pi 5 light desktop: ${ORANGEPI5_BOARD_SEL} (flavor=${ORANGEPI5_FLAVOR_SEL}) — EXPERIMENTAL"
+            echo "############################################################"
+            "${BUILD_ORANGEPI5}" --board "${ORANGEPI5_BOARD_SEL}" --flavor "${ORANGEPI5_FLAVOR_SEL}" "$@" \
+                || { echo "!! Orange Pi 5 build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi5:${ORANGEPI5_BOARD_SEL}"); }
+            continue
+        fi
+        echo "############################################################"
+        echo "#  Building Orange Pi 5 cluster node: ${role} (${ORANGEPI5_BOARD_SEL}, installer) — EXPERIMENTAL"
+        echo "############################################################"
+        "${BUILD_ORANGEPI5}" --board "${ORANGEPI5_BOARD_SEL}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" \
+            || { echo "!! Orange Pi 5 node '${role}' build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi5-${role}:${ORANGEPI5_BOARD_SEL}"); }
+    done
 fi
 
 if [ "${BUILD_ORANGEPIZERO2_IMG}" = true ]; then
@@ -572,8 +676,16 @@ fi
 if [ "${BUILD_ORANGEPI4LTS_IMG}" = true ]; then
     echo
     echo "#  Building Orange Pi 4 LTS light desktop (flavor=${ORANGEPI4LTS_FLAVOR_SEL}) — EXPERIMENTAL"
-    "${BUILD_ORANGEPI4LTS}" --flavor "${ORANGEPI4LTS_FLAVOR_SEL}" "$@" \
-        || { echo "!! Orange Pi 4 LTS build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi4-lts"); }
+    for role in "${ORANGEPI4LTS_BUILD_ROLES[@]}"; do
+        if ! _is_node_role "${role}"; then
+            "${BUILD_ORANGEPI4LTS}" --flavor "${ORANGEPI4LTS_FLAVOR_SEL}" "$@" \
+                || { echo "!! Orange Pi 4 LTS build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi4-lts"); }
+            continue
+        fi
+        echo "#  Building Orange Pi 4 LTS cluster node: ${role} (installer) — EXPERIMENTAL"
+        "${BUILD_ORANGEPI4LTS}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" \
+            || { echo "!! Orange Pi 4 LTS node '${role}' build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi4-lts-${role}"); }
+    done
 fi
 
 # ── Generate provisioning keys ───────────────────────────────────────
@@ -589,6 +701,11 @@ fi
 # mistaken for a deliverable), and the orchestrator exits nonzero at the end
 # listing every role whose keys failed.
 KEYS_FAILED=()
+# Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): every role's keys run
+# shares ONE control onion key directory (gen-provision-keys.sh reads these from the
+# env); its secret key goes onto the pki stick only and is removed here afterwards.
+# (Resolved, exported and minted before any build: the "Mesh control over Tor" block
+# above. lan exports nothing.)
 if [ "${SKIP_KEYS:-0}" != "1" ]; then
     echo "############################################################"
     echo "#  Generate provisioning keys (all built roles)"
@@ -633,13 +750,36 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
     # appliance (no users.json / no cluster join) — the 'host' worker-key
     # profile, exactly like the Frite client.
     if [ "${BUILD_ORANGEPI5_IMG}" = true ]; then
-        echo "==> Generating keys folder: ${WORK_DIR}/keys-orangepi5 (host profile)"
-        if ! "${GENKEYS}" --role host --out "${WORK_DIR}/keys-orangepi5" --random; then
-            echo "!! keys generation FAILED for orangepi5 — removing partial ${WORK_DIR}/keys-orangepi5" >&2
-            rm -rf "${WORK_DIR}/keys-orangepi5"
-            KEYS_FAILED+=(orangepi5)
-        fi
+        for role in "${ORANGEPI5_BUILD_ROLES[@]}"; do
+            _is_node_role "${role}" && continue
+            echo "==> Generating keys folder: ${WORK_DIR}/keys-orangepi5 (host profile)"
+            if ! "${GENKEYS}" --role host --out "${WORK_DIR}/keys-orangepi5" --random; then
+                echo "!! keys generation FAILED for orangepi5 — removing partial ${WORK_DIR}/keys-orangepi5" >&2
+                rm -rf "${WORK_DIR}/keys-orangepi5"
+                KEYS_FAILED+=(orangepi5)
+            fi
+            break
+        done
     fi
+    # Orange Pi cluster NODE roles (EXPERIMENTAL): the node's own keys profile from
+    # HUGMESH_ROLE_KEYPROFILE, folder keys-<board>-<role> (KEYS_FAILED keeps the
+    # folder suffix; the remap below turns it back into the profile).
+    for _opn in "orangepi5:${BUILD_ORANGEPI5_IMG}:${ORANGEPI5_BUILD_ROLES[*]}" \
+                "orangepi4-lts:${BUILD_ORANGEPI4LTS_IMG}:${ORANGEPI4LTS_BUILD_ROLES[*]}"; do
+        _opb="${_opn%%:*}"; _rest="${_opn#*:}"; _on="${_rest%%:*}"; _roles="${_rest#*:}"
+        [ "${_on}" = true ] || continue
+        for role in ${_roles}; do
+            _is_node_role "${role}" || continue
+            _crole="$(hugmesh_role_canonicalize "${role}")"
+            _kprof="$(hugmesh_role_keyprofile "${_crole}")" || { KEYS_FAILED+=("${_opb}-${_crole}"); continue; }
+            echo "==> Generating keys folder: ${WORK_DIR}/keys-${_opb}-${_crole} (profile ${_kprof})"
+            if ! "${GENKEYS}" --role "${_kprof}" --out "${WORK_DIR}/keys-${_opb}-${_crole}" --random; then
+                echo "!! keys generation FAILED for ${_opb}-${_crole} — removing partial ${WORK_DIR}/keys-${_opb}-${_crole}" >&2
+                rm -rf "${WORK_DIR}/keys-${_opb}-${_crole}"
+                KEYS_FAILED+=("${_opb}-${_crole}")
+            fi
+        done
+    done
     # Orange Pi Zero 2 provisions from the SAME KEYS USB mechanism, as a headless
     # appliance (no users.json / no cluster join) — the 'host' worker-key
     # profile, exactly like the Frite/Orange Pi 5 clients.
@@ -671,7 +811,62 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
             KEYS_FAILED+=(orangepizero3)
         fi
     fi
+    # ── The mesh CA on every other stick ──────────────────────────────────────
+    # The pki node's headscale serves HTTPS with a certificate from the mesh CA the
+    # pki stick carries (docs/HEADSCALE-DERP.md), and a node trusts it only once
+    # keys-provision installs its own stick's certs/*.crt. Every keys folder above was
+    # generated on its own, so the other sticks have no certs/cluster-ca.crt: hand them
+    # the pki stick's (the CERTIFICATE only, re-encoded by openssl x509; the key never
+    # leaves the pki folder). A folder that already carries one is left alone.
+    _mesh_ca=""
+    for _kd in "${WORK_DIR}"/keys-*/; do
+        if [ -f "${_kd}certs/cluster-ca.key" ] && [ -f "${_kd}certs/cluster-ca.crt" ]; then
+            if [ -z "${_mesh_ca}" ]; then
+                _mesh_ca="${_kd}certs/cluster-ca.crt"
+            elif ! cmp -s "${_mesh_ca}" "${_kd}certs/cluster-ca.crt"; then
+                echo "!! ${_kd%/} is another pki stick with its OWN mesh CA; the other sticks get ${_mesh_ca}'s." >&2
+                echo "!! Nodes provisioned from ${_kd%/} and from the other sticks do not trust each other's headscale." >&2
+            fi
+        fi
+    done
+    if [ -n "${_mesh_ca}" ]; then
+        for _kd in "${WORK_DIR}"/keys-*/; do
+            [ -f "${_kd}certs/cluster-ca.key" ] && continue
+            [ -f "${_kd}certs/cluster-ca.crt" ] && continue
+            mkdir -p "${_kd}certs"
+            if openssl x509 -in "${_mesh_ca}" -out "${_kd}certs/cluster-ca.crt" 2>/dev/null; then
+                echo "==> ${_kd%/}: certs/cluster-ca.crt from ${_mesh_ca%/certs/cluster-ca.crt} (trusts the mesh's headscale)"
+            else
+                echo "!! could not copy the mesh CA into ${_kd%/}/certs — that node cannot verify the control server" >&2
+            fi
+        done
+    fi
 fi
+
+# The control onion's SECRET key leaves this computer on the pki stick only: it is
+# removed here ONLY on positive evidence that the pki stick holds it — a keys folder of
+# THIS run carries a byte-identical copy at headscale/control-onion/. A failed pki keys
+# run had its partial folder removed above, so its key stays for the re-run the failure
+# message asks for; SKIP_KEYS=1 made no stick, so the key stays. The address stays
+# either way, for a later worker stick.
+mesh_control_forget_secret() {
+    local d="${MESH_CONTROL_ONION_DIR:-}" k
+    [ -n "${d}" ] && [ -e "${d}/hs_ed25519_secret_key" ] || return 0
+    if [ "${SKIP_KEYS:-0}" = "1" ]; then
+        echo "==> mesh control: SKIP_KEYS=1 made no stick — the control onion's secret key stays in ${d}"
+        return 0
+    fi
+    for k in "${WORK_DIR}"/keys-*/headscale/control-onion/hs_ed25519_secret_key; do
+        if [ -f "${k}" ] && cmp -s "${k}" "${d}/hs_ed25519_secret_key"; then
+            rm -f "${d}/hs_ed25519_secret_key" "${d}/hs_ed25519_public_key"
+            echo "==> mesh control: removed the control onion's secret key from ${d} (the pki stick ${k%/headscale/control-onion/hs_ed25519_secret_key} holds it)"
+            return 0
+        fi
+    done
+    echo "!! mesh control: no keys folder of this run holds the control onion's secret key — it STAYS in ${d} (make the pki stick from it, then delete it)" >&2
+    return 0
+}
+mesh_control_forget_secret
 
 echo
 echo "==> Done. Products in ${WORK_DIR}:"
@@ -710,7 +905,7 @@ if [ "${#BUILDS_FAILED[@]}" -gt 0 ]; then
     echo >&2
     echo "!! IMAGE BUILD FAILED for: ${BUILDS_FAILED[*]}  (the other roles + keys were still produced)" >&2
     echo "!! Re-run a failed role with its per-arch builder:" >&2
-    echo "!!   ./build-rpi5-stage4.sh --role <r>  |  ./build-x86-host-stage4.sh --role <r>  |  ./build-frite-stage4.sh --board <b>  |  ./build-jetson-stage4.sh --role <r>  |  ./build-orangepi5-stage4.sh --board <b>  |  ./build-orangepi-zero2-stage4.sh --flavor <f>  |  ./build-orangepi-zero2w-stage4.sh --flavor <f>  |  ./build-orangepi-zero3-stage4.sh --flavor <f>" >&2
+    echo "!!   ./build-rpi5-stage4.sh --role <r>  |  ./build-x86-host-stage4.sh --role <r>  |  ./build-frite-stage4.sh --board <b>  |  ./build-jetson-stage4.sh --role <r>  |  ./build-orangepi5-stage4.sh --board <b> [--role <node role> --ram-gb N]  |  ./build-orangepi4-lts-stage4.sh [--role frontend]  |  ./build-orangepi-zero2-stage4.sh --flavor <f>  |  ./build-orangepi-zero2w-stage4.sh --flavor <f>  |  ./build-orangepi-zero3-stage4.sh --flavor <f>" >&2
 fi
 # A run whose keys folders failed has NO usable provisioning deliverable for those roles.
 if [ "${#KEYS_FAILED[@]}" -gt 0 ]; then
@@ -724,6 +919,8 @@ if [ "${#KEYS_FAILED[@]}" -gt 0 ]; then
         case "${_r}" in
             frite)          _kp=host ;;
             orangepi5)      _kp=host ;;
+            orangepi5-*)    _kp="$(hugmesh_role_keyprofile "${_r#orangepi5-}" 2>/dev/null || echo host)" ;;
+            orangepi4-lts-*) _kp="$(hugmesh_role_keyprofile "${_r#orangepi4-lts-}" 2>/dev/null || echo host)" ;;
             orangepizero2)  _kp=host ;;
             orangepizero2w) _kp=host ;;
             orangepizero3) _kp=host ;;

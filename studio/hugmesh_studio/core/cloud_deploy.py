@@ -54,6 +54,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import platform_info
+
 # The env override point the ncurses deploy_screen honours and the deploy tests override:
 # SNAP_CLOUD_DEPLOY_CMD wins over the in-repo specs/usr/sbin/hugmesh-cloud-deploy.
 ENV_DRIVER = "SNAP_CLOUD_DEPLOY_CMD"
@@ -75,6 +77,12 @@ _TERMINALS = (
     ("x-terminal-emulator", ("-e",)),
     ("konsole", ("-e",)),
     ("gnome-terminal", ("--",)),
+    # Stock GNOME on Wayland ships neither gnome-terminal nor x-terminal-emulator any
+    # more: Ptyxis (Fedora/Ubuntu default) and GNOME Console (kgx). Both take
+    # ``-- COMMAND ARGS`` — read off `ptyxis --help-all` (48.5) and `kgx --help-all`
+    # (gnome-console 48.1) on a real install, not assumed.
+    ("ptyxis", ("--",)),
+    ("kgx", ("--",)),
     ("xfce4-terminal", ("-x",)),
     ("alacritty", ("-e",)),
     ("kitty", ("--",)),
@@ -84,8 +92,8 @@ _TERMINALS = (
 
 # Public alias: core/qemu_devices.py opens a terminal for a device login and must use
 # the SAME list, order and exec-arg convention rather than become a third copy of it
-# (the phone/go-live drivers were already the second). Values and behaviour unchanged
-# — _TERMINALS stays the name this module's own code reads.
+# (the phone driver is still the second; the go-live driver imports this one).
+# _TERMINALS stays the name this module's own code reads.
 TERMINALS = _TERMINALS
 
 _REPO_ROOT = os.path.abspath(
@@ -171,9 +179,18 @@ class CloudDeploy:
         return os.environ.get(ENV_DRIVER) or os.path.join(self.generator_dir, *DRIVER_REL)
 
     # ── availability + registry ──────────────────────────────────────────────────
+    @staticmethod
+    def _windows_blocker() -> str:
+        return platform_info.native_windows_blocker("Cloud deploy", runs="bash scripts")
+
     def available(self) -> tuple[bool, str]:
         """True when the driver exists and is executable. The actionable message
-        names the resolved path (the phone_screen guard's shape)."""
+        names the resolved path (the phone_screen guard's shape). On native Windows
+        os.access(X_OK) is true for any file and the driver is bash, so spawning it
+        failed with WinError 193 after this had said yes."""
+        blocker = self._windows_blocker()
+        if blocker:
+            return False, blocker
         p = self.driver_path
         if not (os.path.isfile(p) and os.access(p, os.X_OK)):
             return False, (f"cloud-deploy driver not found or not executable: {p}\n"
@@ -251,7 +268,9 @@ class CloudDeploy:
             else:
                 try:
                     mode = os.stat(cf).st_mode & 0o777
-                    if mode & 0o077:
+                    # POSIX only: Windows reports 0o666 for every writable file, so
+                    # this fired on every creds file there and chmod cannot change it
+                    if os.name == "posix" and mode & 0o077:
                         problems.append(
                             f"creds file {cf} is group/world-readable "
                             f"({mode:03o}) — chmod 600 it so only you can read it")
@@ -416,6 +435,10 @@ class CloudDeploy:
                      f"2>/dev/null || rm -f {q}")
         script = (shlex.join(inner) + "; rc=$?" + shred
                   + '; echo; read -r -p "press Enter to close..." _; exit "$rc"')
+        from . import macos_host
+        mac = macos_host.wrap_in_terminal(["bash", "-c", script], hold=False)
+        if mac:
+            return mac
         for binary, exec_args in _TERMINALS:
             if shutil.which(binary):
                 return [binary, *exec_args, "bash", "-c", script]
@@ -428,6 +451,11 @@ class CloudDeploy:
         tempfile the wrapper shreds at session end. Returns (launched, message);
         with no emulator, the exact command to run by hand is returned instead
         (the creds stay in their 0600 file)."""
+        # Refused BEFORE any staging: on native Windows there is no terminal to shred
+        # the file, so pasted creds were left in %TEMP% beside a POSIX-only command line.
+        blocker = self._windows_blocker()
+        if blocker:
+            return False, blocker
         inner = self.command(verb)
         credsfile = ""
         if self.opts.creds.strip():
@@ -521,4 +549,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":                     # pragma: no cover — argparse shim
+    from .entry import bootstrap as _bootstrap   # the Mac PATH hook: core/entry.py
+    _bootstrap()
     raise SystemExit(main())

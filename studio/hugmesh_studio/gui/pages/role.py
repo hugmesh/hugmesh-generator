@@ -25,21 +25,23 @@ import sys
 import traceback
 
 from .. import choice_icons
+from ..flow_layout import flow_box
 from ..qt import Qt, QtCore, QtGui, QtWidgets
 from ._scroll import scrollable
 from ...core import device_catalog, profiles
 from ...core.config import (
     FRITE_BOARDS, FRITE_DESKTOPS, FRITE_FLAVORS, GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES,
-    JETSON_BOARDS, KERNEL_FLAVOR_CHOICES, ORANGEPI5_BOARDS, ORANGEPI5_FLAVORS,
+    JETSON_BOARDS, KERNEL_FLAVOR_CHOICES, KERNEL_FLAVOR_REFUSED,
+    ORANGEPI5_BOARDS, ORANGEPI5_FLAVORS,
     ORANGEPIZERO2_FLAVORS, ORANGEPIZERO2W_FLAVORS, ORANGEPIZERO3_FLAVORS, ORANGEPI3LTS_FLAVORS,
     ORANGEPI4LTS_FLAVORS,
     ROLE_CHOICES, RPI_BOARDS,
     UNAFFILIATED_ROLE,
-    field_default, role_presets_capable, role_presets_standalone,
+    field_default, role_presets_standalone,
     rpi_boards_for_role, x86_desktop_axis,
 )
 from ._gating import gate_widgets_role_class, out_of_scope_note, scope_allows
-from ._widgets import _row, status_badge
+from ._widgets import _row, add_refused_items, offered_index, status_badge
 from ._widgets import _tri_state, _tri_value
 
 # canonical machine order — x86 first (the default platform), matching today's
@@ -58,6 +60,15 @@ _STANDALONE_TIP = (
     "The x86 standalone-* roles set this themselves inside the builder; tick it to "
     "compose the same posture onto another client role (the documented rpi5-desktop + "
     "--standalone FDE desktop, for example).")
+
+# Where the --standalone posture composes, shown as a muted note under the checkbox
+# (GUI-03: it used to be part of the checkbox's own one-line text). orangepi4-lts was
+# missing from the first spelling although the gate offers the box there
+# (core.config._ENC_PLATFORMS).
+_POSTURE_NOTE = (
+    "Client roles only — laptop, chromebook, desktop, rpi5-desktop, frite, orangepi5, "
+    "orangepizero2[w], orangepizero3, orangepi3-lts, orangepi4-lts. NOT jetson — "
+    "--encrypt-root is hard-blocked on that platform, see docs/STANDALONE-DESKTOP.md.")
 
 # The Sunshine tooltip, hoisted out of __init__ for the SAME reason _STANDALONE_TIP is
 # (gate_widgets_role_class writes `"" if allowed else reason` on every pass, so a tooltip
@@ -242,9 +253,14 @@ class RolePage(QtWidgets.QWizardPage):
         self.machine_box = QtWidgets.QGroupBox("Target machine")
         mbl = QtWidgets.QVBoxLayout(self.machine_box)
 
-        arch_row = QtWidgets.QWidget()
-        arch_lay = QtWidgets.QHBoxLayout(arch_row)
-        arch_lay.setContentsMargins(0, 0, 0, 0)
+        # A WRAPPING row, not a QHBoxLayout. The arch enum is extensible and its labels
+        # carry their honesty caveats ("ARMv7 (32-bit — no aarch64 toolchain fit)"), so
+        # the four radios already sum to ~933px: a QHBoxLayout reports that SUM as its
+        # minimum, the scroll content inherits it, and _scroll.scrollable() keeps the
+        # horizontal scrollbar off — so at the 942x552 netbook default (902px viewport)
+        # the RISC-V radio was cut off with no way to reach it. flow_box reports a
+        # one-item minimum and wraps the radios onto a second line instead.
+        self.arch_row, arch_lay = flow_box()
         arch_lay.addWidget(QtWidgets.QLabel("Architecture:"))
         self.arch_group = QtWidgets.QButtonGroup(self)
         self._arch_buttons: dict[str, QtWidgets.QRadioButton] = {}
@@ -257,8 +273,8 @@ class RolePage(QtWidgets.QWizardPage):
             self.arch_group.addButton(rb, i)
             self._arch_buttons[arch.id] = rb
             arch_lay.addWidget(rb)
-        arch_lay.addStretch(1)
-        mbl.addWidget(arch_row)
+        # (no trailing addStretch: a FlowLayout has no stretch concept — see flow_layout)
+        mbl.addWidget(self.arch_row)
 
         self.device_search = QtWidgets.QLineEdit()
         self.device_search.setPlaceholderText(
@@ -276,7 +292,7 @@ class RolePage(QtWidgets.QWizardPage):
         self._device_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         for fam in self._catalog.families:
             fitem = QtWidgets.QTreeWidgetItem(self.device_tree)
-            fitem.setText(0, f"{fam.label} — {fam.vendor}")
+            fitem.setText(0, device_catalog.family_heading(fam.id))
             fitem.setFlags(Qt.ItemFlag.ItemIsEnabled)   # a header, never selectable
             font = fitem.font(0)
             font.setBold(True)
@@ -365,16 +381,17 @@ class RolePage(QtWidgets.QWizardPage):
         self.jetson_board = QtWidgets.QComboBox()
         self.jetson_board.addItems(list(JETSON_BOARDS))
         jl.addWidget(_row("Board", self.jetson_board))
-        # --kernel-flavor mainline|l4t (G36): a plan-valid axis — the matrix and
-        # --print-plan accept it — surfaced with the l4t caveat spelled out.
+        # --kernel-flavor (G36): only the flavours that build are offered. l4t is
+        # listed greyed with its reason (KERNEL_FLAVOR_REFUSED): the builder exits
+        # non-zero on it by design, so it is never a choice here.
         self.kernel_flavor = QtWidgets.QComboBox()
         self.kernel_flavor.addItem("(builder default: mainline)", "")
         for kf in KERNEL_FLAVOR_CHOICES:
             self.kernel_flavor.addItem(kf, kf)
+        add_refused_items(self.kernel_flavor, KERNEL_FLAVOR_REFUSED)
         self.kernel_flavor.setToolTip(
-            "--kernel-flavor mainline|l4t. CAVEAT: the l4t kernel BUILD is a stub "
-            "that hard-errors today — the plan/matrix (--print-plan) accept the "
-            "axis, but a real l4t image build fails until the L4T path lands.")
+            "--kernel-flavor. mainline is the one flavour that builds (no CUDA). "
+            "l4t is shown greyed: " + KERNEL_FLAVOR_REFUSED["l4t"])
         jl.addWidget(_row("Kernel flavor", self.kernel_flavor))
         lay.addWidget(self.jetson_box)
 
@@ -492,32 +509,32 @@ class RolePage(QtWidgets.QWizardPage):
         # the same "hide the section, not just the inner box" rule NetworkPage applies to
         # its collapsibles (named, not cited by line: that file is under edit in a
         # parallel lane — grep its QGroupBox setVisible calls).
+        # The desktop ENVIRONMENT (the --desktop weight: thin = LXDE, full = XFCE; and the
+        # --capable Plasma payload) and Steam delivery MOVED to the Desktop step
+        # (gui/pages/desktop.py, operator ask 2026-11-11), which is now their one writer:
+        # two pages editing one field let Back-then-Next overwrite the later choice with
+        # a stale combo here. This note says where they went.
         self.desktop_help = QtWidgets.QLabel(
-            "Desktop weight overrides the role's baseline: thin = light LXDE desktop, "
-            "full = full Plasma desktop. Leave at (default) to keep the role's built-in weight.")
+            "The desktop environment (LXDE, XFCE or KDE Plasma), Steam, extra window "
+            "managers, apps and video drivers are chosen on the Desktop step.")
         self.desktop_help.setWordWrap(True)
         self.desktop_help.setStyleSheet("color: gray;")
         cl.addWidget(self.desktop_help)
-        self.desktop = QtWidgets.QComboBox()
-        self.desktop.addItems(["(default)", "thin", "full"])
-        self.steam = QtWidgets.QComboBox()
-        self.steam.addItems(["(default)", "native", "flatpak", "none"])
-        self.desktop_row = _row("Desktop weight", self.desktop)
-        cl.addWidget(self.desktop_row)
-        cl.addWidget(_row("Steam delivery", self.steam))
         # Thin-desktop stream host (Sunshine; §8b) — tri-state like the Network
         # page's service toggles (G34: on / force-off / leave builder default).
-        self.sunshine = QtWidgets.QCheckBox(
-            "Thin-desktop stream host (Sunshine) — stream this desktop to mesh "
-            "headsets over the tailnet only (default off)")
+        # A check box never wraps: the name only, the explanation in a wrapping note
+        # (the long one-line label set the page's minimum width and cut it on CI fonts).
+        self.sunshine = QtWidgets.QCheckBox("Thin-desktop stream host (Sunshine)")
         self.sunshine.setTristate(True)
         # Tooltip applied by _sync_client_gates, NOT here — see _SUNSHINE_TIP.
         cl.addWidget(self.sunshine)
-        # --capable composes onto ANY client/standalone role (G21) — before this
-        # checkbox it was only implicit via role standalone-thick.
-        self.capable = QtWidgets.QCheckBox(
-            "Most-capable payload (--capable) — full Plasma desktop, 50 GiB root (composable)")
-        cl.addWidget(self.capable)
+        self.sunshine_note = QtWidgets.QLabel(
+            "Streams this desktop to mesh headsets over the tailnet only (default off).")
+        self.sunshine_note.setWordWrap(True)
+        self.sunshine_note.setStyleSheet("color: gray;")
+        cl.addWidget(self.sunshine_note)
+        # --capable (the KDE Plasma payload, composable onto any client role — G21) is
+        # the Desktop step's "KDE Plasma" environment now.
         # --unaffiliated composes onto the other standalone roles (G22): an
         # unaffiliated laptop/chromebook/thin was inexpressible before. The builder
         # HARD-ERRORS on any brand/mesh/SSO flag combined with it — config.py raises
@@ -543,18 +560,33 @@ class RolePage(QtWidgets.QWizardPage):
         # out-of-scope, exactly as the Home step used to do it.
         self.posture_box = QtWidgets.QGroupBox("Image posture")
         pl = QtWidgets.QVBoxLayout(self.posture_box)
+        # A QCheckBox cannot word-wrap: its text is one line, and that line's width IS its
+        # minimumSizeHint. The first spelling packed the role list and the jetson caveat
+        # into the box itself — ~330 characters, a 1708px minimum — which forced the
+        # whole scroll content to 1750px; with the horizontal scrollbar off
+        # (_scroll.scrollable) everything right of the viewport (device Status column,
+        # search field, Image type list, machine profile, desktop/Steam combos, board
+        # options) was cut on every route that shows this box, at every window size.
+        # So the box carries only the short label, and the detail rides in a
+        # word-wrapped note under it — the same muted-caption idiom as profile_note.
         self.standalone = QtWidgets.QCheckBox(
-            "Standalone: no mesh/SSO, the local user logs in with a build-time password "
-            "(--standalone; client roles only — laptop/chromebook/desktop, rpi5-desktop/"
-            "frite/orangepi5/orangepizero2[w]/orangepizero3/orangepi3-lts. NOT jetson — "
-            "--encrypt-root is hard-blocked on that platform, see "
-            "docs/STANDALONE-DESKTOP.md)")
+            "Standalone (--standalone): no mesh/SSO, local user with a build-time password")
         # Set through _sync_standalone_gate, NOT here: gate_widgets_role_class blanks a
         # widget's tooltip whenever the surface is allowed ("" if allowed else reason),
         # so a tooltip written in __init__ is wiped by the first gate pass and never
         # seen. The gate restores this one instead — the in-scope tooltip is the "why
         # would I tick this" text, the out-of-scope one is the refusal reason.
         pl.addWidget(self.standalone)
+        # Each hyphenated token is held whole by a WORD JOINER (U+2060, zero-width)
+        # after every hyphen: the line breaker splits after a hyphen, which rendered
+        # "--" at one line end and "encrypt-root" at the next. (<nobr> did not help —
+        # measured: Qt still broke after the hyphen inside it.) Hidden with the section
+        # (the gate setVisible()s posture_box), never on its own.
+        self.posture_note = QtWidgets.QLabel(_POSTURE_NOTE.replace("-", "-\u2060"))
+        self.posture_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.posture_note.setWordWrap(True)
+        self.posture_note.setStyleSheet("color: gray;")
+        pl.addWidget(self.posture_note)
         lay.addWidget(self.posture_box)
 
         self.note = QtWidgets.QLabel("")
@@ -594,31 +626,25 @@ class RolePage(QtWidgets.QWizardPage):
         selectable device with zero roles in THIS mode is likewise unselectable here,
         with an inline explanation instead of a dead-end (e.g. rpi3 in standalone,
         the mesh-only Jetson boards in standalone/cloud)."""
+        # The WORDS and the gate come from core.device_catalog.device_row — the same
+        # row the TUI browse and `--list-devices` print, so the three channels cannot
+        # label a device differently. Only the colour is decided here.
         mode = self._mode()
         for did, item in self._device_items.items():
-            dev = self._catalog.device(did)
-            roles = device_catalog.roles_for(did, mode)
-            if dev.status == "unsupported":
-                badge, color = status_badge("unsupported")
-                text = f"{badge} — {dev.reason}"
-                pickable = False
-            elif not roles:
-                others = [m for m in ROLE_CHOICES if device_catalog.roles_for(did, m)]
-                text = (f"no {mode} image — " + (dev.notes or
-                        f"offered on the {'/'.join(others) or 'other'} path"))
+            row = device_catalog.device_row(did, mode)
+            if row.status == "unsupported":
+                color = status_badge("unsupported")[1]
+            elif not row.pickable:
                 color = "#777777"
-                pickable = False
             else:
-                text, color = status_badge(dev.status)
-                pickable = True
-            item.setText(2, text)
+                color = status_badge(row.status)[1]
+            item.setText(2, row.status_text)
             if color:
                 item.setForeground(2, QtGui.QBrush(QtGui.QColor(color)))
-            tip = device_catalog.status_reason(did) or dev.notes
             for col in range(3):
-                item.setToolTip(col, tip)
+                item.setToolTip(col, row.detail)
             item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-                          if pickable else Qt.ItemFlag.NoItemFlags)
+                          if row.pickable else Qt.ItemFlag.NoItemFlags)
 
     def _current_arch(self) -> str | None:
         btn = self.arch_group.checkedButton()
@@ -658,8 +684,13 @@ class RolePage(QtWidgets.QWizardPage):
         # clear the selection outright (the item-changed handler disarms the role list
         # and Next) and say so honestly instead of a silent dead screen.
         self.device_tree.setCurrentItem(None)
-        self.note.setText("No buildable device on this architecture yet — each row's "
-                          "status column says why.")
+        note = ("No buildable device on this architecture yet — each row's "
+                "status column says why.")
+        if not device_catalog.arch_has_selinux(arch):
+            # riscv64 ships "no SELinux" (#1059): say it where the arch is chosen.
+            note += (f" Images for this architecture ship with "
+                     f"{device_catalog.NO_SELINUX}: {device_catalog.NO_SELINUX_WHY}.")
+        self.note.setText(note)
 
     def _selected_device(self) -> str | None:
         it = self.device_tree.currentItem()
@@ -684,8 +715,10 @@ class RolePage(QtWidgets.QWizardPage):
         self._update_boxes(dev.builder_platform)
         self._role_changed(self.roles.currentRow())
         self._apply_device_pin(dev)
-        self.note.setText(device_catalog.status_reason(did)
-                          if dev.status == "experimental" else "")
+        # the EXPERIMENTAL caveat and, on a no-SELinux arch (riscv64, #1059), that label
+        self.note.setText(" ".join(t for t in (
+            device_catalog.status_reason(did) if dev.status == "experimental" else "",
+            device_catalog.selinux_label(did)) if t))
         self.completeChanged.emit()
 
     # last role the user actually picked in the list this visit — survives a keyboard
@@ -928,10 +961,6 @@ class RolePage(QtWidgets.QWizardPage):
                 self.flavor.setCurrentText(c.flavor)
         if c.platform == "frite" and c.desktop:
             self.frite_desktop.setCurrentText(c.desktop)
-        elif c.desktop:
-            self.desktop.setCurrentText(c.desktop)
-        if c.steam:
-            self.steam.setCurrentText(c.steam)
         self.sunshine.setCheckState(_tri_state(c.sunshine))
         # one config field triple mirrored into every box's u-boot widget set (G35)
         for url_w, defconfig_w, skip_w in (
@@ -951,8 +980,7 @@ class RolePage(QtWidgets.QWizardPage):
             url_w.setText(c.uboot_url)
             defconfig_w.setText(c.uboot_defconfig)
             skip_w.setChecked(c.skip_uboot)
-        self.kernel_flavor.setCurrentIndex(max(0, self.kernel_flavor.findData(c.kernel_flavor or "")))
-        self.capable.setChecked(c.capable)
+        self.kernel_flavor.setCurrentIndex(offered_index(self.kernel_flavor, c.kernel_flavor or ""))
         # Restore from cfg on the axis that MATTERS, and only that one. The isEnabled()
         # conjunct this replaces read the widget's paint state, which the tautology above
         # it had already forced to False in every mode — so a loaded unaffiliated=True was
@@ -1098,25 +1126,10 @@ class RolePage(QtWidgets.QWizardPage):
             traceback.print_exc(file=sys.stderr)
 
     def _sync_client_gates_unguarded(self, role: str) -> None:
-        # (2b) --capable: standalone-thick / standalone-unaffiliated already carry
-        # CAPABLE=true from the builder's role arm (:1332, :1344). standalone-thin does
-        # NOT (:1325 sets only DESKTOP="thin"), so the checkbox stays live there — that
-        # is the compose G21 was added for. (Numbers RE-DERIVED against the current
-        # builder; the first spelling cited the pre-diff :1317/:1329/:1310.)
-        capable_redundant = role_presets_capable(role)
-        gate_widgets_role_class(self.capable, not capable_redundant,
-                                _REDUNDANT_NOTE.format(role=role), hide=True)
-
-        # (2b) Desktop weight: _role_changed has just filtered the combo to
-        # ["(default)"] + x86_desktop_axis(role). For the weight-pinning standalone roles
-        # that axis has a SINGLE member, so the combo offers "(default)" and the one
-        # answer that is already the default — a question with one answer is not a
-        # choice. Hide the whole ROW (its "Desktop weight" caption rides in the _row()
-        # container) and the help label that describes only this control, so no orphan
-        # caption is left behind.
-        weight_is_a_choice = len(x86_desktop_axis(role)) > 1
-        gate_widgets_role_class((self.desktop_row, self.desktop_help), weight_is_a_choice,
-                                _REDUNDANT_NOTE.format(role=role), hide=True)
+        # (2b) the --capable checkbox and the desktop-weight row that were gated here
+        # moved to the Desktop step (gui/pages/desktop.py), whose environment choices
+        # follow the same role pins (core/desktop_spec.environment_choices, which reads
+        # x86_desktop_axis / role_presets_capable).
 
         # (2d) Sunshine streams "to mesh headsets over the TAILNET only" — and ModePage's
         # standalone arm force-clears the pair (`cfg.tailscale = cfg.sso = False`,
@@ -1157,6 +1170,7 @@ class RolePage(QtWidgets.QWizardPage):
             hide=True)
         if sunshine_ok:
             self.sunshine.setToolTip(_SUNSHINE_TIP)
+        self.sunshine_note.setVisible(not self.sunshine.isHidden())
 
         # (2c) composable --unaffiliated: ONE axis decides the clear, and it is NOT the
         # hide axis. See the module-level block for the measurement that forced this
@@ -1210,16 +1224,6 @@ class RolePage(QtWidgets.QWizardPage):
         # offer a pick that dead-ends there. "(default)" (= the role's built-in
         # weight) always stays. Node roles reduce to just "(default)" — moot, the
         # client box is hidden outside standalone/cloud anyway.
-        if machine == "x86":
-            weights = ["(default)"] + list(x86_desktop_axis(role))
-            if [self.desktop.itemText(i) for i in range(self.desktop.count())] != weights:
-                keep = self.desktop.currentText()
-                self.desktop.blockSignals(True)
-                self.desktop.clear()
-                self.desktop.addItems(weights)
-                if keep in weights:
-                    self.desktop.setCurrentText(keep)
-                self.desktop.blockSignals(False)
         # (ask 21) the standalone posture box follows the role selection too
         self._sync_standalone_gate()
         # (decision 2b/2c/2d) …and so do the role/mode-pinned client-box knobs — the
@@ -1286,7 +1290,7 @@ class RolePage(QtWidgets.QWizardPage):
         # identical either way — while clearing it would silently rewrite a loaded
         # standalone-thick config on a mere page visit. The PLATFORM axis below is
         # unchanged: an ARM build still zeroes it, because no ARM builder parses it.
-        c.capable = self.capable.isChecked() if x86_client else False
+        c.capable = c.capable if x86_client else False      # the Desktop step's choice
         # --unaffiliated is cleared on the INAPPLICABLE axis ONLY (decision 2c, CORRECTED
         # — see the module-level block). NOT on the hide axis: the dedicated role row
         # being a second spelling of the posture makes the checkbox REDUNDANT on the
@@ -1429,19 +1433,13 @@ class RolePage(QtWidgets.QWizardPage):
         else:
             c.board = ""
             c.flavor = ""
-            # The weight row may be HIDDEN (decision 2b: the role pins the only answer).
-            # That is the REDUNDANT kind of hide, so the value is read as-is rather than
-            # forced to "": _role_changed has already filtered the combo to
-            # ["(default)"] + x86_desktop_axis(role), so a contradicting saved weight
-            # cannot be selected in the first place (setCurrentText no-ops on a missing
-            # entry) and the only thing that can survive is a weight the builder's role
-            # arm sets anyway — an agreeing explicit --desktop, which the three arms'
-            # DESKTOP_SET contradiction guards (:1322/:1329/:1341) accept as the no-op it
-            # is. (Numbers RE-DERIVED against the current builder.)
-            weight = self.desktop.currentText()
-            c.desktop = "" if (weight == "(default)" or not x86_client) else weight
-        steam = self.steam.currentText()
-        c.steam = "" if (steam == "(default)" or not x86_client) else steam
+            # The weight is the Desktop step's (its one writer). Here it is only
+            # cleared when this build has no x86 client desktop, or when the role just
+            # picked pins a weight the old value contradicts (the builder hard-errors
+            # an explicit --desktop that disagrees with standalone-thin/thick).
+            c.desktop = (c.desktop if x86_client and c.desktop in x86_desktop_axis(c.role)
+                         else "")
+        c.steam = c.steam if x86_client else ""
         # sunshine: tri-state (True / "off" / False-as-default); False when the
         # client box is not on this build's surface — mirrors steam's x86_client
         # blanking so a stale value never rides a server/ARM argv. DECISION 2(d) adds

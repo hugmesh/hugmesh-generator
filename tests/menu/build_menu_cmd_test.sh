@@ -16,6 +16,11 @@ REPO_DIR="$(cd "${TEST_DIR}/../.." && pwd)"
 # leaks into (or gets clobbered by) the assertions.
 SNAP_MENU_STATE="$(mktemp -d)"; export SNAP_MENU_STATE
 trap 'rm -rf "${SNAP_MENU_STATE}"' EXIT
+# _stage_login_pass writes under ${REPO_DIR}/.hugmesh-secrets (a $(...) caller can
+# make a dir the parent never learns about), so the run removes every login.* dir it
+# did not find there — explicitly at the end, because a sourced screen re-traps EXIT.
+_SECRETS_PREEXISTED=no; [ -d "${REPO_DIR}/.hugmesh-secrets" ] && _SECRETS_PREEXISTED=yes
+_SECRETS_BEFORE="$(ls -1d "${REPO_DIR}"/.hugmesh-secrets/login.* 2>/dev/null || true)"
 export NO_TUI=1
 
 # shellcheck disable=SC1091
@@ -42,6 +47,20 @@ assert_one_flags() {
     local n=0 e
     for e in "${RUN_MAKE[@]}"; do case "${e}" in STANDALONE_FLAGS=*) n=$((n+1)) ;; esac; done
     [ "${n}" -le 1 ] && _ok || _bad "$1: ${n} STANDALONE_FLAGS elements (want <=1)"
+}
+# assert_pass_file NAME SECRET — the login password rides --local-pass-file: RUN_MAKE
+# carries a checkout-relative 0600 file holding exactly SECRET, and never SECRET itself.
+assert_pass_file() {
+    local e rel=""
+    for e in "${RUN_MAKE[@]}"; do
+        case "${e}" in *"$2"*) _bad "$1: the password itself is on the make argv"; return 1 ;; esac
+        case "${e}" in *"--local-pass-file .hugmesh-secrets/"*)
+            rel="${e#*--local-pass-file }"; rel="${rel%% *}" ;; esac
+    done
+    [ -n "${rel}" ] || { _bad "$1: no --local-pass-file .hugmesh-secrets/… on the make argv"; return 1; }
+    [ "$(cat "${REPO_DIR}/${rel}" 2>/dev/null)" = "$2" ] || { _bad "$1: ${rel} does not hold the password"; return 1; }
+    [ "$(stat -c %a "${REPO_DIR}/${rel}")" = 600 ] && [ "$(stat -c %a "$(dirname "${REPO_DIR}/${rel}")")" = 700 ] \
+        && _ok || _bad "$1: ${rel} (or its dir) is not private"
 }
 # assert_eq NAME GOT WANT
 assert_eq() { [ "$2" = "$3" ] && _ok || { FAIL=$((FAIL+1)); printf 'FAIL %s: got %q want %q\n' "$1" "$2" "$3" >&2; }; }
@@ -315,30 +334,31 @@ assert_not "everything: extra NOT doubled" "IMG_FLAGS=--no-iso --enable-wifi"
 # block further below for why.
 reset_opts; ARM_LOCAL_PASS="Sup3rSecret!" ARM_LUKS_PASS="Unlock123"
 build_make_cmd rpi-desktop "pi desktop, arm secrets" 1
-assert_has "rpi-role: ARM_LOCAL_PASS threads"   "--local-pass 'Sup3rSecret!'"
+assert_pass_file "rpi-role: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 assert_has "rpi-role: ARM_LUKS_PASS threads"    "--luks-pass 'Unlock123'"
 assert_one_flags "rpi-role: arm secrets"
 build_make_cmd frite "frite, arm secrets" 1
-assert_has "frite: ARM_LOCAL_PASS threads"      "--local-pass 'Sup3rSecret!'"
+assert_pass_file "frite: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd jetson-desktop "jetson desktop, arm secrets" 1
-assert_has "jetson-role: ARM_LOCAL_PASS threads" "--local-pass 'Sup3rSecret!'"
+assert_pass_file "jetson-role: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepi5 "orangepi5, arm secrets" 1
-assert_has "orangepi5: ARM_LOCAL_PASS threads"  "--local-pass 'Sup3rSecret!'"
+assert_pass_file "orangepi5: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepizero2 "orangepizero2, arm secrets" 1
-assert_has "orangepizero2: ARM_LOCAL_PASS threads" "--local-pass 'Sup3rSecret!'"
+assert_pass_file "orangepizero2: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepizero2w "orangepizero2w, arm secrets" 1
-assert_has "orangepizero2w: ARM_LOCAL_PASS threads" "--local-pass 'Sup3rSecret!'"
+assert_pass_file "orangepizero2w: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepizero3 "orangepizero3, arm secrets" 1
-assert_has "orangepizero3: ARM_LOCAL_PASS threads" "--local-pass 'Sup3rSecret!'"
+assert_pass_file "orangepizero3: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepi3-lts "orangepi3-lts, arm secrets" 1
-assert_has "orangepi3-lts: ARM_LOCAL_PASS threads" "--local-pass 'Sup3rSecret!'"
+assert_pass_file "orangepi3-lts: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 
 # ordering: ARM_LOCAL_PASS/ARM_LUKS_PASS come BEFORE the freeform extra-flags
 # field, so an operator can still override via Extra builder flags if needed —
 # same convention as x86's `bf` string (extra flags always LAST).
 reset_opts; ARM_LOCAL_PASS="Sup3rSecret!" OPT_EXTRA_FLAGS="--enable-wifi"
 build_make_cmd rpi-desktop "pi desktop, arm secrets + extra" 1
-assert_has "rpi-role: combined secrets+extra" "STANDALONE_FLAGS=--local-pass 'Sup3rSecret!' --enable-wifi"
+assert_has "rpi-role: combined secrets+extra" "STANDALONE_FLAGS=--local-pass-file .hugmesh-secrets/"
+assert_has "rpi-role: extra flags still LAST" "/local-pass --enable-wifi"
 
 # a plain build with no secrets set must NOT emit an empty/bogus --local-pass —
 # STANDALONE_FLAGS should only appear when there's something to say.
@@ -358,15 +378,15 @@ assert_not "rpi-role: no secrets -> no luks-pass"  "--luks-pass"
 # must contain the value byte-for-byte, self-quoted, never bare.
 reset_opts; ARM_LOCAL_PASS="pw; touch /tmp/pwned; echo done" ARM_LUKS_PASS='it'"'"'s a $(secret) `here`'
 build_make_cmd rpi-desktop "pi desktop, metachar secrets" 1
-assert_has "rpi-role: semicolon/cmdsub password self-quoted" \
-    "--local-pass 'pw; touch /tmp/pwned; echo done'"
+assert_pass_file "rpi-role: semicolon/cmdsub password never reaches make (file)" \
+    "pw; touch /tmp/pwned; echo done"
 assert_has "rpi-role: embedded-quote passphrase escaped"     \
     "--luks-pass 'it'\\''s a \$(secret) \`here\`'"
 
 reset_opts; SA_LOCAL_PASS="pw; touch /tmp/pwned; echo done" OPT_SA_USER="it's-alice"
 build_make_cmd x86-standalone-thin "x86 standalone, metachar secrets" 1
-assert_has "x86: semicolon/cmdsub password self-quoted" \
-    "--local-pass 'pw; touch /tmp/pwned; echo done'"
+assert_pass_file "x86: semicolon/cmdsub password never reaches make (file)" \
+    "pw; touch /tmp/pwned; echo done"
 assert_has "x86: embedded-quote username escaped" \
     "--local-user 'it'\\''s-alice'"
 
@@ -1112,6 +1132,188 @@ _got="$(HOME=/home/u _word '~/wall.png')"
 [ "${_got}" = "/home/u/wall.png" ] && _ok || _bad "_word: ~/wall.png -> ${_got}"
 _got="$(HOME='/home/my user' _word '~/a b.png')"
 [ "${_got}" = '"/home/my user/a b.png"' ] && _ok || _bad "_word: ~ with spaces -> ${_got}"
+
+# ── standalone login password: typed twice, and REQUIRED to build ─────────────
+# The 2026-10-30 standalone image could not be logged in to with the password the
+# operator typed. Two menu-side holes fed that: a single masked entry (a typo is
+# baked in silently) and "blank = random one-time at first boot", whose banner
+# OpenRC's `local` service discards. ui_password_confirmed asks twice and keeps the
+# old value on a mismatch; the standalone screen refuses to build with no password.
+PW_LOG="${SNAP_MENU_STATE}/pw.log"; : >"${PW_LOG}"
+_UI_PASSWORD_Q="${SNAP_MENU_STATE}/ui-password2.q"
+ui_password() { _q_pop "${_UI_PASSWORD_Q}"; }
+ui_msg()      { echo "msg:$1:$2" >>"${PW_LOG}"; }
+printf '%s\n' "s3cret pw" "s3cret pw" >"${_UI_PASSWORD_Q}"
+assert_eq "confirmed password: matching pair is accepted" \
+    "$(ui_password_confirmed T X old)" "s3cret pw"
+printf '%s\n' "s3cret pw" "s3cret pq" >"${_UI_PASSWORD_Q}"
+assert_eq "confirmed password: a mismatch keeps the previous value" \
+    "$(ui_password_confirmed T X old)" "old"
+grep -q 'did not match' "${PW_LOG}" && _ok || _bad "confirmed password: mismatch not reported"
+# the standalone screen's password item goes through the confirmed prompt
+grep -F 'pass)    SA_LOCAL_PASS="$(ui_password_confirmed ' "${MENU_SH}" >/dev/null \
+    && _ok || _bad "standalone_screen: Local password is not typed twice"
+grep -F 'pass) ARM_LOCAL_PASS="$(ui_password_confirmed ' "${MENU_SH}" >/dev/null \
+    && _ok || _bad "arm_secrets_prompt: Local password is not typed twice"
+# build with NO password: refused, nothing launched
+LAUNCHED="${SNAP_MENU_STATE}/launched"; rm -f "${LAUNCHED}"
+launch_build() { echo launched >"${LAUNCHED}"; }
+save_conf() { :; }
+reset_opts; SA_LOCAL_PASS=""
+printf '%s\n' build back >"${_UI_MENU_Q}"
+standalone_screen standalone-unaffiliated >/dev/null 2>&1
+[ -e "${LAUNCHED}" ] && _bad "standalone_screen: built with NO login password" || _ok
+grep -q 'msg:Login required' "${PW_LOG}" && _ok || _bad "standalone_screen: no 'Login required' refusal shown"
+# ...and with one: it builds
+reset_opts; SA_LOCAL_PASS="s3cret pw"; rm -f "${LAUNCHED}"
+printf '%s\n' build >"${_UI_MENU_Q}"
+standalone_screen standalone-unaffiliated >/dev/null 2>&1
+[ -e "${LAUNCHED}" ] && _ok || _bad "standalone_screen: refused to build WITH a password set"
+# ── desktop arm_secrets_prompt: a blank login password is refused ─────────────
+# rpi5/jetson desktop, frite (with a desktop), orangepi5 and orangepi4-lts boot to a
+# graphical greeter; their local account is the login on every image, so "done"
+# with no password asks to go back, and "No" means do not build (rc 1).
+ui_yesno() { _q_pop "${_UI_YESNO_Q}"; [ "$(cat "${SNAP_MENU_STATE}/yn")" = y ]; }
+_UI_YESNO_Q="${SNAP_MENU_STATE}/yesno.q"; : >"${_UI_YESNO_Q}"
+reset_opts; ARM_LOCAL_PASS=""; : >"${PW_LOG}"; echo n >"${SNAP_MENU_STATE}/yn"
+printf '%s\n' done >"${_UI_MENU_Q}"
+if arm_secrets_prompt "Pi desktop (rpi5)" required >/dev/null 2>&1; then
+    _bad "arm_secrets_prompt required: accepted a blank login password"
+else _ok; fi
+grep -q 'msg:Login required' "${PW_LOG}" && _ok || _bad "arm_secrets_prompt required: no 'Login required' refusal shown"
+# ...going back and setting it builds
+reset_opts; ARM_LOCAL_PASS=""; echo y >"${SNAP_MENU_STATE}/yn"
+printf '%s\n' done pass done >"${_UI_MENU_Q}"
+printf '%s\n' "s3cret pw" "s3cret pw" >"${_UI_PASSWORD_Q}"
+arm_secrets_prompt "Pi desktop (rpi5)" required >/dev/null 2>&1 \
+    && [ "${ARM_LOCAL_PASS}" = "s3cret pw" ] && _ok || _bad "arm_secrets_prompt required: set-then-done did not return 0 with the password"
+# a headless appliance keeps blank = console one-time password
+reset_opts; ARM_LOCAL_PASS=""; printf '%s\n' done >"${_UI_MENU_Q}"
+arm_secrets_prompt "Orange Pi Zero 2 headless appliance" >/dev/null 2>&1 && _ok \
+    || _bad "arm_secrets_prompt (appliance): refused a blank password"
+# every desktop caller passes 'required'; the appliances do not
+for lbl in '"Pi ${role} (${OPT_RPI_BOARD})" required' '"Jetson ${role} (${OPT_JETSON_BOARD})" required' \
+           '"Orange Pi 5 ${board}" required' '"Orange Pi 4 LTS light desktop" required' '"Frite ${board}" required'; do
+    grep -qF "arm_secrets_prompt ${lbl} || return 0" "${MENU_SH}" && _ok || _bad "desktop caller not required: ${lbl}"
+done
+grep -qE 'arm_secrets_prompt "Orange Pi Zero 2 headless appliance" *(required)' "${MENU_SH}" \
+    && _bad "appliance caller requires a password" || _ok
+unset -f ui_yesno
+
+# ── Jetson kernel flavour: l4t is LISTED with its reason, never SELECTED ───────
+# build-jetson-stage4.sh exits 1 on --kernel-flavor l4t by design, so no menu path
+# may set OPT_JETSON_KFLAVOR=l4t: the row carries a non-flavour tag and choosing it
+# only explains why. A stale menu.conf naming l4t falls back to mainline on load.
+KM_TAGS="${SNAP_MENU_STATE}/km.tags"; KM_ITEMS="${SNAP_MENU_STATE}/km.items"; KM_MSGS="${SNAP_MENU_STATE}/km.msgs"
+: >"${KM_TAGS}"; : >"${KM_ITEMS}"; : >"${KM_MSGS}"
+ui_menu() {
+    shift 2
+    while [ "$#" -ge 2 ]; do printf '%s\n' "$1" >>"${KM_TAGS}"; printf '%s\n' "$2" >>"${KM_ITEMS}"; shift 2; done
+    _q_pop "${_UI_MENU_Q}"
+}
+ui_msg() { printf 'msg:%s:%s\n' "$1" "$2" >>"${KM_MSGS}"; }
+reset_opts; OPT_JETSON_KFLAVOR=mainline
+printf '%s\n' l4t-not-offered mainline >"${_UI_MENU_Q}"
+jetson_kernel_menu && [ "${OPT_JETSON_KFLAVOR}" = mainline ] && _ok \
+    || _bad "jetson_kernel_menu: picking the l4t row then mainline did not end on mainline"
+grep -qx 'l4t' "${KM_TAGS}" && _bad "jetson_kernel_menu: 'l4t' is a selectable menu tag" || _ok
+grep -q '^l4t .*not offered' "${KM_ITEMS}" && _ok || _bad "jetson_kernel_menu: the l4t row is not listed as not offered"
+grep -qF "msg:l4t is not offered:l4t ${JETSON_L4T_REASON:-<unset>}" "${KM_MSGS}" && _ok \
+    || _bad "jetson_kernel_menu: choosing the l4t row did not show its reason"
+case "${JETSON_L4T_REASON:-}" in *"exits non-zero"*TEGRAFLASH.md*) _ok ;; *) _bad "JETSON_L4T_REASON lost its reason: ${JETSON_L4T_REASON:-<unset>}" ;; esac
+# a stale tag that IS the flavour name still cannot set it
+reset_opts; OPT_JETSON_KFLAVOR=mainline; printf '%s\n' l4t >"${_UI_MENU_Q}"
+jetson_kernel_menu; [ "${OPT_JETSON_KFLAVOR}" = mainline ] && _ok || _bad "jetson_kernel_menu: a raw 'l4t' answer set the flavour"
+[ -s "${_UI_MENU_Q}" ] && _bad "jetson_kernel_menu: ui_menu queue not consumed: $(cat "${_UI_MENU_Q}")" || _ok
+# the jetson screen asks through jetson_kernel_menu, and no other line can assign l4t
+grep -qE '^ *jetson_kernel_menu \|\| return 0$' "${MENU_SH}" && _ok || _bad "jetson screen no longer asks via jetson_kernel_menu"
+grep -E 'OPT_JETSON_KFLAVOR="?\$|OPT_JETSON_KFLAVOR="?l4t' "${MENU_SH}" | grep -vE '^[[:space:]]*#' >/dev/null \
+    && _bad "build-menu.sh assigns OPT_JETSON_KFLAVOR from a variable or to l4t" || _ok
+# a saved menu.conf from before keeps l4t; loading it must fall back to mainline
+KM_STATE="$(mktemp -d)"; printf 'OPT_JETSON_KFLAVOR=l4t\n' >"${KM_STATE}/menu.conf"
+_km_loaded="$(SNAP_MENU_STATE="${KM_STATE}" NO_TUI=1 bash -c 'source "$1" >/dev/null 2>&1; printf %s "${OPT_JETSON_KFLAVOR}"' _ "${MENU_SH}")"
+rm -rf "${KM_STATE}"
+assert_eq "menu.conf with l4t loads as mainline" "${_km_loaded}" "mainline"
+unset -f ui_menu
+
+unset -f launch_build save_conf ui_msg ui_password
+
+# ── NO_COLOR (https://no-color.org) and a clean exit with no TTY at all ─────────
+# Both checks need a REAL pty: `-t 2` is false under the test harness's own
+# redirected stderr, which would make every color/no-color case look identical.
+# python3's pty module drives one, the same technique tests/go-live/test-onion-
+# refuse.sh uses for its CLI leg.
+if python3 -c 'import pty' 2>/dev/null; then
+    _pty_source_color() {
+        # $1: extra env assignments (e.g. "NO_COLOR=1"); prints C_RED as seen right
+        # after sourcing build-menu.sh on a real pty.
+        python3 - "$1" "${MENU_SH}" <<'EOPTY'
+import os, pty, sys, time
+env_extra, menu_sh = sys.argv[1], sys.argv[2]
+pid, fd = pty.fork()
+if pid == 0:
+    # stdout only, NEVER stderr: build-menu.sh reads `-t 2` to decide on colour, so
+    # redirecting fd 2 away from the pty here would make every case look the same.
+    os.execvp("bash", ["bash", "-c",
+        f'{env_extra} NO_TUI=1 source "{menu_sh}" >/dev/null; printf "COLOR=[%s]" "$C_RED"'])
+out = b""
+deadline = time.time() + 5
+while time.time() < deadline:
+    try:
+        out += os.read(fd, 4096)
+    except OSError:
+        break
+    if b"COLOR=[" in out and out.rstrip().endswith(b"]"):
+        break
+try:
+    os.waitpid(pid, 0)
+except ChildProcessError:
+    pass
+sys.stdout.write(out.decode(errors="replace"))
+EOPTY
+    }
+    _plain="$(_pty_source_color "")"
+    _nocolor_set="$(_pty_source_color "NO_COLOR=1")"
+    _nocolor_empty="$(_pty_source_color "NO_COLOR=")"
+    case "${_plain}" in
+        *'COLOR=['$'\033''[31m]') _ok ;;
+        *) _bad "NO_COLOR: on a real tty with NO_COLOR unset, C_RED must be the escape (got: ${_plain})" ;;
+    esac
+    case "${_nocolor_set}" in
+        *'COLOR=[]') _ok ;;
+        *) _bad "NO_COLOR=1 must blank C_RED even on a real tty (got: ${_nocolor_set})" ;;
+    esac
+    case "${_nocolor_empty}" in
+        *'COLOR=[]') _ok ;;
+        *) _bad "NO_COLOR= (set but empty) must still blank C_RED (got: ${_nocolor_empty})" ;;
+    esac
+else
+    printf 'SKIP NO_COLOR checks: python3 lacks the pty module\n' >&2
+fi
+
+# No controlling terminal at ALL (setsid, piped stdin): the text-fallback main menu
+# must exit 0 with its own warning line, never bash's raw "/dev/tty: No such device
+# or address" and never a busy loop. `setsid` detaches the controlling terminal even
+# though this test's own stdin/stdout may still be a tty.
+if command -v setsid >/dev/null 2>&1; then
+    _notty_out="$(SNAP_MENU_STATE="$(mktemp -d)" NO_TUI=1 timeout 10 setsid bash "${MENU_SH}" </dev/null 2>&1)"
+    _notty_rc=$?
+    assert_eq "no-tty: build-menu.sh exits 0 (never hangs, never busy-loops)" "${_notty_rc}" "0"
+    case "${_notty_out}" in
+        *'No such device or address'*) _bad "no-tty: a raw bash I/O error leaked instead of our own message: ${_notty_out}" ;;
+        *) _ok ;;
+    esac
+    assert_grep_str() { printf '%s\n' "$2" | grep -E -- "$3" >/dev/null && _ok || _bad "$1: missing /$3/ in: $2"; }
+    assert_grep_str "no-tty: a clear message explains the exit" "${_notty_out}" 'no interactive terminal'
+else
+    printf 'SKIP no-tty clean-exit check: setsid not available\n' >&2
+fi
+
+for _d in "${REPO_DIR}"/.hugmesh-secrets/login.*; do
+    [ -d "${_d}" ] || continue
+    printf '%s\n' "${_SECRETS_BEFORE}" | grep -xF "${_d}" >/dev/null || rm -rf -- "${_d}"
+done
+[ "${_SECRETS_PREEXISTED}" = no ] && rmdir "${REPO_DIR}/.hugmesh-secrets" 2>/dev/null
 
 printf '\n%d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

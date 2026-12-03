@@ -29,6 +29,7 @@ from hugmesh_studio.core.config import (   # noqa: E402  (after the importorskip
 from hugmesh_studio.core.platform_info import HostInfo  # noqa: E402
 from hugmesh_studio.core.worklist import WorklistEntry  # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod  # noqa: E402
+from _helpers import type_login_password  # noqa: E402
 from hugmesh_studio.gui.pages.home import HomePage, _MEDIA_DEFAULT  # noqa: E402
 from hugmesh_studio.gui.pages.system import SystemPage  # noqa: E402
 from hugmesh_studio.gui.qt import Qt, QtWidgets  # noqa: E402
@@ -69,6 +70,7 @@ def advance_to(wiz, page_cls):
         if isinstance(page, page_cls):
             return page
         before = wiz.currentId()
+        type_login_password(page)   # a standalone Home step refuses no password
         wiz.next()
         assert wiz.currentId() != before, \
             f"flow stuck on {type(page).__name__} (validatePage rejected?)"
@@ -363,6 +365,7 @@ def test_home_encrypt_checkbox_shown_on_encryptable_platform(qapp):
     assert page.encrypt_root.isVisibleTo(page)
     assert not page.no_enc_note.isVisibleTo(page)
     page.encrypt_root.setChecked(True)
+    type_login_password(page)   # standalone Home refuses an empty login password
     assert page.validatePage()
     assert cfg.encrypt_root is True
     assert "--encrypt-root" in cfg.to_cli_args()
@@ -461,7 +464,7 @@ def test_system_default_user_row_is_hidden_on_a_desktop_image(qapp, mode, role):
     """HIDDEN (not greyed) and LEAVES THE OUTPUT UNCHANGED: c.user goes back to its dataclass
     default, so the argv carries --local-user alone — exactly what an operator who never
     opened this page produced. The image is unchanged; only the duplicate flag is gone."""
-    cfg = ImageConfig(mode=mode, role=role, platform="x86", user="magus")
+    cfg = ImageConfig(mode=mode, role=role, platform="x86", user="alex")
     page = _system_page(cfg)
     page.initializePage()
     assert not page.user_row.isVisibleTo(page)
@@ -673,6 +676,7 @@ def test_home_seed_stack_code_hidden_and_reset_on_unaffiliated(qapp):
     page = HomePage(SimpleNamespace(cfg=cfg, worklist=None))
     page.initializePage()
     assert not page.seed_row.isVisibleTo(page) and not page.seed.isVisibleTo(page)
+    type_login_password(page)   # standalone Home refuses an empty login password
     assert page.validatePage()
     assert cfg.home_seed_code == \
         ImageConfig.__dataclass_fields__["home_seed_code"].default == "none"
@@ -687,6 +691,7 @@ def test_home_seed_stack_code_stays_on_a_branded_desktop(qapp):
     page.initializePage()
     assert page.seed_row.isVisibleTo(page) and page.seed.isVisibleTo(page)
     page.seed.setCurrentText("stack")
+    type_login_password(page)   # standalone Home refuses an empty login password
     assert page.validatePage()
     assert cfg.home_seed_code == "stack"
     assert ("--home-seed-code", "stack") in flag_pairs(cfg.to_cli_args())
@@ -707,7 +712,9 @@ def test_system_credentials_masked_secret_and_never_saved(qapp):
     # ASK 10: the credentials are an OPT-IN — nothing is collected until it is ticked.
     page.creds_optin.setChecked(True)
     page.user_password.setText("fallback-user-pw")
+    page.user_password_confirm.setText("fallback-user-pw")
     page.root_password.setText("fallback-root-pw")
+    page.root_password_confirm.setText("fallback-root-pw")
     assert page.validatePage()
     c = page.wiz.cfg
     pairs = flag_pairs(c.to_cli_args())
@@ -787,7 +794,9 @@ def test_system_credentials_survive_desktop_first_mesh_worklist(wiz):
     assert sysp.creds.isVisible()      # shown: an x86 node row is checked
     sysp.creds_optin.setChecked(True)  # ask 10: opt in before typing
     sysp.user_password.setText("fleet-user-pw")
+    sysp.user_password_confirm.setText("fleet-user-pw")
     sysp.root_password.setText("fleet-root-pw")
+    sysp.root_password_confirm.setText("fleet-root-pw")
     build = advance_to(wiz, wizard_mod.BuildPage)
     assert c.user_password == "fleet-user-pw"      # role-class clear must NOT fire
     node_argv = next(cfg.to_cli_args() for e, cfg in build._materialized
@@ -838,7 +847,9 @@ def test_system_credentials_survive_going_back_to_add_a_desktop_row(wiz):
     assert sysp.creds.isVisible()
     sysp.creds_optin.setChecked(True)              # ask 10: opt in before typing
     sysp.user_password.setText("fleet-user-pw")
+    sysp.user_password_confirm.setText("fleet-user-pw")
     sysp.root_password.setText("fleet-root-pw")
+    sysp.root_password_confirm.setText("fleet-root-pw")
     advance_to(wiz, wizard_mod.HomePage)           # validates System -> cfg stores creds
     while not isinstance(wiz.currentPage(), wizard_mod.WorklistPage):
         wiz.back()                                 # back to the worklist...
@@ -874,6 +885,7 @@ def test_home_no_longer_carries_the_standalone_posture(qapp):
     page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
     page.initializePage()
     assert not hasattr(page, "standalone"), "the --standalone checkbox is still on HomePage"
+    type_login_password(page)   # standalone Home refuses an empty login password
     assert page.validatePage()
     assert cfg.standalone is True, (
         "HomePage still writes cfg.standalone — a loaded standalone config is silently "
@@ -1029,3 +1041,175 @@ def test_home_page_title_case_and_oxford_comma(qapp):
     assert page.title() == "Home Folder, Encryption, and Login"
     assert page.home_box.title() == "Home Provisioning"
     assert page.login.title() == "Your Login"
+
+
+# ---- GUI-24: an ARM builder greys whole Home groups — say why ON the page -----------
+# Retest 2026-11-11 (route "Studio: Home step on ARM images"): on cloud-frite /
+# cloud-rpi5-desktop / cloud-orangepi4-lts / standalone-frite the platform gate greyed
+# all of Home Provisioning and External Media-Data (16 controls) and the only reason
+# was a hover tooltip. Eight of the 16 — the four Browse… buttons and the four line
+# edits beside them — had NO tooltip of their own (the reason sat on their container),
+# and the greyed copy-home preset still described the preset instead of why it was
+# greyed. The role-class hide already had its inline note (home_hidden_note); the
+# platform greying had none.
+
+from hugmesh_studio.gui.pages._gating import (  # noqa: E402
+    unsupported_group_note, unsupported_note)
+from hugmesh_studio.gui.pages.home import home_hints  # noqa: E402
+
+_ARM_HOME_ROUTES = [
+    pytest.param(dict(mode="cloud", role="frite", platform="frite"), id="cloud-frite"),
+    pytest.param(dict(mode="cloud", role="rpi5-desktop", platform="rpi5"),
+                 id="cloud-rpi5-desktop"),
+    pytest.param(dict(mode="cloud", role="orangepi4-lts", platform="orangepi4-lts"),
+                 id="cloud-orangepi4-lts"),
+    pytest.param(dict(mode="standalone", role="frite", platform="frite"),
+                 id="standalone-frite"),
+    pytest.param(dict(mode="cloud", role="jetson-desktop", platform="jetson"),
+                 id="cloud-jetson-desktop"),
+]
+
+_INTERACTIVE = (QtWidgets.QPushButton, QtWidgets.QLineEdit, QtWidgets.QComboBox,
+                QtWidgets.QCheckBox)
+
+
+def _greyed_controls(page, box):
+    """Every on-screen, greyed interactive control inside ``box`` — what the retest
+    probe counted — as (widget, its OWN tooltip)."""
+    return [(w, w.toolTip()) for w in box.findChildren(QtWidgets.QWidget)
+            if isinstance(w, _INTERACTIVE) and w.isVisibleTo(page) and not w.isEnabled()]
+
+
+def _browse_buttons(page):
+    return (page.backup_browse, page.include_archive_browse,
+            page.seed_code_from_browse, page.seed_packages_browse)
+
+
+def _assert_arm_reasons_shown(page, platform):
+    reason = unsupported_note(platform)
+    for note in (page.home_platform_note, page.media_platform_note):
+        assert note.isVisibleTo(page), note.objectName() or note
+        assert note.text().startswith(f"Not available for the {platform} builder")
+    assert not page.home_hidden_note.isVisibleTo(page)
+    # the notes live INSIDE their groups, so they cannot outlive a hidden group
+    assert page.home_platform_note.parentWidget() is page.home_box
+    assert page.media_platform_note.parentWidget() is page.media_box
+    for box in (page.home_box, page.media_box):
+        greyed = _greyed_controls(page, box)
+        assert greyed, f"nothing greyed in {box.title()} on {platform}: the gate moved?"
+        silent = [type(w).__name__ + ":" + (w.accessibleName() or getattr(w, "text",
+                  lambda: "")()) for w, tip in greyed if not tip]
+        assert silent == [], f"greyed with no reason of their own: {silent}"
+    for btn in _browse_buttons(page):
+        assert btn.isVisibleTo(page) and not btn.isEnabled()
+        assert btn.toolTip() == reason
+    assert page.copy_home_btn.isVisibleTo(page) and not page.copy_home_btn.isEnabled()
+    assert page.copy_home_btn.toolTip() == reason
+    assert page.copy_home_btn.toolTip() != home_hints()["copy_tip"]
+
+
+@pytest.mark.parametrize("cfg_kw", _ARM_HOME_ROUTES)
+def test_home_arm_platform_grey_says_why_on_the_page(qapp, cfg_kw):
+    """GUI-24: every route the retest walked, plus jetson-desktop (same gate). Each greyed
+    group shows its reason inline, and every greyed control carries the reason itself."""
+    cfg = ImageConfig(**cfg_kw)
+    page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
+    page.initializePage()
+    _assert_arm_reasons_shown(page, cfg_kw["platform"])
+
+
+def test_home_platform_reasons_follow_a_switch_to_x86_and_back(qapp):
+    """The gate re-runs on every visit, so the SAME page instance must drop every reason
+    when the operator goes back and picks an x86 desktop — a stale "not available"
+    note or tooltip over live controls would be a new lie — and put them back on ARM."""
+    cfg = ImageConfig(mode="cloud", role="frite", platform="frite")
+    page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
+    page.initializePage()
+    _assert_arm_reasons_shown(page, "frite")
+
+    cfg.mode, cfg.role, cfg.platform = "standalone", "standalone-thick", "x86"
+    page.initializePage()
+    assert not page.home_platform_note.isVisibleTo(page)
+    assert not page.media_platform_note.isVisibleTo(page)
+    assert page.home_platform_note.text() == page.media_platform_note.text() == ""
+    for box in (page.home_box, page.media_box):
+        assert _greyed_controls(page, box) == []
+    for btn in _browse_buttons(page):
+        assert btn.isEnabled() and btn.toolTip() == ""
+    assert page.copy_home_btn.isEnabled()
+    assert page.copy_home_btn.toolTip() == home_hints()["copy_tip"]
+
+    cfg.mode, cfg.role, cfg.platform = "cloud", "rpi5-desktop", "rpi5"
+    page.initializePage()
+    _assert_arm_reasons_shown(page, "rpi5")
+
+
+def test_home_platform_notes_stay_out_of_an_arm_node_flow(qapp):
+    """On an ARM NODE the role-class gate hides both groups; the one note that speaks is
+    home_hidden_note. The platform notes must not appear beside it (two reasons for one
+    absence), and #230's no-orphan-caption rule still holds."""
+    cfg = ImageConfig(mode="mesh", role="backend", platform="rpi5")
+    page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
+    page.initializePage()
+    assert not page.home_box.isVisibleTo(page) and not page.media_box.isVisibleTo(page)
+    assert page.home_hidden_note.isVisibleTo(page)
+    assert not page.home_platform_note.isVisibleTo(page)
+    assert not page.media_platform_note.isVisibleTo(page)
+
+
+def test_home_platform_note_is_on_screen_above_the_rows_on_the_walked_route(wiz):
+    """Geometry, on the REAL wizard walked to Home on cloud-frite at both retest sizes:
+    the note is laid out (non-zero height, not squeezed below its wrapped height),
+    inside its group's width, and ABOVE the first greyed row so it is read first."""
+    c = wiz.cfg
+    c.mode = "cloud"; c.role = "frite"; c.platform = "frite"
+    wiz.restart()
+    home = advance_to(wiz, wizard_mod.HomePage)
+    assert (c.mode, c.role, c.platform) == ("cloud", "frite", "frite")
+    for size in ((1200, 800), (942, 552)):
+        wiz.resize(*size)
+        QtWidgets.QApplication.processEvents()
+        for note, box, first_row in ((home.home_platform_note, home.home_box,
+                                      home.mode_row),
+                                     (home.media_platform_note, home.media_box,
+                                      home.media_data.parentWidget())):
+            assert note.isVisible(), size
+            assert note.height() > 0 and note.width() > 0, size
+            assert note.height() >= note.heightForWidth(note.width()), \
+                f"{size}: wrapped note clipped ({note.height()} < " \
+                f"{note.heightForWidth(note.width())})"
+            geo = note.geometry()
+            assert geo.left() >= 0 and geo.right() <= box.width(), size
+            assert geo.bottom() < first_row.geometry().top(), \
+                f"{size}: note is not above {first_row.accessibleName() or first_row}"
+
+
+def test_each_platform_note_answers_for_its_own_group(qapp, monkeypatch):
+    """The two notes are keyed on their OWN group's field list (the same one the gate
+    used), not on "is this ARM": if a builder ever takes the media trio, the media note
+    must go while the home note stays. Simulated by widening the capability table for
+    the media fields on frite — the shape the next builder change would have."""
+    from hugmesh_studio.gui.pages import _gating
+    for fld in ("media_data", "media_label", "no_vaults"):
+        monkeypatch.setitem(_gating.PLATFORM_FIELD_SUPPORT, fld, ("x86", "frite"))
+    cfg = ImageConfig(mode="cloud", role="frite", platform="frite")
+    page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
+    page.initializePage()
+    assert page.home_platform_note.isVisibleTo(page)
+    assert not page.media_platform_note.isVisibleTo(page)
+    assert _greyed_controls(page, page.media_box) == []
+
+
+def test_unsupported_group_note_wording():
+    """The helper's three answers: nothing when the builder takes every field, the whole
+    section when it takes none, the greyed part when it takes some. Unknown fields stay
+    fail-open, like platform_supports."""
+    home = ("home_mode", "home_device", "home_backup")
+    assert unsupported_group_note("x86", home) == ""
+    assert unsupported_group_note("", home) == ""            # "" is the x86 default
+    whole = unsupported_group_note("frite", home)
+    assert whole.startswith("Not available for the frite builder")
+    assert "any option in this section" in whole
+    part = unsupported_group_note("frite", ("home_mode", "luks_pass"))
+    assert "the greyed options in this section" in part
+    assert unsupported_group_note("frite", ("no_such_field",)) == ""

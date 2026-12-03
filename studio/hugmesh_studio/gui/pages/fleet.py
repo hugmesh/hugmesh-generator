@@ -30,6 +30,20 @@ byte-for-byte unchanged, so identical choices necessarily produce an identical
 FleetConfig and identical build-all-roles.sh argv on both backends (the page's
 whole emission contract; tests pin it against pre-refactor goldens).
 
+WHAT A PERSON SEES (#647 / #656, the post-merge review of #645): EACH STEP SCROLLS
+ON ITS OWN — every step page sits in its own ``QScrollArea`` inside the stack, and
+the step title and the Back / Next row live OUTSIDE the stack, so they are on screen
+whatever the step's height. Before this, ``FleetWindow`` wrapped the WHOLE page in
+one scroll area, and a QStackedWidget's size hints are the maximum over ALL its
+pages: the Platforms step (twenty checkboxes) set the height of every step and the
+Shared options step's widest checkbox set the width of every step. Measured at the
+window's own default 760x700 on 2026-09-30: the Domains step's table was stretched
+to 770 px so its ‘Add domain’ / ‘Remove selected’ buttons sat 200 px below the
+viewport, the inline refusal under it was never in view, every step scrolled 103 px
+sideways and cut its help text mid-word, and the Back / Next row was off screen on
+every step. ``studio/tests/test_fleet_window_layout.py`` pins the geometry at that
+size under several Qt styles and at 8 pt.
+
 DOMAINS (#587): the two steps after Shared options are the image flow's own surfaces,
 re-hosted exactly as the generate-a-new-local-mesh route hosts them — the shared
 Domains table (``DomainsTableWidget``; row 0 is the fleet's own domain, taken from the
@@ -59,25 +73,71 @@ from ..qt import QtCore, QtWidgets, Signal
 from .. import console
 from ..branding_icon import brand_icon
 from ...core import build_sessions
+from ...core import roles as role_vocab
 from ...core.config import (
     ENV_CHOICES, FRITE_BOARDS, FRITE_DESKTOPS, FRITE_FLAVORS, JETSON_BOARDS,
-    KERNEL_FLAVOR_CHOICES, ORANGEPI5_BOARDS, ORANGEPI5_FLAVORS,
+    KERNEL_FLAVOR_CHOICES, KERNEL_FLAVOR_REFUSED, ORANGEPI5_BOARDS, ORANGEPI5_FLAVORS,
     ORANGEPIZERO2_FLAVORS, ORANGEPIZERO2W_FLAVORS, ORANGEPIZERO3_FLAVORS, ORANGEPI3LTS_FLAVORS,
     ORANGEPI4LTS_FLAVORS,
     RPI_BOARDS,
+    IdentityValidationError,
 )
-from ...core.fleet import (FLEET_LANE_NOTE, FleetConfig, FleetDomains, FleetDriver,
-                           commit_fleet_domains, fleet_domain_fields,
-                           fleet_domains_from_config, seed_fleet_domains)
-from ._widgets import _file_picker, _row
+from ...core.fleet import (FLEET_LANE_NOTE, JOBS_RANGE, WITH_TOR_NOTE, FleetConfig,
+                           FleetDomains, FleetDriver, commit_fleet_domains,
+                           fleet_domain_fields, fleet_domains_from_config,
+                           seed_fleet_domains)
+from ...core import mesh_control, pki_lan
+from ...core import plain_words
+from ...tui.superbrand_step import session_for
+from ._nvd_key_widget import NvdKeyWidget
+from ._widgets import _file_picker, _row, add_refused_items, offered_index
+from .brand_picker import BrandPicker
 from .domain_services import DomainServicesWidget
 from .domains import _COL_IDP, DomainsTableWidget
+from .superbrand import SuperbrandStep
 
-# The progressive steps (indices into FleetPage.stack).
-(STEP_PLATFORMS, STEP_ROLES, STEP_SHARED, STEP_DOMAINS, STEP_DOMAIN_SERVICES,
- STEP_REVIEW, STEP_RUN) = range(7)
-_STEP_TITLES = ("Platforms", "Roles & boards", "Shared options", "Domains",
+# The progressive steps (indices into FleetPage.stack). STEP_BRAND (#654, D8) is the
+# superbrand's design: the drop-down is on Shared options (where the brand profile row
+# was), and choosing ‘Create a new superbrand’ there opens the design on this step.
+(STEP_PLATFORMS, STEP_ROLES, STEP_SHARED, STEP_BRAND, STEP_DOMAINS,
+ STEP_DOMAIN_SERVICES, STEP_REVIEW, STEP_RUN) = range(8)
+_STEP_TITLES = ("Platforms", "Roles & boards", "Shared options",
+                plain_words.term("superbrand").capitalize(), "Domains",
                 "Domain services", "Review", "Run")
+
+
+def _backend_choices(osname: str | None = None) -> list[str]:
+    """The Backend combo's items. No "native" on Windows, as on BuildPage: it is sudo +
+    bash on a Gentoo host, which the MSI cannot run, and FleetDriver.preflight refuses it
+    there anyway. ``osname`` is ``os.name`` unless a test passes another."""
+    if (osname or os.name) == "nt":
+        return ["auto", "docker"]
+    return ["auto", "native", "docker"]
+
+
+class _FleetBrandOptions:
+    """The two FleetConfig fields the superbrand step reads and writes — the Cluster
+    domain and the brand profile — as attributes over the page's own line edits, so the
+    fleet has ONE store for each (the edit, which ``collect`` already reads)."""
+
+    def __init__(self, page):
+        self._page = page
+
+    @property
+    def cluster_domain(self) -> str:
+        return self._page.cluster_domain.text().strip()
+
+    @cluster_domain.setter
+    def cluster_domain(self, value: str) -> None:
+        self._page.cluster_domain.setText(value)
+
+    @property
+    def brand_profile(self) -> str:
+        return self._page.brand_profile.text().strip()
+
+    @brand_profile.setter
+    def brand_profile(self, value: str) -> None:
+        self._page.brand_profile.setText(value)
 
 # ── the log drain (see FleetPage.__init__'s coalescing note) ──────────────────────────
 #: ~20 Hz, the same figure localmesh.py and progress.py use: below the ~100 ms threshold
@@ -107,8 +167,8 @@ class _FleetWorker(QtCore.QThread):
     def run(self):
         # NEVER let an exception escape this thread (#373). BuildDriver._spawn raises
         # ElevationRefused before the Popen under HUGMESH_STUDIO_NO_ELEVATION (the
-        # operator's headless/CI knob), and FleetDriver prepends sudo on a non-root native
-        # host. Escaping a reimplemented QThread.run, PyQt6 qFatals the process (rc 134);
+        # operator's headless/CI knob), and FleetDriver prepends sudo -A / pkexec on a
+        # non-root native host. Escaping a reimplemented QThread.run, PyQt6 qFatals the process (rc 134);
         # with crashlog installed the thread merely dies with `done` NEVER emitted, so
         # FleetPage._done never closes the tee/stop button and the session stays
         # 'running'. Mirrors progress._WorklistWorker.run.
@@ -136,6 +196,18 @@ def _default_combo(choices, tooltip=""):
     return c
 
 
+def _scrolled(page: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
+    """One step page in its own scroll area (see the module doc: a step's height and
+    width are then its own, not the tallest and widest step's). ``widgetResizable``
+    so a short step fills the viewport — the Domains table takes the spare height
+    and its buttons sit at the bottom edge, in view — while a tall step scrolls."""
+    sa = QtWidgets.QScrollArea()
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    sa.setWidget(page)
+    return sa
+
+
 class FleetPage(QtWidgets.QWidget):
     """Widget collecting one FleetConfig; host it in FleetWindow or any container.
 
@@ -152,7 +224,10 @@ class FleetPage(QtWidgets.QWidget):
     def __init__(self, generator_dir: str, parent=None):
         super().__init__(parent)
         self.generator_dir = generator_dir
-        self.driver = FleetDriver(generator_dir)
+        # graphical=True, as the wizard's BuildDriver: a non-root native fleet elevates
+        # through sudo -A + the Qt askpass (or pkexec), never a bare `sudo` whose
+        # password prompt goes to a terminal the GUI does not have.
+        self.driver = FleetDriver(generator_dir, graphical=True)
         self.worker = None
         # session plumbing (the BuildPage._pending_session_workdir precedent):
         # the id is minted lazily on entering Review so preview == dispatch;
@@ -166,6 +241,7 @@ class FleetPage(QtWidgets.QWidget):
         #: step is first entered (it seeds row 0 there), so a run that never walks the
         #: steps (a RESTART lands on Review) carries exactly what its record carried.
         self.fleet_domains = FleetDomains()
+        self._brand_options = _FleetBrandOptions(self)
 
         # ── LINE COALESCING — the GUI thread must not do per-line I/O ────────────────
         # _FleetWorker emits ONE queued signal PER OUTPUT LINE, and the old slot did three
@@ -190,6 +266,8 @@ class FleetPage(QtWidgets.QWidget):
         self.step_title = QtWidgets.QLabel()
         f = self.step_title.font(); f.setBold(True); self.step_title.setFont(f)
         outer.addWidget(self.step_title)
+        # The stack holds one QScrollArea PER STEP (``_scrolled``); ``self.stack.widget(i)``
+        # is that scroll area and ``self.step_page(i)`` the step's own page.
         self.stack = QtWidgets.QStackedWidget()
         outer.addWidget(self.stack, 1)
 
@@ -240,9 +318,16 @@ class FleetPage(QtWidgets.QWidget):
         self.pentest = QtWidgets.QCheckBox("Run the OWASP pen-test harness after the build (PENTEST=1)")
         self.pentest_only = QtWidgets.QCheckBox("Pen-test ONLY, no image builds (PENTEST_ONLY=1)")
         pl.addWidget(self.pentest); pl.addWidget(self.pentest_only)
+        # The NVD API key the SCA step (OWASP Dependency-Check) needs — shown only when
+        # a pen-test is ticked (_update_group_visibility). The shared widget: the
+        # Go-Live org-export step hosts the same one.
+        self.pentest_box = pt_grp
+        self.nvd_key = NvdKeyWidget(pt_grp)
+        self.nvd_key.changed.connect(self._nvd_key_changed)
+        pl.addWidget(self.nvd_key)
         l1.addWidget(pt_grp)
         l1.addStretch(1)
-        self.stack.addWidget(p1)
+        self.stack.addWidget(_scrolled(p1))
 
         # ── step 2: ROLES & BOARDS — per-platform detail, VISIBILITY-only gating ──
         # A deselected platform's group is hidden, never cleared: a hidden stale
@@ -293,7 +378,9 @@ class FleetPage(QtWidgets.QWidget):
         self.jetson_roles.setPlaceholderText("JETSON_ROLES subset (default: edge_ai)")
         self.jetson_board = _default_combo(JETSON_BOARDS)
         self.jetson_kernel_flavor = _default_combo(
-            KERNEL_FLAVOR_CHOICES, "JETSON_KERNEL_FLAVOR — the l4t BUILD is a stub that hard-errors today")
+            KERNEL_FLAVOR_CHOICES,
+            "JETSON_KERNEL_FLAVOR. l4t is shown greyed: " + KERNEL_FLAVOR_REFUSED["l4t"])
+        add_refused_items(self.jetson_kernel_flavor, KERNEL_FLAVOR_REFUSED)
         jl.addWidget(_row("Jetson roles", self.jetson_roles))
         jl.addWidget(_row("Jetson board", self.jetson_board))
         jl.addWidget(_row("Jetson kernel", self.jetson_kernel_flavor))
@@ -302,6 +389,15 @@ class FleetPage(QtWidgets.QWidget):
         o5l = QtWidgets.QVBoxLayout(self.orangepi5_group)
         self.orangepi5_board = _default_combo(ORANGEPI5_BOARDS)
         self.orangepi5_flavor = _default_combo(ORANGEPI5_FLAVORS)
+        self.orangepi5_roles = QtWidgets.QLineEdit()
+        self.orangepi5_roles.setPlaceholderText(
+            "ORANGEPI5_ROLES (default: desktop; or pki backend frontend omnibus)")
+        self.orangepi5_roles.setToolTip(
+            "Orange Pi 5 / 5 Plus cluster node roles are EXPERIMENTAL (hardware validation "
+            "pending) and installer-only; omnibus needs Board RAM "
+            f"{role_vocab.min_ram_gb('omnibus')} GB or more, backend "
+            f"{role_vocab.min_ram_gb('backend')} GB.")
+        o5l.addWidget(_row("OPi5 roles", self.orangepi5_roles))
         o5l.addWidget(_row("OPi5 board", self.orangepi5_board))
         o5l.addWidget(_row("OPi5 flavor", self.orangepi5_flavor))
         l2.addWidget(self.orangepi5_group)
@@ -328,8 +424,28 @@ class FleetPage(QtWidgets.QWidget):
         self.orangepi4lts_group = QtWidgets.QGroupBox("Orange Pi 4 LTS")
         o4ll = QtWidgets.QVBoxLayout(self.orangepi4lts_group)
         self.orangepi4lts_flavor = _default_combo(ORANGEPI4LTS_FLAVORS)
+        self.orangepi4lts_roles = QtWidgets.QLineEdit()
+        self.orangepi4lts_roles.setPlaceholderText(
+            "ORANGEPI4LTS_ROLES (default: desktop; or frontend)")
+        self.orangepi4lts_roles.setToolTip(
+            "frontend is the Orange Pi 4 LTS's only cluster node role (4 GB RAM, 16 GB "
+            "eMMC); EXPERIMENTAL, installer-only.")
+        o4ll.addWidget(_row("OPi4-LTS roles", self.orangepi4lts_roles))
         o4ll.addWidget(_row("OPi4-LTS flavor", self.orangepi4lts_flavor))
         l2.addWidget(self.orangepi4lts_group)
+        # RAM_GB -> --ram-gb on every Raspberry Pi / Orange Pi NODE build of the run.
+        # Required (omnibus's floor, 16) when RPi roles or OPi5 roles name omnibus; the refusal
+        # is the preview's inline message (FleetConfig.validate), never a dialog.
+        self.ram_group = QtWidgets.QGroupBox("Board RAM (Raspberry Pi / Orange Pi cluster nodes)")
+        rgl = QtWidgets.QVBoxLayout(self.ram_group)
+        self.ram_gb = _default_combo(
+            ("4", "8", "16", "32"),
+            "RAM_GB — GB of RAM on the boards (--ram-gb). (default) = not stated. "
+            f"Required, {role_vocab.min_ram_gb('omnibus')} or more, when a role list names "
+            f"omnibus; when given, below backend's {role_vocab.min_ram_gb('backend')} or "
+            f"pki/frontend's {role_vocab.min_ram_gb('pki')} is refused.")
+        rgl.addWidget(_row("Board RAM (GB)", self.ram_gb))
+        l2.addWidget(self.ram_group)
         self.pentest_group = QtWidgets.QGroupBox("Pen-test")
         ptl = QtWidgets.QVBoxLayout(self.pentest_group)
         self.pentest_env = _default_combo(("compose", "local", "cluster"))
@@ -340,7 +456,7 @@ class FleetPage(QtWidgets.QWidget):
         ptl.addWidget(_row("Pen-test pipeline", self.pentest_pipeline))
         l2.addWidget(self.pentest_group)
         l2.addStretch(1)
-        self.stack.addWidget(p2)
+        self.stack.addWidget(_scrolled(p2))
 
         # ── step 3: SHARED OPTIONS — the fleet-wide pass-through ──
         p3 = QtWidgets.QWidget(); l3 = QtWidgets.QVBoxLayout(p3)
@@ -351,6 +467,12 @@ class FleetPage(QtWidgets.QWidget):
         sl.addWidget(self.skip_keys)
         self.env = _default_combo(ENV_CHOICES, "--env forwarded to every builder (default test)")
         sl.addWidget(_row("Build env", self.env))
+        # The superbrand drop-down (#654, D8): the same widget the image route's Branding
+        # page and the Docker route's brand step host, over the same session. A profile
+        # chosen here fills the Brand profile field below it (one store); ‘Create a new
+        # superbrand’ opens the design on the next step.
+        self.brand_picker = BrandPicker()
+        sl.addWidget(self.brand_picker)
         self.brand_profile = QtWidgets.QLineEdit()
         bp_btn = _file_picker(self, self.brand_profile, "Brand profile", "Brand profile (*.conf)")
         bp = QtWidgets.QWidget(); bh = QtWidgets.QHBoxLayout(bp); bh.setContentsMargins(0, 0, 0, 0)
@@ -363,6 +485,18 @@ class FleetPage(QtWidgets.QWidget):
         self.headscale_url.setPlaceholderText(
             "brand mesh control server (HEADSCALE_URL env — baked to /etc/hugmesh/headscale-url)")
         sl.addWidget(_row("Headscale URL", self.headscale_url))
+        # The pki node's fixed LAN address (core/pki_lan.py): PKI_LAN_IP for every
+        # KEYS folder. FleetDriver.preflight refuses a run that makes folders without
+        # it; the hint says why, the same words as the image route's Network page.
+        self.pki_lan_why = QtWidgets.QLabel(pki_lan.WHY)
+        self.pki_lan_why.setWordWrap(True)
+        self.pki_lan_why.setStyleSheet("color: gray;")
+        sl.addWidget(self.pki_lan_why)
+        self.pki_lan_ip = QtWidgets.QLineEdit()
+        self.pki_lan_ip.setPlaceholderText("e.g. 192.168.1.10  (PKI_LAN_IP — the PKI node's fixed LAN IPv4)")
+        sl.addWidget(_row(pki_lan.LABEL_IP, self.pki_lan_ip))
+        self.pki_lan_fixed = QtWidgets.QCheckBox(pki_lan.LABEL_FIXED)
+        sl.addWidget(self.pki_lan_fixed)
         self.output_dir = QtWidgets.QLineEdit()
         od_btn = _file_picker(self, self.output_dir, "Output directory", directory=True)
         od = QtWidgets.QWidget(); oh = QtWidgets.QHBoxLayout(od); oh.setContentsMargins(0, 0, 0, 0)
@@ -371,9 +505,10 @@ class FleetPage(QtWidgets.QWidget):
         # already said "Output directory" in its own file-dialog caption one line
         # up and "Output dir" on the row — the same field, two names.
         sl.addWidget(_row("Output directory", od))
-        self.jobs = QtWidgets.QSpinBox(); self.jobs.setRange(1, 128); self.jobs.setValue(8)
+        # the same range FleetConfig.validate enforces for the TUI's `set jobs N`
+        self.jobs = QtWidgets.QSpinBox(); self.jobs.setRange(*JOBS_RANGE); self.jobs.setValue(8)
         sl.addWidget(_row("Jobs", self.jobs))
-        self.backend = QtWidgets.QComboBox(); self.backend.addItems(["auto", "native", "docker"])
+        self.backend = QtWidgets.QComboBox(); self.backend.addItems(_backend_choices())
         sl.addWidget(_row("Backend", self.backend))
         self.extra_flags = QtWidgets.QLineEdit()
         self.extra_flags.setPlaceholderText("extra pass-through builder flags, appended verbatim")
@@ -384,31 +519,70 @@ class FleetPage(QtWidgets.QWidget):
         # fleet session silently rebuilt WITHOUT Tor (apply() had nowhere to put it).
         node_svcs = QtWidgets.QGroupBox("Node services (every cluster-node image of the run)")
         nl = QtWidgets.QVBoxLayout(node_svcs)
+        # ONE line on the checkbox (a QCheckBox never wraps; the long form used to make
+        # every step 825 px wide) — the per-builder channel is the wrapped note under
+        # it (core.fleet.WITH_TOR_NOTE; the TUI's options screen prints the same words).
         self.with_tor = QtWidgets.QCheckBox(
-            "Tor v3 onion on every cluster-node image (WITH_TOR=1 — x86 --with-tor, "
-            "rpi5 'tor' folded into --optional-services; client roles never carry it)")
+            "Tor v3 onion on every cluster-node image (WITH_TOR=1)")
+        self.with_tor.setToolTip(WITH_TOR_NOTE)
         nl.addWidget(self.with_tor)
+        self.with_tor_note = QtWidgets.QLabel(WITH_TOR_NOTE)
+        self.with_tor_note.setWordWrap(True)
+        self.with_tor_note.setStyleSheet("color: gray;")
+        nl.addWidget(self.with_tor_note)
+        # Mesh control over Tor (core/mesh_control.py; OPT-IN, default lan).
+        self.mesh_control_transport = QtWidgets.QComboBox()
+        for value, label in mesh_control.CHOICES:
+            self.mesh_control_transport.addItem(label, value)
+        nl.addWidget(_row("First-boot control path", self.mesh_control_transport))
+        self.mesh_control_mint = QtWidgets.QCheckBox(mesh_control.MINT_LABEL)
+        nl.addWidget(self.mesh_control_mint)
         self.optional_services = QtWidgets.QLineEdit()
+        # short enough to be whole in the field at the window's default size (the
+        # long form was elided at its right edge); the rest is the tooltip
         self.optional_services.setPlaceholderText(
-            "OPTIONAL_SERVICES env for both node builders, space-separated "
-            "(empty = each builder's default)")
+            "OPTIONAL_SERVICES for both node builders (empty = each builder's default)")
+        self.optional_services.setToolTip(
+            "OPTIONAL_SERVICES env for both node builders, space-separated; empty keeps "
+            "each builder's own default")
         nl.addWidget(_row("Optional services", self.optional_services))
         l3.addWidget(node_svcs)
         l3.addStretch(1)
-        self.stack.addWidget(p3)
+        self.stack.addWidget(_scrolled(p3))
 
-        # ── step 4: DOMAINS — the shared table, row 0 = this fleet's own domain ──
+        # ── step 4: SUPERBRAND — the design the drop-down's ‘Create a new superbrand’ opens ──
+        # SCROLLS like every step of this window (``_scrolled`` below, not a second
+        # ``scrollable`` inside the page): the look editor is long, and at the window's
+        # 760x700 a plain layout clipped it (#647, looked at).
+        p_brand = QtWidgets.QWidget(); lb = QtWidgets.QVBoxLayout(p_brand)
+        self.brand_help = QtWidgets.QLabel(
+            "The superbrand is the mesh's one governing brand: its name, its look and "
+            "how it is reached are what every brand under it starts from. Choose it "
+            "from the drop-down on the previous step; ‘Create a new superbrand’ opens "
+            "the design here.")
+        self.brand_help.setWordWrap(True)
+        self.brand_help.setStyleSheet("color: gray;")
+        lb.addWidget(self.brand_help)
+        self.superbrand_step = SuperbrandStep(route="fleet", with_picker=False)
+        lb.addWidget(self.superbrand_step)
+        lb.addStretch(1)
+        self.stack.addWidget(_scrolled(p_brand))
+        self.brand_picker.designing_changed.connect(self.superbrand_step.refresh)
+        self.superbrand_step.picker.designing_changed.connect(self.brand_picker.refresh)
+
+        # ── step 5: DOMAINS — the shared table, row 0 = this fleet's own domain ──
         p_dom = QtWidgets.QWidget(); ld = QtWidgets.QVBoxLayout(p_dom)
         self.domains_help = QtWidgets.QLabel(
-            "Every domain this fleet's mesh serves. Row 0 is its OWN domain — the "
-            "Cluster domain from the previous step, or the builders' default when that "
-            "is empty — and cannot be removed. Add every OTHER domain below. Each one "
-            "gets its own page on the next step, and the build refuses while any "
+            "Every domain this fleet's mesh serves. The first row is its OWN domain — "
+            "the Cluster domain from the previous step, or the builders' default when "
+            "that is empty — and cannot be removed. Add every OTHER domain below. Each "
+            "one gets its own page on the next step, and the build refuses while any "
             "domain here has never been through it, naming the domain.")
         self.domains_help.setWordWrap(True)
         self.domains_help.setStyleSheet("color: gray;")
         ld.addWidget(self.domains_help)
-        self.domains_table = DomainsTableWidget(cfg=lambda: self.fleet_domains)
+        self.domains_table = DomainsTableWidget(
+            cfg=lambda: self.fleet_domains, brand_session=lambda: self._brand_session())
         # a fleet stands up no Casdoor: a per-domain "Own" sign-in would reach nothing
         self.domains_table.table.setColumnHidden(_COL_IDP, True)
         ld.addWidget(self.domains_table)
@@ -418,16 +592,28 @@ class FleetPage(QtWidgets.QWidget):
         self.domains_note.setStyleSheet("color: #c62828;")
         self.domains_note.setVisible(False)
         ld.addWidget(self.domains_note)
-        self.stack.addWidget(p_dom)
+        self.stack.addWidget(_scrolled(p_dom))
 
-        # ── step 5: DOMAIN SERVICES — one page per domain, own domain first ──
+        # ── step 6: DOMAIN SERVICES — one page per domain, own domain first ──
+        # SCROLLS, like the image flow's page and the local docker mesh's step (#647,
+        # looked at): the shared body is taller than this page at its default size —
+        # two checkbox tables, the state line and the read-only table — and in a
+        # plain layout the services table kept its minimum height while the widgets
+        # under it were laid out over its lower rows (measured under Fusion, Breeze
+        # and Oxygen: the front-door row painted across the third service group).
+        # The scrolling is ``_scrolled`` below, the same as every other step: a second
+        # scroll area inside the page (``scrollable(p_svc)``) nested two scroll areas
+        # and test_fleet_window_layout refuses it.
         p_svc = QtWidgets.QWidget(); lsv = QtWidgets.QVBoxLayout(p_svc)
         self.domain_services = DomainServicesWidget(
-            scope_cfg=None, entries=None, lane_note=FLEET_LANE_NOTE)
+            scope_cfg=None, entries=None, lane_note=FLEET_LANE_NOTE,
+            brand_session=lambda: self._brand_session(), route="fleet",
+            # the Ways tab's button opens the Go-Live wizard from this checkout
+            generator_dir=self.generator_dir)
         lsv.addWidget(self.domain_services)
-        self.stack.addWidget(p_svc)
+        self.stack.addWidget(_scrolled(p_svc))
 
-        # ── step 6: REVIEW — the exact command (unchanged emission) + preflight ──
+        # ── step 7: REVIEW — the exact command (unchanged emission) + preflight ──
         p4 = QtWidgets.QWidget(); l4 = QtWidgets.QVBoxLayout(p4)
         l4.addWidget(QtWidgets.QLabel("Command:"))
         self.cmd = console.attach(QtWidgets.QPlainTextEdit()); self.cmd.setReadOnly(True); self.cmd.setMaximumHeight(100)
@@ -437,10 +623,14 @@ class FleetPage(QtWidgets.QWidget):
         pb_row = QtWidgets.QHBoxLayout(); pb_row.addWidget(self.preview_btn); pb_row.addStretch(1)
         l4.addLayout(pb_row)
         self.problems = console.attach(QtWidgets.QPlainTextEdit()); self.problems.setReadOnly(True)
+        # The preflight pane holds PROSE (the per-domain refusal and its remedy are one
+        # sentence each), not column-aligned build output: wrap it, so the remedy is
+        # read without scrolling sideways. The command pane above keeps NoWrap.
+        self.problems.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.WidgetWidth)
         l4.addWidget(self.problems, 1)
-        self.stack.addWidget(p4)
+        self.stack.addWidget(_scrolled(p4))
 
-        # ── step 7: RUN — live progress + Stop ──
+        # ── step 8: RUN — live progress + Stop ──
         p5 = QtWidgets.QWidget(); l5 = QtWidgets.QVBoxLayout(p5)
         self.stop_btn = QtWidgets.QPushButton("Stop"); self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._stop)
@@ -451,9 +641,9 @@ class FleetPage(QtWidgets.QWidget):
         # and every appended block stays in the QTextDocument forever otherwise.
         self.log.setMaximumBlockCount(_LOG_MAX_BLOCKS)
         l5.addWidget(self.log, 1)
-        self.stack.addWidget(p5)
+        self.stack.addWidget(_scrolled(p5))
 
-        # ── Back / Next navigation row ──
+        # ── Back / Next navigation row — OUTSIDE the steps' scroll areas, always in view ──
         nav = QtWidgets.QHBoxLayout()
         self.back_btn = QtWidgets.QPushButton("Back")
         self.back_btn.clicked.connect(self._back)
@@ -472,6 +662,10 @@ class FleetPage(QtWidgets.QWidget):
                    self.orangepi4lts, self.orangepi4lts_only,
                    self.pentest, self.pentest_only):
             cb.toggled.connect(self._update_group_visibility)
+        # a pen-test TICK (the operator's own click) also brings the NVD key box it
+        # just revealed into view; load()/apply() only call _update_group_visibility
+        for cb in (self.pentest, self.pentest_only):
+            cb.toggled.connect(self._reveal_nvd_key)
         self._update_group_visibility()
         self._goto(STEP_PLATFORMS)
 
@@ -499,6 +693,7 @@ class FleetPage(QtWidgets.QWidget):
             orangepi5_only=self.orangepi5_only.isChecked(),
             orangepi5_board=self.orangepi5_board.currentData(),
             orangepi5_flavor=self.orangepi5_flavor.currentData(),
+            orangepi5_roles=self.orangepi5_roles.text().strip(),
             orangepizero2=self.orangepizero2.isChecked(),
             orangepizero2_only=self.orangepizero2_only.isChecked(),
             orangepizero2_flavor=self.orangepizero2_flavor.currentData(),
@@ -514,12 +709,19 @@ class FleetPage(QtWidgets.QWidget):
             orangepi4lts=self.orangepi4lts.isChecked(),
             orangepi4lts_only=self.orangepi4lts_only.isChecked(),
             orangepi4lts_flavor=self.orangepi4lts_flavor.currentData(),
+            orangepi4lts_roles=self.orangepi4lts_roles.text().strip(),
+            ram_gb=self.ram_gb.currentData(),
             skip_keys=self.skip_keys.isChecked(),
             pentest=self.pentest.isChecked(), pentest_only=self.pentest_only.isChecked(),
             pentest_env=self.pentest_env.currentData(),
             pentest_scan=self.pentest_scan.currentData(),
             pentest_pipeline=self.pentest_pipeline.currentData(),
             headscale_url=self.headscale_url.text().strip(),
+            pki_lan_ip=self.pki_lan_ip.text().strip(),
+            pki_lan_ip_fixed=self.pki_lan_fixed.isChecked(),
+            mesh_control_transport=("" if (self.mesh_control_transport.currentData() or "lan") == "lan"
+                                    else self.mesh_control_transport.currentData()),
+            mesh_control_onion_mint=self.mesh_control_mint.isChecked(),
             env=self.env.currentData(),
             brand_profile=self.brand_profile.text().strip(),
             cluster_domain=self.cluster_domain.text().strip(),
@@ -556,11 +758,13 @@ class FleetPage(QtWidgets.QWidget):
         self.jetson_only.setChecked(cfg.jetson_only)
         self.jetson_roles.setText(cfg.jetson_roles)
         combo(self.jetson_board, cfg.jetson_board)
-        combo(self.jetson_kernel_flavor, cfg.jetson_kernel_flavor)
+        self.jetson_kernel_flavor.setCurrentIndex(
+            offered_index(self.jetson_kernel_flavor, cfg.jetson_kernel_flavor))
         self.orangepi5.setChecked(cfg.orangepi5)
         self.orangepi5_only.setChecked(cfg.orangepi5_only)
         combo(self.orangepi5_board, cfg.orangepi5_board)
         combo(self.orangepi5_flavor, cfg.orangepi5_flavor)
+        self.orangepi5_roles.setText(cfg.orangepi5_roles)
         self.orangepizero2.setChecked(cfg.orangepizero2)
         self.orangepizero2_only.setChecked(cfg.orangepizero2_only)
         combo(self.orangepizero2_flavor, cfg.orangepizero2_flavor)
@@ -576,6 +780,11 @@ class FleetPage(QtWidgets.QWidget):
         self.orangepi4lts.setChecked(cfg.orangepi4lts)
         self.orangepi4lts_only.setChecked(cfg.orangepi4lts_only)
         combo(self.orangepi4lts_flavor, cfg.orangepi4lts_flavor)
+        self.orangepi4lts_roles.setText(cfg.orangepi4lts_roles)
+        # a RAM the TUI set that is not one of the offered sizes is shown, not dropped
+        if cfg.ram_gb and self.ram_gb.findData(cfg.ram_gb) < 0:
+            self.ram_gb.addItem(cfg.ram_gb, cfg.ram_gb)
+        combo(self.ram_gb, cfg.ram_gb)
         self.skip_keys.setChecked(cfg.skip_keys)
         self.pentest.setChecked(cfg.pentest)
         self.pentest_only.setChecked(cfg.pentest_only)
@@ -583,6 +792,11 @@ class FleetPage(QtWidgets.QWidget):
         combo(self.pentest_scan, cfg.pentest_scan)
         combo(self.pentest_pipeline, cfg.pentest_pipeline)
         self.headscale_url.setText(cfg.headscale_url)
+        self.pki_lan_ip.setText(cfg.pki_lan_ip)
+        self.pki_lan_fixed.setChecked(bool(cfg.pki_lan_ip_fixed))
+        self.mesh_control_transport.setCurrentIndex(
+            max(self.mesh_control_transport.findData(cfg.mesh_control_transport or "lan"), 0))
+        self.mesh_control_mint.setChecked(bool(cfg.mesh_control_onion_mint))
         combo(self.env, cfg.env)
         self.brand_profile.setText(cfg.brand_profile)
         self.cluster_domain.setText(cfg.cluster_domain)
@@ -604,23 +818,111 @@ class FleetPage(QtWidgets.QWidget):
         """RESTART/REDO entry: load a fleet session's recorded config back into the
         widgets and land on the Review step. ``pin=True`` (RESTART) reuses the SAME
         record id/workdir — new_fleet_session archives the prior outcome into
-        ``history``; ``pin=False`` (REDO) mints a fresh record at Review."""
-        self.apply(FleetConfig.from_dict(s.config))
-        self.backend.setCurrentText(s.backend or "auto")
+        ``history``; ``pin=False`` (REDO) mints a fresh record at Review.
+
+        A DAMAGED record (hand-edited JSON that ``FleetConfig.from_dict`` refuses) is
+        shown INLINE on the Review step — the preflight pane names the field — and
+        nothing is applied or pinned: the window keeps what it had and ‘Build fleet
+        now’ builds that, never the damaged record. This runs inside the Sessions
+        page's RESTART / REDO slot, where an exception would abort the Studio.
+
+        ``from_dict`` names the field for every damaged shape it knows (a scalar of
+        the wrong type or out of range, a row that is not a domain, an ``idp`` typo, a
+        row list field that is not a list of text). The record's own ``backend`` (the
+        same JSON file, left uncoerced by ``BuildSession.from_dict``) is checked here
+        BEFORE anything is applied, so a refusal never leaves half a record in the
+        widgets. A ValueError, TypeError or OverflowError that still reaches here — a
+        shape no check names yet, or a Qt setter in ``apply`` refusing a value (a
+        number past the C int QSpinBox.setValue takes raises OverflowError, an
+        ArithmeticError that the earlier two did not cover) — is shown through the
+        same pane and the record is not pinned, so no record can abort the Studio
+        from this slot; the lenient path is never widened. A setter that refuses
+        part-way through ``apply`` has already written the fields before it, so the
+        window's own configuration (and its domain-services state object) is put back
+        before the refusal says nothing was applied."""
+        before, before_domains, applying = self.collect(), self.fleet_domains, False
+        try:
+            raw = getattr(s, "backend", None)
+            backend = "auto" if raw in (None, "") else raw
+            if not isinstance(backend, str):
+                raise IdentityValidationError(
+                    f"fleet record: backend must be text, not {type(backend).__name__}")
+            cfg = FleetConfig.from_dict(s.config)
+            applying = True
+            self.apply(cfg)
+        except (IdentityValidationError, ValueError, TypeError, OverflowError) as e:
+            restored = True
+            if applying:
+                # collect() read these values off the widgets a moment ago, so every
+                # setter takes them back; if one still refuses, the pane says so
+                # rather than claiming a clean window
+                try:
+                    self.apply(before)
+                except (IdentityValidationError, ValueError, TypeError, OverflowError):
+                    restored = False
+                self.fleet_domains = before_domains
+            kept = (
+                "Nothing from that record was applied: the steps, the command below "
+                "and ‘Build fleet now’ keep the configuration this window already "
+                "showed, not the record you clicked." if restored else
+                "Part of that record may already be in the steps: check every step "
+                "and the command below before ‘Build fleet now’.")
+            reason = str(e).strip()
+            if not reason and isinstance(e, OverflowError):
+                # PySide6, the binding the Studio ships, raises a BARE OverflowError()
+                # from a setter (PyQt6 says "argument 1 overflowed"), so the refusal
+                # gave no reason at all after the colon.
+                reason = "a number in the record overflowed the field it fills"
+            self.pending_session_id = None
+            self._goto(STEP_REVIEW)
+            self.problems.setPlainText(
+                f"Cannot restart fleet record {getattr(s, 'id', '?')}: "
+                f"{reason or type(e).__name__}\n"
+                "Its saved config is damaged. Fix the record's JSON under the Studio "
+                "state directory, or start this fleet again from the first step. "
+                + kept)
+            return
+        self.backend.setCurrentText(backend)
         self.pending_session_id = s.id if pin else None
         self._goto(STEP_REVIEW)
 
     # ---- step navigation ------------------------------------------------------
+    def step_scroll(self, i: int) -> QtWidgets.QScrollArea:
+        """Step ``i``'s own scroll area (what ``self.stack.widget(i)`` is)."""
+        return self.stack.widget(i)
+
+    def step_page(self, i: int) -> QtWidgets.QWidget:
+        """Step ``i``'s page — the widget holding its controls."""
+        return self.step_scroll(i).widget()
+
     def _goto(self, i: int) -> None:
         self.stack.setCurrentIndex(i)
         self.step_title.setText(f"Step {i + 1} of {len(_STEP_TITLES)} — {_STEP_TITLES[i]}")
-        if i == STEP_DOMAINS:
+        if i == STEP_SHARED:
+            self._refresh_brand_widgets()
+        elif i == STEP_BRAND:
+            self._refresh_brand_widgets()
+        elif i == STEP_DOMAINS:
             self._seed_domains()
+            self.domains_table._refresh_summary_cells()
         elif i == STEP_DOMAIN_SERVICES:
             self.domain_services.load(self.fleet_domains)
         elif i == STEP_REVIEW:
             self._enter_review()
         self._update_nav()
+
+    # ---- the superbrand drop-down and its design (#654, D8) ------------------------
+    def _brand_session(self):
+        """This window's superbrand session: the Cluster domain and Brand profile line
+        edits and the Domains steps' state, behind the one model the image route and the
+        text screens use. Rebuilt when the state object is replaced (``apply``)."""
+        return session_for(self, "fleet", (self._brand_options, self.fleet_domains),
+                           self.generator_dir)
+
+    def _refresh_brand_widgets(self) -> None:
+        session = self._brand_session()
+        self.brand_picker.set_session(session)
+        self.superbrand_step.set_session(session)
 
     # ---- the Domains / Domain services steps (#587) ----------------------------
     def _seed_domains(self) -> None:
@@ -639,14 +941,28 @@ class FleetPage(QtWidgets.QWidget):
             "\n".join(problems + ["Fix or remove these rows to continue."])
             if problems else "")
         self.domains_note.setVisible(bool(problems))
+        if problems:
+            # The note sits under the table; a refusal nobody can see is a modal's
+            # worst property without the modal. Bring it into the step's viewport —
+            # AFTER the layout pass the setVisible above only POSTED has placed the
+            # label. Measured on a 700x330 window (the step scrolls there): scrolling
+            # on the stale geometry left the note cut at the viewport's bottom edge;
+            # delivering the pending LayoutRequest first puts it whole in view. At the
+            # window's default size the step does not scroll and this is a no-op.
+            QtCore.QCoreApplication.sendPostedEvents(
+                None, QtCore.QEvent.Type.LayoutRequest)
+            self.step_scroll(STEP_DOMAINS).ensureWidgetVisible(self.domains_note)
         return not problems
 
     def _leave(self, i: int) -> bool:
         """Record what the step being LEFT holds; False keeps the operator there."""
+        if i == STEP_BRAND:
+            self.superbrand_step.commit(save=False)
         if i == STEP_DOMAINS:
             return self._commit_domains()
         if i == STEP_DOMAIN_SERVICES:
             self.domain_services.record(self.fleet_domains)
+            self.domain_services.commit_brand(save=True)
         return True
 
     def _update_nav(self) -> None:
@@ -697,8 +1013,39 @@ class FleetPage(QtWidgets.QWidget):
             self.orangepi3lts.isChecked() or self.orangepi3lts_only.isChecked())
         self.orangepi4lts_group.setVisible(
             self.orangepi4lts.isChecked() or self.orangepi4lts_only.isChecked())
+        self.ram_group.setVisible(
+            not self.skip_rpi.isChecked() or self.orangepi5.isChecked()
+            or self.orangepi5_only.isChecked() or self.orangepi4lts.isChecked()
+            or self.orangepi4lts_only.isChecked())
         self.pentest_group.setVisible(
             self.pentest.isChecked() or self.pentest_only.isChecked())
+        self.nvd_key.setVisible(
+            self.pentest.isChecked() or self.pentest_only.isChecked())
+
+    def _reveal_nvd_key(self, on: bool) -> None:
+        """A pen-test tick shows the NVD key box UNDER the checkbox, which sits near
+        the bottom of the Platforms step. Measured 2026-11-10 in a FleetWindow at its
+        own 760x700 (viewport 606 px): after the tick the explanation started 11 px
+        above the fold and the box and both warnings were wholly below it, with
+        nothing saying anything had appeared. Scroll the step so the whole block —
+        the explanation, both links, the box, both warnings and the Save / Verify /
+        Forget row — is in view: the bottom first, then the top, so on a viewport too short for both the top
+        (what the box is for) wins. Run AFTER the layout pass the setVisible only
+        POSTED (the _commit_domains lesson), or ensureWidgetVisible scrolls to the
+        hidden widget's stale geometry."""
+        if not on or not self.nvd_key.isVisible():
+            return
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.LayoutRequest)
+        sa = self.step_scroll(STEP_PLATFORMS)
+        w = self.nvd_key
+        sa.ensureWidgetVisible(w.save_btn, 0, 8)
+        sa.ensureWidgetVisible(w.need_label, 0, 8)
+
+    def _nvd_key_changed(self) -> None:
+        """The stored NVD key changed (save/forget/verify): re-run the Review pane's
+        preflight so its 'SCA will fail without an NVD API key' note follows."""
+        if self.stack.currentIndex() == STEP_REVIEW:
+            self.refresh_preview()
 
     # ---- preview / run ----------------------------------------------------------
     def _backend(self):
@@ -729,11 +1076,14 @@ class FleetPage(QtWidgets.QWidget):
             self.problems.setPlainText("")
             return
         problems = self.driver.preflight(cfg, self._backend())
+        # advisories never refuse the run (_start checks preflight() only)
+        notes = "".join(f"\n  note: {n}"
+                        for n in self.driver.advisories(cfg, self._backend()))
         if problems:
             self.problems.setPlainText(
-                "Preflight:\n" + "\n".join(f"  - {p}" for p in problems))
+                "Preflight:\n" + "\n".join(f"  - {p}" for p in problems) + notes)
         else:
-            self.problems.setPlainText("Preflight: OK")
+            self.problems.setPlainText("Preflight: OK" + notes)
 
     def _start(self) -> bool:
         try:
@@ -850,10 +1200,11 @@ class FleetWindow(QtWidgets.QDialog):
         self.setWindowTitle("HugMesh fleet build (build-all-roles)")
         self.setWindowIcon(brand_icon())
         lay = QtWidgets.QVBoxLayout(self)
-        scroll = QtWidgets.QScrollArea(); scroll.setWidgetResizable(True)
+        # No scroll area around the WHOLE page any more: each step scrolls on its own
+        # inside FleetPage, so the step title and the Back / Next row are always on
+        # screen (the module doc's "what a person sees").
         self.page = FleetPage(generator_dir)
-        scroll.setWidget(self.page)
-        lay.addWidget(scroll)
+        lay.addWidget(self.page)
         self.resize(760, 700)
 
     def closeEvent(self, e):

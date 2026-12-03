@@ -5,15 +5,18 @@
 # `make` is the friendly interface.
 #
 #   build-rpi5-stage4.sh      aarch64 (RPi5/RPi4/RPi3, RPI_BOARD=rpi5|rpi4|rpi3 — rpi3 desktop-only) cross-build -> .img + .fs.tar.xz
+#                             (rpi-omnibus = every cluster role on one 16 GB Pi 5; needs RAM_GB=16)
 #   build-x86-host-stage4.sh  amd64 multi-role build      -> .img + live ISO + .fs.tar.xz
 #   build-frite-stage4.sh     aarch64 (Amlogic) light desktop -> live/installer ISO
 #   build-jetson-stage4.sh    aarch64 (Tegra234 Orin) edge-AI node -> .img (EXPERIMENTAL)
 #   build-orangepi5-stage4.sh aarch64 (Rockchip RK3588/RK3588S) light desktop -> live/installer ISO (EXPERIMENTAL)
+#                             or a cluster node: orangepi5-pki|-backend|-frontend|-omnibus -> installer ISO
 #   build-orangepi-zero2-stage4.sh aarch64 (Allwinner H616) HEADLESS APPLIANCE -> live/installer ISO (EXPERIMENTAL)
 #   build-orangepi-zero2w-stage4.sh aarch64 (Allwinner H618) HEADLESS APPLIANCE -> live/installer ISO (EXPERIMENTAL)
 #   build-orangepi-zero3-stage4.sh aarch64 (Allwinner H618) HEADLESS APPLIANCE -> live/installer ISO (EXPERIMENTAL)
 #   build-orangepi3-lts-stage4.sh  aarch64 (Allwinner H6) HEADLESS APPLIANCE -> live/installer ISO (EXPERIMENTAL)
 #   build-orangepi4-lts-stage4.sh  aarch64 (Rockchip RK3399) LIGHT DESKTOP -> live/installer ISO (EXPERIMENTAL)
+#                                  or the frontend cluster node: orangepi4-lts-frontend -> installer ISO
 #   scripts/build-all-roles.sh   the default fleet (3 Pi + x86 pki/backend/frontend/backend-gpu)
 #                                (+ FRITE=1 / JETSON=1 / build-everything for the full matrix)
 #   scripts/flash-disk.sh        write a role image (.img preferred, else .iso) to a disk
@@ -72,6 +75,15 @@ PENTEST_PIPELINE ?= main
 PENTEST_ENVVARS := PENTEST='$(PENTEST)' PENTEST_ONLY='$(PENTEST_ONLY)' \
                    PENTEST_ENV='$(PENTEST_ENV)' PENTEST_SCAN='$(PENTEST_SCAN)' \
                    PENTEST_PIPELINE='$(PENTEST_PIPELINE)'
+# The pen-test's SCA step (OWASP Dependency-Check) NEEDS an activated NVD API key
+# (docs/NVD-API-KEY.md; request one at https://nvd.nist.gov/developers/request-an-api-key).
+# Pass it as a FILE: NVD_API_KEY_FILE=/path/to/0600-file make pentest. Only the PATH
+# travels — after $(SUDO) (sudo's env_reset would drop it before) and, on the Docker
+# leg, as a read-only mount at /run/secrets/nvd_api_key. The key itself never goes on
+# a command line.
+NVD_API_KEY_FILE ?=
+NVD_ENV    := $(if $(strip $(NVD_API_KEY_FILE)),env NVD_API_KEY_FILE='$(abspath $(NVD_API_KEY_FILE))')
+NVD_DOCKER := $(if $(strip $(NVD_API_KEY_FILE)),-v '$(abspath $(NVD_API_KEY_FILE))':/run/secrets/nvd_api_key:ro -e NVD_API_KEY_FILE=/run/secrets/nvd_api_key)
 
 # ── build-all-roles.sh ROLE-SELECTOR env knobs ─────────────────────────────────
 # build-all-roles.sh reads these from the ENVIRONMENT to pick the fleet
@@ -90,6 +102,15 @@ JETSON_ONLY ?=
 JETSON_ROLES ?=
 ORANGEPI5      ?=
 ORANGEPI5_ONLY ?=
+# Orange Pi cluster NODE roles (EXPERIMENTAL) for build-all/build-everything:
+# ORANGEPI5_ROLES="pki backend frontend omnibus" / ORANGEPI4LTS_ROLES=frontend
+# (default "desktop" = the light desktop, unchanged).
+ORANGEPI5_ROLES    ?=
+ORANGEPI4LTS_ROLES ?=
+# RAM_GB=N — GB of RAM on the Raspberry Pi / Orange Pi board a NODE image is for
+# (--ram-gb). REQUIRED for omnibus (16 GB minimum): make rpi-omnibus RAM_GB=16.
+# Floors (scripts/_roles-lib.sh): omnibus 16, backend 8, pki 4, frontend 4.
+RAM_GB ?=
 ORANGEPIZERO2      ?=
 ORANGEPIZERO2_ONLY ?=
 ORANGEPIZERO2W      ?=
@@ -122,6 +143,7 @@ ROLESET_ENVVARS := FRITE='$(FRITE)' FRITE_ONLY='$(FRITE_ONLY)' \
                    JETSON_BOARD='$(JETSON_BOARD)' JETSON_KERNEL_FLAVOR='$(JETSON_KERNEL_FLAVOR)' \
                    ORANGEPI5='$(ORANGEPI5)' ORANGEPI5_ONLY='$(ORANGEPI5_ONLY)' \
                    ORANGEPI5_BOARD='$(ORANGEPI5_BOARD)' ORANGEPI5_FLAVOR='$(ORANGEPI5_FLAVOR)' \
+                   ORANGEPI5_ROLES='$(ORANGEPI5_ROLES)' RAM_GB='$(RAM_GB)' \
                    ORANGEPIZERO2='$(ORANGEPIZERO2)' ORANGEPIZERO2_ONLY='$(ORANGEPIZERO2_ONLY)' \
                    ORANGEPIZERO2_FLAVOR='$(ORANGEPIZERO2_FLAVOR)' \
                    ORANGEPIZERO2W='$(ORANGEPIZERO2W)' ORANGEPIZERO2W_ONLY='$(ORANGEPIZERO2W_ONLY)' \
@@ -131,7 +153,7 @@ ROLESET_ENVVARS := FRITE='$(FRITE)' FRITE_ONLY='$(FRITE_ONLY)' \
                    ORANGEPI3LTS='$(ORANGEPI3LTS)' ORANGEPI3LTS_ONLY='$(ORANGEPI3LTS_ONLY)' \
                    ORANGEPI3LTS_FLAVOR='$(ORANGEPI3LTS_FLAVOR)' \
                    ORANGEPI4LTS='$(ORANGEPI4LTS)' ORANGEPI4LTS_ONLY='$(ORANGEPI4LTS_ONLY)' \
-                   ORANGEPI4LTS_FLAVOR='$(ORANGEPI4LTS_FLAVOR)' \
+                   ORANGEPI4LTS_FLAVOR='$(ORANGEPI4LTS_FLAVOR)' ORANGEPI4LTS_ROLES='$(ORANGEPI4LTS_ROLES)' \
                    RPI_BOARD='$(RPI_BOARD)' RPI_ROLES='$(RPI_ROLES)' SKIP_RPI='$(SKIP_RPI)' \
                    X86_OMNIBUS='$(X86_OMNIBUS)' X86_ALL='$(X86_ALL)' X86_ROLES='$(X86_ROLES)' \
                    X86_STANDALONE='$(X86_STANDALONE)' X86_STANDALONE_ONLY='$(X86_STANDALONE_ONLY)' \
@@ -153,10 +175,38 @@ ENV      ?= test
 #                an explicit flag overrides the profile).
 # HEADSCALE_URL= override the brand's own headscale control server (its own mesh).
 #                Passed through as an env var the brand/mesh setup honors.
+# PKI_LAN_IP=    the pki node's STATIC (or DHCP-reserved) LAN IPv4. Stamped on every
+#                KEYS folder (gen-provision-keys.sh --pki-ip), so a worker dials the pki
+#                on the LAN before go-live instead of a public HEADSCALE_URL that cannot
+#                answer yet. Unset: the keys step warns and workers fall back to it.
+# Usage:  make build-all BRAND=acme DOMAIN=acme.example PKI_LAN_IP=192.168.1.10
+# HEADSCALE_PUBLIC_DERP=true  ALSO list Tailscale's public DERP map in the pki node's
+#                headscale. Default OFF: headscale's embedded relay only, so the mesh
+#                starts and relays offline (docs/HEADSCALE-DERP.md). Same knob as the
+#                builders' --headscale-public-derp and gen-provision-keys.sh's.
 # Usage:  make build-all BRAND=acme DOMAIN=acme.example
 BRAND     ?=
 DOMAIN    ?=
 HEADSCALE_URL ?=
+HEADSCALE_PUBLIC_DERP ?=
+PKI_LAN_IP ?=
+# MESH_CONTROL_TRANSPORT=lan+onion|onion  OPT-IN mesh control over Tor
+#                (docs/MESH-CONTROL-OVER-TOR.md): the x86/rpi5 builders bake tor + the
+#                node-local relay; the keys step stamps the sticks. With MESH_CONTROL_
+#                ONION_MINT=1 the control onion key is minted at KEYS time into
+#                $(WORK_DIR)/mesh-control-onion (pki stick only; its secret key is
+#                removed once the pki stick of the run holds it). Default lan:
+#                nothing changes.
+MESH_CONTROL_TRANSPORT ?=
+MESH_CONTROL_ONION_MINT ?=
+# The builder image carries no tor, so the docker leg of build-all/rebuild mints the
+# control onion on THIS computer before it starts the container (tor on PATH, or
+# MESH_CONTROL_TOR_IMAGE=<an image with tor> and docker), into the directory the
+# container sees as /out/mesh-control-onion (build-all-roles.sh's default). ":" when
+# there is nothing to mint.
+MESH_CONTROL_HOST_MINT = $(if $(filter lan+onion onion,$(strip $(MESH_CONTROL_TRANSPORT))),$(if $(filter 1 true yes on,$(strip $(MESH_CONTROL_ONION_MINT))),bash ./scripts/mint-control-onion.sh "$(WORK_DIR)/mesh-control-onion",:),:)
+
+
 
 # ── External CA (optional) ─────────────────────────────────────────────────────
 # Point the cert generators at an EXISTING CA (cert + key) to use it as the
@@ -193,6 +243,18 @@ BRAND_ENV :=
 ifneq ($(strip $(HEADSCALE_URL)),)
 BRAND_ENV += HEADSCALE_URL=$(HEADSCALE_URL)
 endif
+ifneq ($(strip $(PKI_LAN_IP)),)
+BRAND_ENV += PKI_LAN_IP=$(PKI_LAN_IP)
+endif
+ifneq ($(strip $(HEADSCALE_PUBLIC_DERP)),)
+BRAND_ENV += HEADSCALE_PUBLIC_DERP=$(HEADSCALE_PUBLIC_DERP)
+endif
+ifneq ($(strip $(MESH_CONTROL_TRANSPORT)),)
+BRAND_ENV += MESH_CONTROL_TRANSPORT=$(MESH_CONTROL_TRANSPORT)
+endif
+ifneq ($(strip $(MESH_CONTROL_ONION_MINT)),)
+BRAND_ENV += MESH_CONTROL_ONION_MINT=$(MESH_CONTROL_ONION_MINT)
+endif
 # Root SSH login toggle (empty => builder default 'no' = DISABLED). Only threaded when
 # explicitly set, so every image stays hardened-by-default unless opted in.
 ifneq ($(strip $(PERMIT_ROOT_LOGIN)),)
@@ -202,17 +264,25 @@ endif
 # BRAND_PASS — brand make-vars forwarded into the in-container `make` re-invoke
 # (the Docker dispatch path) so BRAND_FLAGS/BRAND_ENV are rebuilt identically
 # inside the builder image. brands/ is mounted at /src/brands via -v $(CURDIR):/src.
-BRAND_PASS := BRAND='$(BRAND)' DOMAIN='$(DOMAIN)' HEADSCALE_URL='$(HEADSCALE_URL)' ENV='$(ENV)' PERMIT_ROOT_LOGIN='$(PERMIT_ROOT_LOGIN)'
+BRAND_PASS := BRAND='$(BRAND)' DOMAIN='$(DOMAIN)' HEADSCALE_URL='$(HEADSCALE_URL)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' PKI_LAN_IP='$(PKI_LAN_IP)' MESH_CONTROL_TRANSPORT='$(MESH_CONTROL_TRANSPORT)' MESH_CONTROL_ONION_MINT='$(MESH_CONTROL_ONION_MINT)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' ENV='$(ENV)' PERMIT_ROOT_LOGIN='$(PERMIT_ROOT_LOGIN)'
 
 # ── Docker-vs-native dispatch ─────────────────────────────────────────────────
 # IMAGE        the builder image tag (build it with `make docker-image`).
 # HOST_UID/GID the invoking user — passed into the container so a NATIVE build
-#              can chown the root-created artifacts back to them.
+#              can chown the root-created artifacts back to them. A value that
+#              arrives from the ENVIRONMENT (DOCKER_RUN's `-e HOST_UID=...`) or the
+#              command line (build-menu.sh's sudo'd native run) wins; only an
+#              unset/empty one falls back to `id -u`. It used to be a plain
+#              `HOST_UID := $(shell id -u)`, which overrides the environment, so
+#              inside the container the forwarded uid was replaced by root's 0 and
+#              every Docker-dispatched build left its images, logs and work dirs
+#              root:root (the reown chowned them to 0:0). `$(or)` keeps it
+#              simply-expanded, so `id -u` runs once.
 # SUDO         only `sudo` when NOT already root. Inside the container (root)
 #              SUDO is empty, so the native scripts run sudo-free.
 IMAGE    ?= hugmesh-builder
-HOST_UID := $(shell id -u)
-HOST_GID := $(shell id -g)
+HOST_UID := $(or $(HOST_UID),$(shell id -u))
+HOST_GID := $(or $(HOST_GID),$(shell id -g))
 SUDO     := $(shell [ "$$(id -u)" = 0 ] || echo sudo)
 
 # External-CA mount (Docker leg). CA_CERT/CA_KEY are HOST paths; only $(CURDIR)
@@ -236,14 +306,35 @@ endif
 # Launch the builder image: privileged (build_img needs /dev/loop + mount),
 # repo at /src, output at /out, and the invoking uid/gid forwarded so the
 # in-container NATIVE build can chown artifacts back to the host user.
-DOCKER_RUN := docker run --rm --privileged \
-  -v $(CURDIR):/src -v $(WORK_DIR):/out -w /src \
+# The four HUGMESH_SELINUX_* knobs (scripts/_selinux-policy-lib.sh) are forwarded by
+# NAME: `-e VAR` passes the host value when set and nothing when unset, so the lib's
+# defaults (permissive, modules on, type autodetected, gate inert) still apply.
+# Without these, `HUGMESH_SELINUX_MODE=enforcing make x86-...` silently built permissive.
+# SOURCE FREEZE + LATEST: a build runs for hours (a thick desktop took ~24 h) while other
+# sessions switch branches in the live checkout, so /src is NOT the checkout: it is a private
+# snapshot (scripts/snapshot-src.sh) made when the build starts, in $(WORK_DIR)/src-snapshots.
+#   SRC_REF=origin/main   (default) the LATEST main, fetched first — newly generated images
+#                         always track the newest source. Local edits are NOT included.
+#   SRC_REF=worktree      freeze the CURRENT working tree instead (to build local changes).
+#   SRC_REF=<any ref>     freeze that branch/tag/sha.
+#   SRC_SNAPSHOT=0        old behaviour: mount the live checkout (the race comes back).
+# SRC_MOUNT is RECURSIVE (=) so the copy is made when a build recipe expands DOCKER_RUN, never
+# at parse time and never for a target that does not launch the builder.
+SRC_SNAPSHOT ?= 1
+SRC_REF      ?= origin/main
+SRC_MOUNT     = $(if $(filter 1,$(SRC_SNAPSHOT)),$(shell '$(CURDIR)/scripts/snapshot-src.sh' '$(CURDIR)' '$(WORK_DIR)' '$(SRC_REF)'),$(CURDIR))
+# HUGMESH_PORTAGE_SYNC=0 / HUGMESH_PORTAGE_MAX_AGE_H are read by scripts/sync-portage-tree.sh in
+# the builder: every image refreshes the Gentoo tree in its chroot before emerging anything.
+DOCKER_RUN = docker run --rm --privileged \
+  -v $(SRC_MOUNT):/src -v $(WORK_DIR):/out -w /src \
+  -e HUGMESH_PORTAGE_SYNC -e HUGMESH_PORTAGE_MAX_AGE_H \
   -e HOST_UID=$(HOST_UID) -e HOST_GID=$(HOST_GID) \
-  -e STANDALONE_FLAGS \
-  $(CA_DOCKER_MOUNTS) $(CA_DOCKER_ENV) $(IMAGE)
+  -e STANDALONE_FLAGS -e STANDALONE_THIN_FLAGS -e STANDALONE_THICK_FLAGS \
+  -e HUGMESH_SELINUX_MODE -e HUGMESH_SELINUX_MODULES -e HUGMESH_SELINUX_TYPE -e HUGMESH_SELINUX_ENFORCE_GATE \
+  $(NVD_DOCKER) $(CA_DOCKER_MOUNTS) $(CA_DOCKER_ENV) $(IMAGE)
 
 # ensure-image — auto-build the builder image if it is missing.
-ensure-image:
+ensure-image: ## auto-build the builder image if it is missing
 	@docker image inspect $(IMAGE) >/dev/null 2>&1 \
 	  || { echo "==> builder image '$(IMAGE)' missing — building it (first run is LONG)"; $(MAKE) docker-image; }
 
@@ -251,8 +342,32 @@ ensure-image:
 # invoking host user so host-side qemu/flash/read need no sudo. HOST_UID is set
 # by DOCKER_RUN (the default path); on a bare host run it is the caller's own
 # uid, so the chown is a harmless no-op.
+#
+# It is a shell FRAGMENT, not a recipe line: every NATIVE build recipe runs it
+# through build-then-reown below, in the SAME shell as the build, so it runs
+# whether the build succeeded or failed. As its own recipe line it ran only on
+# success — make stops at the first failing line — so a failed build left
+# everything it had made root-owned.
+#
+# It must NOT descend into a build system (<work dir>/snap-build-*/sysroot). It
+# did (`chown -R ... "$(WORK_DIR)"`), and the next `--resume` built an image out
+# of a tree the operator owned: every directory in it uid 1002, sshd and tor
+# refusing to start, the build green (hugmesh-generator#659). The artifacts
+# (.img/.iso/.fs.tar.xz/stage4, logs, keys, sessions/, shared/, isoroot, the
+# locks) still go to the user; any directory named `sysroot` is pruned, at any
+# depth, so a custom --build-subdir is covered too. `chown -h` changes a
+# symlink itself rather than following it into the sysroot.
 define chown-artifacts
-	@[ -n "$(HOST_UID)" ] && $(SUDO) chown -R $(HOST_UID):$(HOST_GID) "$(WORK_DIR)" 2>/dev/null || true
+[ -n "$(HOST_UID)" ] && $(SUDO) find "$(WORK_DIR)" -type d -name sysroot -prune -o -exec chown -h $(HOST_UID):$(HOST_GID) {} + 2>/dev/null || true
+endef
+
+# build-then-reown — one recipe line: run the build command $(1) in a subshell
+# (so a loop's `|| exit 1` ends only the subshell), then reown the artifacts
+# whatever its status was, then exit with that status. Use it as
+# `@$(call build-then-reown,<build command>)`; a literal comma in the command
+# would split the argument, so keep commas inside variables.
+define build-then-reown
+rc=0; ( $(1) ) || rc=$$?; $(chown-artifacts); exit $$rc
 endef
 
 # RPi5/RPi4/RPi3 board axis (--board rpi5|rpi4|rpi3 on build-rpi5-stage4.sh; ONE
@@ -280,9 +395,11 @@ ORANGEPIZERO2W_BUILD := $(BRAND_ENV) $(SUDO) ./build-orangepi-zero2w-stage4.sh -
 ORANGEPIZERO3_BUILD := $(BRAND_ENV) $(SUDO) ./build-orangepi-zero3-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
 ORANGEPI3LTS_BUILD := $(BRAND_ENV) $(SUDO) ./build-orangepi3-lts-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
 ORANGEPI4LTS_BUILD := $(BRAND_ENV) $(SUDO) ./build-orangepi4-lts-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
-ALL := $(ROLESET_ENVVARS) $(PENTEST_ENVVARS) $(BRAND_ENV) $(SUDO) ./scripts/build-all-roles.sh -j $(JOBS) -w $(WORK_DIR) $(ENV_FLAGS) $(BRAND_FLAGS)
+ALL := $(ROLESET_ENVVARS) $(PENTEST_ENVVARS) $(BRAND_ENV) $(SUDO) $(NVD_ENV) ./scripts/build-all-roles.sh -j $(JOBS) -w $(WORK_DIR) $(ENV_FLAGS) $(BRAND_FLAGS)
 
 RPI_ROLES := pki backend frontend
+# --ram-gb for a Pi / Orange Pi NODE target, only when RAM_GB is set.
+RAM_FLAGS = $(if $(RAM_GB),--ram-gb $(RAM_GB))
 # X86_ROLE_LIST: the role list the local `x86` target loops over. Deliberately NOT
 # named X86_ROLES: that is a build-all-roles.sh ENV KNOB (see ROLESET_ENVVARS) and
 # a same-named := make-var would shadow a user's `X86_ROLES=... make build-all`.
@@ -309,7 +426,8 @@ FRITE_PASS    := FRITE_BOARD='$(FRITE_BOARD)' FRITE_FLAVOR='$(FRITE_FLAVOR)' FRI
 # validation pending; see specs-jetson/README.md). FRITE-style vars:
 #   JETSON_ROLE          = edge-ai (DEFAULT, headline) | backend-gpu | omnibus | desktop
 #   JETSON_BOARD         = orin-nano (DEFAULT) | orin-nano-4gb | orin-nx-8gb | orin-nx-16gb
-#   JETSON_KERNEL_FLAVOR = mainline (DEFAULT, buildable — NO CUDA) | l4t (stub)
+#   JETSON_KERNEL_FLAVOR = mainline (DEFAULT, the only one that builds — NO CUDA);
+#                          l4t is parsed but the builder exits 1 on it by design
 JETSON_ROLE          ?= edge-ai
 JETSON_BOARD         ?= orin-nano
 JETSON_KERNEL_FLAVOR ?= mainline
@@ -387,10 +505,11 @@ ORANGEPI4LTS_PASS    := ORANGEPI4LTS_FLAVOR='$(ORANGEPI4LTS_FLAVOR)'
         quest-plan quest-detect quest-mdm-enroll quest-enroll quest-ingest quest-status quest-wizard \
         deploy-plan deploy-apply deploy-status deploy-destroy \
         flash qemu qemu-rpi qemu-x86 qemu-matrix qemu-matrix-enumerate qemu-mesh qemu-mesh-enumerate \
+        qemu-mirror qemu-mirror-list qemu-mirror-down \
         playwright-deps e2e e2e-list ci ci-quick docker-image ensure-image image-gen-docker-image \
         docker docker-build local prod \
-        stack-clone stack-mastodon-env stack-m2-bootstrap stack-certs stack-build stack-up stack-halt stack-down stack-logs stack-ps stack-e2e stack-e2e-list \
-        stack-onion stack-e2e-tor stack-tor-mechanism-check \
+        stack-clone stack-mastodon-env stack-m2-bootstrap stack-certs stack-phpbb-config stack-build stack-up stack-halt stack-down stack-logs stack-ps stack-route-access-reconcile stack-e2e stack-e2e-list \
+        stack-onion stack-e2e-tor stack-e2e-tor-domains stack-tor-mechanism-check \
         kind-images kind-up kind-e2e kind-e2e-mfa kind-mfa-posture kind-down kind-honesty \
         kind-metrics-check kind-addon-check kind-tor kind-tor-down kind-tor-status kind-e2e-tor kind-tor-check \
         view view-list view-stop view-trust view-untrust view-honesty \
@@ -418,12 +537,15 @@ help: ## list targets
 	@echo "              + ./out/snap-build-orangepizero3 + ./out/snap-build-orangepi3-lts"
 	@echo "              + ./out/snap-build-orangepi4-lts"
 	@echo "              (never share a sysroot)."
-	@echo "  Platforms:  rpi (3 cluster roles + rpi-desktop client; RPI_BOARD=rpi5 [DEFAULT] | rpi4 | rpi3 [desktop-only]) |"
+	@echo "  Platforms:  rpi (3 cluster roles + rpi-desktop client; RPI_BOARD=rpi5 [DEFAULT] | rpi4 | rpi3 [desktop-only];"
+	@echo "              rpi-omnibus RAM_GB=16 = every cluster role on ONE 16 GB Pi 5) |"
 	@echo "              x86 (nodes+omnibus+edge-ai+clients+standalone) |"
 	@echo "              frite (arm64 light desktop) | jetson (arm64 Tegra edge-AI — EXPERIMENTAL,"
 	@echo "              JETSON_ROLE=edge-ai|backend-gpu|omnibus|desktop, hardware validation pending) |"
 	@echo "              orangepi5 (arm64 Rockchip RK3588/RK3588S light desktop — EXPERIMENTAL,"
-	@echo "              ORANGEPI5_BOARD=orange-pi-5-plus|orange-pi-5, hardware validation pending) |"
+	@echo "              ORANGEPI5_BOARD=orange-pi-5-plus|orange-pi-5, hardware validation pending;"
+	@echo "              cluster nodes: orangepi5-pki|-backend|-frontend|-omnibus RAM_GB=4|8|16|32,"
+	@echo "              installer only — EXPERIMENTAL) |"
 	@echo "              orangepizero2 (arm64 Allwinner H616 HEADLESS APPLIANCE — EXPERIMENTAL,"
 	@echo "              no desktop mode ever — see specs-orangepi-zero2/README.md, hardware validation pending) |"
 	@echo "              orangepizero2w (arm64 Allwinner H618 HEADLESS APPLIANCE — EXPERIMENTAL,"
@@ -437,7 +559,10 @@ help: ## list targets
 	@echo "              first — see specs-orangepi3-lts/README.md, hardware validation pending) |"
 	@echo "              orangepi4-lts (arm64 Rockchip RK3399 LIGHT DESKTOP — EXPERIMENTAL,"
 	@echo "              single board, Mali-T860/panfrost, boots the shared mainline Orange Pi"
-	@echo "              RK3399 DTB — see specs-orangepi4-lts/README.md, hardware validation pending)."
+	@echo "              RK3399 DTB — see specs-orangepi4-lts/README.md, hardware validation pending;"
+	@echo "              orangepi4-lts-frontend = its one cluster node role — 4 GB RAM, no omnibus)."
+	@echo "  Omnibus:    make omnibus [OMNIBUS_PLATFORM=x86 (DEFAULT) | rpi | orangepi5] RAM_GB=N"
+	@echo "              (one node running every cluster role; Pi 5/Orange Pi 5 need RAM_GB=16 or more)."
 	@echo "  Matrix:     make build-everything = the FULL documented matrix (honors ENV);"
 	@echo "              make matrix-check = dry-run validate every role/flag combo via the"
 	@echo "              builders' --print-plan (no root, no writes; tests/build-matrix/check.sh)."
@@ -528,17 +653,18 @@ clean: ## wipe the work dir (forces a from-scratch rebuild)
 build-all: ## build the DEFAULT fleet: 3 Pi + x86 pki/backend/frontend/backend-gpu (--resume reuses sysroots)
 ifndef NATIVE
 	$(MAKE) ensure-image
+	$(MESH_CONTROL_HOST_MINT)
 	$(DOCKER_RUN) make build-all NATIVE=1 WORK_DIR=/out RESUME='$(RESUME)' IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS) $(PENTEST_ENVVARS) $(ROLESET_ENVVARS)
 else
-	$(ALL) $(RESUME)
-	$(chown-artifacts)
+	$(call build-then-reown,$(ALL) $(RESUME))
 endif
 
-pentest: ## run the OWASP pen-test harness only (no image build); PENTEST_SCAN/ENV/PIPELINE knobs
+pentest: ## run the OWASP pen-test harness only (no image build); PENTEST_SCAN/ENV/PIPELINE knobs; SCA needs NVD_API_KEY_FILE
 	@echo "==> Pen-test (build option): env=$(PENTEST_ENV) scan=$(PENTEST_SCAN) pipeline=$(PENTEST_PIPELINE)"
+	@[ -n "$(strip $(NVD_API_KEY_FILE))" ] || echo "==> NOTE: no NVD_API_KEY_FILE — the SCA step (OWASP Dependency-Check) needs an activated NVD API key; see docs/NVD-API-KEY.md"
 	PENTEST_ONLY=1 PENTEST=1 PENTEST_ENV='$(PENTEST_ENV)' PENTEST_SCAN='$(PENTEST_SCAN)' \
 	  PENTEST_PIPELINE='$(PENTEST_PIPELINE)' SKIP_KEYS=1 SKIP_X86=1 \
-	  $(SUDO) ./scripts/build-all-roles.sh -w $(WORK_DIR)
+	  $(SUDO) $(NVD_ENV) ./scripts/build-all-roles.sh -w $(WORK_DIR)
 
 # pentest-seed is the SEED_CMD target env/compose.env + env/local.env invoke
 # (`make -C '$(GEN_DIR)' pentest-seed ...`) from run-pentest.sh's step_seed(). It
@@ -809,11 +935,20 @@ deploy-destroy: ## run the rendered plan's destroy.sh (driver TTY-confirms)
 rebuild: ## from-scratch: wipe the work dir, then build the whole default fleet
 ifndef NATIVE
 	$(MAKE) ensure-image
+ifeq ($(MESH_CONTROL_HOST_MINT),:)
 	$(DOCKER_RUN) make rebuild NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS) $(PENTEST_ENVVARS) $(ROLESET_ENVVARS)
 else
+# Mesh control over Tor: wipe first, THEN mint on this computer (a mint before the
+# wipe would be wiped with it), then build the whole fleet from scratch. WORK_DIR is
+# made here first: a bind source docker creates is root's, and the mint runs as you.
+	mkdir -p "$(WORK_DIR)"
+	$(DOCKER_RUN) make clean NATIVE=1 WORK_DIR=/out
+	$(MESH_CONTROL_HOST_MINT)
+	$(DOCKER_RUN) make build-all NATIVE=1 WORK_DIR=/out RESUME= IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS) $(PENTEST_ENVVARS) $(ROLESET_ENVVARS)
+endif
+else
 	$(MAKE) clean NATIVE=1
-	$(ALL)
-	$(chown-artifacts)
+	$(call build-then-reown,$(ALL))
 endif
 
 rpi: ## build all 3 Pi cluster roles (.img + .fs.tar.xz each; RPI_BOARD=rpi5 [DEFAULT] | rpi4 — rpi3 is desktop-only, use rpi-desktop instead)
@@ -821,8 +956,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make rpi NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) RPI_BOARD='$(RPI_BOARD)' RPI_ROLES='$(RPI_ROLES)' $(BRAND_PASS)
 else
-	@for r in $(RPI_ROLES); do echo "==> Pi $$r ($(RPI_BOARD))"; $(RPI) --role $$r || exit 1; done
-	$(chown-artifacts)
+	@$(call build-then-reown,for r in $(RPI_ROLES); do echo "==> Pi $$r ($(RPI_BOARD))"; $(RPI) --role $$r || exit 1; done)
 endif
 
 x86: ## build the 4 default x86 roles (.img + live ISO + .fs.tar.xz each)
@@ -830,17 +964,28 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make x86 NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) X86_ROLE_LIST='$(X86_ROLE_LIST)' $(BRAND_PASS)
 else
-	@for r in $(X86_ROLE_LIST); do echo "==> x86 $$r"; $(X86) --role $$r || exit 1; done
-	$(chown-artifacts)
+	@$(call build-then-reown,for r in $(X86_ROLE_LIST); do echo "==> x86 $$r"; $(X86) --role $$r || exit 1; done)
 endif
 
-omnibus: ## build the opt-in x86 omnibus (all namespaces on one node)
+# OMNIBUS_PLATFORM picks the device: x86 (DEFAULT, unchanged), rpi (Raspberry Pi
+# 4/5 — RPI_BOARD), orangepi5 (Orange Pi 5 / 5 Plus — ORANGEPI5_BOARD; EXPERIMENTAL).
+# The ARM ones need RAM_GB=16 or more (the builder refuses below that; a Pi 4 is never an omnibus). The package
+# set is the same rule everywhere: the node base + the k8s node set, no omnibus list.
+OMNIBUS_PLATFORM ?= x86
+omnibus: ## build the omnibus — all namespaces on one node (OMNIBUS_PLATFORM=x86 [DEFAULT] | rpi | orangepi5; ARM needs RAM_GB=16+)
+ifeq ($(OMNIBUS_PLATFORM),x86)
 ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make omnibus NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS)
 else
-	$(X86) --role omnibus
-	$(chown-artifacts)
+	$(call build-then-reown,$(X86) --role omnibus)
+endif
+else ifneq ($(filter rpi rpi5,$(OMNIBUS_PLATFORM)),)
+	$(MAKE) rpi-omnibus RAM_GB='$(RAM_GB)' RPI_BOARD='$(RPI_BOARD)'
+else ifeq ($(OMNIBUS_PLATFORM),orangepi5)
+	$(MAKE) orangepi5-omnibus RAM_GB='$(RAM_GB)' ORANGEPI5_BOARD='$(ORANGEPI5_BOARD)'
+else
+	@echo "OMNIBUS_PLATFORM must be x86, rpi or orangepi5 (got '$(OMNIBUS_PLATFORM)'). The Orange Pi 4 LTS (4 GB) cannot run omnibus." >&2; exit 2
 endif
 
 # ── prebuild-binaries: compile a platform's role-UNION binpkg pool ONCE ─────────
@@ -881,7 +1026,12 @@ prebuild-binaries: ## prebuild a platform's role-union binpkg pool (ARCH=x86|rpi
 	 rm -f "$$_list"
 
 # Extra builder flags threaded to the standalone-desktop targets (the menu / CLI
-# passes e.g. STANDALONE_FLAGS='--local-user alice --local-pass s3cret --nvidia-driver proprietary').
+# passes e.g. STANDALONE_FLAGS='--local-user alice --local-pass-file .hugmesh-secrets/pw --nvidia-driver proprietary').
+# A standalone DESKTOP build (x86-standalone*, rpi-desktop/jetson-desktop/frite/
+# orangepi5/orangepi4-lts with --standalone) REFUSES to start without a login
+# password: --local-pass-file FILE (preferred — a 0600 file under this checkout,
+# readable by the builder natively and in the container at /src; keeps the
+# password off every process argv) or --local-pass PASS (lands in `ps` output).
 # Exported (mirrors CA_KEY_PASS above) so the Docker-dispatch recipes below can
 # forward it via DOCKER_RUN's `-e STANDALONE_FLAGS` instead of re-splicing
 # '$(STANDALONE_FLAGS)' as literal recipe text: a value containing an embedded
@@ -897,23 +1047,31 @@ prebuild-binaries: ## prebuild a platform's role-union binpkg pool (ARCH=x86|rpi
 # Docker-dispatch hop's OWN additional, buggier re-quoting.
 STANDALONE_FLAGS ?=
 export STANDALONE_FLAGS
+# x86-standalone builds TWO images from one invocation, thin (LXDE) and thick
+# (Plasma). STANDALONE_FLAGS goes to both, so a Desktop-step flag that is right for
+# one only (--default-session LXDE, picom without i3/openbox, --capable) would be
+# refused on the other. These two go to ONE leg each, after STANDALONE_FLAGS:
+#   make x86-standalone STANDALONE_FLAGS='--local-user ann --local-pass-file F' \
+#        STANDALONE_THIN_FLAGS='--default-session LXDE' STANDALONE_THICK_FLAGS='--desktop-sessions i3'
+# (Same quoting rule as STANDALONE_FLAGS; exported and forwarded with -e alike.)
+STANDALONE_THIN_FLAGS ?=
+STANDALONE_THICK_FLAGS ?=
+export STANDALONE_THIN_FLAGS STANDALONE_THICK_FLAGS
 
-x86-standalone: ## build BOTH hardened standalone NVIDIA desktops (thin+thick; LUKS FDE installer + all 4 artifacts)
+x86-standalone: ## build BOTH hardened standalone NVIDIA desktops (thin+thick; LUKS FDE installer + all 4 artifacts; REQUIRES STANDALONE_FLAGS='--local-user NAME --local-pass-file FILE'; STANDALONE_THIN_FLAGS / STANDALONE_THICK_FLAGS go to one leg each)
 ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make x86-standalone NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS)
 else
-	@for r in standalone-thin standalone-thick; do echo "==> x86 $$r"; $(X86) --role $$r $(STANDALONE_FLAGS) || exit 1; done
-	$(chown-artifacts)
+	@$(call build-then-reown,echo "==> x86 standalone-thin"; $(X86) --role standalone-thin $(STANDALONE_FLAGS) $(STANDALONE_THIN_FLAGS) || exit 1; echo "==> x86 standalone-thick"; $(X86) --role standalone-thick $(STANDALONE_FLAGS) $(STANDALONE_THICK_FLAGS) || exit 1)
 endif
 
-rpi-%: ## build ONE Pi role: make rpi-frontend | rpi-desktop  (same vocabulary as x86 now; add IMG_FLAGS='--no-iso' etc.; RPI_BOARD=rpi5 [DEFAULT] | rpi4 | rpi3 [desktop-only]; STANDALONE_FLAGS='--standalone --local-user … --local-pass …' for rpi-desktop)
+rpi-%: ## build ONE Pi role: make rpi-frontend | rpi-desktop | rpi-omnibus RAM_GB=16  (same vocabulary as x86 now; add IMG_FLAGS='--no-iso' etc.; RPI_BOARD=rpi5 [DEFAULT] | rpi4 | rpi3 [desktop-only]; RAM_GB=N passes --ram-gb (REQUIRED for omnibus); STANDALONE_FLAGS='--standalone --local-user … --local-pass-file FILE' for rpi-desktop; a standalone desktop refuses to build without a login password)
 ifndef NATIVE
 	$(MAKE) ensure-image
-	$(DOCKER_RUN) make rpi-$* NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) RPI_BOARD='$(RPI_BOARD)' $(BRAND_PASS)
+	$(DOCKER_RUN) make rpi-$* NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) RPI_BOARD='$(RPI_BOARD)' RAM_GB='$(RAM_GB)' $(BRAND_PASS)
 else
-	@$(RPI) --role $* $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(RPI) --role $* $(RAM_FLAGS) $(STANDALONE_FLAGS))
 endif
 
 x86-%: ## build ONE x86 role: make x86-backend-gpu | x86-pki | x86-standalone-thin (old spellings still work: x86-be, x86-fe, x86-be+gpu)
@@ -921,8 +1079,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make x86-$* NATIVE=1 WORK_DIR=/out IMG_FLAGS='$(IMG_FLAGS)' JOBS=$(JOBS) $(BRAND_PASS)
 else
-	@$(X86) --role $* $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(X86) --role $* $(STANDALONE_FLAGS))
 endif
 
 frite: ## build the Frite light desktop (FRITE_BOARD=la-frite|le-potato, FRITE_FLAVOR=both|live|installer, FRITE_DESKTOP=light|none; STANDALONE_FLAGS='--enable-wifi …' appended verbatim)
@@ -930,8 +1087,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make frite NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(FRITE_PASS)
 else
-	@$(FRITE_BUILD) --board $(FRITE_BOARD) --flavor $(FRITE_FLAVOR) --desktop $(FRITE_DESKTOP) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(FRITE_BUILD) --board $(FRITE_BOARD) --flavor $(FRITE_FLAVOR) --desktop $(FRITE_DESKTOP) $(STANDALONE_FLAGS))
 endif
 
 frite-live: ## build the Frite light desktop LIVE image only (boots ephemerally off USB/SD)
@@ -945,8 +1101,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make jetson NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(JETSON_PASS)
 else
-	@$(JETSON_BUILD) --role $(JETSON_ROLE) --board $(JETSON_BOARD) --kernel-flavor $(JETSON_KERNEL_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(JETSON_BUILD) --role $(JETSON_ROLE) --board $(JETSON_BOARD) --kernel-flavor $(JETSON_KERNEL_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 jetson-%: ## build ONE Jetson role: make jetson-edge-ai | jetson-backend-gpu | jetson-omnibus | jetson-desktop (STANDALONE_FLAGS appended verbatim)
@@ -954,8 +1109,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make jetson-$* NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(JETSON_PASS)
 else
-	@$(JETSON_BUILD) --role $* --board $(JETSON_BOARD) --kernel-flavor $(JETSON_KERNEL_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(JETSON_BUILD) --role $* --board $(JETSON_BOARD) --kernel-flavor $(JETSON_KERNEL_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepi5: ## build the Orange Pi 5 light desktop (EXPERIMENTAL; ORANGEPI5_BOARD=orange-pi-5-plus|orange-pi-5, ORANGEPI5_FLAVOR=both|live|installer; STANDALONE_FLAGS='--standalone …' appended verbatim)
@@ -963,8 +1117,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepi5 NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPI5_PASS)
 else
-	@$(ORANGEPI5_BUILD) --board $(ORANGEPI5_BOARD) --flavor $(ORANGEPI5_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPI5_BUILD) --board $(ORANGEPI5_BOARD) --flavor $(ORANGEPI5_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepi5-live: ## build the Orange Pi 5 light desktop LIVE image only (boots ephemerally off USB/microSD)
@@ -973,13 +1126,22 @@ orangepi5-live: ## build the Orange Pi 5 light desktop LIVE image only (boots ep
 orangepi5-installer: ## build the Orange Pi 5 light desktop INSTALLER image only (writes to eMMC/microSD/NVMe)
 	$(MAKE) orangepi5 ORANGEPI5_FLAVOR=installer
 
+orangepi5-%: ## build an Orange Pi 5 / 5 Plus CLUSTER NODE: make orangepi5-pki | -backend | -frontend | -omnibus RAM_GB=16 (EXPERIMENTAL, hardware validation pending; installer flavor only; ORANGEPI5_BOARD=orange-pi-5-plus|orange-pi-5)
+ifndef NATIVE
+	@. scripts/_roles-lib.sh; hugmesh_role_board_node_role orangepi5 '$*' >/dev/null || { [ $$? -eq 2 ] && echo "ERROR: make orangepi5-$* is not a target: the Orange Pi 5 / 5 Plus node targets are orangepi5-pki | -backend | -frontend | -omnibus (the desktop is make orangepi5)." >&2; exit 1; }
+	$(MAKE) ensure-image
+	$(DOCKER_RUN) make orangepi5-$* NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' RAM_GB='$(RAM_GB)' $(BRAND_PASS) $(ORANGEPI5_PASS)
+else
+	@. scripts/_roles-lib.sh; hugmesh_role_board_node_role orangepi5 '$*' >/dev/null || { [ $$? -eq 2 ] && echo "ERROR: make orangepi5-$* is not a target: the Orange Pi 5 / 5 Plus node targets are orangepi5-pki | -backend | -frontend | -omnibus (the desktop is make orangepi5)." >&2; exit 1; }
+	@$(call build-then-reown,$(ORANGEPI5_BUILD) --board $(ORANGEPI5_BOARD) --flavor installer --role $* $(RAM_FLAGS) $(STANDALONE_FLAGS))
+endif
+
 orangepizero2: ## build the Orange Pi Zero 2 HEADLESS APPLIANCE (EXPERIMENTAL; no desktop mode ever; ORANGEPIZERO2_FLAVOR=both|live|installer; STANDALONE_FLAGS='--standalone …' appended verbatim)
 ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepizero2 NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPIZERO2_PASS)
 else
-	@$(ORANGEPIZERO2_BUILD) --flavor $(ORANGEPIZERO2_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPIZERO2_BUILD) --flavor $(ORANGEPIZERO2_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepizero2-live: ## build the Orange Pi Zero 2 headless appliance LIVE image only (boots ephemerally off microSD/USB)
@@ -993,8 +1155,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepizero2w NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPIZERO2W_PASS)
 else
-	@$(ORANGEPIZERO2W_BUILD) --flavor $(ORANGEPIZERO2W_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPIZERO2W_BUILD) --flavor $(ORANGEPIZERO2W_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepizero2w-live: ## build the Orange Pi Zero 2W headless appliance LIVE image only (boots ephemerally off microSD/USB)
@@ -1008,8 +1169,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepizero3 NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPIZERO3_PASS)
 else
-	@$(ORANGEPIZERO3_BUILD) --flavor $(ORANGEPIZERO3_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPIZERO3_BUILD) --flavor $(ORANGEPIZERO3_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepizero3-live: ## build the Orange Pi Zero 3 headless appliance LIVE image only (boots ephemerally off microSD/USB)
@@ -1023,8 +1183,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepi3-lts NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPI3LTS_PASS)
 else
-	@$(ORANGEPI3LTS_BUILD) --flavor $(ORANGEPI3LTS_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPI3LTS_BUILD) --flavor $(ORANGEPI3LTS_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepi3-lts-live: ## build the Orange Pi 3 LTS headless appliance LIVE image only (boots ephemerally off microSD/USB)
@@ -1038,8 +1197,7 @@ ifndef NATIVE
 	$(MAKE) ensure-image
 	$(DOCKER_RUN) make orangepi4-lts NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' $(BRAND_PASS) $(ORANGEPI4LTS_PASS)
 else
-	@$(ORANGEPI4LTS_BUILD) --flavor $(ORANGEPI4LTS_FLAVOR) $(STANDALONE_FLAGS)
-	$(chown-artifacts)
+	@$(call build-then-reown,$(ORANGEPI4LTS_BUILD) --flavor $(ORANGEPI4LTS_FLAVOR) $(STANDALONE_FLAGS))
 endif
 
 orangepi4-lts-live: ## build the Orange Pi 4 LTS light desktop LIVE image only (boots ephemerally off microSD/USB)
@@ -1047,6 +1205,16 @@ orangepi4-lts-live: ## build the Orange Pi 4 LTS light desktop LIVE image only (
 
 orangepi4-lts-installer: ## build the Orange Pi 4 LTS light desktop INSTALLER image only (writes to onboard eMMC/microSD)
 	$(MAKE) orangepi4-lts ORANGEPI4LTS_FLAVOR=installer
+
+orangepi4-lts-%: ## build the Orange Pi 4 LTS CLUSTER NODE: make orangepi4-lts-frontend (its only node role — 4 GB RAM / 16 GB eMMC; EXPERIMENTAL, installer flavor only)
+ifndef NATIVE
+	@. scripts/_roles-lib.sh; hugmesh_role_board_node_role orangepi4-lts '$*' >/dev/null || { [ $$? -eq 2 ] && echo "ERROR: make orangepi4-lts-$* is not a target: the Orange Pi 4 LTS node target is orangepi4-lts-frontend (the desktop is make orangepi4-lts)." >&2; exit 1; }
+	$(MAKE) ensure-image
+	$(DOCKER_RUN) make orangepi4-lts-$* NATIVE=1 WORK_DIR=/out JOBS=$(JOBS) IMG_FLAGS='$(IMG_FLAGS)' RAM_GB='$(RAM_GB)' $(BRAND_PASS) $(ORANGEPI4LTS_PASS)
+else
+	@. scripts/_roles-lib.sh; hugmesh_role_board_node_role orangepi4-lts '$*' >/dev/null || { [ $$? -eq 2 ] && echo "ERROR: make orangepi4-lts-$* is not a target: the Orange Pi 4 LTS node target is orangepi4-lts-frontend (the desktop is make orangepi4-lts)." >&2; exit 1; }
+	@$(call build-then-reown,$(ORANGEPI4LTS_BUILD) --flavor installer --role $* $(RAM_FLAGS) $(STANDALONE_FLAGS))
+endif
 
 # build-everything delegates to build-all with the ROLE-SELECTOR knobs set on the
 # sub-make COMMAND LINE (not as env prefixes: $(ALL)'s own ROLESET_ENVVARS would
@@ -1072,7 +1240,7 @@ matrix-check: ## dry-run validate the whole build matrix via --print-plan (tests
 	  || { echo "tests/build-matrix/check.sh not found — the build-matrix harness is not in this checkout yet."; exit 1; }
 	bash tests/build-matrix/check.sh
 
-# matrix-check proves the 150 CURATED matrix.tsv cells; inventory-check proves the
+# matrix-check proves the CURATED matrix.tsv cells; inventory-check proves the
 # other half — that the committed FULL inventory (every image the catalog grammar
 # advertises, x which of the six channels can express it) still matches reality.
 # Both are dry-run: --print-plan / make -n / command printing, no root, no docker.
@@ -1161,6 +1329,20 @@ qemu-mesh-enumerate: ## plan the 3-node emulated cluster (L2 spec, MACs/IPs, por
 	tests/qemu/mesh-cluster.sh --dry-run \
 	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),)
 
+# Host-side registry mirror for the emulated cluster's CNI (issue #516): Calico
+# (pinned by specs/cluster/apps/01-calico.yaml) + the Tigera operator chart +
+# ArgoCD's images, served on 127.0.0.1:$(MIRROR_PORT) = 10.0.2.2 to the guests'
+# user-mode NIC. Fill it before `MESH_CLUSTER_GATE_READY=1 make qemu-mesh`.
+MIRROR_PORT ?= 5000
+qemu-mirror: ## start + fill the host registry mirror for emulated-cluster CNI images (docker, helm)
+	tests/qemu/registry-mirror.sh up --port $(MIRROR_PORT)
+
+qemu-mirror-list: ## list the image set the host registry mirror serves (pulls nothing)
+	tests/qemu/registry-mirror.sh --dry-run --port $(MIRROR_PORT)
+
+qemu-mirror-down: ## remove the host registry mirror container (only if it is the mirror's own)
+	tests/qemu/registry-mirror.sh down
+
 # SELinux AVC workout (issue #45): boot ONE image, drive the workloads
 # specs/selinux/*.te confine, harvest AVCs, and emit the narrowing report
 # (denials grouped by source type -> owning .te). Run once per image type.
@@ -1226,8 +1408,10 @@ _MESH_EMU_ARGS = $(if $(SESSION),--session "$(SESSION)") \
   $(if $(QEMU_JOBS),--jobs $(QEMU_JOBS)) \
   --generator-dir .
 
-mesh-emu-up: ## boot the WHOLE mesh emulated: --keep-alive fan-out over the session, device registry, web front door
-	@PYTHONPATH=studio python3 -m hugmesh_studio.core.emulation up $(_MESH_EMU_ARGS)
+# FROM_SAVE=<mesh-stamp|dir> boots the saved rows from a mesh save-set instead of
+# the goldens (the saves are never written; see tests/qemu/README.md).
+mesh-emu-up: ## boot the WHOLE mesh emulated: --keep-alive fan-out over the session, device registry, web front door (FROM_SAVE=mesh-<stamp> resumes a save)
+	@PYTHONPATH=studio python3 -m hugmesh_studio.core.emulation up $(_MESH_EMU_ARGS) $(if $(FROM_SAVE),--from-save "$(FROM_SAVE)")
 
 mesh-emu-status: ## reconciled per-device state + verdicts for the emulated mesh (JSON=1 for machine-readable)
 	@PYTHONPATH=studio python3 -m hugmesh_studio.core.emulation status $(_MESH_EMU_ARGS) $(if $(filter 1,$(JSON)),--json)
@@ -1274,8 +1458,23 @@ kind-images: stack-clone stack-m2-bootstrap ## build + `kind load` the SSO-slice
 # "no selection" means. `none` is the spelling for "none of them".
 _KIND_ADDONS_ENV := $(if $(strip $(KIND_ADDONS)),KIND_ADDONS='$(strip $(KIND_ADDONS))',)
 
-kind-up: ## bring up the kind SSO slice (KIND_PROFILE=sso bootstrap: apps + Vault KV + e2e seeds; MFA=1 flips gateway mfa.enabled; KIND_ADDONS=<slug,...>|none selects infra add-ons; SKIP_EGRESS_PREFLIGHT=1 for an air-gapped host)
+# KIND_DOMAINS=0 skips the per-domain look door (scripts/kind-local-domains.sh) that
+# `make kind-up` adds once the bootstrap succeeds. A failure there is REPORTED and
+# does not fail the bring-up (the mesh is up without it); `make kind-domains` retries.
+KIND_DOMAINS ?= 1
+
+kind-up: ## bring up the kind SSO slice (KIND_PROFILE=sso bootstrap: apps + Vault KV + e2e seeds; MFA=1 flips gateway mfa.enabled; KIND_ADDONS=<slug,...>|none selects infra add-ons; SKIP_EGRESS_PREFLIGHT=1 for an air-gapped host; KIND_DOMAINS=0 skips the sample domains)
 	KIND_PROFILE=sso MFA='$(MFA)' $(_KIND_ADDONS_ENV) bash specs/cluster/bootstrap/kind-local/bootstrap-kind.sh
+	$(if $(filter 0,$(KIND_DOMAINS)),@echo "==> KIND_DOMAINS=0: the per-domain look door is skipped",bash scripts/kind-local-domains.sh up || echo "WARN: the per-domain look door did not come up (the mesh itself is up): see the message above, then run \`make kind-domains\`")
+
+kind-domains: ## give the kind lane the Docker lane's domains: a per-Host look door + /hug-domains.json, with sample domains acme.localhost and example.localhost when none are recorded (idempotent; run after kind-up)
+	bash scripts/kind-local-domains.sh up
+
+kind-domains-down: ## remove the kind lane's look door and domain Ingresses (only the objects labelled hugmesh.net/local-domains)
+	bash scripts/kind-local-domains.sh down
+
+kind-domains-status: ## read-only: is the look door there, and does it answer for every domain? (non-zero when not)
+	bash scripts/kind-local-domains.sh status
 
 kind-e2e: playwright-deps ## run the native-login e2e (spec 27) against the kind cluster
 	cd tests/e2e && \
@@ -1418,6 +1617,12 @@ kind-halt-status: ## read-only: is the DevOps lane halted, and what did the halt
 # read as "no cluster".
 kind-halt-check: ## offline: prove kind-halt's refusals bite (stubbed kind/docker/kubectl; touches no cluster)
 	bash tests/scripts/test-kind-halt.sh
+
+# Offline guard for bootstrap-kind.sh's halt-record read (#529): `make kind-up`
+# over a halted cluster must refuse and name `make kind-resume`, an unreadable
+# record must refuse too, and only NotFound may take the reuse path.
+kind-up-halt-check: ## offline: prove kind-up refuses a HALTED cluster (stubbed kind/kubectl/docker; touches no cluster)
+	bash tests/scripts/test-kind-up-halted-refusal.sh
 
 # kind-doctor — the standing "can this cluster actually run the mesh?" check.
 #
@@ -1607,16 +1812,63 @@ docker-build: ## DEPRECATED: builds now default to Docker — just run `make bui
 # Casdoor issuer (http://localhost:8000); prod = the REAL issuer (CASDOOR_ISSUER
 # or https://id.<DOMAIN>; prod creds come from your env / keys USB, NOT committed).
 # SOCIAL=1 also brings up the heavy tuwunel/Mastodon tier (the `social` profile).
+#
+# STACK_BIND_ADDR (NEW-15): the host address the identity provider and the social
+# servers are published on: Casdoor :8000 (and BRAND_B's :8001, the Studio's per-domain
+# Casdoors :8001+), tuwunel :8008, Mastodon :3000/:4000, phpBB :8081, Akkoma :4001.
+# UNSET = 127.0.0.1, this machine only. The compose files read
+# ${STACK_BIND_ADDR:-127.0.0.1} themselves, so `make stack-up STACK_BIND_ADDR=0.0.0.0`
+# (a command-line variable reaches the recipe's environment) is the explicit opt-in
+# for LAN exposure; run `make stack-seed` first, which moves Casdoor's built-in admin
+# off the upstream factory-default password onto this checkout's generated
+# CASDOOR_ADMIN_PASSWORD (tests/stack/.env, tests/stack/gen-casdoor-admin-env.sh).
+# The front door (PUBLIC_HOST_PORT / PUBLIC_HTTPS_PORT / ANUBIS_HOST_PORT) is not
+# affected (it has its own PUBLIC_BIND_ADDR below). A non-loopback STACK_BIND_ADDR is REFUSED by `make stack-up` while any Casdoor still
+# accepts the factory admin (tests/stack/lan-bind-preflight.sh): stack-up on loopback, stack-seed, then
+# the bind. Guards: tests/scripts/test-stack-idp-exposure.sh (static + stub) and
+# tests/stack/test-stack-idp-exposure-live.sh (a throwaway Casdoor).
 STACK_COMPOSE   := tests/stack/compose.local.yaml
+
+# BRAND=<name> on a stack-* goal: run the Docker stack AS that brand. `make stack-up BRAND=acme`
+# used to ignore the brand (only the image builders read brands/<name>.{yaml,conf}), so a
+# brand's mesh still called itself HugMesh on hugmesh.net. studio core/brand_profile.py reads
+# the profile with a strict allowlist (never `source`s it); on stack-up it writes the stack's
+# OWN look, tests/stack/.theme.css, with the brand's title as the header text and its login
+# colours/font (what the shell and sign-in page say), and it supplies DOMAIN from the
+# profile's first domain when the caller named none (DOMAIN=... on the command line wins).
+# Every other stack-* goal only READS the profile, so stack-seed / stack-down see the same
+# DOMAIN (in ENV=prod it sets the Casdoor issuer) and never rewrite the look. A profile that
+# cannot be used STOPS make, naming why. The look file persists like any other: delete
+# tests/stack/.theme.css to go back to the shipped look. Guard: studio/tests/test_brand_profile.py.
+STACK_BRAND_GOAL := $(if $(filter stack-%,$(MAKECMDGOALS)),1,)
+ifneq ($(and $(strip $(BRAND)),$(STACK_BRAND_GOAL)),)
+STACK_BRAND_OUT := $(shell cd studio && python3 -m hugmesh_studio.core.brand_profile $(if $(filter stack-up,$(MAKECMDGOALS)),apply,show) --brand '$(BRAND)' --generator-dir '$(CURDIR)')
+ifeq ($(strip $(STACK_BRAND_OUT)),)
+$(error BRAND=$(BRAND) cannot be used for the stack: see the brand_profile message above (profiles live in brands/<name>.yaml or brands/<name>.conf))
+endif
+ifeq ($(strip $(DOMAIN)),)
+DOMAIN := $(patsubst DOMAIN=%,%,$(filter DOMAIN=%,$(STACK_BRAND_OUT)))
+endif
+endif
 STACK_SRC       ?= $(CURDIR)/.stack-src
+# tests/stack/.local.mk: this machine's own stack knobs (gitignored), e.g. `PUBLIC_BIND_ADDR := 127.0.0.1`
+# or `GAMES_SRC := $(HOME)/Github/hugmesh-games`. A `make stack-up` the Studio runs passes no command-line
+# variables, so a knob that must survive it lives here. Included BEFORE the `?=` defaults below.
+-include tests/stack/.local.mk
 PUBLIC_HOST_PORT ?= 8088
 # HTTPS twin of the front door (the https-front TLS terminator in the compose
 # file proxies it to the same fe-gateway). 8488 pairs with 8088; 8443 is NOT
 # the default because dev boxes commonly have something else on it already.
 PUBLIC_HTTPS_PORT ?= 8488
+# PUBLIC_BIND_ADDR: the host address the front door (fe-gateway $(PUBLIC_HOST_PORT), https-front
+# $(PUBLIC_HTTPS_PORT), the Anubis gate) is published on. UNSET = every interface, as always
+# (a LAN test and the Studio's other machines rely on it). `make stack-up PUBLIC_BIND_ADDR=127.0.0.1`
+# keeps it on this machine, the setting for a stack whose only public doors are a tunnel running
+# on this host (a cloudflared reaching https://127.0.0.1:$(PUBLIC_HTTPS_PORT)) and a Tor onion.
+PUBLIC_BIND_ADDR ?=
 # Per-machine TLS material for the https front door — minted by `make
 # stack-certs` (gen-certs.sh), gitignored. NOT tests/stack/certs: those are
-# committed mock-stack fixtures whose CA key is public in the repo.
+# committed mock-stack fixtures whose leaf key is public in the repo.
 STACK_TLS_DIR   := tests/stack/.tls-front
 GIT_BASE        ?= https://github.com/hugmesh
 GIT_REF         ?= main
@@ -1656,6 +1908,30 @@ ANUBIS          ?=
 # a recorded residual (#586), not a guarantee this knob makes.
 TOR             ?=
 TOR_SOCKS_HOST_PORT ?= 9050
+# TOR_ONION_DOMAINS="<slug>=<tenant> ..." — per-DOMAIN onions (hugmesh-generator#582,
+# decision 68 = A): one more HiddenService per entry, fronting the SAME gateway, each
+# registered in the fe-gateway's host map (hugmesh-gateway#38) so its onion Host
+# serves <tenant>'s brand. The Studio sets it from the Domain services step's ‘Tor
+# front door’ rows; BRAND_B=1 TOR=1 adds `brandb=brandb` on its own, so
+#   make stack-up TOR=1 BRAND_B=1   mints TWO onions: the mesh's (default) and brand B's
+# (`ls tests/stack/tor-onion/` -> hostname + brandb.hostname). Does nothing without
+# TOR=1, and a TOR=1 stack with no Tor domain is the one-onion stack it always was.
+TOR_ONION_DOMAINS ?=
+# HEADSCALE=1 — a tailnet control server for the LOCAL docker mesh, so it can mint
+# pre-auth keys and issue HugMesh tokens (docs/HUGMESH-TOKEN.md) from the web admin
+# UI and the Studio (docs/LOCAL-MESH-HEADSCALE.md). Adds compose.local.yaml's
+# `headscale` profile (hugmesh-headscale: headscale 0.23.0, policy mode file from
+# the DEVICE template, login server https://hs.<domain>:$(PUBLIC_HTTPS_PORT) through
+# the HTTPS front door, no new port) and the tests/stack/compose.headscale.yaml
+# overlay that hands admin-bff the API key + the issuer key and turns its
+# mesh-token endpoint on. Off by default, the tor/anubis shape: a plain stack-up's
+# env and compose argv are byte-identical to before. stack-up mints the issuer key
+# first (stack-mesh-token-key). Guard: tests/stack/test-headscale-local.sh.
+#   make stack-up HEADSCALE=1        then  make stack-mesh-token-key  (prints the fingerprint)
+# HEADSCALE_MESH_ID is the mesh id the tokens name and the policy's superadmin ssh
+# rule targets (tag:mesh_<id>); ^[a-z0-9][a-z0-9-]{0,62}$.
+HEADSCALE       ?=
+HEADSCALE_MESH_ID ?= hugmesh-local
 # TTS=1 — edge-ai-tts (Piper TTS + visemes; compose.edge-ai-tts.yaml, DEFAULT-OFF)
 TTS             ?=
 # POISONER=1 — the AI MEDIA CLOAK worker (hugmesh-media-poisoner;
@@ -1812,7 +2088,7 @@ STACK_ANUBIS_ENV := $(if $(strip $(ANUBIS)), ANUBIS_ENABLED='true',)
 # onion's :80 at the PoW gate (hugmesh-anubis BIND :8923). A caller's own
 # TOR_ONION_UPSTREAM (command line or environment) always wins. Empty with TOR
 # unset, so a plain bring-up's STACK_ENV is byte-identical to before.
-STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:8923
+STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:8923
 # ANUBIS=1 TOR=1 also turns the gate's Secure cookie flag OFF (#627). Anubis
 # defaults to `Secure; SameSite=None`, and the onion's :80 door is plain http on
 # an origin Chromium does not treat as trustworthy (.onion is not localhost), so
@@ -1823,6 +2099,44 @@ STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:8923
 # ANUBIS_COOKIE_SECURE wins, like TOR_ONION_UPSTREAM.
 STACK_TOR_ANUBIS_COOKIE_ENV := $(if $(strip $(ANUBIS_COOKIE_SECURE)),, ANUBIS_COOKIE_SECURE='false')
 STACK_TOR_ENV := $(if $(strip $(TOR)), TOR_SOCKS_HOST_PORT='$(TOR_SOCKS_HOST_PORT)'$(if $(strip $(ANUBIS)),$(if $(strip $(TOR_ONION_UPSTREAM)),, TOR_ONION_UPSTREAM='$(STACK_TOR_ANUBIS_UPSTREAM)')$(STACK_TOR_ANUBIS_COOKIE_ENV),),)
+# SAMPLE DOMAINS — a local lane always has a second name to sign in on. When `make stack-up`
+# runs and nobody recorded a domain (the Studio writes tests/stack/.looks/by-host/ only for
+# domains it recorded), studio/hugmesh_studio/core/look_serving.py seeds two,
+# acme.localhost and example.localhost: each with its OWN look (colour and wordmark, served
+# by Host through the HTTPS door) and a `make view` row, both on the superbrand's tenant
+# (`default`: same people, same admins). `.localhost` names resolve to this machine in a
+# browser with no /etc/hosts edit and no root, and the door's certificate covers
+# *.localhost (tests/stack/gen-certs.sh). STACK_SAMPLE_DOMAINS=0 turns it off and removes
+# the samples an earlier start left; domains the Studio recorded are never touched.
+#
+# It is a $(shell) at PARSE time, and only when stack-up is a goal, because the looks gate
+# below (STACK_LOOKS_FLAGS) is a parse-time $(wildcard): a prerequisite target would run
+# after that line was already expanded and the first start would come up without the
+# mount. Every other goal (and `make -n`/`-p` of any other target) writes nothing; a
+# `make -n stack-up` parses the Makefile like any run, so it seeds too (the files are
+# gitignored generated state, the same the Studio writes). The
+# ids it prints are also the per-domain Tor list (STACK_TOR_DOMAINS below), so TOR=1 gives
+# each sample its own .onion exactly as it does a recorded domain.
+STACK_SAMPLE_DOMAINS ?= 1
+STACK_SAMPLES := $(if $(filter stack-up,$(MAKECMDGOALS)),$(strip $(shell cd studio && python3 -m hugmesh_studio.core.look_serving seed-samples --generator-dir $(CURDIR) $(if $(filter 0,$(STACK_SAMPLE_DOMAINS)),--off,))),)
+# #582 — per-domain onions. STACK_TOR_DOMAINS is the list a TOR=1 stack mints: the
+# caller's TOR_ONION_DOMAINS (or, when it names none, the sample domains above, each on
+# the `default` tenant) plus brand B's when BRAND_B=1; EMPTY without TOR=1. When
+# it is non-empty — and only then — two things are added, together:
+#   * TOR_ONION_DOMAINS='<the list>' in the stack env (STACK_TOR_DOMAINS_ENV);
+#   * `-f tests/stack/compose.tor-domains.yaml` on the `up` (STACK_TOR_DOMAINS_FLAGS),
+#     the overlay that gives hugmesh-tor the per-domain key volume and hands the
+#     fe-gateway the onion host map (APP_TENANCY_HOSTS_FILE). With the map set the
+#     gateway REFUSES an onion the map does not name, so hugmesh-tor registers the
+#     mesh's own onion as `default` first (the hugmesh-gateway#39 writer contract).
+# Both are empty for a stack with no Tor domain, so its env and its compose argv are
+# byte-identical to before (TOR=1 alone included). Its own variable, joined into
+# STACK_ENV on its first line, so STACK_TOR_ENV above and the STACK_ENV tail keep the
+# exact spelling tests/stack/test-tor-flip-wiring.sh's mutators anchor on.
+STACK_TOR_DOMAINS_COMPOSE := tests/stack/compose.tor-domains.yaml
+STACK_TOR_DOMAINS := $(if $(strip $(TOR)),$(strip $(TOR_ONION_DOMAINS) $(if $(strip $(TOR_ONION_DOMAINS)),,$(foreach s,$(STACK_SAMPLES),$(s)=default)) $(if $(strip $(BRAND_B)),brandb=brandb,)),)
+STACK_TOR_DOMAINS_ENV := $(if $(STACK_TOR_DOMAINS), TOR_ONION_DOMAINS='$(STACK_TOR_DOMAINS)',)
+STACK_TOR_DOMAINS_FLAGS := $(if $(STACK_TOR_DOMAINS), -f $(STACK_TOR_DOMAINS_COMPOSE),)
 # MFA OPERATIONAL FLIP, opt-in per run — issue #47, following the PHPBB=1/AKKOMA=1
 # knob precedent. ONE switch, three lanes, and it flips ONLY app.mfa.enabled — the
 # freshness window keeps its default (600000) and the privileged floor stays on its
@@ -1880,10 +2194,83 @@ STACK_BRAND_B_ENV := $(if $(strip $(BRAND_B)),APP_TENANCY_ISSUERS='$(CASDOOR_ISS
 # a `:=` immediate assignment, so a variable referenced there but defined later
 # expands to EMPTY and the knob silently does nothing.
 STACK_POISONER_ENV := $(if $(strip $(POISONER)),MEDIA_POISONING_ENABLED='true' MEDIA_POISONING_WORKER_URL='http://hugmesh-media-poisoner:8080' MEDIA_POISONING_DEFAULT_MODE='$(POISON_MODE)' MEDIA_POISONING_FALLBACK_MODE='$(POISON_FALLBACK)' ,)
-STACK_ENV := $(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV) \
+# route-access-db OWNER password: the ROUTE_ACCESS_DB_PASSWORD key in the gitignored
+# tests/stack/.env (compose's own auto-loaded env file, so a hand-run compose or the
+# Studio's scale button gets it too). compose.local.yaml no longer spells it:
+# POSTGRES_PASSWORD and all four gateways' ROUTE_ACCESS_R2DBC_URL read
+# ${ROUTE_ACCESS_DB_PASSWORD:-}. Two steps, so a generator failure STOPS make:
+#   1. stack-up, the one target that CREATES containers, has the
+#      stack-route-access-env prerequisite below, which runs the generator
+#      (create-if-missing, never rotate, adopt an existing volume's value) as its own
+#      recipe line, so make checks its exit status. A bare `VAR="$(gen)" compose …`
+#      would not: the shell ignores the exit status of a substitution inside an
+#      assignment prefix, and compose would create containers with an empty password.
+#   2. STACK_ENV then passes the value explicitly, because .env is NOT loaded when an
+#      --env-file is given (STACK_M2_FLAGS adds one) or when the shell exports the
+#      variable, even empty. Its --read is READ ONLY (no docker probe, no write): for
+#      stack-up it reads the file step 1 validated a moment earlier; for the targets
+#      that create nothing (ps, logs, halt, down, onion, reconcile's exec) an absent
+#      key is harmless and must not be minted or adopted just to look. make echoes
+#      only the substitution, never the value (the Studio persists this output).
+# stack-down/stack-clean strip the key (--remove, which keeps any other line an
+# operator keeps in tests/stack/.env) AFTER `down -v` drops the volume, so the next
+# stack-up initialises both afresh. Guard: tests/stack/test-gen-route-access-env.sh.
+# HEADSCALE=1 wiring (the knob is documented above). The domain is the SAME
+# expression stack-certs mints the leaf for, so hs.<domain> is always a name the
+# front door's certificate covers. Everything is EMPTY without HEADSCALE=1, so a
+# plain bring-up's STACK_ENV and compose argv do not change (each non-empty value
+# carries its own leading space and is spliced in with none, the
+# STACK_TOR_DOMAINS_FLAGS spelling, so the empty case adds no byte). They sit after
+# $(STACK_BRAND_B_PROFILE), not next to the tor profile: the tor guards and the Studio's
+# tests anchor on the exact spelling around $(STACK_TOR_PROFILE) and $(STACK_EGRESS_FLAGS). The overlay -f goes on
+# build/up/logs/ps only: down/halt/clean reap with `--profile headscale` alone (the
+# overlay adds no container or volume of its own, and it names the issuer key file,
+# which a down must not require).
+STACK_HUGMESH_DOMAIN := $(if $(strip $(DOMAIN)),$(DOMAIN),hugmesh.net)
+STACK_MESH_TOKEN_DIR := tests/stack/.mesh-token
+STACK_HEADSCALE_COMPOSE := tests/stack/compose.headscale.yaml
+STACK_HEADSCALE_PROFILE := $(if $(strip $(HEADSCALE)), --profile headscale,)
+STACK_HEADSCALE_FLAGS := $(if $(strip $(HEADSCALE)), -f $(STACK_HEADSCALE_COMPOSE),)
+STACK_HEADSCALE_ENV := $(if $(strip $(HEADSCALE)), HUGMESH_DOMAIN='$(STACK_HUGMESH_DOMAIN)' HEADSCALE_MESH_ID='$(HEADSCALE_MESH_ID)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)',)
+STACK_HEADSCALE_DEP := $(if $(strip $(HEADSCALE)),stack-mesh-token-key,)
+STACK_ROUTE_ACCESS_ENV := ROUTE_ACCESS_DB_PASSWORD="$$(bash tests/stack/gen-route-access-env.sh --read)" 
+# The local stack's per-role passwords (hugmesh-generator#857): every Postgres role
+# (federation, adminbff, forumbff, ..., casdoor, mastodon, phpbb, akkoma, games) and
+# the brokers' SVC_PASSWORD, one key each in the same gitignored tests/stack/.env.
+# The compose files read ${KEY:?...} and spell no value, so a missing key stops ANY
+# compose command on them with a message naming tests/stack/gen-stack-db-env.sh.
+# Same two steps as the route-access key above:
+#   1. stack-db-env (a prerequisite of every target that builds, creates, stops or
+#      writes to the stack: build, up, halt, down, clean, route-access-reconcile)
+#      runs the resolver: create-if-missing, never rotate, and for a volume that
+#      already exists ADOPT the value its container was created with (or the
+#      pre-#857 literal), so an existing stack keeps working unchanged. Halt/down
+#      need it too: compose interpolates the whole file before it applies
+#      profiles, so even a teardown needs every key. The READ-ONLY targets
+#      (stack-ps, stack-logs, stack-onion) do not run it, as with the route-access
+#      key: looking at a stack never mints or adopts a password (see 3).
+#   2. STACK_DB_ENV passes each key explicitly (an --env-file disables .env), READ
+#      ONLY. A value the operator EXPORTED wins, exactly as it would for compose.
+#   3. The READ-ONLY targets run compose with STACK_READ_ENV instead: the same env,
+#      except that a DB key neither exported nor in the file is passed as a fixed
+#      placeholder (STACK_DB_READ_ENV). `ps`/`logs` interpolate the whole file but
+#      create nothing, so the value goes nowhere; it only gets past ${KEY:?}, and
+#      looking at a stack works before any ensuring target has run (the operator's
+#      state the day #857 lands). Never used by a target that can create, stop or
+#      write; the Studio's status/logs reads do the same (stack_db_read_env).
+# stack-down/stack-clean strip the keys (--remove) AFTER `down -v` drops the volumes.
+# Keys: tests/stack/stack-db-passwords.tsv. Guards: tests/stack/test-gen-stack-db-env.sh,
+# tests/scripts/test-compose-no-literal-passwords.sh.
+STACK_DB_KEYS := $(shell bash tests/stack/gen-stack-db-env.sh --keys 2>/dev/null)
+STACK_DB_ENV  := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-stack-db-env.sh --read $(k))}" )
+STACK_DB_READ_PLACEHOLDER := read-only-placeholder-not-a-password
+STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-stack-db-env.sh --read $(k) | grep . || echo $(STACK_DB_READ_PLACEHOLDER))}" )
+STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
              STACK_SRC='$(STACK_SRC)' CASDOOR_ISSUER_URI='$(CASDOOR_ISSUER)' \
              PUBLIC_HOST_PORT='$(PUBLIC_HOST_PORT)' \
              PUBLIC_HTTPS_PORT='$(PUBLIC_HTTPS_PORT)' \
+             PUBLIC_BIND_ADDR='$(PUBLIC_BIND_ADDR)' \
+             $(if $(GAMES_SRC),GAMES_SRC='$(GAMES_SRC)',) \
              HUG_WEB_LOCALES='$(STACK_WEB_LOCALES)' \
              SNAP_WEB_LOCALES='$(STACK_WEB_LOCALES)' \
              MANAGED_ADMIN_BFF_R2DBC_URL='$(MANAGED_ADMIN_BFF_R2DBC_URL)' \
@@ -1894,6 +2281,8 @@ STACK_ENV := $(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_T
              MANAGED_WIKI_BFF_LIQUIBASE_URL='$(MANAGED_WIKI_BFF_LIQUIBASE_URL)'$(STACK_MFA_FLOOR_ENV)$(STACK_MFA_ENV)$(STACK_ANUBIS_ENV)$(STACK_TOR_ENV) \
              EGRESS_VPN_CONF='$(abspath $(EGRESS_VPN_CONF))' \
              DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
+# STACK_ENV with the DB keys' read-only spelling (see STACK_DB_READ_ENV above).
+STACK_READ_ENV := $(subst $(STACK_DB_ENV),$(STACK_DB_READ_ENV),$(STACK_ENV))
 STACK_PROFILE := $(if $(strip $(SOCIAL)),--profile social,)
 STACK_TOR_PROFILE := $(if $(strip $(TOR)),--profile tor,)
 # Alternative-backend profiles (phpBB / Akkoma). Separate from STACK_PROFILE so
@@ -1939,9 +2328,27 @@ STACK_OWN_CASDOOR_DOWN_FLAGS := $(if $(wildcard $(STACK_OWN_CASDOOR_COMPOSE)),-f
 # a machine-specific core count.
 STACK_LIMITS_COMPOSE := tests/stack/.compose.limits.yaml
 STACK_LIMITS_FLAGS := $(if $(wildcard $(STACK_LIMITS_COMPOSE)),-f $(STACK_LIMITS_COMPOSE),)
+# A domain's own look, served by Host at the HTTPS front door. The Studio writes
+# tests/stack/.looks/ (gitignored: per-domain hug-theme.css folders, a by-host/
+# folder per domain with its own look, and the extra `make view` rows) when it
+# starts a mesh with added domains, and removes it when there are none (studio
+# core/look_serving.py). While by-host/ exists the committed overlay mounts that
+# folder read-only into hugmesh-https-front, whose tls-front/default.conf answers
+# the stylesheet from by-host/<Host>/ (looked up per request, so no reload). Gated on the FILE, never on a
+# bare mount in compose.local.yaml: Docker creates a missing bind-mount folder as
+# root, which the Studio could then never write again. Absent on every untouched
+# checkout, so the compose invocation stays byte-identical there.
+STACK_LOOKS_GATE := tests/stack/.looks/by-host
+STACK_LOOKS_COMPOSE := tests/stack/compose.looks.yaml
+STACK_LOOKS_FLAGS := $(if $(wildcard $(STACK_LOOKS_GATE)),-f $(STACK_LOOKS_COMPOSE),)
 
 STACK_EGRESS_COMPOSE := tests/stack/compose.egress-vpn.yaml
-STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,)
+# ANUBIS=1 also puts the HTTPS front door behind the gate (compose.anubis-front.yaml): the cluster
+# design is public ingress -> Anubis -> fe-gateway, and without this the TLS door (what a Cloudflare
+# tunnel points at) stayed ungated even with ANUBIS=1.
+STACK_ANUBIS_FRONT_COMPOSE := tests/stack/compose.anubis-front.yaml
+STACK_ANUBIS_FRONT_FLAGS := $(if $(strip $(ANUBIS)),-f $(STACK_ANUBIS_FRONT_COMPOSE),)
+STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)
 COMPOSE_CMD   ?= docker compose
 # ── private-maven cold-build wiring (see tests/stack/m2-bootstrap.sh) ──
 # Four Java services (admin/user/mod-bff, federation-api) resolve org-PRIVATE
@@ -1971,7 +2378,13 @@ STACK_M2_FLAGS    = $(if $(wildcard $(STACK_M2_ENV)),--env-file $(STACK_M2_ENV) 
 # This target re-derives the truth and SELF-HEALS by re-running the bootstrap, which
 # is idempotent and skips every already-cached artifact (seconds, not a rebuild).
 .PHONY: stack-m2-check
-stack-m2-check:
+# #1034: STACK_BIND_ADDR other than loopback is refused while any Casdoor (the central :8000, the Studio's
+# per-domain :8001+, brand-b's :8001) still accepts the factory admin login. A no-op for the default bind.
+.PHONY: stack-lan-bind-check
+stack-lan-bind-check: ## refuse a non-loopback STACK_BIND_ADDR while a Casdoor still has the factory admin (stack-up runs it first)
+	@bash tests/stack/lan-bind-preflight.sh
+
+stack-m2-check: ## verify the private maven registry container is live and self-heal it
 	@[ -f $(STACK_M2_ENV) ] || exit 0
 	@live=$$(docker inspect -f '{{.State.Running}}' $(M2_REGISTRY_NAME) 2>/dev/null || echo false); \
 	 ip=$$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $(M2_REGISTRY_NAME) 2>/dev/null || true); \
@@ -1989,6 +2402,25 @@ stack-m2-check:
 # env_file (tests/stack/.mastodon.env). Ensure it exists before any social
 # compose call so the profile renders/runs (NOT needed for the core stack).
 STACK_SOCIAL_DEP := $(if $(strip $(SOCIAL)),stack-mastodon-env,)
+
+# GAMES=1 builds from a hugmesh-games clone that stack-clone does NOT make: the sibling
+# ../hugmesh-games next to this checkout, or GAMES_SRC. Say so BEFORE the images build, not as a
+# `unable to prepare context` an hour in (a worktree has no sibling, so it always hit this).
+# BUILD_NETWORK=host: build every image on the host network (the docker bridge's MTU/DNS trap drops
+# name lookups inside builds). Compose only has a per-service build.network, so
+# tests/stack/gen-build-network.sh writes the gitignored overlay for exactly this run's file list.
+STACK_BUILD_NET_FLAGS := $(if $(strip $(BUILD_NETWORK)),-f tests/stack/.compose.build-network.yaml,)
+STACK_BUILD_NET_GEN = $(if $(strip $(BUILD_NETWORK)),BUILD_NETWORK='$(BUILD_NETWORK)' bash tests/stack/gen-build-network.sh tests/stack/.compose.build-network.yaml -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS)$(STACK_TOR_DOMAINS_FLAGS),@:)
+STACK_GAMES_DEP := $(if $(strip $(GAMES)),stack-games-src-check,)
+.PHONY: stack-games-src-check
+stack-games-src-check: ## refuse GAMES=1 early when no hugmesh-games checkout exists (sibling or GAMES_SRC); stack-up runs it first
+	@src='$(if $(GAMES_SRC),$(GAMES_SRC),$(abspath $(CURDIR)/../hugmesh-games))'; \
+	for d in games-ui backend docker; do \
+	  [ -d "$$src/$$d" ] || { echo "stack-up GAMES=1: no games checkout at $$src (missing $$d/)." >&2; \
+	    echo "  clone hugmesh/hugmesh-games there, or point GAMES_SRC at an existing checkout (read-only use is fine):" >&2; \
+	    echo "  make stack-up GAMES=1 GAMES_SRC=\$$HOME/Github/hugmesh-games" >&2; exit 2; }; \
+	done; \
+	echo "==> games source: $$src"
 
 stack-clone: ## clone/update all hugmesh repos into ./.stack-src (idempotent; STACK_NO_CLONE=1 skips)
 	@if [ -n "$(STACK_NO_CLONE)" ]; then \
@@ -2024,7 +2456,7 @@ stack-clone: ## clone/update all hugmesh repos into ./.stack-src (idempotent; ST
 # Rails 7.1 refuses to boot without them) or EMAIL_DOMAIN_ALLOWLIST (required
 # by seed-e2e.sh's @e2e.local personas). The script also self-heals an
 # existing file: only missing/empty keys are generated, nothing is clobbered.
-stack-mastodon-env:
+stack-mastodon-env: ## generate or self-heal the Mastodon env file (idempotent; never clobbers set keys)
 	@bash tests/stack/gen-mastodon-env.sh
 
 stack-m2-bootstrap: ## COLD-BUILD prereq: build the private systems.hugmesh maven artifacts FROM SOURCE + serve them from a local registry container
@@ -2034,24 +2466,97 @@ stack-m2-bootstrap: ## COLD-BUILD prereq: build the private systems.hugmesh mave
 # operator may have imported into a browser trust store) is never silently
 # rotated out from under them. ENV=prod with DOMAIN set also puts the real
 # domain in the SANs; localhost/127.0.0.1 are ALWAYS included (gen-certs.sh).
+# The host names the sample domains answer on (studio look_serving.SAMPLE_DOMAINS; a test
+# pins the two lists together). A leaf minted before they existed lacks them: stack-certs
+# re-issues it under the SAME CA (what a browser was told to trust does not change).
+STACK_CERT_SAN_HOSTS := acme.localhost example.localhost
+stack-phpbb-config: stack-db-env stack-clone ## render the phpBB install config with the generated DB password (PHPBB=1; no-op otherwise)
+	@if [ -n '$(strip $(PHPBB))' ]; then \
+	  bash tests/stack/phpbb-install-config.sh '$(STACK_SRC)/hugmesh-forum-api/docker/install-config.compose.yml' tests/stack/.phpbb-install.yml "$$(bash tests/stack/gen-stack-db-env.sh --read PHPBB_DB_PASSWORD)"; \
+	fi
+
 stack-certs: ## mint the per-machine TLS CA + leaf for the https front door (idempotent; rm -rf tests/stack/.tls-front to re-mint)
 	@if [ ! -f '$(STACK_TLS_DIR)/server.crt' ]; then \
 	  SNAP_DOMAIN='$(if $(strip $(DOMAIN)),$(DOMAIN),hugmesh.net)' \
 	    bash tests/stack/gen-certs.sh '$(STACK_TLS_DIR)'; \
 	else \
-	  echo "==> stack-certs: $(STACK_TLS_DIR)/server.crt present - keeping it (rm -rf $(STACK_TLS_DIR) to re-mint)"; \
+	  miss=""; san="$$(openssl x509 -in '$(STACK_TLS_DIR)/server.crt' -noout -ext subjectAltName 2>/dev/null || true)"; \
+	  for h in $(STACK_CERT_SAN_HOSTS); do printf '%s' "$$san" | grep -q "DNS:$$h" || miss="$$miss $$h"; done; \
+	  if [ -n "$$miss" ] && [ -f '$(STACK_TLS_DIR)/ca.key' ] && [ -f '$(STACK_TLS_DIR)/ca.crt' ]; then \
+	    echo "==> stack-certs: the leaf in $(STACK_TLS_DIR) lacks$$miss - re-issuing it under the same CA (trust unchanged)"; \
+	    LEAF_ONLY=1 SNAP_DOMAIN='$(if $(strip $(DOMAIN)),$(DOMAIN),hugmesh.net)' \
+	      bash tests/stack/gen-certs.sh '$(STACK_TLS_DIR)'; \
+	  else \
+	    echo "==> stack-certs: $(STACK_TLS_DIR)/server.crt present - keeping it (rm -rf $(STACK_TLS_DIR) to re-mint)"; \
+	  fi; \
 	fi
 
-stack-build: stack-clone stack-certs stack-m2-check $(STACK_SOCIAL_DEP) ## build every service from its cloned repo (no run)
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_EGRESS_FLAGS) build
+.PHONY: stack-mesh-token-key
+# The local mesh's HugMesh-token ISSUER key (docs/HUGMESH-TOKEN.md "Trust"): an
+# ed25519 OpenSSH key in tests/stack/.mesh-token/issuer, gitignored, 0600, mounted
+# read-only into admin-bff ONLY (tests/stack/compose.headscale.yaml). The stack-certs
+# shape: minted once, kept after that, so the fingerprint the trays were told to
+# trust stays the same across stack-down (down -v drops volumes, never this file);
+# `rm -rf tests/stack/.mesh-token` rotates it. Prints the fingerprint and nothing
+# else about the key. ssh-keygen runs ONLY when the file is absent, with stdin
+# closed: an existing file would make it ask "Overwrite (y/n)?" and hang.
+stack-mesh-token-key: ## mint the local mesh's HugMesh-token issuer key (ed25519, idempotent; prints only its SHA256 fingerprint)
+	@d='$(STACK_MESH_TOKEN_DIR)'; k="$$d/issuer"; \
+	if [ -d "$$k" ]; then \
+	  echo "stack-mesh-token-key: $$k is a DIRECTORY (Docker creates one for a bind mount whose file is missing); remove it and re-run" >&2; exit 1; \
+	fi; \
+	if [ ! -f "$$k" ]; then \
+	  command -v ssh-keygen >/dev/null 2>&1 || { echo "stack-mesh-token-key: ssh-keygen not found (install openssh-client)" >&2; exit 1; }; \
+	  mkdir -p "$$d" && chmod 0700 "$$d" || exit 1; \
+	  ( umask 077 && ssh-keygen -q -t ed25519 -N '' -C '' -f "$$k" </dev/null >/dev/null ) || { echo "stack-mesh-token-key: ssh-keygen failed" >&2; exit 1; }; \
+	  echo "==> stack-mesh-token-key: minted $$k"; \
+	fi; \
+	chmod 0600 "$$k" || exit 1; \
+	fp="$$(ssh-keygen -lf "$$k" </dev/null 2>/dev/null | awk '{print $$2}')"; \
+	case "$$fp" in SHA256:?*) ;; *) echo "stack-mesh-token-key: $$k is not a readable ssh key" >&2; exit 1 ;; esac; \
+	echo "==> mesh-token issuer fingerprint: $$fp"
 
-stack-up: stack-clone stack-certs stack-m2-check $(STACK_SOCIAL_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
+.PHONY: stack-route-access-env
+# Ensure tests/stack/.env holds ROUTE_ACCESS_DB_PASSWORD (see STACK_ROUTE_ACCESS_ENV).
+# A prerequisite of stack-up, the target that creates containers: its exit status is
+# what stops compose from creating them with an empty route-access-db password.
+stack-route-access-env: ## ensure tests/stack/.env holds ROUTE_ACCESS_DB_PASSWORD (create-if-missing; stack-up runs it first)
+	@bash tests/stack/gen-route-access-env.sh
+
+.PHONY: stack-db-env
+# Ensure tests/stack/.env holds every local-stack DB password (see STACK_DB_ENV).
+# Its exit status stops make before compose runs: docker that cannot say whether a
+# volume exists writes nothing and fails, rather than mint a value that would lock
+# that volume out.
+stack-db-env: ## ensure tests/stack/.env holds the local stack's per-role DB passwords (create-if-missing, adopts existing volumes)
+	@bash tests/stack/gen-stack-db-env.sh
+
+stack-build: stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
+	$(STACK_BUILD_NET_GEN)
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
+
+# stack-up's LAST step reconciles gateway_route_access (the line right after
+# `up -d`, see stack-route-access-reconcile below): the volume's initdb seeds the
+# table ONCE, so an existing stack never saw a route row added since — 2026-10-29:
+# 1 of 8 fe /games rows present, every games member 403 until a hand re-apply.
+# The reconcile fails the target loudly on a SQL error and prints counts only.
+# POSTGRES_HOST= ROUTE_ACCESS_CONTAINER= pin it to THIS stack's compose service:
+# the script honours both as target overrides (for its guard and CI), and a
+# POSTGRES_HOST the operator exported for a seed replay (docs/MFA-ROLLOUT.md)
+# would otherwise send the seed to that server and leave this table stale.
+# stack-halt -> stack-up is the resume path, so this covers it (and the Studio,
+# which shells out to `make stack-up`). Guard: tests/stack/test-route-access-reconcile.sh.
+stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_GAMES_DEP) $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
 	@echo "==> Local stack: ENV=$(ENV), issuer=$(CASDOOR_ISSUER), host port=$(PUBLIC_HOST_PORT), social=$(if $(strip $(SOCIAL)),on,off)$(if $(strip $(MFA)), mfa=ON(explicit),)$(if $(strip $(MFA_FLOOR)), mfa-floor=ON,)$(if $(wildcard $(STACK_M2_ENV)), m2-registry=on,)"
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_EGRESS_FLAGS) build
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_EGRESS_FLAGS) up -d
+	$(STACK_BUILD_NET_GEN)
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE)$(STACK_TOR_DOMAINS_FLAGS) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) up -d
+	$(STACK_ENV) POSTGRES_HOST= ROUTE_ACCESS_CONTAINER= COMPOSE_CMD='$(COMPOSE_CMD)' STACK_COMPOSE='$(STACK_COMPOSE)' bash tests/stack/route-access-reconcile.sh
 	@echo "==> Up. Front door: http://localhost:$(PUBLIC_HOST_PORT)  |  https://localhost:$(PUBLIC_HTTPS_PORT)  | Casdoor: http://localhost:8000"
+	@echo "    (Casdoor, tuwunel and Mastodon listen on $${STACK_BIND_ADDR:-127.0.0.1} only; Casdoor's admin password is CASDOOR_ADMIN_PASSWORD in tests/stack/.env once make stack-seed has run)"
 	@echo "    (https uses the per-machine CA $(STACK_TLS_DIR)/ca.crt - import it to trust, or accept the browser warning)"
 	@echo "    Logs: make stack-logs   Down: make stack-down"
+	$(if $(strip $(HEADSCALE)),@echo "    Tailnet control server (HEADSCALE=1): https://hs.$(STACK_HUGMESH_DOMAIN):$(PUBLIC_HTTPS_PORT)  |  token issuer fingerprint: make stack-mesh-token-key",)
 
 # The post-seed registration note, chosen at PARSE time by
 # SEED_COMPLETE_REGISTRATION (a command-line assignment and an environment
@@ -2087,10 +2592,10 @@ endif
 stack-seed: ## seed Casdoor identity (org+roles+app-user-bff+personas) for real SSO login; SOCIAL=1 also seeds Matrix/Mastodon
 	@echo "==> Seeding the running stack (Casdoor$(if $(strip $(SOCIAL)), + social,) tier)"
 	$(if $(strip $(SOCIAL)),,SEED_CASDOOR_ONLY=1 )$(if $(strip $(BRAND_B)),CASDOOR_BRAND_B_URL='$(BRANDB_CASDOOR)' )bash tests/stack/seed-e2e.sh
-	@echo "==> Seeded. Real SSO web login: open http://localhost:$(PUBLIC_HOST_PORT)/login and sign in with an e2e persona (e.g. e2e-admin); the shared password is in .e2e-credentials at the repo root (not printed here: this output is persisted by the Studio run log)."
+	@echo "==> Seeded. Real SSO web login: open http://localhost:$(PUBLIC_HOST_PORT)/login and sign in with an e2e persona (e.g. e2e-admin); the shared password is in .e2e-credentials at the repo root (minted NEW by every stack-seed; E2E_PASSWORD_KEEP=1 keeps the previous one) (not printed here: this output is persisted by the Studio run log)."
 	$(STACK_SEED_STAGE2_NOTE)
 
-stack-halt: ## stop the local stack but KEEP its data (identity, rooms, accounts, DBs)
+stack-halt: stack-db-env  ## stop the local stack but KEEP its data (identity, rooms, accounts, DBs)
 	# The NON-DESTRUCTIVE stop. `stack-down` below passes -v, which drops every
 	# named volume — Casdoor identity, Matrix rooms, Mastodon accounts, the phpBB
 	# board and all the BFF databases. That is the right default for a throwaway
@@ -2099,14 +2604,16 @@ stack-halt: ## stop the local stack but KEEP its data (identity, rooms, accounts
 	# whole mesh, so restarting left them unable to log in, post, or open the
 	# forum until a full re-seed. Containers and images still go; only the data
 	# survives, so `make stack-up` brings the same mesh back.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
 
-stack-down: ## stop the local stack and DROP ITS VOLUMES (destroys identity/rooms/accounts — use stack-halt to keep them)
+stack-down: stack-db-env  ## stop the local stack and DROP ITS VOLUMES (destroys identity/rooms/accounts — use stack-halt to keep them)
 	# Every profile is listed UNCONDITIONALLY (not via the PHPBB=1/AKKOMA=1
 	# knobs): `down` must reap containers started by an EARLIER `up` whose knobs
 	# this invocation does not repeat, or `make stack-down` leaves the phpbb/
 	# akkoma containers and volumes orphaned while reporting success.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
+	bash tests/stack/gen-route-access-env.sh --remove
+	bash tests/stack/gen-stack-db-env.sh --remove
 
 # stack-down PLUS the disk: the ~28 images this stack BUILT (`--rmi local` — only
 # images with no registry name, i.e. ours; never the pulled postgres/cassandra/
@@ -2115,12 +2622,22 @@ stack-down: ## stop the local stack and DROP ITS VOLUMES (destroys identity/room
 # purpose: no `docker system prune`, so nothing outside the local mesh is touched.
 # The m2 cache is a rebuildable artifact (`make stack-m2-bootstrap` re-creates it
 # from source), which is why it goes with the images rather than surviving.
-stack-clean: ## stop the local stack AND remove the images it built + the m2 registry/cache
+# STACK_CLEAN_KEEP_M2=1 keeps the registry container and its env file: the
+# container is ONE per host (m2-bootstrap.sh's fixed name), so a clean of a SECOND
+# mesh's compose project (the Studio's node-image lane runs hugmesh-img-<id> from
+# its own worktree, core/images_mesh.py) must not remove the registry the
+# checkout's hugmesh-local builds from. LocalStackNode.clean passes it for any
+# project other than the checkout's own, and for hugmesh-local itself while any
+# hugmesh-img-* project is up. Only 1/true/yes keep it; 0/false/no/empty remove it.
+STACK_CLEAN_KEEP_M2_ON = $(filter 1 true yes TRUE YES True Yes,$(strip $(STACK_CLEAN_KEEP_M2)))
+stack-clean: stack-db-env  ## stop the local stack AND remove the images it built + the m2 registry/cache
 	@echo "==> Removing the local stack: containers, volumes, and the images IT built."
 	@echo "    Pulled base images (postgres/cassandra/mastodon/...) are KEPT."
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
-	@docker rm -f $(M2_REGISTRY_NAME) >/dev/null 2>&1 || true
-	@rm -f $(STACK_M2_ENV)
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
+	bash tests/stack/gen-route-access-env.sh --remove
+	bash tests/stack/gen-stack-db-env.sh --remove
+	$(if $(STACK_CLEAN_KEEP_M2_ON),@echo "==> The private-maven registry $(M2_REGISTRY_NAME) is KEPT (STACK_CLEAN_KEEP_M2: another mesh shares it).",@docker rm -f $(M2_REGISTRY_NAME) >/dev/null 2>&1 || true)
+	$(if $(STACK_CLEAN_KEEP_M2_ON),,@rm -f $(STACK_M2_ENV))
 	@echo '==> Clean. Next bring-up is a COLD build: run "make stack-m2-bootstrap", then "make stack-up".'
 
 # Run the Playwright e2e suite (tests/e2e) against the RUNNING local stack's TLS
@@ -2247,7 +2764,7 @@ stack-onion: ## print the local mesh's Tor .onion address (needs `make stack-up 
 	  echo "stack-onion: $$f does not hold a v3 onion hostname (56 base32 chars + .onion): '$$onion'" >&2; exit 1; \
 	fi; \
 	if command -v docker >/dev/null 2>&1; then \
-	  running="$$($(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) --profile tor ps -q --status running hugmesh-tor 2>/dev/null)"; \
+	  running="$$($(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) --profile tor ps -q --status running hugmesh-tor 2>/dev/null)"; \
 	  if [ -z "$$running" ]; then \
 	    echo "stack-onion: $$f names $$onion but hugmesh-tor is NOT running — a stale readout from a container that died without cleaning up. Start it: make stack-up TOR=1" >&2; exit 1; \
 	  fi; \
@@ -2268,6 +2785,17 @@ stack-e2e-tor: ## run the @via:onion sign-in over the stack's Tor .onion (needs 
 	SNAP_BASE_URL='https://localhost:$(PUBLIC_HTTPS_PORT)' TOR_SOCKS_HOST_PORT='$(TOR_SOCKS_HOST_PORT)' \
 	  bash tests/e2e/run.sh --bdd --env docker --via onion $(if $(strip $(BDD_TAGS)),--tags '$(BDD_TAGS)',) $(BDD_ARGS)
 
+# stack-e2e-tor-domains: the PER-DOMAIN onions (hugmesh-generator#582): the
+# @via:onion-domains Gherkin scenario(s), through Tor, on a stack that has a Tor
+# domain — `make stack-up TOR=1 BRAND_B=1` mints brand B's onion beside the mesh's
+# own, and `make stack-seed` seeds brand B's persona. Its own target and tag, not
+# a variant of stack-e2e-tor: a skip fails an onion lane, so the scenario that
+# needs a second onion must never be collected by the lane that has one.
+stack-e2e-tor-domains: ## run the per-domain onion sign-in (#582) over brand B's .onion (needs stack-up TOR=1 BRAND_B=1 + stack-seed)
+	@$(E2E_READY) || exit 2
+	SNAP_BASE_URL='https://localhost:$(PUBLIC_HTTPS_PORT)' TOR_SOCKS_HOST_PORT='$(TOR_SOCKS_HOST_PORT)' \
+	  bash tests/e2e/run.sh --bdd --via onion-domains --env docker $(if $(strip $(BDD_TAGS)),--tags '$(BDD_TAGS)',) $(BDD_ARGS)
+
 # stack-tor-mechanism-check: the host-Tor MECHANISM proof (tests/stack/tor-onion-
 # e2e.sh via its census-named wrapper) — mint a real v3 onion for a loopback
 # backend and fetch it back over the PUBLIC Tor network. No docker, no root, no
@@ -2277,10 +2805,27 @@ stack-tor-mechanism-check: ## OPT-IN, needs the public Tor network + a host tor 
 	HUGMESH_TOR_E2E=1 bash tests/stack/test-tor-onion-mechanism.sh
 
 stack-logs: ## tail logs from the running local stack
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_EGRESS_FLAGS) logs -f --tail=100
+	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) logs -f --tail=100
 
 stack-ps: ## list the local stack's containers + status
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_EGRESS_FLAGS) ps
+	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) ps
+
+# Re-apply the canonical route-access seed (specs/cluster/manifests/route-access/
+# initdb/20-schema.sql) to the RUNNING stack's route-access-db, in one transaction
+# with ON_ERROR_STOP, printing counts only. compose.local.yaml mounts that file
+# into /docker-entrypoint-initdb.d, which the postgres image runs ONLY on the
+# volume's first init — so a stack brought back with stack-up after a route
+# change (a new fe /games row, a renamed pattern) silently kept the OLD table,
+# and the gateways treat the table as authoritative (they replace their baked
+# CanonicalSeed with the DB rows on every refresh). The file is designed for
+# in-place re-apply: additive INSERT … ON CONFLICT DO NOTHING (an admin's edits
+# to an existing row survive; a seed row an admin DELETED comes back — seed is
+# the floor), plus its documented mfa_required convergence under /bff/admin and
+# /bff/superadmin. stack-up runs this automatically; it is exposed for a stack
+# that is already up; like stack-up it blanks POSTGRES_HOST/ROUTE_ACCESS_CONTAINER
+# so a shell export cannot redirect it. Guard: tests/stack/test-route-access-reconcile.sh.
+stack-route-access-reconcile: stack-db-env ## re-apply the route-access seed to the running stack's route-access-db (stack-up does this itself)
+	$(STACK_ENV) POSTGRES_HOST= ROUTE_ACCESS_CONTAINER= COMPOSE_CMD='$(COMPOSE_CMD)' STACK_COMPOSE='$(STACK_COMPOSE)' bash tests/stack/route-access-reconcile.sh
 
 # ── The Gherkin (BDD) e2e lane ───────────────────────────────────────────────
 # SEPARATE targets on purpose: the `stack-e2e` recipe above is edited by other
@@ -2376,8 +2921,9 @@ stack-e2e-bdd-guards: ## OFFLINE: the Gherkin lane's axis + Studio-GUI guards (m
 # node_modules: bare node + python3, ~4s).
 .PHONY: e2e-reporter-check
 
-e2e-reporter-check: ## OFFLINE: verify the e2e reporter emits a per-spec/per-test/attachment/skip-reason summary.json
+e2e-reporter-check: ## OFFLINE: verify the e2e reporter emits a per-spec/per-test/attachment/skip-reason summary.json AND streams its live events to admin-bff's ingest (route, contract, bearer, mTLS)
 	bash tests/scripts/test-e2e-reporter-shape.sh
+	bash tests/scripts/test-e2e-reporter-ingest.sh
 
 # LIVE lane. Same preconditions as stack-e2e (stack-up + stack-seed; once:
 # make playwright-deps) when BDD_ENV=docker. SNAP_PLATFORM=rpi5|x86 narrows the
@@ -2616,5 +3162,89 @@ stack-e2e-coverage-check: stack-e2e-bdd-gen ## OFFLINE: the coverage matrix is c
 # never under out/.
 .PHONY: e2e-ungated
 
-e2e-ungated: ## MANUAL ONLY: run ALL the PREMERGE_UNGATED suites (22 of 22 by default since #347 decision 32c; E2E_UNGATED_SET=e2e for just the 8 test-e2e-* ones, ~21 min)
+e2e-ungated: ## MANUAL ONLY: run ALL the PREMERGE_UNGATED suites (24 of 24 by default since #347 decision 32c; E2E_UNGATED_SET=e2e for just the 8 test-e2e-* ones, ~21 min)
 	bash tests/scripts/run-ungated-lane.sh
+
+# builder-unmount-real-check: the x86 builder's own umount_chroot, its
+# stale-mount listing and the umount commands its refusal prints, driven against
+# REAL stacked bind mounts in a private user+mount namespace, with the build
+# system reached through eight spellings (a symlink, a space, a non-ASCII name,
+# a relative path, ...) and thirty awkward directory names decoded back from the
+# kernel's table (tests/scripts/test-builder-unmount-real.sh,
+# hugmesh-generator#659). No root, no build, no docker — but it needs
+# `unshare -Urm`, which docker's default seccomp profile blocks, so no
+# shell-suites CI container can run it: there it exits 2 SKIPPED-LOUDLY, and it
+# is listed in PREMERGE_UNGATED with that reason. Run it on a developer host.
+# The fixture-driven half of the same proof is gated pre-merge
+# (tests/scripts/test-builder-resume-safety.sh).
+.PHONY: builder-unmount-real-check
+builder-unmount-real-check: ## OPT-IN, needs unshare -Urm (a developer host, not a CI container): the builder's unmount and stale-mount refusal against real stacked binds, through awkward path spellings
+	bash tests/scripts/test-builder-unmount-real.sh
+
+# mesh-node-launcher-parity-check: the Windows launcher (clients/docker-mesh-node/
+# mesh-node.ps1) hands docker the same arguments as the Linux one (mesh-node.sh),
+# except the TUN pair Linux adds when the host has /dev/net/tun. Pester 5.6.1 runs
+# both real launchers against an argv-recording docker stub; uses pwsh if it is on
+# PATH, else the pinned PowerShell image in docker (--network none). Exit 2 =
+# SKIPPED (neither available). Gated post-merge by .gitlab-ci.yml's
+# lint:mesh-node-launcher-parity.
+.PHONY: mesh-node-launcher-parity-check
+mesh-node-launcher-parity-check: ## Windows vs Linux mesh-node launchers pass docker identical arguments (bar the TUN pair); Pester in pwsh or the PowerShell image
+	bash tests/docker-mesh-node/test-launcher-parity.sh
+
+# mesh-control-onion-live-check: OPT-IN live proof of mesh control over Tor on the REAL
+# Tor network (docs/MESH-CONTROL-OVER-TOR.md): publishes one THROWAWAY onion for a few
+# minutes, mints it with gen-provision-keys.sh, deletes every key after. Never in CI.
+.PHONY: mesh-control-onion-live-check
+mesh-control-onion-live-check: ## Mesh control over Tor, live on the real Tor network (docker, throwaway onion; opt-in)
+	bash tests/scripts/test-mesh-control-onion-live.sh
+
+# casdoor-render-boot-check: every Casdoor (systems, games, domain) rendered by its OWN
+# initContainer script inside casbin/casdoor:3.80.0 on a hostile DB password (| & / \ ' " $ %
+# # ; ? @ tab, and a newline via ALTER USER), then booted against postgres:16-alpine:
+# /api/health ok, the password in no stream, the seeded catalog present (hugmesh-generator#848).
+# Throwaway containers with unique names, removed on exit. Needs docker; exits 2 without it.
+.PHONY: casdoor-render-boot-check
+casdoor-render-boot-check: ## Every Casdoor boots on the conf its initContainer renders from a hostile Vault password (docker, throwaway)
+	bash tests/casdoor/test-casdoor-render-boot.sh
+
+# build-image-dial-identity-check: the image-gen worker (docker/build-image.sh) run end to end
+# against fake builders and a capturing curl; asserts the ingest body reports the DEVICE_ID /
+# VAULT_REF the BFF handed the Job, sends no k8sSecretName and no host key
+# (hugmesh-generator#368). No root, no network, no docker.
+.PHONY: build-image-dial-identity-check
+build-image-dial-identity-check: ## The image-gen worker's ingest body carries the BFF-minted DEVICE_ID / VAULT_REF and no k8sSecretName (offline, no root)
+	bash tests/build-image-dial-identity.sh
+
+# binpkg-reuse-report: the compile-once measurement. Reads TWO builder logs (a COLD
+# run from an empty pool, a WARM run of the same board+role after it) and prints how
+# many packages portage compiled versus merged from the shared binpkg pool, plus the
+# whole-run speedup when COLD_WALL / WARM_WALL (seconds, h:mm:ss or 1h2m3s) are given.
+# Protocol that produces the two logs: docs/BINPKG-MEASUREMENT-PLAN.md. Reads logs
+# only; touches no pool, no build tree, no network.
+#   make binpkg-reuse-report COLD=cold.log WARM=warm.log COLD_WALL=3h WARM_WALL=40m
+# _binpkg_shq: single-quote a value for the shell, so a value holding a double quote, a
+# single quote, a backtick or a $(...) cannot break out of the command line. EVERY value the
+# recipe reads goes through it, and the usage check is make-level (no shell sees the raw
+# value). make's own variable expansion still applies to a command-line value ($(VAR) in it is
+# expanded, a $(shell ...) in it is run by make itself): that is make, not this target.
+_binpkg_shq = '$(subst ','\'',$(1))'
+_binpkg_opt = $(if $($(2)),$(1) $(call _binpkg_shq,$($(2))))
+.PHONY: binpkg-reuse-report
+binpkg-reuse-report: ## compile-once speedup from two build logs (COLD=<log> WARM=<log> [COLD_WALL= WARM_WALL= MIN_REUSE= MIN_HIT_RATE=]); see docs/BINPKG-MEASUREMENT-PLAN.md
+	$(if $(and $(COLD),$(WARM)),,$(error usage: make binpkg-reuse-report COLD=<cold build log> WARM=<warm build log> [COLD_WALL=3h WARM_WALL=40m MIN_REUSE=90 MIN_HIT_RATE=95]))
+	python3 -I scripts/binpkg-reuse-report.py $(call _binpkg_opt,--cold,COLD) $(call _binpkg_opt,--warm,WARM) \
+	  $(call _binpkg_opt,--cold-wall,COLD_WALL) $(call _binpkg_opt,--warm-wall,WARM_WALL) \
+	  $(call _binpkg_opt,--min-reuse,MIN_REUSE) $(call _binpkg_opt,--min-hit-rate,MIN_HIT_RATE)
+
+# binpkg-reuse-report-check: the harness's own hermetic test (synthetic fixture logs and real-log excerpts).
+.PHONY: binpkg-reuse-report-check
+binpkg-reuse-report-check: ## test the compile-once measurement harness against synthetic fixture logs and real-log excerpts
+	bash tests/scripts/test-binpkg-reuse-report.sh
+
+# btf-kconfig-resolve-check: resolve the x86 kernel fragment against a REAL kernel source tree and read BTF back
+# out of .config (needs gcc, make, flex, bison, pahole; exits 2 rather than skipping when KERNEL_TREE is empty, not a tree, or already configured in place).
+KERNEL_TREE ?=
+.PHONY: btf-kconfig-resolve-check
+btf-kconfig-resolve-check: ## resolve the x86 kernel fragment against a real kernel tree (KERNEL_TREE=<clean tree>) and prove BTF survives olddefconfig
+	bash tests/scripts/test-btf-kconfig-resolve.sh "$(KERNEL_TREE)"

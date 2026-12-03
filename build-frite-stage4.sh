@@ -66,6 +66,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 # the build host's libcrypt provably supports it, SHA-512 crypt ($6$) fallback.
 # shellcheck source=scripts/_passhash-lib.sh
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
+# shellcheck source=scripts/_domain-idp-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
 # THE role vocabulary (scripts/_roles-lib.sh). This board has NO role axis — --role
 # is a hostname/marker validated by a slug regex only — so the lib is sourced for one
 # thing: hugmesh_role_reject_node_role, which refuses a token that NAMES a cluster
@@ -97,15 +99,41 @@ source "${SCRIPT_DIR}/scripts/_binpkg-pool-lib.sh"
 # docs/SHARED-BINPKG.md.
 # shellcheck source=scripts/_shared-assets-lib.sh
 source "${SCRIPT_DIR}/scripts/_shared-assets-lib.sh"
+# Mounts left under the build system by a crashed run are listed and refused
+# before the stage3 is extracted over them or a second bind is stacked on them
+# (#659). This cross builder shares only THAT part of the resume library with
+# the x86 builder. Its static-library restore does not apply: no clean step
+# deletes *.a here, and the aarch64 cross toolchain links against its own
+# /usr/aarch64-unknown-linux-gnu (`aarch64-unknown-linux-gnu-gcc -print-sysroot`),
+# never ${SYSROOT}. The owner gate applies to a ROOT build only: a non-root build
+# owns this sysroot by design (the stage3 is extracted with --no-same-owner
+# below), while a root build's user-owned tree would reach the image, because
+# the media this builder makes straight from the sysroot keep its owners (see
+# the resume branch of the Extract phase).
+# shellcheck source=scripts/_builder-resume-lib.sh
+source "${SCRIPT_DIR}/scripts/_builder-resume-lib.sh"
+# Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same stack
+# and helper the x86 client images bake. See scripts/_desktop-sso-lib.sh.
+# shellcheck source=scripts/_desktop-sso-lib.sh
+source "${SCRIPT_DIR}/scripts/_desktop-sso-lib.sh"
 # Seed-derived PYTHON_TARGETS/PYTHON_SINGLE_TARGET (pt_apply_seed_targets).
 # A frozen python3_NN literal is a BUG — see docs/PYTHON-TARGETS-SEED-DRIFT.md.
 # shellcheck source=scripts/_python-targets-lib.sh
 source "${SCRIPT_DIR}/scripts/_python-targets-lib.sh"
+# The Studio Desktop step (default session, extra local accounts, Flatpak apps,
+# Python targets, portage overlay). Every DC_* knob defaults to "emit nothing".
+# shellcheck source=scripts/_desktop-config-lib.sh
+source "${SCRIPT_DIR}/scripts/_desktop-config-lib.sh"
+# shellcheck source=scripts/_extra-drivers-lib.sh
+source "${SCRIPT_DIR}/scripts/_extra-drivers-lib.sh"
 # shellcheck source=scripts/_portage-config-lib.sh
 source "${SCRIPT_DIR}/scripts/_portage-config-lib.sh"
 # ── BEGIN shared block: SELinux node-policy lib ───────────────────────────────
 # shellcheck source=scripts/_selinux-policy-lib.sh
 source "${SCRIPT_DIR}/scripts/_selinux-policy-lib.sh"
+# Whether this image carries SELinux, worded the same in every build summary and
+# in publish-manifest.json (riscv64 ships "no SELinux"; hugmesh-generator#1059).
+source "${SCRIPT_DIR}/scripts/_selinux-posture-lib.sh"
 # ── END shared block: SELinux node-policy lib ─────────────────────────────────
 # Requested-atom completeness gate (cross-build twin of build-x86-host-stage4.sh's
 # in-chroot gate, PR #461/#465): after the --keep-going payload emerge, every
@@ -156,6 +184,11 @@ PACKAGES_ONLY=false   # --packages-only: prebuild the per-board binpkg pool then
 # never a Studio field. NB: it can NOT bypass the kernel tier (a kernel-less
 # image is unbootable, not degraded; --skip-kernel is the only kernel opt-out).
 ALLOW_MISSING_PACKAGES=false
+# --linux-firmware / --no-linux-firmware (DEFAULT ON) and --extra-drivers LIST: the DESKTOP
+# role's firmware package and "Additional drivers" (scripts/_extra-drivers-lib.sh). Cluster
+# node roles ignore both.
+LINUX_FIRMWARE=true
+EXTRA_DRIVERS=""
 # --no-emerge-plan : skip the read-only `--pretend` plan-preview pass that runs
 # before the system and image emerges (scripts/_emerge-plan-lib.sh). The pass
 # is a SECOND full dependency resolution per planned section — real, unmeasured
@@ -240,6 +273,8 @@ DEFAULT_USER="frite"
 STANDALONE=false        # --standalone : local user, no mesh, LUKS2 FDE on install
 LOCAL_USER=""           # --local-user NAME : the standalone local login account
 LOCAL_USER_PASS=""      # --local-pass PASS : plaintext; hashed at build, never baked raw
+LOCAL_PASS_FILE=""      # --local-pass-file FILE : the same password read from a file (keeps it off argv)
+LOCAL_ADMIN=false       # --local-admin : the local login account is an administrator (sudo); without it, it is not, on ANY image
 ENCRYPT_ROOT=false      # --encrypt-root : installer LUKS2-encrypts the target root; auto-on for --standalone
 LUKS_PASS=""            # --luks-pass : OPTIONAL unattended passphrase (lands on the installer ISO — warned)
 
@@ -259,9 +294,30 @@ DLV_OFFLINE_KEYRING="${DLV_OFFLINE_KEYRING:-${SCRIPT_DIR}/scripts/gentoo-release
 # Mesh VPN (installed as upstream static arm64 binaries, not emerged) — IDENTICAL
 # to the Pi5 client image so the Frite joins the same headscale/tailscale mesh.
 HEADSCALE_VERSION="0.23.0"
+# Opt-in: ALSO list Tailscale's public DERP map in headscale. Default OFF: the pki
+# node's headscale runs its embedded relay only, so the mesh starts and relays
+# offline (docs/HEADSCALE-DERP.md). --headscale-public-derp or env/brand.conf
+# HEADSCALE_PUBLIC_DERP=true bakes /etc/hugmesh/headscale-public-derp.
+HEADSCALE_PUBLIC_DERP="${HEADSCALE_PUBLIC_DERP:-false}"
 TAILSCALE_VERSION="1.78.1"
 SKIP_MESH=false
 SKIP_TAILSCALE=false
+# --with-tailscale / --no-tailscale are EXPLICIT operator choices that outrank the
+# posture defaults (x86 MESH_FORCED parity: --standalone turns the tailnet OFF
+# unless --with-tailscale forced it back ON — a standalone desktop that still sits
+# on a tailnet without any mesh association, the operator's "situation 2").
+MESH_FORCED=""
+# The LIVE / INSTALLER media are raw MBR+FAT32 .img files (what the board's u-boot
+# distro-boot can actually read — it has no ISO9660 driver). --medium-iso ADDS the
+# old ISO9660 twin next to the .img for a consumer that explicitly wants one.
+MEDIUM_ISO=false
+# Greeter SSO (the Casdoor/OIDC device-flow sign-in at lightdm, plus the baked
+# desktop-governance templates that make a KEYS-provisioned image GOVERNED).
+# ON for a mesh client; --standalone turns it OFF unless --with-sso says
+# otherwise (same posture rule as build-x86-host-stage4.sh SSO_FORCED).
+SKIP_SSO=false
+SSO_FORCED=""
+SSO_ISSUER=""           # --sso-issuer URL (https); default https://id.<cluster domain>
 
 # --print-plan: resolve + validate everything, print the machine-greppable build
 # plan (one PLAN_KEY=VALUE per line) and exit 0 BEFORE any mutation (no root, no
@@ -321,6 +377,10 @@ OPTIONS
                                     desktop to onboard eMMC/SD.
     --live              shorthand for --flavor live.
     --installer         shorthand for --flavor installer.
+    --medium-iso        ALSO emit the old ISO9660 twin (.live.iso / .installer.iso)
+                        next to each raw .img. The .img (MBR + FAT32, label
+                        FRITE_LIVE / FRITE_INST) is what u-boot distro-boot can
+                        read; the ISO is for consumers that explicitly want one.
 
   Desktop
     --desktop light|none   light (DEFAULT) = the LEAN LXDE desktop set;
@@ -328,6 +388,10 @@ OPTIONS
 
   Branding / env / system  (same knobs as the other builders)
     --brand / --brand-title / --org / --cluster-domain / --env test|prod
+    --domain-idp DOMAIN=own|superdomain   (repeatable) Casdoor for DOMAIN's sign-in:
+        own = a dedicated instance, superdomain = the mesh's (default; bakes
+        nothing). Only `own` is baked: /etc/hugmesh/domain-idp. DOMAIN must be
+        a lowercase DNS name and not --cluster-domain. See docs/DOMAIN-IDP.md.
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -344,7 +408,27 @@ OPTIONS
 
   Mesh / radios  (same as the Pi5 builder)
     --headscale-version / --tailscale-version / --skip-mesh / --skip-tailscale
+    --mesh-control-transport lan
+        Only lan here: this builder cannot bake Tor, so a Tor transport is
+        refused (docs/MESH-CONTROL-OVER-TOR.md). (env: MESH_CONTROL_TRANSPORT)
+    --headscale-public-derp  Also list Tailscale's public DERP map (default: the
+                            embedded relay only — offline-first, docs/HEADSCALE-DERP.md).
+    --with-tailscale | --no-tailscale   Force the tailnet agent ON/OFF. Outranks
+                        the --standalone default (mesh OFF): --standalone
+                        --with-tailscale = a local-login desktop that keeps the
+                        tailnet client (so the greeter SSO can reach an IdP over
+                        it) without any mesh association; the image stays
+                        standalone (ungoverned).
     --enable-wifi / --enable-bluetooth   (off by default; the boards have no radio)
+    --with-sso | --no-sso | --skip-sso   Force the Casdoor/OIDC greeter sign-in ON/OFF.
+                          Default ON (mesh client); --standalone turns it off unless
+                          --with-sso. ON bakes /etc/hugmesh/desktop-governance (a
+                          KEYS-provisioned image is then GOVERNED: sudo via the
+                          desktop-sudo SSO claim). The local password login is
+                          always kept; with SSO off the greeter says so.
+    --sso-issuer URL      The IdP for the greeter SSO sign-in (https://HOST[/PATH];
+                          default https://id.<domain>). Implies --with-sso. An
+                          admin can change it later: sso-greeter configure.
 
   Standalone (local user, no mesh, LUKS2 FDE on install)
     --standalone         No mesh; a local user logs in with a build-time
@@ -355,6 +439,9 @@ OPTIONS
     --local-pass PASS    Plaintext; hashed at build (yescrypt, $6$ fallback), never
                           baked raw. Omit it and a random one-time password is
                           minted + printed once at first boot instead.
+    --local-admin         Make the local login account an administrator (sudo).
+                          Without it the account is NOT one on any image, and
+                          root stays locked.
     --encrypt-root        install-frite.sh LUKS2-encrypts the target root and
                           prompts for a passphrase at install time; auto-on
                           for --standalone. Composable onto a plain (non
@@ -371,6 +458,14 @@ OPTIONS
                         Cannot bypass the kernel check (a kernel-less image
                         cannot boot; use --skip-kernel to deliberately build
                         without one). Read the missing-atom list first.
+
+    --linux-firmware | --no-linux-firmware
+
+        DESKTOP role: include sys-kernel/linux-firmware (Wi-Fi/Bluetooth/camera blobs). DEFAULT ON.
+
+    --extra-drivers LIST
+
+        DESKTOP role "Additional drivers": comma list of ids from scripts/_extra-drivers-lib.sh.
 
     --no-emerge-plan
                         Skip the read-only --pretend plan preview emitted
@@ -444,6 +539,9 @@ while [[ $# -gt 0 ]]; do
         --allow-missing-packages) ALLOW_MISSING_PACKAGES=true; shift ;;
         # Skip the read-only --pretend plan preview (see EMERGE_PLAN_ENABLED).
         --no-emerge-plan) EMERGE_PLAN_ENABLED=false; shift ;;
+        --linux-firmware|--no-linux-firmware)
+            [ "$1" = "--linux-firmware" ] && LINUX_FIRMWARE=true || LINUX_FIRMWARE=false; shift ;;
+        --extra-drivers)     EXTRA_DRIVERS="$2"; shift 2 ;;
         --build-subdir)       BUILD_SUBDIR="$2";          shift 2 ;;
         -s|--specs-dir)       SPECS_DIR="$2";             shift 2 ;;
         -t|--target)          CROSS_TARGET="$2";          shift 2 ;;
@@ -467,6 +565,7 @@ while [[ $# -gt 0 ]]; do
         --env)                ENV="$2";                   shift 2 ;;
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2";   shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
+        --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -475,6 +574,8 @@ while [[ $# -gt 0 ]]; do
         --standalone)         STANDALONE=true;            shift   ;;
         --local-user)         LOCAL_USER="$2";             shift 2 ;;
         --local-pass|--local-user-password) LOCAL_USER_PASS="$2"; shift 2 ;;
+        --local-pass-file)    LOCAL_PASS_FILE="$2"; case "$2" in /*) ;; *) LOCAL_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
+        --local-admin)        LOCAL_ADMIN=true; shift ;;
         --encrypt-root)       ENCRYPT_ROOT=true;          shift   ;;
         --luks-pass|--root-unlock-pass) LUKS_PASS="$2";   shift 2 ;;
         # DEPRECATED no-ops: images no longer bake a fallback password (random
@@ -485,14 +586,33 @@ while [[ $# -gt 0 ]]; do
         # User package deltas (validated + mandatory-floor-checked below); -p stays
         # the frozen legacy extra-packages spelling, --packages-add is the new one.
         --packages-add)       PACKAGES_ADD="$2";          shift 2 ;;
+        # ── Studio Desktop step (scripts/_desktop-config-lib.sh) ──
+        --default-session)       DC_DEFAULT_SESSION="$2"; shift 2 ;;
+        --extra-local-users)     DC_EXTRA_USERS="$2";     shift 2 ;;
+        --extra-local-pass-file) DC_EXTRA_PASS_FILE="$2"; case "$2" in /*) ;; *) DC_EXTRA_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
+        --flatpak-apps)          DC_FLATPAK_APPS="$2";    shift 2 ;;
+        --flatpak-remotes)       DC_FLATPAK_REMOTES="$2"; shift 2 ;;
+        --python-extra-targets)  PT_EXTRA_TARGETS="$2";   shift 2 ;;
+        --python-single-target)  PT_SINGLE_TARGET="$2";   shift 2 ;;
+        --package-use)           DC_PACKAGE_USE="$2";     shift 2 ;;
+        --accept-keywords)       DC_ACCEPT_KEYWORDS="$2"; shift 2 ;;
         --packages-drop)      PACKAGES_DROP="$2";         shift 2 ;;
         --headscale-version)  HEADSCALE_VERSION="$2";     shift 2 ;;
+        --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
+        --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";     shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;           shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;      shift   ;;
         --permit-root-login)  PERMIT_ROOT_LOGIN="$2";     shift 2 ;;
-        --skip-mesh)          SKIP_MESH=true;             shift   ;;
+        --skip-mesh)          SKIP_MESH=true; MESH_FORCED=off; shift ;;
         --skip-tailscale)     SKIP_TAILSCALE=true;        shift   ;;
+        --with-tailscale)     SKIP_MESH=false; SKIP_TAILSCALE=false; MESH_FORCED=on; shift ;;
+        --with-mesh)          SKIP_MESH=false; SKIP_TAILSCALE=false; MESH_FORCED=on; shift ;;
+        --no-tailscale|--no-mesh)     SKIP_MESH=true; SKIP_TAILSCALE=true; MESH_FORCED=off; shift ;;
+        --medium-iso)         MEDIUM_ISO=true;            shift   ;;
+        --skip-sso|--no-sso)  SKIP_SSO=true;  SSO_FORCED=off; shift ;;
+        --with-sso)           SKIP_SSO=false; SSO_FORCED=on;  shift ;;
+        --sso-issuer)         SSO_ISSUER="${2:-}";        shift 2 ;;
         --skip-kernel)        SKIP_KERNEL=true;           shift   ;;
         --image-only)         IMAGE_ONLY=true; SKIP_KERNEL=true; shift ;;
         --img-size)           ROOT_MiB="$2";              shift 2 ;;
@@ -511,6 +631,20 @@ while [[ $# -gt 0 ]]; do
         *)  err "Unexpected argument: $1"; echo "    Run with --help for usage." >&2; exit 1 ;;
     esac
 done
+# --headscale-public-derp / HEADSCALE_PUBLIC_DERP: one spelling, checked before any work.
+case "${HEADSCALE_PUBLIC_DERP}" in
+    true|1|yes|on)   HEADSCALE_PUBLIC_DERP=true ;;
+    false|0|no|off|"") HEADSCALE_PUBLIC_DERP=false ;;
+    *) err "HEADSCALE_PUBLIC_DERP must be true or false (got '${HEADSCALE_PUBLIC_DERP}')"; exit 1 ;;
+esac
+# --mesh-control-transport / MESH_CONTROL_TRANSPORT (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md):
+# lan (the default) changes nothing; a Tor transport needs tor + the relay on the image.
+MESH_CONTROL_TRANSPORT="${MESH_CONTROL_TRANSPORT:-lan}"
+case "${MESH_CONTROL_TRANSPORT}" in
+    lan) ;;
+    lan+onion|onion) err "--mesh-control-transport ${MESH_CONTROL_TRANSPORT}: this builder cannot bake Tor (only the x86 and rpi5 builders can) — use lan here (docs/MESH-CONTROL-OVER-TOR.md)"; exit 1 ;;
+    *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
+esac
 
 # Default work directory: ./out under CWD (local + gitignored)
 [ -z "${WORK_DIR}" ] && WORK_DIR="$(pwd)/out"
@@ -582,7 +716,7 @@ fi
 # names a cluster NODE role (or an alias of one) is a mistake, not a marker: it asks
 # for an image this board does not build. Custom markers stay available via
 # --hostname. See scripts/_roles-lib.sh.
-hugmesh_role_reject_node_role "${ROLE}" || exit 1
+hugmesh_role_reject_node_role "${ROLE}" frite || exit 1
 if [ -z "${HOSTNAME}" ]; then
     HOSTNAME="$(hugmesh_role_hostname frite "${ROLE}" "${BRAND}")"
 fi
@@ -591,20 +725,53 @@ fi
 # cluster tree, so --standalone only needs to turn mesh off, set up a local
 # user, and force disk encryption + the installer flavor — mirrors
 # build-x86-host-stage4.sh's STANDALONE posture block exactly) ─────────────
+# --sso-issuer names the IdP, so it means SSO ON (also on a standalone desktop,
+# whose default is off); with --no-sso/--skip-sso it is a contradiction.
+if [ -n "${SSO_ISSUER}" ]; then
+    [ "${SSO_FORCED}" = off ] && { err "--sso-issuer conflicts with --no-sso/--skip-sso"; exit 1; }
+    [[ "${SSO_ISSUER}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] \
+        || { err "--sso-issuer must be https://HOST[:PORT][/PATH] (got '${SSO_ISSUER}')"; exit 1; }
+    SSO_FORCED=on; SKIP_SSO=false
+fi
 if ${STANDALONE}; then
-    SKIP_MESH=true
-    SKIP_TAILSCALE=true
+    # Default posture is mesh-OFF. --with-tailscale keeps the tailnet client
+    # (the mesh binaries + tailscaled) so the greeter SSO can reach an IdP over a
+    # tailnet. It does NOT associate the device with a mesh: the SSO posture stays
+    # standalone (ungoverned), and the device joins a tailnet only when an admin
+    # runs `tailscale up --login-server=...` (or a KEYS stick provisions it).
+    if [ "${MESH_FORCED}" = on ]; then
+        ${SKIP_TAILSCALE} && { err "--with-tailscale conflicts with --skip-tailscale"; exit 1; }
+    else
+        SKIP_MESH=true
+        SKIP_TAILSCALE=true
+    fi
+    # SSO off by default on a standalone box; an explicit --with-sso keeps the
+    # greeter sign-in (it then needs the IdP reachable, e.g. over a tailnet).
+    [ "${SSO_FORCED}" = on ] || SKIP_SSO=true
     [ -z "${LOCAL_USER}" ] && LOCAL_USER="${DEFAULT_USER}"
     ENCRYPT_ROOT=true           # the INSTALLED system is LUKS2 full-disk encrypted
     BUILD_INSTALLER=true        # guarantee the installer artifact (the FDE path)
-    info "STANDALONE desktop: no mesh; local user '${LOCAL_USER}'; LUKS2 FDE on install"
+    info "STANDALONE desktop: $([ "${MESH_FORCED}" = on ] && echo 'tailnet client kept (--with-tailscale), no mesh association' || echo 'no mesh'); greeter SSO $(${SKIP_SSO} && echo off || echo on); local user '${LOCAL_USER}'; LUKS2 FDE on install"
 fi
+
+# tailscaled version floor (scripts/_download-lib.sh): the shared init script passes
+# --no-logs-no-support, which tailscaled only accepts from 1.32.0 on. Refuse an older
+# --tailscale-version HERE, after the --standalone posture above has settled whether
+# tailscale ships at all and before any download, instead of shipping a mesh client
+# that exits on an unknown flag.
+${SKIP_MESH} || ${SKIP_TAILSCALE} || dlv_tailscale_version_ok "${TAILSCALE_VERSION}" || exit 1
 # --encrypt-root composed onto a plain (non-standalone) build also needs the
 # installer flavor — LUKS is laid down by install-frite.sh, not the live medium.
 ${ENCRYPT_ROOT} && BUILD_INSTALLER=true
 
 # ── Standalone local-user password → build-time hash (never baked in plaintext,
 # mirrors build-x86-host-stage4.sh) ─────────────────────────────────────────
+# --local-pass-file: the login password arrives in a 0600 file (Studio/TUI), never
+# on argv. Read it here, before hashing; the file itself is the caller's to remove.
+if [ -n "${LOCAL_PASS_FILE}" ]; then
+    LOCAL_USER_PASS="$(ph_read_pass_file "${LOCAL_PASS_FILE}")" \
+        || { err "--local-pass-file ${LOCAL_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
+fi
 LOCAL_PASSHASH=""
 if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
     [ -n "${LOCAL_USER}" ] && DEFAULT_USER="${LOCAL_USER}"
@@ -620,7 +787,7 @@ if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
             *)      info "Standalone local user '${DEFAULT_USER}': password hashed at build time (SHA-512 crypt fallback — build-host libcrypt lacks yescrypt; plaintext not baked)." ;;
         esac
     else
-        ${STANDALONE} && warn "Standalone build with no --local-pass: a RANDOM one-time password is minted at first boot (printed once to console)."
+        ${STANDALONE} && warn "Standalone build with no --local-pass: a real build refuses this on a desktop (no login would exist behind the greeter)."
     fi
 fi
 
@@ -661,6 +828,9 @@ _require_match "--brand"          "${BRAND}"          "${_RE_SLUG}"
 _require_match "--org"            "${ORG}"            "${_RE_ORG}"
 _require_match "--cluster-domain" "${CLUSTER_DOMAIN}" "${_RE_DNS}"
 [ -n "${SUPERDOMAIN}" ] && _require_match "--superdomain" "${SUPERDOMAIN}" "${_RE_DNS}"
+# --domain-idp (#509): vocabulary + DNS shape were checked as each flag was read; this is
+# the cross-check against --cluster-domain.
+domain_idp_check "${CLUSTER_DOMAIN}" ""
 _require_match "--hostname"       "${HOSTNAME}"       "${_RE_DNS}"
 _require_match "--user"           "${DEFAULT_USER}"   "${_RE_USER}"
 _require_match "--brand-title"    "${BRAND_TITLE}"    "${_RE_TITLE}"
@@ -767,6 +937,7 @@ render_template() {
         -e "s|@@DEFAULT_USER@@|$(_sed_rep_escape "${DEFAULT_USER}")|g" \
         -e "s|@@STANDALONE@@|$(_sed_rep_escape "${STANDALONE}")|g" \
         -e "s|@@LOCAL_PASSHASH@@|$(_sed_rep_escape "${LOCAL_PASSHASH}")|g" \
+        -e "s|@@LOCAL_ADMIN@@|$(_sed_rep_escape "${LOCAL_ADMIN}")|g" \
         -e "s|@@BRAND@@|$(_sed_rep_escape "${BRAND}")|g" \
         -e "s|@@BRAND_TITLE@@|$(_sed_rep_escape "${BRAND_TITLE}")|g" \
         -e "s|@@DOMAIN@@|$(_sed_rep_escape "${CLUSTER_DOMAIN}")|g" \
@@ -909,7 +1080,25 @@ rebrand_sysroot() {
         # agreement with what the served render produces. Default brand: the whole
         # function early-returns, so this is a byte no-op.
         # Pinned by tests/scripts/test-eso-remoteref-brand.sh.
+        # Filesystem paths on the IMAGE (/etc/hugmesh, /usr/sbin/hugmesh-*,
+        # /var/log/hugmesh-*, ...) are never renamed by a rebrand, so a path
+        # literal must not be either: hidden behind @@SDSYSFSPATH@@ first,
+        # restored last (bootstrap.sh read /etc/<org>/release-state and a cron
+        # ran /usr/sbin/<brand>-node-storage-reconcile, neither of which exists).
         sed -i \
+            -e "s#/etc/hugmesh#/etc/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/lib/hugmesh#/var/lib/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/log/hugmesh#/var/log/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/cache/hugmesh#/var/cache/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/lib/hugmesh#/usr/lib/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/libexec/hugmesh#/usr/libexec/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/sbin/hugmesh#/usr/sbin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/bin/hugmesh#/usr/bin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/local/sbin/hugmesh#/usr/local/sbin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/local/bin/hugmesh#/usr/local/bin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/share/hugmesh#/usr/share/@@SDSYSFSPATH@@#g" \
+            -e "s#/run/hugmesh#/run/@@SDSYSFSPATH@@#g" \
+            -e "s#/opt/hugmesh#/opt/@@SDSYSFSPATH@@#g" \
             -e "s|\(~1vault-base, value: \"\)hugmesh\(\"\)|\1@@SDSYSVAULTBASE@@\2|g" \
             -e "s|\(vault-base: \"\)hugmesh\(\"\)|\1@@SDSYSVAULTBASE@@\2|g" \
             -e "s|^hugmesh\.net/|@@SDSYSKEY@@/|g" \
@@ -925,6 +1114,7 @@ rebrand_sysroot() {
             -e "s|@@SDSYSKEYESC@@/|hugmesh\\\\.net/|g" \
             -e "s|@@SDSYSKEY@@/|hugmesh.net/|g" \
             -e "s|@@SDSYSVAULTBASE@@|${_brand}|g" \
+            -e "s#@@SDSYSFSPATH@@#hugmesh#g" \
             "${f}"
     done < <(find "${SYSROOT}/etc/hugmesh" -type f -print0 2>/dev/null)
 }
@@ -948,6 +1138,11 @@ _validate_pkg_atoms() { # LABEL VALUE
         [[ "${_a}" =~ ${_PKG_ATOM_RE} ]] || { err "invalid ${_lbl} atom: '${_a}' — want a category/name atom (e.g. app-editors/vim)"; exit 1; }
     done
 }
+# ── Studio Desktop step: validate every DC_* flag at ARGV time; fold its
+# Flatpak dependency into --packages-add (last-wins: folded ONCE, here).
+dc_validate "build-frite" arm64 "$([ "${DESKTOP}" = "light" ] && echo true || echo false)" false "LXDE" "" "${LOCAL_USER:-${DEFAULT_USER}}" \
+    || { err "Desktop-step flags rejected (see above)"; exit 1; }
+PACKAGES_ADD="$(dc_fold_packages_add "${PACKAGES_ADD}")"
 _validate_pkg_atoms --packages-add  "${PACKAGES_ADD}"
 _validate_pkg_atoms --packages-drop "${PACKAGES_DROP}"
 # Tier-1 mandatory atoms (the payload essentials this appliance builder always
@@ -987,8 +1182,12 @@ if ${PRINT_PLAN}; then
     _plan DESKTOP            "${DESKTOP}"
     _plan GPU_DRIVER         "lima"   # Amlogic GXL Mali-450 → mainline lima (fixed for this platform)
     _ARTS="stage4.tar.xz"
-    ${BUILD_LIVE}      && _ARTS="${_ARTS},live.iso"
-    ${BUILD_INSTALLER} && _ARTS="${_ARTS},installer.iso"
+    ${BUILD_LIVE}      && _ARTS="${_ARTS},live.img"
+    ${BUILD_INSTALLER} && _ARTS="${_ARTS},installer.img"
+    if ${MEDIUM_ISO}; then
+        ${BUILD_LIVE}      && _ARTS="${_ARTS},live.iso"
+        ${BUILD_INSTALLER} && _ARTS="${_ARTS},installer.iso"
+    fi
     _plan ARTIFACTS          "${_ARTS}"
     _plan ARTIFACT_PREFIX    "${BRAND}-frite-${FRITE_BOARD}-arm64-${ROLE}-${ENV}-<timestamp>"
     _plan WORK_DIR           "${WORK_DIR}"
@@ -1006,17 +1205,40 @@ if ${PRINT_PLAN}; then
     _plan BRAND              "${BRAND}"
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
+    domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     _plan HOSTNAME           "${HOSTNAME}"
     _plan OPTIONAL_SERVICES  "none"   # lean desktop client: no baked cluster tree
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan STANDALONE         "${STANDALONE}"
+    _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
+    _plan SSO_ISSUER         "$(${SKIP_SSO} && echo none || echo "${SSO_ISSUER:-https://id.${CLUSTER_DOMAIN}}")"
     _plan ENCRYPT_ROOT       "${ENCRYPT_ROOT}"
     _plan LUKS_PASS          "$([ -n "${LUKS_PASS}" ] && echo REDACTED || echo none)"
     _plan LOCAL_USER         "${LOCAL_USER:-$DEFAULT_USER}"
     _plan LOCAL_PASS         "$([ -n "${LOCAL_PASSHASH}" ] && echo REDACTED || echo none)"
     _plan KERNEL             "mainline-arm64 (defconfig=${FRITE_DEFCONFIG} + hardened-desktop.config)"
-    _plan FLAGS_EFFECTIVE    "env=${ENV} board=${FRITE_BOARD} flavor=${_EFF_FLAVOR} desktop=${DESKTOP} img_size=${ROOT_MiB} grow=${GROW_POLICY} compress=${COMPRESS_IMG} compress_level=${COMPRESS_LEVEL} resume=${RESUME} skip_kernel=${SKIP_KERNEL} skip_uboot=${SKIP_UBOOT} skip_mesh=${SKIP_MESH} skip_tailscale=${SKIP_TAILSCALE} permit_root_login=${PERMIT_ROOT_LOGIN} enable_wifi=${ENABLE_WIFI} enable_bluetooth=${ENABLE_BLUETOOTH} standalone=${STANDALONE} encrypt_root=${ENCRYPT_ROOT}"
+    _plan FLAGS_EFFECTIVE    "env=${ENV} board=${FRITE_BOARD} flavor=${_EFF_FLAVOR} desktop=${DESKTOP} img_size=${ROOT_MiB} grow=${GROW_POLICY} compress=${COMPRESS_IMG} compress_level=${COMPRESS_LEVEL} resume=${RESUME} skip_kernel=${SKIP_KERNEL} skip_uboot=${SKIP_UBOOT} skip_mesh=${SKIP_MESH} skip_tailscale=${SKIP_TAILSCALE} permit_root_login=${PERMIT_ROOT_LOGIN} enable_wifi=${ENABLE_WIFI} enable_bluetooth=${ENABLE_BLUETOOTH} standalone=${STANDALONE} encrypt_root=${ENCRYPT_ROOT} mesh_forced=${MESH_FORCED:-none} medium_iso=${MEDIUM_ISO}"
+    while read -r _dck _dcv; do _plan "${_dck}" "${_dcv}"; done < <(dc_plan_lines)
     exit 0
+fi
+
+# ── A standalone DESKTOP needs its login password (real builds only) ──────────
+# Root is locked and there is no KEYS stick or SSO, so the --local-pass account is
+# the only way in, and its first-boot random one-time password goes to a console
+# that sits behind the graphical greeter. The Studio and the TUI refuse this
+# before dispatch; this is the same refusal for the CLI/Makefile path. After
+# --print-plan, so the plan channel (and matrix.tsv) still describe the config.
+if ${STANDALONE} && [ -z "${LOCAL_PASSHASH}" ]; then
+    err "--standalone desktop build with no --local-pass/--local-pass-file: the image would boot to a greeter nobody can log in to (root is locked; no KEYS stick, no SSO). Pass --local-pass-file FILE (preferred: keeps the password off the process list) or --local-pass PASS."
+    exit 1
+fi
+
+# ── Admin is opt-in (operator rule: the local login account is not admin unless asked) ──
+# Without --local-admin the local account (or the keyless fallback account) is NOT in
+# wheel and has no sudoers grant; root stays locked. Say so at build time so a box
+# nobody can administer is never a surprise (first boot says it on the console too).
+if ! ${LOCAL_ADMIN}; then
+    warn "No --local-admin: the local login account will NOT be an administrator. On a standalone or keyless (no KEYS stick) boot root is locked, so nobody on the device can use sudo; pass --local-admin to make the local account the administrator (docs/STANDALONE-DESKTOP.md)."
 fi
 
 # ── Stage4 package-set resolver (single source of truth) ──────────────────────
@@ -1090,24 +1312,38 @@ banner "Verifying prerequisites"
 [ -d "${SHARED_SPECS}" ] || { err "Shared specs directory not found: ${SHARED_SPECS}"; exit 1; }
 info "Frite specs:  ${SPECS_DIR}"
 info "Shared specs: ${SHARED_SPECS}"
-for tool in "${CROSS_TARGET}-gcc" "${CROSS_TARGET}-strip" curl tar file; do
+for tool in "${CROSS_TARGET}-gcc" "${CROSS_TARGET}-strip" curl tar file getfattr; do
     command -v "${tool}" &>/dev/null || { err "${tool} not found in PATH."; exit 1; }
 done
+# The LIVE / INSTALLER media are assembled ROOTLESS from regular files (sfdisk +
+# mkfs.vfat + mtools, see build_frite_medium): a missing tool must fail here, not
+# after the multi-hour cross build.
+if ${BUILD_LIVE} || ${BUILD_INSTALLER}; then
+    for tool in sfdisk mkfs.vfat mcopy mdir; do
+        command -v "${tool}" &>/dev/null || { err "${tool} not found in PATH — the LIVE/INSTALLER .img media are assembled with sfdisk (sys-apps/util-linux), mkfs.vfat (sys-fs/dosfstools) and mtools (sys-fs/mtools)."; exit 1; }
+    done
+    if ${MEDIUM_ISO}; then
+        command -v xorriso &>/dev/null || { err "--medium-iso needs xorriso (dev-libs/libisoburn) to wrap the ISO9660 twin."; exit 1; }
+    fi
+fi
 
-# ── Cross-dracut (--encrypt-root) fail-FAST preflight ───────────────
-# An --encrypt-root Frite installer needs an arm64 disk-boot initramfs, generated
-# by chrooting into the target sysroot under qemu-aarch64. Detect a usable
-# qemu-aarch64 NOW rather than after the multi-hour @stage4/kernel build. Runs
-# only on a real build (after --print-plan), so matrix.tsv stays byte-identical.
-# The post-build refusal remains the fail-SAFE backstop.
-if ${ENCRYPT_ROOT} && ${BUILD_INSTALLER} && { ! ${SKIP_KERNEL} || ${IMAGE_ONLY}; }; then
+# ── qemu-aarch64 chroot fail-FAST preflight ──────────────────────────
+# EVERY Frite build chroots into the aarch64 sysroot under qemu-aarch64 at least
+# once: the build-time SELinux labelling (semodule + setfiles + matchpathcon run
+# INSIDE the sysroot, exactly as the x86 builder runs them in its chroot — see
+# "BUILD-TIME SELINUX LABELS" below) and, for --encrypt-root, the arm64 disk-boot
+# initramfs. Detect a usable qemu-aarch64 NOW rather than after the multi-hour
+# @stage4/kernel build. Runs only on a real build (after --print-plan), so
+# matrix.tsv stays byte-identical. The post-build refusals remain the fail-SAFE
+# backstop. (--packages-only exits before any of this and is exempt.)
+if ! ${PACKAGES_ONLY}; then
     dracut_cross_register_qemu || true
     if ! dracut_cross_preflight_ok; then
-        err "--encrypt-root on ${BRAND}-${FRITE_BOARD}-${ROLE} (if this build came from a multi-image mesh worklist, THIS node image is the affected one) needs the arm64 disk-boot initramfs, but no usable cross-dracut strategy is available: ${DRACUT_CROSS_BINFMT_NODE} is not registered and/or $(dracut_cross_qemu_interp) is missing/not executable."
+        err "${BRAND}-${FRITE_BOARD}-${ROLE} (if this build came from a multi-image mesh worklist, THIS node image is the affected one) needs a usable qemu-aarch64 chroot — build-time SELinux labelling of the sysroot$(${ENCRYPT_ROOT} && echo ' and the --encrypt-root arm64 disk-boot initramfs') — but none is available: ${DRACUT_CROSS_BINFMT_NODE} is not registered and/or $(dracut_cross_qemu_interp) is missing/not executable."
         err "Fix: rebuild the builder image so it ships a static qemu-aarch64 (make docker-image — Dockerfile.build FINAL stage now emerges app-emulation/qemu[static-user] QEMU_USER_TARGETS=aarch64) AND run the build in a --privileged container so binfmt_misc can be mounted/registered. Refusing now BEFORE the multi-hour @stage4/kernel build rather than after."
         exit 1
     fi
-    info "cross-dracut preflight OK: qemu-${DRACUT_CROSS_QEMU_ARCH} registered ($(dracut_cross_qemu_interp)); the arm64 disk-boot initramfs is buildable via qemu-chroot."
+    info "qemu-chroot preflight OK: qemu-${DRACUT_CROSS_QEMU_ARCH} registered ($(dracut_cross_qemu_interp)); the sysroot can be labelled in-chroot$(${ENCRYPT_ROOT} && echo ' and the arm64 disk-boot initramfs is buildable')."
 fi
 
 # ── General missing-qemu preflight (t=0 instead of t=40min) ─────────
@@ -1259,6 +1495,9 @@ command -v m4               &>/dev/null || HOST_POLICY_TOOLS+=(sys-devel/m4)
 # these on the ROOT!=/ merge (session 20260716-160638-f8c153).
 command -v sefcontext_compile &>/dev/null || HOST_POLICY_TOOLS+=(sys-libs/libselinux)
 command -v semodule           &>/dev/null || HOST_POLICY_TOOLS+=(sys-apps/policycoreutils)
+# Refresh the Gentoo tree before ANY emerge of this image (host tools, @system, payload): a build
+# must resolve against the newest tree, not the one frozen into the builder image.
+pcs_sync_portage_tree
 if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
     readarray -t HOST_POLICY_TOOLS < <(printf '%s\n' "${HOST_POLICY_TOOLS[@]}" | sort -u)
     if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ] && command -v emerge &>/dev/null; then
@@ -1277,27 +1516,27 @@ if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
         exit 1
     fi
 fi
-# The LIVE/INSTALLER images need a squasher (mksquashfs, or tar2sqfs from
-# squashfs-tools-ng) + xorriso to wrap the squashfs ISO.
-# NATIVE HOST-TOOL PREFLIGHT: in the builder container this keeps TODAY'S
-# behavior verbatim (warn now, skip the image later — both tools were measured
-# present in hugmesh-builder:latest, so the hard path is unreachable during
-# fleet builds). On a real host, warning up front and then silently skipping a
-# requested image hours later is dishonest — fail fast with the exact emerge.
-# xorriso is asymmetric and the preflight must not flatten that: --flavor installer
-# hard-errors later without it ("cannot build the INSTALLER ISO"), so failing fast
-# is strictly better; a LIVE-only build instead leaves a supported LIVE TREE it
-# reports as "(tree; no xorriso to wrap an ISO)", so that site is --soft. Failing
-# fast there would turn a build that SUCCEEDS today into exit 1.
-if ${BUILD_INSTALLER}; then
-    hostguard_require_host_tools "the installer ISO (--flavor installer)" "dev-libs/libisoburn" \
+
+# ── HOST gpep517 floor (cross-built python C extensions) ──────────────────────
+# Every python wheel in this cross build is built by the HOST gpep517 with
+# --sysroot. gpep517 < 23 breaks every python C extension against setuptools-84
+# ("patched_config_vars() takes 0 positional arguments but 9 were given", shown
+# by portage only as "Wheel build failed"), so libselinux[python] and pypax fail
+# in @system and the whole payload is skipped (rpi5 run 2026-10-21). The
+# 2026-09-24 builder image ships gpep517-20 as its only stable version, and
+# --with-bdeps=n means the cross emerge never upgrades it. Full rationale in
+# scripts/_host-guard-lib.sh. Must run before the first cross_emerge.
+hostguard_ensure_cross_gpep517 || exit 1
+# The LIVE/INSTALLER media need a squasher (mksquashfs, or tar2sqfs from
+# squashfs-tools-ng); the raw .img assembly tools (sfdisk, mkfs.vfat, mtools)
+# were hard-checked at the top. xorriso is only needed for the --medium-iso twin.
+# NATIVE HOST-TOOL PREFLIGHT: on a real host, warning up front and then silently
+# skipping a requested image hours later is dishonest — fail fast with the exact
+# emerge (both build_live_medium and build_installer_medium hard-error without it).
+if ${MEDIUM_ISO}; then
+    hostguard_require_host_tools "the --medium-iso ISO9660 twin" "dev-libs/libisoburn" \
             -- xorriso \
-        || warn "missing xorriso — the installer image step will warn + skip"
-elif ${BUILD_LIVE}; then
-    hostguard_require_host_tools "the LIVE ISO" "dev-libs/libisoburn" --soft \
-            --hint "Without it the LIVE medium is left as an unwrapped tree." \
-            -- xorriso \
-        || warn "missing xorriso — the LIVE image will be left as a tree"
+        || { err "--medium-iso needs xorriso"; exit 1; }
 fi
 # The squasher is NOT soft: without it the live rootfs cannot be built at all
 # (installer hard-errors; LIVE dies mid-squash), so the artifact is genuinely lost.
@@ -1354,7 +1593,37 @@ fi
 info "stage3 seed verified: ${STAGE3_LOCAL}"
 
 banner "Extracting stage3 into sysroot"
+
+# NEVER touch a sysroot that still has mounts under it, on EITHER branch: the
+# initramfs steps below bind host /proc, /sys and /dev under it for the qemu
+# chroot, and a build killed there leaves them attached (a failed dracut
+# unmounts them itself; a kill does not). A non-resume run would then extract
+# the stage3 OVER those binds — its ./proc, ./sys and ./dev entries land on the
+# HOST's directories — and a --resume run would stack a second bind on each for
+# the next dracut. Same check and the same refusal as the x86 builder (#659):
+# the listing comes from the kernel's own mount table (symlinks resolved,
+# escapes undone), and the refusal prints every mount as the umount command
+# that removes it, once per stacked layer.
+if [ -d "${SYSROOT}" ]; then
+    _stale_mounts="$(hmr_stale_mounts "${SYSROOT}")"
+    if [ -n "${_stale_mounts}" ]; then
+        hmr_stale_mount_refuse "${SYSROOT}" "${_stale_mounts}"
+        exit 1
+    fi
+fi
 if [ -f "${SYSROOT}/etc/gentoo-release" ] && ${RESUME}; then
+    # A ROOT build may only reuse a build system that is still root's: the live and
+    # installer squashfs are made from the sysroot (mksquashfs without -all-root, or
+    # a `tar --numeric-owner` pipe), which keeps its owners,
+    # so a tree that a finished `make` run had handed to the invoking user would
+    # bake that user into the image — on x86 such an image booted with sshd and
+    # tor refusing to start (#659). A non-root build owns its sysroot by design
+    # (the stage3 is extracted with --no-same-owner below) and is exempt. Checked
+    # here, before any write to the tree. This builder extracts the stage3 OVER an
+    # existing tree rather than wiping it, so the remedy is to remove the tree.
+    if [ "$(id -u)" -eq 0 ]; then
+        hmr_owner_gate "${SYSROOT}" "remove ${SYSROOT} (this builder extracts the stage3 over an existing tree; it does not wipe it) and rebuild WITHOUT --resume as root" || exit 1
+    fi
     info "Sysroot already populated and --resume set, skipping extraction"
 else
     TAR_X=(--exclude='./dev/*')
@@ -1410,6 +1679,9 @@ render_template "${SPECS_DIR}/portage/make.conf.tmpl" "${SYSROOT}/etc/portage/ma
 # sysroot, because an emerge run under a wrong pin installs the wrong
 # interpreter and the probe would then read its own effect back in. Fails the
 # build rather than guessing. Analysis: docs/PYTHON-TARGETS-SEED-DRIFT.md.
+# The Studio Desktop step's portage overlay: AFTER the last pcs_sync_dir of
+# package.use / package.accept_keywords (they prune unknown files).
+dc_apply_portage_overlay "${SYSROOT}" "build-frite"
 pt_apply_seed_targets "${SYSROOT}" "build-frite" \
     || { err "could not derive PYTHON_TARGETS from the stage3 seed (see above)"; exit 1; }
 # ── Shared build assets in the rendered make.conf — SB-SHARED-ASSETS-BEGIN ───
@@ -1606,11 +1878,23 @@ if [ -n "${SUPERDOMAIN}" ]; then
     echo "${SUPERDOMAIN}" > "${SYSROOT}/etc/hugmesh/superdomain"
     info "Baked orchestration superdomain -> /etc/hugmesh/superdomain (${SUPERDOMAIN})"
 fi
+# Per-domain IdP choice (#509): /etc/hugmesh/domain-idp, own domains only; absent otherwise.
+domain_idp_bake "${SYSROOT}/etc/hugmesh"
 echo "${ENV}"            > "${SYSROOT}/etc/hugmesh/env"
 echo "frite:${FRITE_BOARD}" > "${SYSROOT}/etc/hugmesh/board"
 if [ -n "${HEADSCALE_URL:-}" ]; then
     echo "${HEADSCALE_URL}" > "${SYSROOT}/etc/hugmesh/headscale-url"
     info "Baked HEADSCALE_URL=${HEADSCALE_URL} -> /etc/hugmesh/headscale-url"
+fi
+# Public Tailscale DERP map opt-in (default OFF: headscale's embedded relay only).
+# keys-provision reads the marker at first boot; provision.json .headscale.public_derp
+# outranks it either way.
+if [ "${HEADSCALE_PUBLIC_DERP}" = true ]; then
+    mkdir -p "${SYSROOT}/etc/hugmesh"
+    echo true > "${SYSROOT}/etc/hugmesh/headscale-public-derp"
+    info "Baked HEADSCALE_PUBLIC_DERP=true -> /etc/hugmesh/headscale-public-derp (public Tailscale DERP map opted in)"
+else
+    rm -f "${SYSROOT}/etc/hugmesh/headscale-public-derp"
 fi
 if ${STANDALONE}; then
     # STANDALONE desktop: bake the marker so keys-provision skips all
@@ -1630,6 +1914,9 @@ mkdir -p "${SYSROOT}/etc/local.d"
     err "missing first-boot finaliser template: ${SHARED_SPECS}/etc/local.d/01-firstboot.start.tmpl"; exit 1; }
 render_template "${SHARED_SPECS}/etc/local.d/01-firstboot.start.tmpl" "${SYSROOT}/etc/local.d/01-firstboot.start"
 chmod +x "${SYSROOT}/etc/local.d/01-firstboot.start"
+# Root-only: the finaliser carries the crypt(3) hash of --local-pass, and a
+# world-readable copy in the image (and on the live ISO) is an offline-crack target.
+chmod go-rwx "${SYSROOT}/etc/local.d/01-firstboot.start"
 harden_radios "${SYSROOT}"
 
 # Root SSH login DISABLED by default (hardened). Authoritative sshd drop-in (00- prefix
@@ -1665,7 +1952,7 @@ echo "en_US.UTF-8 UTF-8" > "${SYSROOT}/etc/locale.gen"
 # OpenRC service links — mesh + provisioning everywhere; the desktop session is
 # started by the display manager (lightdm) when --desktop light.
 mkdir -p "${SYSROOT}/etc/runlevels/default"
-DEFAULT_SVCS=(sshd NetworkManager cronie haveged growroot keys-provision local)
+DEFAULT_SVCS=(sshd NetworkManager cronie haveged growroot keys-provision local chronyd)
 # Opt-in host-binary auto-update: link the boot oneshot into the default runlevel
 # UNCONDITIONALLY (every client image) as PLUMBING. The cadence cron is baked by
 # provision_update() at first boot, but the poller is DEFAULT-OFF — inert until a
@@ -1697,8 +1984,33 @@ if [ "${DESKTOP}" = "light" ]; then
 [LightDM]
 [Seat:*]
 greeter-session=lightdm-gtk-greeter
+# lightdm falls back to a compiled-in "lightdm-session" wrapper that Gentoo does not ship;
+# without this line every login authenticates and then the session exits (rc 1) back to the greeter.
+session-wrapper=/etc/lightdm/Xsession
 user-session=LXDE
 LIGHTDM
+    # Studio Desktop step: default session, extra local accounts, Flatpak apps.
+    dc_bake_desktop "${SYSROOT}" "build-frite" || { err "Desktop-step bake failed (see above)"; exit 1; }
+    # Emulated-desktop display (QEMU runner --display spice): the session-side
+    # autofit applier (xrandr --auto on a virtio-gpu/qxl preferred-mode change) and
+    # the boot-time spice-vdagentd starter (only when the SPICE virtio port exists,
+    # so a physical board never shows a failed service). Packages come from the
+    # desktop list (spice-vdagent + its policy module). No DRM_VIRTIO_GPU in this
+    # board's kernel yet, so the applier is dormant until that lands; the files
+    # are staged now so the five desktop images stay 1:1.
+    mkdir -p "${SYSROOT}/usr/libexec/hugmesh" "${SYSROOT}/etc/xdg/autostart" "${SYSROOT}/etc/local.d"
+    cp "${SHARED_SPECS}/usr/libexec/hugmesh/vm-autofit"               "${SYSROOT}/usr/libexec/hugmesh/vm-autofit"
+    cp "${SHARED_SPECS}/etc/xdg/autostart/hugmesh-vm-autofit.desktop" "${SYSROOT}/etc/xdg/autostart/hugmesh-vm-autofit.desktop"
+    cp "${SHARED_SPECS}/etc/local.d/20-spice-vdagent.start"          "${SYSROOT}/etc/local.d/20-spice-vdagent.start"
+    chmod 0755 "${SYSROOT}/usr/libexec/hugmesh/vm-autofit" "${SYSROOT}/etc/local.d/20-spice-vdagent.start"
+    # Greeter SSO login path (scripts/_desktop-sso-lib.sh): /etc/pam.d/lightdm with
+    # the device-flow helper in front of the local password path, the hint the
+    # greeter shows, and (SSO on) the baked desktop-governance templates. Staged
+    # pre-emerge so CONFIG_PROTECT keeps the stack; asserted after the emerge.
+    desktop_sso_bake "${SYSROOT}" "${SHARED_SPECS}" \
+        "$(${SKIP_SSO} && echo false || echo true)" "${CLUSTER_DOMAIN}" "${BRAND_TITLE}" \
+        "$(${STANDALONE} && echo standalone || echo mesh)" "${SSO_ISSUER}" \
+        || { err "greeter SSO bake failed (see above)"; exit 1; }
 fi
 for svc in "${DEFAULT_SVCS[@]}"; do
     ln -sf "/etc/init.d/${svc}" "${SYSROOT}/etc/runlevels/default/${svc}" 2>/dev/null || true
@@ -1788,6 +2100,8 @@ banner "Emerging role payload (stage4, cross-compiled)"
 # prerequisites") — the SAME single-sourced resolver the qemu preflight
 # consulted at t=0, so the two can never drift.
 mapfile -t STAGE4_PACKAGES < <(resolve_stage4_packages)
+xd_validate "${EXTRA_DRIVERS}" || { err "--extra-drivers: see the list above"; exit 1; }
+xd_apply_packages STAGE4_PACKAGES true "${LINUX_FIRMWARE}" "${EXTRA_DRIVERS}"
 # The package set is MANDATORY: an empty list means the grep/specs path is broken
 # and we would emerge nothing and emit a payload-less stage4.
 [ -s "${SPECS_DIR}/portage/packages.list" ] || { err "packages.list is empty/missing: ${SPECS_DIR}/portage/packages.list"; exit 1; }
@@ -1797,6 +2111,13 @@ _SKIPPED_PKGS=()
 # EMERGE-GROUP BANNER (image): STAGE4_PACKAGES IS the role package set — the image
 # payload. The per-package retry loop below is the SAME group (it re-runs the very
 # atoms this batch just failed on), so it deliberately does NOT re-announce.
+# ── HOST nullmail account seed: nullmailer's postinst chowns by NAME on the host ──
+# (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
+if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
+    pcs_seed_host_nullmail_acct
+    pcs_seed_host_selinux_base
+    pcs_seed_host_samba_bdeps
+fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
 # parity, one line vs the batch line's if-wrapper). Runs AFTER @system so the
@@ -1809,8 +2130,12 @@ emerge_plan_emit image cross_emerge --update --deep --newuse --keep-going "${CRO
 banner "Emerge group: image"
 if ! cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${STAGE4_PACKAGES[@]}"; then
     warn "Batch emerge failed (unsatisfiable atom?); retrying per-package so the rest still install"
+    pcs_keep_portage_logs "${BUILD_ROOT:-/out}/log/portage-build"
     for _pkg in "${STAGE4_PACKAGES[@]}"; do
+        # Retry once without FEATURES=buildpkg: portage 3.0.83's gpkg-helper loses ROOT for some
+        # packages (parted, noto: "Failed to create binpkg file"); they install fine unpacked.
         cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
+            || FEATURES="${FEATURES:-} -buildpkg" cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
             || { warn "  skipped ${_pkg}"; _SKIPPED_PKGS+=("${_pkg}"); }
     done
 fi
@@ -1873,6 +2198,11 @@ if [ "${DESKTOP}" = "light" ] && [ ! -e "${SYSROOT}/etc/init.d/display-manager" 
     err "DESKTOP=light enables the 'display-manager' service but ${SYSROOT}/etc/init.d/display-manager is missing"
     err "       (gui-libs/display-manager-init did not emerge) — the desktop would boot to a console. Aborting."
     exit 1
+fi
+# Greeter SSO stack: the payload emerge installed x11-misc/lightdm, whose own
+# /etc/pam.d/lightdm must have been parked by CONFIG_PROTECT, not swapped in.
+if [ "${DESKTOP}" = "light" ]; then
+    desktop_sso_verify "${SYSROOT}" || { err "greeter SSO stack did not survive the payload emerge — refusing to ship a greeter with no SSO path"; exit 1; }
 fi
 info "stage4 payload assert OK (${#REQUIRED_BINS[@]} role binaries present)."
 
@@ -2004,12 +2334,20 @@ else
         # haven't been evaluated yet in the defconfig ordering).
         ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" \
             bash scripts/kconfig/merge_config.sh -m .config "${SPECS_DIR}/kernel/hardened-desktop.config"
+        # Touchpads/Logitech/UVC cameras/Wi-Fi/Bluetooth defaults + --extra-drivers, generated from
+        # scripts/_extra-drivers-lib.sh (one list for every ARM desktop board).
+        if true; then
+            _xd_frag="${BUILD_ROOT:-/tmp}/desktop-hw.kconfig"
+            { xd_default_fragment kconfig; xd_kernel_fragment kconfig "${EXTRA_DRIVERS}"; } > "${_xd_frag}"
+            ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" \
+                bash scripts/kconfig/merge_config.sh -m .config "${_xd_frag}"
+        fi
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" olddefconfig
         # Refuse to ship a kernel that silently lost SELinux (fleet posture guard).
-        for must in CONFIG_SECURITY_SELINUX CONFIG_SECURITY_SELINUX_BOOTPARAM; do
+        for must in CONFIG_SECURITY_SELINUX CONFIG_SECURITY_SELINUX_BOOTPARAM CONFIG_SECURITY_SELINUX_DEVELOP; do
             grep -q "^${must}=y" .config || { err "SELinux kernel option ${must} not enabled after olddefconfig"; exit 1; }
         done
-        grep -q '^CONFIG_LSM="yama,selinux"$' .config || { err "CONFIG_LSM malformed (expected yama,selinux)"; exit 1; }
+        grep -q '^CONFIG_LSM="lockdown,yama,selinux"$' .config || { err "CONFIG_LSM malformed (expected lockdown,yama,selinux); lockdown/SELinux would not activate"; exit 1; }
         # ...and every NAME in that string must have its module COMPILED IN. The
         # string-only assert above is structurally blind to how this actually
         # failed on the fleet: the kernel does not diagnose an LSM name it cannot
@@ -2131,7 +2469,7 @@ fi
 # initramfs here (dmsquash-live module) and stage it next to the kernel; the
 # extlinux render then emits the matching `INITRD /initrd.img` line. The INSTALLER
 # flavor boots a real partitioned root (root=LABEL=FRITE_ROOT) and gets NO live
-# initramfs — see build_installer_iso (it leaves FRITE_INITRD a comment).
+# initramfs — see build_installer_medium (it leaves FRITE_INITRD a comment).
 #
 # Cross-build note (NEEDS-HARDWARE to fully confirm): dracut is a POSIX-sh/python
 # generator, so we run it as a HOST tool pointed at the aarch64 SYSROOT's module
@@ -2239,7 +2577,7 @@ build_live_initramfs() {
     return 1
 }
 # Both bootable flavors need the dmsquash-live initramfs (the INSTALLER medium is
-# itself a live boot — see build_installer_iso).
+# itself a live boot — see build_installer_medium).
 if { ${BUILD_LIVE} || ${BUILD_INSTALLER}; } && { ! ${SKIP_KERNEL} || ${IMAGE_ONLY}; }; then
     build_live_initramfs || warn "Live initramfs not built — see warnings above."
 fi
@@ -2348,6 +2686,25 @@ if ${ENCRYPT_ROOT} && ${BUILD_INSTALLER} && { ! ${SKIP_KERNEL} || ${IMAGE_ONLY};
     fi
 fi
 
+# ── NetworkManager: no connectivity probe (headless --desktop none) ──
+# The networkmanager package ships /usr/lib/NetworkManager/conf.d/20-connectivity.conf,
+# which polls a fixed public URL (nmcheck.gnome.org) every few minutes, forever: an
+# unsolicited phone-home from a self-hosted mesh, and DNS noise on an offline or
+# egress-filtered LAN. A headless box has no screen to show a captive portal on; the light desktop
+# (the default) keeps the package default, because captive-portal detection is useful
+# on a person's desktop. HERE, before the SELinux labelling below, so the file is
+# labelled at build time. 90- so it sorts after the package's
+# own conf.d files. Pinned by tests/scripts/test-node-telemetry-off.sh.
+if [ "${DESKTOP}" != "light" ]; then
+    mkdir -p "${SYSROOT}/etc/NetworkManager/conf.d"
+    printf '%s\n' \
+        '# Written by the HugMesh builder (headless image): no connectivity probe' \
+        '# to a public URL. Delete this file to restore the package default.' \
+        '[connectivity]' \
+        'enabled=false' > "${SYSROOT}/etc/NetworkManager/conf.d/90-hugmesh-no-connectivity-check.conf"
+    info "NetworkManager: connectivity check OFF (headless image — no public probe URL)"
+fi
+
 # ── BEGIN shared block: SELinux node-policy modules ───────────────────────────
 # Compile specs/selinux/*.te into .pp ON THE X86 BUILD HOST and install them into
 # ${SYSROOT}/usr/share/selinux/<type>/ — the exact directory provision_selinux()
@@ -2361,24 +2718,203 @@ fi
 # The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
 # any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
 # HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# /srv + the portage-tmpdir.conf mask: systemd-tmpfiles-setup otherwise creates both
+# in "/" at every boot and is denied under enforcing (see the lib; #863 refute,
+# blocker 3: this used to ship on x86 only).
+slx_ship_bootpath_files "${SYSROOT}" "${SHARED_SPECS}" \
+    || { err "could not ship the SELinux boot-path files (/srv, portage-tmpdir.conf mask)"; exit 1; }
+# Cross-built python extensions can carry the build host's x86_64 suffix, and the
+# target python then cannot import them: semanage died with "No module named
+# '_semanage'" on the #944 rpi5 image, so the root login mapping failed (see the lib).
+slx_fix_cross_python_ext "${SYSROOT}" aarch64 \
+    || { err "could not give the cross-built python extensions the target's suffix (semanage would not import on the node)"; exit 1; }
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────
 
+# ── BUILD-TIME SELINUX LABELS (the x86 builder's #503 block, cross-built) ────
+# Labels and the hugmesh modules are BUILD ARTIFACTS: the stage4, the live
+# squashfs and the eMMC root install-frite.sh extracts all inherit them, and each
+# hop has a fail-closed gate. Before this block the Frite sysroot was NEVER
+# labelled, so there was nothing for the installer's --xattrs to preserve, and a
+# keyless or --standalone install never relabels either (keys-provision returns
+# "No KEYS media" before provision_selinux): every process on an installed Frite
+# ran kernel_t forever.
+# The lib's store/setfiles/matchpathcon steps chroot INTO the sysroot. On this
+# aarch64 tree that is qemu-aarch64 user emulation (the kernel resolves the
+# binfmt interpreter path inside the chroot, so the host's static qemu is staged
+# at the same path in the sysroot for the duration and removed again — the dracut
+# strategy above does the same). The lib's `host` semodule runner is NOT used:
+# it passes the module paths as /usr/share/selinux/<type>/<m>.pp, which semodule
+# opens on the HOST, where they do not exist. NO bind mounts here: slx_label_tree
+# refuses a root with anything mounted under it (a bound /dev would have the
+# HOST's /dev relabelled), and neither qemu-user nor setfiles/semodule needs
+# procfs (the lib's Step 0 measured both with an empty /dev).
+# HERE, not earlier: after slx_stage_node_policy staged the .pp (the order
+# store -> config -> setfiles -> gate is mandatory: file_contexts only gains the
+# hugmesh .fc rules once the .pp are in the store) and before ANY packing.
+FRITE_QEMU_STAGED=""
+frite_qemu_stage() {
+    local interp
+    interp="$(dracut_cross_qemu_interp)"
+    [ -n "${interp}" ] && [ -x "${interp}" ] || { err "qemu-aarch64 interpreter is unusable (${interp:-none}) — cannot chroot into the sysroot"; return 1; }
+    [ ! -e "${SYSROOT}${interp}" ] || { err "${SYSROOT}${interp} already exists — refusing to overwrite a file of the target with the host's qemu"; return 1; }
+    mkdir -p "${SYSROOT}$(dirname "${interp}")" || return 1
+    cp "${interp}" "${SYSROOT}${interp}" || { err "could not stage ${interp} into the sysroot"; return 1; }
+    FRITE_QEMU_STAGED="${SYSROOT}${interp}"
+}
+frite_qemu_unstage() {
+    [ -z "${FRITE_QEMU_STAGED}" ] || rm -f "${FRITE_QEMU_STAGED}"
+    FRITE_QEMU_STAGED=""
+}
+SLX_PROBE_TABLE="${BUILD_ROOT}/selinux-label-probes.tsv"
+SLX_TYPE="$(slx_policy_type "${SYSROOT}")"
+info "Labelling the sysroot (SELinux ${SLX_TYPE}: store install -> root login mapping -> config -> setfiles -> gate, in a qemu-aarch64 chroot)"
+frite_qemu_stage || { err "SELinux build-time labelling needs the qemu-aarch64 chroot (see the preflight) — refusing to pack an unlabelled image."; exit 1; }
+# The root login mapping (x86's #863 step, missing here until the #863 refute): the
+# store's seusers names only __default__, so genhomedircon writes no /root line, /root
+# labels default_t and local_login_t is denied { search } on it at every console
+# login. slx_map_root_login maps root to __default__'s user/range BEFORE setfiles.
+slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
+    && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
+    && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
+    && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
+    && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \
+    && slx_label_gate "${SYSROOT}" sysroot "${SLX_PROBE_TABLE}" --census \
+    || { frite_qemu_unstage; err "SELinux build-time labelling failed (see above) — refusing to pack an unlabelled image (every process would run kernel_t)."; exit 1; }
+frite_qemu_unstage
+
 banner "Packaging stage4 tarball"
 STAGE4_TARBALL="${WORK_DIR}/${ART_PREFIX}.stage4.tar.xz"
-tar -C "${SYSROOT}" --xattrs-include='*.*' --numeric-owner --owner=0 --group=0 \
+# The host's x86 qemu interpreter staged for the chroot steps must never ship in
+# an aarch64 image: refuse to pack while it is still there.
+if [ -e "${SYSROOT}$(dracut_cross_qemu_interp)" ]; then
+    err "${SYSROOT}$(dracut_cross_qemu_interp) is still present (a staged host qemu interpreter) — refusing to pack a host binary into the image."; exit 1
+fi
+# Target accounts keep their owners; ids the target does not define map to root
+# (see hmr_pack_owner_args in scripts/_builder-resume-lib.sh).
+hmr_pack_owner_args "${SYSROOT}"
+# ONE tar, xattrs ON, failure FATAL. The old `2>/dev/null || tar ...` fallback re-ran
+# the pack WITHOUT xattrs on any error and said nothing: the stage4 (and every
+# medium built from it) then shipped with every security.selinux label stripped.
+# -I 'xz -T0': multi-threaded xz over the stream (-cJf is single-threaded).
+tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' "${HMR_PACK_OWNER_ARGS[@]}" \
+    --exclude='./proc/*' --exclude='./sys/*' --exclude='./dev/*' --exclude='./run/*' \
     --exclude='./usr/src' --exclude='./var/cache' --exclude='./tmp/*' \
-    -cJf "${STAGE4_TARBALL}" . 2>/dev/null || \
-tar -C "${SYSROOT}" --numeric-owner --owner=0 --group=0 \
-    --exclude='./usr/src' --exclude='./var/cache' --exclude='./tmp/*' \
-    -cJf "${STAGE4_TARBALL}" .
+    -I 'xz -T0 -6' -cpf "${STAGE4_TARBALL}" . \
+    || { err "stage4 tar (with xattrs) failed — not falling back to an unlabelled tarball"; exit 1; }
 info "Stage4 tarball: ${STAGE4_TARBALL} ($(du -sh "${STAGE4_TARBALL}" | cut -f1))"
+slx_tar_label_gate "${STAGE4_TARBALL}" stage4 "${SLX_PROBE_TABLE}" \
+    || { err "stage4 label gate failed — ${STAGE4_TARBALL} lost its SELinux labels"; exit 1; }
 
 LIVE_PATH="(not built)"
 INSTALLER_PATH="(not built)"
+LIVE_ISO_PATH="(not built)"
+INSTALLER_ISO_PATH="(not built)"
 
-build_live_iso() {
+# ── build_frite_medium <tree> <FAT-label> <out.img> [u-boot.bin] ─────────────
+# A raw, u-boot-bootable medium from a staged tree, assembled ROOTLESS from
+# regular files: an MBR (sfdisk on the image file) + ONE FAT32 partition
+# (mkfs.vfat -C on a regular file, filled with mtools, concatenated at the
+# partition offset). No loop device, no mount, no root — so the SAME function is
+# executed by tests/scripts/test-frite-install-layout.sh on a fixture tree.
+#
+# WHY NOT ISO9660 (what this replaced): u-boot's distro-boot scans every
+# partition of a block device for /extlinux/extlinux.conf through its
+# filesystem drivers (fs/ in the u-boot tree: fat, ext4, btrfs, squashfs, erofs,
+# ubifs — there is no ISO9660 driver; CONFIG_ISO_PARTITION only exposes El
+# Torito entries as pseudo-partitions for x86 CD boot). A plain `xorriso -as
+# mkisofs` image has no partition table either, so the board's u-boot never saw
+# the live kernel: the LIVE and INSTALLER media could not boot on the board.
+#
+# Layout: p1 = FAT32 (type 0x0c, LBA; bootable flag set — distro-boot does not
+# need it, some vendor u-boots do) starting at FRITE_MEDIUM_P1_MIB (4 MiB). The
+# Amlogic boot ROM loads the signed u-boot from SECTOR 1 of an SD card / eMMC and
+# the GXL FIP images are ~1 MiB, so the first 4 MiB are reserved for it on the
+# SD-slot boards (Le Potato / Sweet Potato: the blob, when staged from
+# --uboot-url, is written there exactly as u-boot's doc/board/amlogic/*.rst
+# says — the sectors from 1, then the first 444 bytes). La Frite boots u-boot
+# from SPI NOR and its medium is a USB stick: nothing is written there.
+# FAT32 cannot hold a file of 4 GiB or more: refused up front, never truncated.
+FRITE_MEDIUM_P1_MIB=4
+build_frite_medium() {
+    local tree="${1:?build_frite_medium: tree required}" label="${2:?FAT label required}" out="${3:?out img required}" uboot="${4:-}"
+    local fat="${out}.fat.tmp" bytes fat_kib p1_off big conf rel kind path got
+    [ -d "${tree}" ] || { err "medium: ${tree} is not a directory"; return 1; }
+    case "${label}" in ''|*[!A-Z0-9_]*) err "medium: FAT label '${label}' must be A-Z, 0-9 or _"; return 1 ;; esac
+    [ "${#label}" -le 11 ] || { err "medium: FAT label '${label}' is longer than 11 characters — mkfs.vfat refuses it, and dracut's root=live:LABEL= would never match"; return 1; }
+    conf="${tree}/extlinux/extlinux.conf"
+    [ -f "${conf}" ] || { err "medium: ${conf} missing — u-boot distro-boot would find nothing to boot"; return 1; }
+    # The medium's own boot config must point dracut at THIS medium's label.
+    grep -E -q -- "root=live:LABEL=${label}( |\$)" "${conf}" \
+        || { err "medium: ${conf} does not carry root=live:LABEL=${label} — the live initramfs would never find its squashfs (got: $(grep -o 'root=[^ ]*' "${conf}" | head -n 1))"; return 1; }
+    big="$(find "${tree}" -type f -size +4194303k -print 2>/dev/null | head -n 1)"
+    [ -z "${big}" ] || { err "medium: ${big} is 4 GiB or larger — FAT32 cannot hold it (trim the payload: --packages-drop / --desktop none)"; return 1; }
+    bytes="$(du -sb "${tree}" | cut -f1)"
+    [ -n "${bytes}" ] && [ "${bytes}" -gt 0 ] 2>/dev/null || { err "medium: could not size ${tree}"; return 1; }
+    # +10% FAT/directory overhead +64 MiB slack; mkfs.vfat -C takes KiB.
+    fat_kib=$(( bytes / 1024 * 11 / 10 + 65536 ))
+    p1_off=$(( FRITE_MEDIUM_P1_MIB * 1024 * 1024 ))
+    if [ -n "${uboot}" ]; then
+        [ -s "${uboot}" ] || { err "medium: u-boot blob ${uboot} missing or empty"; return 1; }
+        [ "$(stat -c %s "${uboot}")" -lt "$(( p1_off - 512 ))" ] \
+            || { err "medium: u-boot blob ${uboot} ($(stat -c %s "${uboot}") bytes) does not fit below the first partition at ${FRITE_MEDIUM_P1_MIB} MiB"; return 1; }
+    fi
+    rm -f "${fat}" "${out}"
+    mkfs.vfat -C -F 32 -n "${label}" "${fat}" "${fat_kib}" >/dev/null \
+        || { err "medium: mkfs.vfat -C ${fat} ${fat_kib} KiB failed"; rm -f "${fat}"; return 1; }
+    # mcopy -s recursive, -m keep mtimes, -Q stop at the first error (never a
+    # half-copied tree reported as success). MTOOLS_SKIP_CHECK: an image file has
+    # no geometry to sanity-check.
+    MTOOLS_SKIP_CHECK=1 mcopy -i "${fat}" -s -m -Q "${tree}"/* ::/ \
+        || { err "medium: mcopy into ${fat} failed (tree ${tree})"; rm -f "${fat}"; return 1; }
+    # Postconditions read back FROM THE FAT, not from mcopy's exit status: the boot
+    # config and every file it names (kernel, FDT, initrd) must be on the medium.
+    for kind in LINUX FDT INITRD; do
+        path="$(awk -v k="${kind}" '$1 == k {print $2; exit}' "${conf}")"
+        [ -n "${path}" ] || { [ "${kind}" = INITRD ] && continue; err "medium: ${conf} has no ${kind} line"; rm -f "${fat}"; return 1; }
+        MTOOLS_SKIP_CHECK=1 mdir -i "${fat}" "::${path}" >/dev/null 2>&1 \
+            || { err "medium: ${conf} names ${kind} ${path} but it is not on the FAT — the board would not boot"; rm -f "${fat}"; return 1; }
+    done
+    MTOOLS_SKIP_CHECK=1 mdir -i "${fat}" ::/extlinux/extlinux.conf >/dev/null 2>&1 \
+        || { err "medium: /extlinux/extlinux.conf did not land on the FAT"; rm -f "${fat}"; return 1; }
+    truncate -s "$(( p1_off + fat_kib * 1024 ))" "${out}" || { rm -f "${fat}"; return 1; }
+    printf 'label: dos\nunit: sectors\nsector-size: 512\n\nstart=%d, size=%d, type=c, bootable\n' \
+        "$(( p1_off / 512 ))" "$(( fat_kib * 2 ))" | sfdisk -q "${out}" \
+        || { err "medium: sfdisk could not write the MBR of ${out}"; rm -f "${fat}" "${out}"; return 1; }
+    dd if="${fat}" of="${out}" bs=1M seek="${FRITE_MEDIUM_P1_MIB}" conv=notrunc status=none \
+        || { err "medium: could not place the FAT at ${FRITE_MEDIUM_P1_MIB} MiB in ${out}"; rm -f "${fat}" "${out}"; return 1; }
+    rm -f "${fat}"
+    if [ -n "${uboot}" ]; then
+        # u-boot doc/board/amlogic/libretech-cc.rst, verbatim order: the image from
+        # sector 1, then its first 444 bytes (the MBR's partition table at 446 and
+        # the 0x55AA signature are left alone; the disk id at 440 is overwritten —
+        # the medium is found by LABEL, never by PARTUUID).
+        dd if="${uboot}" of="${out}" conv=notrunc bs=512 skip=1 seek=1 status=none \
+            && dd if="${uboot}" of="${out}" conv=notrunc bs=1 count=444 status=none \
+            || { err "medium: could not write u-boot ${uboot} into ${out}"; rm -f "${out}"; return 1; }
+    fi
+    # Final read-back: the partition table survived the u-boot write and the FAT
+    # at p1 carries the label the boot config names.
+    got="$(sfdisk -d "${out}" 2>/dev/null | awk -F'[ ,=]+' '/^[^ ]+1 :/ {for (i=1;i<=NF;i++) if ($i=="start") print $(i+1); exit}')"
+    [ "${got}" = "$(( p1_off / 512 ))" ] \
+        || { err "medium: partition 1 of ${out} starts at sector '${got:-none}', expected $(( p1_off / 512 )) — the MBR is not what was written"; rm -f "${out}"; return 1; }
+    got="$(MTOOLS_SKIP_CHECK=1 mlabel -i "${out}@@${p1_off}" -s :: 2>/dev/null | sed -n 's/^ *Volume label is *\([^ ]*\).*/\1/p')"
+    [ "${got}" = "${label}" ] \
+        || { err "medium: FAT label at p1 of ${out} reads '${got:-none}', expected ${label}"; rm -f "${out}"; return 1; }
+    info "medium: ${out} — MBR, p1 FAT32 '${label}' at ${FRITE_MEDIUM_P1_MIB} MiB, $(( fat_kib / 1024 )) MiB$([ -n "${uboot}" ] && echo ", u-boot in the user area (sector 1)")"
+    return 0
+}
+
+# ── wrap_frite_iso <tree> <volid> <out.iso> — the --medium-iso twin ──────────
+wrap_frite_iso() {
+    local tree="${1:?}" volid="${2:?}" out="${3:?}"
+    xorriso -as mkisofs -o "${out}" -volid "${volid}" -joliet -rock "${tree}" >/dev/null 2>&1 \
+        || { err "xorriso failed to wrap ${tree} into ${out}"; return 1; }
+    info "ISO twin (--medium-iso): ${out} ($(du -sh "${out}" | cut -f1))"
+}
+
+build_live_medium() {
     # The LIVE flavor: a bootable medium (USB on La Frite, SD on Le Potato) that
     # runs the rootfs ephemerally from a squashfs in RAM. We stage:
     #   /  Image, /dtb/..., /extlinux/extlinux.conf  (boot tree)
@@ -2393,7 +2929,7 @@ build_live_iso() {
         # Skipping it with exit 0 is exactly the silent-degradation class this
         # file keeps re-shipping: the run ends "complete" with LIVE "(not
         # built)". Only --skip-kernel makes that a deliberate operator choice —
-        # the INSTALLER twin of this check (build_installer_iso) already errs.
+        # the INSTALLER twin of this check (build_installer_medium) already errs.
         ${SKIP_KERNEL} || { err "no kernel in boot stage — the requested LIVE image cannot boot. The kernel phase was enabled; review it above."; exit 1; }
         warn "no kernel in boot stage (--skip-kernel) — skipping LIVE image."; return 0
     fi
@@ -2449,25 +2985,37 @@ build_live_iso() {
     FRITE_APPEND="${APPEND_BASE} root=live:LABEL=FRITE_LIVE rd.live.dir=/LiveOS rd.live.squashimg=squashfs.img rd.live.overlay.overlayfs=1"
     render_template "${SPECS_DIR}/boot/extlinux.conf.tmpl" "${live_root}/extlinux/extlinux.conf"
 
-    if command -v xorriso >/dev/null; then
-        LIVE_PATH="${WORK_DIR}/${ART_PREFIX}.live.iso"
-        xorriso -as mkisofs -o "${LIVE_PATH}" -volid FRITE_LIVE -joliet -rock "${live_root}" \
-            && info "LIVE image: ${LIVE_PATH} ($(du -sh "${LIVE_PATH}" | cut -f1))" \
-            || { warn "xorriso failed; leaving the LIVE tree at ${live_root}"; LIVE_PATH="${live_root} (tree)"; }
-    else
-        LIVE_PATH="${live_root} (tree; no xorriso to wrap an ISO)"
-        warn "no xorriso — LIVE tree left at ${live_root}"
+    # The raw medium (MBR + FAT32 'FRITE_LIVE') — what u-boot distro-boot reads.
+    # A failed assembly is FATAL: the old xorriso path left "the tree" behind with a
+    # warning and the run ended "complete".
+    LIVE_PATH="${WORK_DIR}/${ART_PREFIX}.live.img"
+    build_frite_medium "${live_root}" FRITE_LIVE "${LIVE_PATH}" "$(frite_medium_uboot_blob)" \
+        || { err "LIVE medium assembly failed (see above) — refusing to end with no bootable LIVE image."; exit 1; }
+    info "LIVE image: ${LIVE_PATH} ($(du -sh "${LIVE_PATH}" | cut -f1))"
+    if ${MEDIUM_ISO}; then
+        LIVE_ISO_PATH="${WORK_DIR}/${ART_PREFIX}.live.iso"
+        wrap_frite_iso "${live_root}" FRITE_LIVE "${LIVE_ISO_PATH}" || exit 1
     fi
     # if-form (NOT a trailing &&-chain): the &&-chain returns 1 when COMPRESS_IMG is
     # false (the default), which under `set -e` would abort the script right here —
     # killing the INSTALLER phase and the summary. Return 0 explicitly on success.
-    if ${COMPRESS_IMG} && [ -f "${LIVE_PATH}" ]; then
+    if ${COMPRESS_IMG}; then
         xz -T0 "-${COMPRESS_LEVEL}" -f "${LIVE_PATH}"; LIVE_PATH="${LIVE_PATH}.xz"
+        if ${MEDIUM_ISO}; then xz -T0 "-${COMPRESS_LEVEL}" -f "${LIVE_ISO_PATH}"; LIVE_ISO_PATH="${LIVE_ISO_PATH}.xz"; fi
     fi
     return 0
 }
 
-build_installer_iso() {
+# The signed u-boot blob written into a medium's user area: only on the SD-slot
+# boards (the boot ROM reads it from the card at sector 1) and only when one was
+# staged from --uboot-url. La Frite boots from SPI NOR, its medium is USB: none.
+frite_medium_uboot_blob() {
+    if [ "${FRITE_HAS_SD}" = true ] && [ -s "${STAGE_DIR}/uboot/u-boot.bin" ]; then
+        printf '%s' "${STAGE_DIR}/uboot/u-boot.bin"
+    fi
+}
+
+build_installer_medium() {
     # The INSTALLER flavor: a LIVE-booting medium (the operator boots it off USB,
     # gets a running system, then runs install-frite.sh to write the light desktop
     # to onboard eMMC/SD — see install-frite.sh's own header).
@@ -2480,7 +3028,6 @@ build_installer_iso() {
     # like the LIVE flavor) so the installer can actually run; the disk's
     # `root=LABEL=FRITE_ROOT` cmdline belongs on the PAYLOAD boot tree we stage for
     # install-frite.sh to copy onto the target, NOT on the medium itself.
-    command -v xorriso >/dev/null || { err "xorriso missing — cannot build the INSTALLER ISO. Install xorriso or drop --flavor installer."; exit 1; }
     [ -f "${BOOT_STAGE}/${FRITE_KERNEL_IMG}" ] || { err "no kernel in boot stage — the INSTALLER medium cannot boot. Build the kernel (drop --skip-kernel)."; exit 1; }
     if ! command -v mksquashfs >/dev/null && ! command -v tar2sqfs >/dev/null; then
         err "mksquashfs/tar2sqfs missing — cannot build the INSTALLER medium's live rootfs. Install squashfs-tools (or squashfs-tools-ng)."; exit 1
@@ -2516,9 +3063,11 @@ build_installer_iso() {
     fi
     [ -s "${inst_root}/LiveOS/squashfs.img" ] || { err "INSTALLER medium: squashfs.img was not produced — aborting."; exit 1; }
 
-    # The medium's extlinux boots the squashfs ephemerally (FRITE_INSTALL volid).
+    # The medium's extlinux boots the squashfs ephemerally. FRITE_INST, not
+    # FRITE_INSTALL: a FAT label is at most 11 characters (mkfs.vfat refuses more),
+    # and dracut's root=live:LABEL= must match the label the medium really carries.
     FRITE_INITRD_LINE="    INITRD /initrd.img"
-    FRITE_APPEND="${APPEND_BASE} root=live:LABEL=FRITE_INSTALL rd.live.dir=/LiveOS rd.live.squashimg=squashfs.img rd.live.overlay.overlayfs=1"
+    FRITE_APPEND="${APPEND_BASE} root=live:LABEL=FRITE_INST rd.live.dir=/LiveOS rd.live.squashimg=squashfs.img rd.live.overlay.overlayfs=1"
     render_template "${SPECS_DIR}/boot/extlinux.conf.tmpl" "${inst_root}/extlinux/extlinux.conf"
 
     # ── The INSTALL PAYLOAD that install-frite.sh consumes from its own dir ──
@@ -2560,29 +3109,35 @@ build_installer_iso() {
         info "INSTALLER image: encrypt-root marker set (install-frite.sh prompts for the root-unlock passphrase)."
         if [ -n "${LUKS_PASS}" ]; then
             printf '%s' "${LUKS_PASS}" > "${inst_root}/luks-passphrase"; chmod 600 "${inst_root}/luks-passphrase"
-            warn "INSTALLER image carries an unattended LUKS passphrase (luks-passphrase, 0600) — anyone with the ISO can read it. Prefer the interactive install-time prompt."
+            warn "INSTALLER image carries an unattended LUKS passphrase (luks-passphrase) — anyone with the image can read it, and the medium is FAT32 (no permission bits), so the live session's unprivileged user can too. Prefer the interactive install-time prompt."
         fi
     fi
 
-    INSTALLER_PATH="${WORK_DIR}/${ART_PREFIX}.installer.iso"
-    xorriso -as mkisofs -o "${INSTALLER_PATH}" -volid FRITE_INSTALL -joliet -rock "${inst_root}" \
-        && info "INSTALLER image: ${INSTALLER_PATH} ($(du -sh "${INSTALLER_PATH}" | cut -f1))" \
-        || { warn "xorriso failed; leaving the installer tree at ${inst_root}"; INSTALLER_PATH="${inst_root} (tree)"; }
-    # if-form (NOT a trailing &&-chain): see build_live_iso — the &&-chain returns 1
-    # under the default COMPRESS_IMG=false and would abort the caller under set -e.
-    if ${COMPRESS_IMG} && [ -f "${INSTALLER_PATH}" ]; then
+    # The raw medium (MBR + FAT32 'FRITE_INST'). Fatal on failure, like LIVE.
+    INSTALLER_PATH="${WORK_DIR}/${ART_PREFIX}.installer.img"
+    build_frite_medium "${inst_root}" FRITE_INST "${INSTALLER_PATH}" "$(frite_medium_uboot_blob)" \
+        || { err "INSTALLER medium assembly failed (see above) — refusing to end with no bootable INSTALLER image."; exit 1; }
+    info "INSTALLER image: ${INSTALLER_PATH} ($(du -sh "${INSTALLER_PATH}" | cut -f1))"
+    if ${MEDIUM_ISO}; then
+        INSTALLER_ISO_PATH="${WORK_DIR}/${ART_PREFIX}.installer.iso"
+        wrap_frite_iso "${inst_root}" FRITE_INST "${INSTALLER_ISO_PATH}" || exit 1
+    fi
+    # if-form (NOT a trailing &&-chain): see build_live_medium — the &&-chain returns
+    # 1 under the default COMPRESS_IMG=false and would abort the caller under set -e.
+    if ${COMPRESS_IMG}; then
         xz -T0 "-${COMPRESS_LEVEL}" -f "${INSTALLER_PATH}"; INSTALLER_PATH="${INSTALLER_PATH}.xz"
+        if ${MEDIUM_ISO}; then xz -T0 "-${COMPRESS_LEVEL}" -f "${INSTALLER_ISO_PATH}"; INSTALLER_ISO_PATH="${INSTALLER_ISO_PATH}.xz"; fi
     fi
     return 0
 }
 
 if ${BUILD_LIVE}; then
     banner "Building LIVE image (boots-and-runs ephemerally off USB/SD)"
-    build_live_iso
+    build_live_medium
 fi
 if ${BUILD_INSTALLER}; then
     banner "Building INSTALLER image (writes the light desktop to eMMC/SD)"
-    build_installer_iso
+    build_installer_medium
 fi
 
 echo ""
@@ -2599,6 +3154,7 @@ echo "  Role:             ${ROLE}   (cluster domain: ${CLUSTER_DOMAIN})"
 echo "  ENV:              ${ENV}"
 echo "  Brand:            ${BRAND} / \"${BRAND_TITLE}\" / ${ORG}"
 echo "  Hostname:         ${HOSTNAME}"
+selinux_summary_line arm64 "${SPECS_DIR}"
 echo ""
 echo "  Mesh + provisioning (SAME as the other client images):"
 echo "    - headscale ${HEADSCALE_VERSION} + tailscale ${TAILSCALE_VERSION} (joins the fleet tailnet)"
@@ -2611,16 +3167,30 @@ echo "    Work directory:   ${WORK_DIR}"
 echo "    Stage4 tarball:   ${STAGE4_TARBALL}"
 echo "    LIVE image:       ${LIVE_PATH}"
 echo "    INSTALLER image:  ${INSTALLER_PATH}"
+if ${MEDIUM_ISO}; then
+echo "    LIVE ISO twin:    ${LIVE_ISO_PATH}"
+echo "    INSTALLER ISO twin: ${INSTALLER_ISO_PATH}"
+fi
 echo ""
 echo "  RAM SKU note: La Frite 512MB and 1GB are the SAME image (RAM auto-detected);"
 echo "  the 512MB SKU leans on the zram swap configured at first boot."
 echo ""
 echo "  === Post-build ==="
-echo "  LIVE:      write ${LIVE_PATH##*/} to a USB stick (La Frite has no SD) and boot."
-echo "  INSTALLER: write ${INSTALLER_PATH##*/} to USB and boot it (it boots LIVE off the"
-echo "             squashfs); the medium auto-mounts at /run/initramfs/live, then run"
-echo "               sudo /run/initramfs/live/install-frite.sh /dev/mmcblk0"
-echo "             to write the light desktop to onboard eMMC (or SD on Le Potato)."
+echo "  Both media are raw images (MBR + one FAT32 partition at ${FRITE_MEDIUM_P1_MIB} MiB holding"
+echo "  /extlinux/extlinux.conf, the kernel, the FDT and the live squashfs): dd them whole,"
+echo "  e.g.  dd if=<image> of=/dev/sdX bs=4M conv=fsync   (never into a partition)."
+echo "  LIVE:      write ${LIVE_PATH##*/} to a USB stick (La Frite has no SD slot) or an"
+echo "             SD card (Le/Sweet Potato) and boot."
+echo "  INSTALLER: write ${INSTALLER_PATH##*/} the same way and boot it (it boots LIVE off"
+echo "             the squashfs); the medium auto-mounts at /run/initramfs/live."
+echo "             Find the eMMC first: it is the mmcblkN whose /sys/block/mmcblkN/device/type"
+echo "             reads MMC (La Frite: only the eMMC is on an mmc bus, so mmcblk0; Le/Sweet"
+echo "             Potato: SD and eMMC share the mmcblk namespace in probe order, so look):"
+echo '               for d in /sys/block/mmcblk*; do [ "$(cat "$d/device/type")" = MMC ] && echo "/dev/${d##*/}"; done'
+echo "             then  sudo bash /run/initramfs/live/install-frite.sh /dev/mmcblkN"
+echo "             (bash: FAT keeps no exec bit) to write the light desktop to that eMMC."
 echo "  u-boot:    on Amlogic GXL u-boot needs proprietary FIP/BL31 blobs — provide a"
-echo "             prebuilt signed image via --uboot-url (e.g. Tow-Boot) if not already flashed."
+echo "             prebuilt signed image via --uboot-url (e.g. Tow-Boot). SD-slot boards:"
+echo "             that blob is written into each medium's reserved first ${FRITE_MEDIUM_P1_MIB} MiB"
+echo "             (sector 1) so the card boots by itself; La Frite boots it from SPI NOR."
 echo ""

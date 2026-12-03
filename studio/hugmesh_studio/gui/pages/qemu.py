@@ -118,17 +118,18 @@ from __future__ import annotations
 
 import dataclasses
 import html
+import os
 import shlex
 import threading
 
 from ..qt import Qt, QtWidgets
 from .. import console
 from ..styles import MUTED, WARN, muted
-from ...core import emulation, qemu_tests
+from ...core import emulation, platform_info, qemu_tests, qemu_windows
 from ...core.domain_services import session_boot_gate_reason
 from ...core.local_stack_node import LocalStackNode
 from . import _emulation_common as common
-from ._mesh_monitor_widget import MeshMonitorSection
+from ._mesh_monitor_widget import MeshMonitorSection, emulation_hints
 from ._scroll import scrollable
 from ._widgets import label_finish_as_exit
 from .localmesh import _MeshWorker
@@ -144,6 +145,16 @@ _RESULT_HEADERS = ("Device", "State", "Verdict", "Passed", "Failed", "What it sa
 #: Where the persistent half of emulation went, said ON the page rather than only
 #: in this docstring. One line, always visible on the "use existing images" arm.
 _CONSOLE_POINTER = ("Persistent emulated devices live on the Mesh emulation page.")
+
+
+def _root_blocker_html(blocker: str) -> str:
+    """``emulation.playwright_root_blocker()`` for a RichText label. Its Linux and
+    Windows sentences are single lines shown as they always were; the Mac one (the
+    GNU tools are missing) is multi-line, and RichText would run its ``brew install``
+    line into the prose (``common.blocker_html``)."""
+    if platform_info.blocker_kind(blocker) == "darwin":
+        return common.blocker_html(blocker)
+    return blocker
 
 
 class QemuPage(QtWidgets.QWizardPage):
@@ -240,11 +251,7 @@ class QemuPage(QtWidgets.QWizardPage):
         #: What pressing Next will do. Shown ONLY on the build-first arm, where every
         #: other widget on this page is hidden — this line is then the whole page, so it
         #: cannot live in ``cmd_view``, which that same arm hides.
-        self.chain_note = QtWidgets.QLabel(
-            "The tests will run automatically when the build you configure next "
-            "finishes. Press <b>Next</b> to configure that build — the choice is "
-            "carried to the Build screen as its “after the build, run the QEMU "
-            "emulated-device tests” checkbox, which stays yours to untick there.")
+        self.chain_note = QtWidgets.QLabel(self._chain_note_text())
         self.chain_note.setWordWrap(True)
         self.chain_note.setTextFormat(Qt.TextFormat.RichText)
         self.chain_note.setVisible(False)
@@ -554,7 +561,11 @@ class QemuPage(QtWidgets.QWizardPage):
             title="Running mesh — pods, containers and their addresses",
             scaling=True,
             what=("This reads the docker compose project and the kind cluster on THIS "
-                  "workstation — not the emulated guests in the table above."))
+                  "workstation — not the emulated guests in the table above."),
+            # the same domain names (and per-domain service picks) the local-mesh
+            # page's mount of this table uses, so a kind pod reads "acme.example"
+            # here too and not its slug
+            hints_fn=lambda: emulation_hints(self.wiz))
         self.monitor.monitor.hide_view_controls(
             "Open the browser door from the local-mesh page — it owns the `make view` "
             "session, and two launchers would fight over one session lock.")
@@ -605,6 +616,7 @@ class QemuPage(QtWidgets.QWizardPage):
         return not self._running
 
     def initializePage(self):
+        self.chain_note.setText(self._chain_note_text())
         self._refresh_docker_note()
         self._refresh_kvm_note()
         self._seed_build_mode()
@@ -670,8 +682,26 @@ class QemuPage(QtWidgets.QWizardPage):
             commit_image_mode(self.wiz, self.selected_build_mode())
         if getattr(self.wiz, "qemu_device_tests_owned_by_build", False):
             return True
-        self.wiz.cfg.qemu_device_tests = self.build_first.isChecked()
+        # never carry an opt-in the Build screen will refuse (native Windows)
+        self.wiz.cfg.qemu_device_tests = (self.build_first.isChecked()
+                                          and not qemu_tests.native_blocker())
         return True
+
+    @staticmethod
+    def _chain_note_text() -> str:
+        """What the build-first arm's Next leads to. On native Windows the Build
+        screen disables and unticks the run-the-tests checkbox (the lanes are bash),
+        so promising an automatic run there sent the operator into a whole image
+        build whose tests were then silently dropped."""
+        blocker = qemu_tests.native_blocker()
+        if blocker:
+            return (f'<span style="color:{WARN}">{common.blocker_html(blocker)}</span> '
+                    "<b>Next</b> still configures an image build, but the tests will "
+                    "<b>not</b> run after it here.")
+        return ("The tests will run automatically when the build you configure next "
+                "finishes. Press <b>Next</b> to configure that build — the choice is "
+                "carried to the Build screen as its “after the build, run the QEMU "
+                "emulated-device tests” checkbox, which stays yours to untick there.")
 
     # ── the build-first arm's explicit mode ─────────────────────────────────────
     def selected_build_mode(self) -> str:
@@ -710,6 +740,29 @@ class QemuPage(QtWidgets.QWizardPage):
         self._docker_answered_paint((bool(ok), str(why)))
 
     def _docker_answered_paint(self, answer):
+        blocker = qemu_tests.native_blocker()
+        if platform_info.blocker_kind(blocker) == "darwin":
+            # A Mac missing Homebrew's GNU tools: the sentence carries its whole remedy
+            # (one brew line, then restart). Nothing of the Windows note below applies:
+            # there is no WSL2 here, and QEMU for Windows is not a Mac's backend.
+            self.docker_note.setText(
+                f'<span style="color:{WARN}">{common.blocker_html(blocker)}</span>')
+            self._docker_ok = False
+            self._sync_controls()
+            return
+        if blocker:
+            # Docker Desktop being up says nothing here: the lanes are bash scripts.
+            # The one lane that does run natively boots a device and asserts nothing,
+            # so it lives on the Mesh emulation page — pointed at, not offered here.
+            whpx = dict(qemu_windows.BACKENDS)[qemu_windows.BACKEND_WHPX]
+            self.docker_note.setText(
+                f'<span style="color:{WARN}">{html.escape(blocker)}</span><br>'
+                "To boot ONE x86 device image (a thin desktop or a single node) on "
+                "this PC without WSL2, open Mesh emulation and choose the backend "
+                f"“{html.escape(whpx)}”.")
+            self._docker_ok = False
+            self._sync_controls()
+            return
         self.docker_note.setText(common.docker_note_html(answer))
         # While the answer is unknown the buttons stay DISABLED: offering a run that
         # is about to fail at spawn is the courtesy this note exists to extend, and
@@ -730,14 +783,21 @@ class QemuPage(QtWidgets.QWizardPage):
         .wslconfig stanza turns it on — so saying nothing would strand every Windows
         operator on the slowest possible path with no clue that a fix exists.
         """
-        why = self.wiz.host.kvm_blocker()
+        # Not on native Windows: no run can happen there (docker_note says why), so
+        # advice about how fast one would go — and about a Linux kernel feature — is
+        # noise beside the real refusal. Asked of the host the WIZARD detected (WSL
+        # reports "linux"), so the WSL2 .wslconfig remedy still shows under WSL.
+        host = self.wiz.host
+        why = "" if host.os == "windows" else host.kvm_blocker()
         self.kvm_note.setText(why)
         self.kvm_note.setVisible(bool(why))
 
     # ── population ──────────────────────────────────────────────────────────────
     def _reload_sessions(self):
-        self._sessions = qemu_tests.discover_sessions(self.wiz.generator_dir)
-        common.populate_sessions(self.session_combo, self._sessions)
+        self._sessions = qemu_tests.discover_sessions(
+            self.wiz.generator_dir, extra_roots=common.extra_roots(self.wiz))
+        common.populate_sessions(self.session_combo, self._sessions,
+                                 os.path.join(self.wiz.generator_dir, "out"))
         if not self._sessions:
             # Said on source_note, NOT rows_label: rows_label lives in session_box,
             # which the build-first arm hides — and _source_changed blanks it — so this
@@ -747,9 +807,11 @@ class QemuPage(QtWidgets.QWizardPage):
             # control that was checked and (until the setFinalPage fix in
             # _source_changed) could not be acted on either.
             self.source_note.setText(
-                f'<span style="color:{WARN}">No build session under out/sessions/ holds a '
-                "bootable image yet</span>, so there is nothing here to boot — <b>Build "
-                "new images first</b> is preselected below. Press <b>Next</b> to "
+                f'<span style="color:{WARN}">No build session in any known output folder '
+                "holds a bootable image yet</span> (searched: "
+                f"{html.escape(common.searched_text(self.wiz))}), so there is nothing "
+                "here to boot — <b>Build new images first</b> is preselected below. "
+                "Press <b>Next</b> to "
                 "configure that build here, or run one of the generator's "
                 "<tt>build-*-stage4.sh</tt> scripts outside Studio and come back.")
             self.source_note.setVisible(True)
@@ -967,7 +1029,8 @@ class QemuPage(QtWidgets.QWizardPage):
                          for a in emulation.playwright_argv(self.plan, opts)))
             blocker = emulation.playwright_root_blocker()
             self.pw_note.setText(
-                f'<span style="color:{WARN}">{blocker}</span>' if blocker else
+                f'<span style="color:{WARN}">{_root_blocker_html(blocker)}</span>'
+                if blocker else
                 f'<span style="color:{MUTED}">Running as root: this lane can boot '
                 "from here.</span>")
         self._sync_controls()
@@ -992,7 +1055,8 @@ class QemuPage(QtWidgets.QWizardPage):
         if not (list_only or dry_run):
             blocker = emulation.playwright_root_blocker()
             if blocker:
-                self.note.setText(f'<span style="color:{WARN}">{blocker}</span>')
+                self.note.setText(
+                    f'<span style="color:{WARN}">{_root_blocker_html(blocker)}</span>')
                 console.write(self.log, f"!! refused: {blocker}")
                 return
         opts = dataclasses.replace(opts, list_only=list_only, dry_run=dry_run)
@@ -1162,7 +1226,8 @@ class QemuPage(QtWidgets.QWizardPage):
         # host launchers directly (that is exactly why it needs root and the
         # containerized lane does not). Gating it on the docker probe would grey out
         # a listing that works fine on a machine with no daemon at all.
-        pw_row = bool(self.pw_row.currentData())
+        # ...but it is bash too, so native Windows greys it out with the other lanes.
+        pw_row = bool(self.pw_row.currentData()) and not qemu_tests.native_blocker()
         for w in (self.pw_list_btn, self.pw_preview_btn):
             w.setEnabled(idle and planned and pw_row)
         self.pw_run_btn.setEnabled(idle and planned and pw_row and boots

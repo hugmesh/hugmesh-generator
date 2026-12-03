@@ -22,6 +22,7 @@ from hugmesh_studio.core.config import (ImageConfig, UNAFFILIATED_ROLE,  # noqa:
                                            resolve_installer_ui_default)
 from hugmesh_studio.core.platform_info import HostInfo    # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod       # noqa: E402
+from _helpers import type_login_password  # noqa: E402
 from hugmesh_studio.gui.pages import build as build_mod   # noqa: E402
 from hugmesh_studio.gui.qt import Qt, QtWidgets  # noqa: E402
 
@@ -62,6 +63,7 @@ def advance_to(wiz, page_cls):
         if isinstance(page, page_cls):
             return page
         before = wiz.currentId()
+        type_login_password(page)   # a standalone Home step refuses no password
         wiz.next()
         assert wiz.currentId() != before, \
             f"flow stuck on {type(page).__name__} (validatePage rejected?)"
@@ -98,20 +100,28 @@ def pairs(args):
 
 # ---- RolePage: composable --capable / --unaffiliated (G21/G22) -----------------
 
+# --capable (the KDE Plasma payload) is the Desktop step's "KDE Plasma" environment
+# since 2026-11-11 (gui/pages/desktop.py is its one writer).
+
+def _pick_plasma_on_the_desktop_step(wiz):
+    page = advance_to(wiz, wizard_mod.DesktopPage)
+    page.env.setCurrentIndex(page.env.findData("plasma"))
+    assert page.env.isEnabled() and page.validatePage(), page.problems.text()
+    return page
+
+
 def test_role_capable_composes_on_standalone_thin(wiz):
     page = pick_role(wiz, "standalone-thin")
-    assert page.client_box.isVisible() and page.capable.isEnabled()
-    page.capable.setChecked(True)
-    advance_to(wiz, wizard_mod.HardwarePage)
+    assert page.client_box.isVisible()
+    _pick_plasma_on_the_desktop_step(wiz)
     assert wiz.cfg.capable is True
     assert "--capable" in wiz.cfg.to_cli_args()
 
 
 def test_role_capable_composes_on_cloud_laptop(wiz):
     pick_mode(wiz, "cloud")
-    page = pick_role(wiz, "laptop")
-    page.capable.setChecked(True)
-    advance_to(wiz, wizard_mod.HardwarePage)
+    pick_role(wiz, "laptop")
+    _pick_plasma_on_the_desktop_step(wiz)
     assert "--capable" in wiz.cfg.to_cli_args()
 
 
@@ -176,7 +186,8 @@ def test_role_unaffiliated_checkbox_disabled_in_cloud(wiz):
     page = pick_role(wiz, "laptop")
     assert not page.unaffiliated.isEnabled()
     assert not page.unaffiliated.isChecked()
-    assert page.capable.isEnabled()
+    from hugmesh_studio.core import desktop_spec as ds     # Plasma stays on offer
+    assert "plasma" in ds.environment_choices(wiz.cfg)
     assert "unaffiliated" in page.unaffiliated.toolTip()
 
 
@@ -193,9 +204,8 @@ def test_role_unaffiliated_checkbox_disabled_on_dedicated_role(wiz):
 
 def test_role_capable_clears_when_client_box_hides(wiz):
     """A capable pick on x86 can't linger into an ARM build (no --capable there)."""
-    page = pick_role(wiz, "standalone-thin")
-    page.capable.setChecked(True)
-    advance_to(wiz, wizard_mod.HardwarePage)
+    pick_role(wiz, "standalone-thin")
+    _pick_plasma_on_the_desktop_step(wiz)
     assert wiz.cfg.capable is True
     page = back_to(wiz, wizard_mod.RolePage)
     pick_role(wiz, "generic")            # standalone rpi5 — client box hides
@@ -313,10 +323,13 @@ def test_role_kernel_flavor_cannot_linger_off_jetson(wiz, mode, role, platform):
     enforces it: ModePage clears no such field, and to_cli_args() can only hide a stale
     value (--kernel-flavor lives in _jetson_args), never remove it from the config that
     gets saved, re-emitted and round-tripped."""
-    wiz.cfg.kernel_flavor = "l4t"          # e.g. loaded from a saved jetson config
+    # mainline, not l4t: l4t is no longer an offered flavour (KERNEL_FLAVOR_REFUSED), so
+    # a restore never puts it on the combo (test_kernel_flavor_offer.py); mainline is
+    # the value that can still be restored and so can still linger.
+    wiz.cfg.kernel_flavor = "mainline"     # e.g. loaded from a saved jetson config
     pick_mode(wiz, mode)
     page = pick_role(wiz, role)
-    assert page.kernel_flavor.currentData() == "l4t"   # restored onto the combo...
+    assert page.kernel_flavor.currentData() == "mainline"   # restored onto the combo...
     assert not page.jetson_box.isVisible()             # ...which is never shown here
     advance_to(wiz, wizard_mod.HardwarePage)
     assert wiz.cfg.platform == platform
@@ -671,7 +684,10 @@ def test_build_secure_boot_key_paths_persist_to_saved_configs(wiz, tmp_path):
     build._preview()
     path = tmp_path / "cfg.json"
     warnings = wiz.cfg.save(str(path))
-    assert warnings == []
+    # The standalone walk typed a login password (HomePage requires one), and a
+    # password is exactly what is NOT persisted: that warning is expected. Nothing
+    # about the key PATH may warn.
+    assert [w for w in warnings if not w.startswith("local-pass was NOT saved")] == []
     from hugmesh_studio.core.config import ImageConfig
     assert ImageConfig.load(str(path)).secureboot_key == "/media/KEYS/Keys/kernel_key.pem"
 
@@ -724,10 +740,23 @@ def test_build_stamps_x86(wiz):
     assert ("--release-tag", "2026.07-rc1") in p
 
 
-def test_build_release_tag_greys_on_arm_version_flows(wiz):
+def test_build_release_tag_shown_on_rpi5(wiz):
+    # rpi5 parses --release-tag (the ENV=prod image pin), so the field is live there
     pick_role(wiz, "generic")
     build = advance_to(wiz, wizard_mod.BuildPage)
+    assert build.release_tag.isVisible() and build.release_tag.isEnabled()
+    build.release_tag.setText("2026.07-rc1")
+    build._preview()
+    assert ("--release-tag", "2026.07-rc1") in pairs(wiz.cfg.to_cli_args())
+
+
+def test_build_release_tag_greys_on_arm_version_flows(wiz):
+    pick_role(wiz, "frite")             # no cluster tree: no --release-tag on this builder
+    build = advance_to(wiz, wizard_mod.BuildPage)
     assert build.version.isEnabled() and not build.release_tag.isVisible()
+    # the whole ROW goes, label included: hiding only the line edit left a bare
+    # "Release tag" label on every builder that takes no tag
+    assert not build.release_tag_row.isVisible()
     build.version.setText("1.2.3")
     build.release_tag.setText("stale")   # greyed — must be cleared, not emitted
     build._preview()
@@ -735,6 +764,22 @@ def test_build_release_tag_greys_on_arm_version_flows(wiz):
     args = wiz.cfg.to_cli_args()
     assert ("--version", "1.2.3") in pairs(args)
     assert "--release-tag" not in args
+
+
+@pytest.mark.parametrize("mode,role", [("standalone", "orangepi5"), ("cloud", "orangepi4-lts")])
+def test_build_release_tag_hidden_on_the_orange_pi_desktop(wiz, mode, role):
+    # The Orange Pi builders parse --release-tag for a NODE role only (the desktop refuses
+    # every cluster choice), so the platform table alone would show a live field here whose
+    # value is never emitted. The row is hidden on the desktop and the value is cleared.
+    pick_mode(wiz, mode)
+    pick_role(wiz, role)
+    build = advance_to(wiz, wizard_mod.BuildPage)
+    assert wiz.cfg.platform == role
+    assert not build.release_tag_row.isVisible() and not build.release_tag.isVisible()
+    build.release_tag.setText("stale")
+    build._preview()
+    assert wiz.cfg.release_tag == ""
+    assert "--release-tag" not in wiz.cfg.to_cli_args()
 
 
 # ---- BuildPage: plumbing (G38) + PENTEST (G40) ------------------------------------
@@ -1059,6 +1104,72 @@ def test_three_arg_preflight_done_still_works(wiz):
     build._on_preflight_done([], False, build._recompute_gen)
     assert "Warnings" not in build.log.toPlainText()
     assert build.isComplete()
+    build._join_preflight_worker()
+
+
+def test_blocking_preflight_names_its_reason_above_the_fold_and_on_continue(wiz, qapp):
+    """GUI-15: a blocking preflight problem greyed Continue while the only words saying
+    why sat in the monospace pane at the bottom of an ~1800px scroll page. The reason
+    must be on screen at the TOP of the page with the scrollbar untouched, and on the
+    Continue button's tooltip; both must clear once nothing blocks."""
+    build = advance_to(wiz, wizard_mod.BuildPage)
+    # Quiesce the page's own off-thread preflight first: this test pumps events for
+    # layout, and a real probe result carrying the live req_id would otherwise land
+    # after the injection below and overwrite it.
+    build._recompute_timer.stop()
+    build._join_preflight_worker()
+    qapp.processEvents()
+    commit = wiz.button(QtWidgets.QWizard.WizardButton.CommitButton)
+    first = "egress-vpn path does not exist: garbage endpoint"
+
+    build._on_preflight_done([first, "second problem", "third problem"], False,
+                             build._recompute_gen)
+    want = f"Continue is disabled: {first} (+2 more — see Preflight below)"
+    assert build.blocked_note.text() == want
+    assert commit.toolTip() == want
+    assert not build.isComplete() and not commit.isEnabled()
+    # the bottom pane still lists every one of them
+    assert "Preflight:\n  - " + first in build.log.toPlainText()
+
+    scroll = build._content_scroll
+    content = scroll.widget()
+    for size in ((1200, 800), (942, 552)):
+        wiz.resize(*size)
+        scroll.verticalScrollBar().setValue(0)
+        for _ in range(5):
+            qapp.processEvents()
+        assert build.blocked_note.isVisible(), size
+        # above the fold: wholly inside the scroll viewport with the page scrolled to top
+        top = build.blocked_note.mapTo(scroll.viewport(), build.blocked_note.rect().topLeft())
+        assert top.y() >= 0, size
+        assert top.y() + build.blocked_note.height() <= scroll.viewport().height(), size
+        # at the top of the page: above the summary and the first section, not below them
+        y = build.blocked_note.mapTo(content, build.blocked_note.rect().topLeft()).y()
+        assert y < build.summary.mapTo(content, build.summary.rect().topLeft()).y(), size
+        assert y < build.exec_section.mapTo(content, build.exec_section.rect().topLeft()).y()
+
+    # one problem: no "+0 more"
+    build._on_preflight_done([first], False, build._recompute_gen)
+    assert build.blocked_note.text() == f"Continue is disabled: {first}"
+    assert commit.toolTip() == f"Continue is disabled: {first}"
+
+    # nothing blocks: both clear, and the empty label takes no room
+    build._on_preflight_done([], False, build._recompute_gen)
+    qapp.processEvents()
+    assert build.blocked_note.text() == ""
+    assert not build.blocked_note.isVisible()
+    assert commit.toolTip() == ""
+    assert build.isComplete() and commit.isEnabled()
+
+    # the page's OTHER blocking exit — a config that cannot assemble a command at all
+    # (_preview's ValueError path) — names its reason in the same two places
+    build.extra_flags.setText('--foo "unbalanced')
+    build.preview_btn.click()
+    assert build.cmd.toPlainText() == ""            # the ValueError exit was taken
+    assert build.blocked_note.isVisible()
+    assert build.blocked_note.text().startswith("Continue is disabled: ")
+    assert commit.toolTip() == build.blocked_note.text()
+    assert not build.isComplete()
     build._join_preflight_worker()
 
 

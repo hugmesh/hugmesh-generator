@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from collections import OrderedDict, deque
@@ -35,14 +36,43 @@ log = logging.getLogger("meshbridge.core")
 
 # Canonical wire name follows the .net domain move (the same reasoning as the
 # Java package rename systems.hugmesh -> net.hugmesh). Rooms may still carry
-# the two OLDER spellings — the post-squash systems.hugmesh one and the
-# pre-rebrand systems.snapdragon one — so the bridge HONORS all three on read.
-# Precedence when a room carries several: canonical first, then each legacy
-# generation (refresh_room scans in MESH_STATE_TYPES order). Writers (the
+# the OLDER post-squash systems.hugmesh spelling, so the bridge HONORS both on
+# read. Precedence when a room carries both: canonical first, then the legacy
+# one (refresh_room scans in MESH_STATE_TYPES order). Writers (the
 # matrix-ui room-settings section) mint ONLY the canonical type.
 MESH_STATE_TYPE = "net.hugmesh.mesh.bridge"
-LEGACY_MESH_STATE_TYPES = ("systems.hugmesh.mesh.bridge",
-                           "systems.snapdragon.mesh.bridge")
+BUILTIN_LEGACY_MESH_STATE_TYPES = ("systems.hugmesh.mesh.bridge",)
+
+# A mesh that ran under an OLDER brand may still carry the flag under that
+# brand's spelling in its rooms (room state is never rewritten). Such a mesh
+# names those spellings in MESHBRIDGE_LEGACY_STATE_TYPES (comma-separated,
+# oldest last); they are honored on read AFTER the built-in ones and never
+# written. This tree names no brand of its own here: the operator's config does.
+_STATE_TYPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+
+
+def configured_legacy_state_types(raw: str | None) -> tuple[str, ...]:
+    """The extra legacy flag spellings from ``MESHBRIDGE_LEGACY_STATE_TYPES``:
+    trimmed, de-duplicated, in the given order; the canonical and built-in
+    spellings and anything that is not a plain event-type name are dropped."""
+    out: list[str] = []
+    for part in (raw or "").split(","):
+        name = part.strip()
+        if not name:
+            continue
+        if not _STATE_TYPE_RE.match(name):
+            log.warning("MESHBRIDGE_LEGACY_STATE_TYPES: ignoring %r (not an event type name)",
+                        name)
+            continue
+        if name == MESH_STATE_TYPE or name in BUILTIN_LEGACY_MESH_STATE_TYPES or name in out:
+            continue
+        out.append(name)
+    return tuple(out)
+
+
+LEGACY_MESH_STATE_TYPES = (*BUILTIN_LEGACY_MESH_STATE_TYPES,
+                           *configured_legacy_state_types(
+                               os.environ.get("MESHBRIDGE_LEGACY_STATE_TYPES")))
 MESH_STATE_TYPES = (MESH_STATE_TYPE, *LEGACY_MESH_STATE_TYPES)
 MESH_META_KEY = "com.hugmesh.mesh"
 

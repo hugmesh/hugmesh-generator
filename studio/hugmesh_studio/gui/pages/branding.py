@@ -9,17 +9,11 @@
   and the eight custom fields are an exclusive either/or so the two branding
   channels can never fight.
 * The WEB LOGIN THEME (colours/fonts for the login page the MESH serves to
-  browsers): NON-argv mesh-plane fields (config NON_ARGV_FIELDS), deliberately
-  OUTSIDE the desktop gating — mesh mode visits this page exactly FOR this half,
-  and greying it there would gate the knob off on the only plane that renders it.
-  SHOWN ONLY IN MESH since 2026-08-26: a standalone/cloud desktop serves no
-  login-ui (the page's own applies_to docstring already conceded this), so the
-  section themed nothing there while still persisting its login_* keys into that
-  image's saved config. The COMMIT stays unconditional, so a mesh config survives a
-  stray visit unharmed. It is also retitled "Web login theme": the DESKTOP cards
-  live under a "Desktop theme" header while the thing literally titled "Themes" was
-  the web one, which is the ambiguity behind the operator's "the menu for adding the
-  themes".
+  browsers) is NOT on this page any more (2026-10-21, the operator: "the theme
+  selection should be there instead of where it is now" — in each domain's section).
+  It is chosen on the Look tab of the mesh's own domain on the Domain services step,
+  over the same ``login_*`` config fields (``brand_look.CfgLook``), so a saved
+  configuration still loads; on a mesh this page carries one line saying where.
 
 IDENTITY vs LOOK on an UNAFFILIATED image (operator decision, 2026-08-26). This page
 used to delete itself wholesale for ``standalone-unaffiliated`` / the composable
@@ -61,8 +55,14 @@ light and a dark, a purple, and a grey theme selectable". What changed and why:
 """
 from __future__ import annotations
 
+import html
+
 from ..qt import QtWidgets
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
+from ...core import plain_words
+from ...core.platform_info import unquote_pasted_path
+from ...tui.brand_step import LOOK_POINTER
+from ...tui.superbrand_step import session_for
 from ...core.branding_themes import theme_set_problem
 from ...core.config import (
     UNAFFILIATED_ROLE, branding_allowed, image_class, unaffiliated_image,
@@ -70,8 +70,8 @@ from ...core.config import (
 from ._gating import (
     clear_unsupported, gate_widgets_role_class, platform_supports, unsupported_note,
 )
-from ._logintheme import LoginThemeGroup
 from ._scroll import scrollable
+from .superbrand import SuperbrandStep
 from ._themecards import (
     NO_THEME, CustomAssetsSwatch, ThemeCardGroup, ThemeStripSwatch,
 )
@@ -180,6 +180,18 @@ class BrandingPage(QtWidgets.QWizardPage):
         # as in the branded images").
         self.unaffiliated_note = _note(_UNAFFILIATED_NOTE)
         lay.addWidget(self.unaffiliated_note)
+        # THE SUPERBRAND DROP-DOWN AND ITS DESIGN STEP (#654, D8) — at the top of the
+        # page, in mesh mode, where the mesh's governing brand is chosen. Its Look is
+        # the "Web login theme" section further down (one editor, one home), which this
+        # page keeps under that title; the step points there.
+        #
+        # MADE ON THE FIRST MESH VISIT, not here: off a mesh the page has no superbrand
+        # (a standalone image has no brands), and a page that always owned the step's
+        # editable boxes would break "no editable widget but the two channels that may
+        # take free text" (tests/test_branding_page_gui.py) for every image that can
+        # never use them.
+        self.superbrand: SuperbrandStep | None = None
+        self._page_layout = lay
         # every branding widget lives in one container so the role-class / platform
         # grey can disable the whole surface at once. The UNAFFILIATED axis is no
         # longer part of that grey: it hides the two identity widgets (_gate_identity)
@@ -288,26 +300,75 @@ class BrandingPage(QtWidgets.QWizardPage):
         form_lay.addWidget(self.locked)
         lay.addWidget(self.form)
 
-        # WEB login theme — OUTSIDE self.form on purpose: the desktop gating
-        # (role-class / platform / unaffiliated) must never grey it, because it
-        # themes the login page the MESH serves, not the desktop image. Collapsed
-        # by default in desktop flows; initializePage expands it in mesh, where it
-        # is the reason the page is shown at all.
-        self.login_theme = LoginThemeGroup()
-        # "Web login theme" (2026-08-26), superseding #50 item 2's plain "Themes".
-        # #50 renamed it to "Themes" when this page had ONE theme surface; it now has
-        # two, and the DESKTOP one sits under a "Desktop theme" header while the thing
-        # literally titled "Themes" was the web one — so an operator asking for "the
-        # menu for adding the themes" was pointed at the wrong plane. Still a
-        # LABEL-ONLY change: the persisted login_* config keys keep their names, so old
-        # sessions load unchanged.
-        self.login_collapsible = collapsible("Web login theme", self.login_theme,
-                                             expanded=False)
-        lay.addWidget(self.login_collapsible)
+        # NO WEB LOGIN THEME SECTION HERE ANY MORE (2026-10-21, the operator: "the theme
+        # selection should be there instead of where it is now" — in each domain's
+        # section). The mesh's web sign-in look is chosen on the Look tab of the mesh's
+        # own domain (row 0) on the Domain services step, over the same model this page
+        # used to host (``brand_look.CfgLook``: the config's login_* fields, so a saved
+        # configuration loads exactly as before). On a mesh this page says where — ONCE:
+        # while the superbrand design is open its own "2. Look" line already says it
+        # (same place, same LOOK_POINTER), so this line stands in only when that one is
+        # not on screen (an existing brand is picked and the design is folded away).
+        # _sync_look_pointer is the one place that decides.
+        self.look_pointer = QtWidgets.QLabel(
+            "<b>Web sign-in look</b> — " + html.escape(LOOK_POINTER) + ".")
+        self.look_pointer.setObjectName("branding_look_pointer")
+        self.look_pointer.setWordWrap(True)
+        self.look_pointer.setVisible(False)
+        lay.addWidget(self.look_pointer)
         lay.addStretch(1)
 
         self.rb_preset.toggled.connect(self._mode_toggled)
         self.rb_preset.setChecked(True)   # default channel: premade theme
+
+    def _ensure_superbrand(self) -> SuperbrandStep:
+        if self.superbrand is None:
+            self.superbrand = SuperbrandStep(route="image", look_in_step=False)
+            self.superbrand.setAccessibleName(plain_words.term("superbrand").capitalize())
+            # right under the unaffiliated note: the top of the page
+            self._page_layout.insertWidget(1, self.superbrand)
+            # a pick or "Change it" opens/folds the design, and with it the step's own
+            # "2. Look" line: the page's line follows (connected once — this method
+            # makes the step once, initializePage runs on every visit)
+            self.superbrand.changed.connect(self._sync_look_pointer)
+        return self.superbrand
+
+    def _sync_look_pointer(self, *_args) -> None:
+        """Say where the web sign-in look is chosen exactly ONCE on a mesh, never off
+        one. The superbrand design's "2. Look" line and this page's "Web sign-in look"
+        line carry the same LOOK_POINTER; the page's line is shown only while the
+        step's is not (no step, or its design folded away because an existing brand is
+        picked). Read from the step's ACTUAL label, not from "the step is shown": the
+        step stays shown while its design is folded, and keying on that would trade two
+        pointers for none.
+
+        Guarded: a Qt slot (the step's ``changed``); under PyQt6 an exception escaping
+        one calls qFatal and kills the Studio."""
+        try:
+            # spelled through ``c`` like the rest of this page: the assistant's page map
+            # (core/assistant_catalogue_pages.py) greps ``cfg.<field>`` to say where a
+            # setting is EDITED, and the mode is not edited on this page
+            c = self.wiz.cfg
+            mesh = c.mode == "mesh"
+            step_says_it = (self.superbrand is not None
+                            and self.superbrand.look_pointer.isVisibleTo(self))
+            self.look_pointer.setVisible(mesh and not step_says_it)
+        except Exception:       # pragma: no cover - defensive, PyQt6 qFatal guard
+            import sys, traceback
+            print("branding: swallowed exception in _sync_look_pointer", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+
+    def _show_superbrand(self, c, mesh: bool) -> None:
+        """The superbrand step on a mesh: the drop-down at the top. Its look is not
+        edited here (the Look tab of the mesh's own domain is the one place)."""
+        if not mesh:
+            if self.superbrand is not None:
+                self.superbrand.setVisible(False)
+            return
+        step = self._ensure_superbrand()
+        step.setVisible(True)
+        session = session_for(self.wiz, "image", c, getattr(self.wiz, "generator_dir", "") or "")
+        step.set_session(session)
 
     # ── either/or plumbing ──────────────────────────────────────────────────────
     def _mode_toggled(self, *_):
@@ -475,9 +536,8 @@ class BrandingPage(QtWidgets.QWizardPage):
         mesh = c.mode == "mesh"
         self.desktop_hdr.setText(_DESKTOP_HDR_MESH if mesh else _DESKTOP_HDR)
         self.setSubTitle(_SUBTITLE_MESH if mesh else _SUBTITLE_IMAGE)
-        self.login_theme.load(c)
-        self.login_collapsible.setVisible(mesh)
-        self.login_collapsible.set_default_expanded(mesh)
+        self._show_superbrand(c, mesh)
+        self._sync_look_pointer()
 
     def _gate_identity(self, unaffiliated: bool) -> None:
         """Hide/show the two IDENTITY widgets — the brand logo picker and the branding
@@ -513,11 +573,18 @@ class BrandingPage(QtWidgets.QWizardPage):
 
     def validatePage(self):
         c = self.wiz.cfg
-        # web login theme commits FIRST and UNCONDITIONALLY: it is mesh-plane data,
-        # so neither the unaffiliated role nor the desktop role-class/platform
-        # clears below may touch it (an unaffiliated IMAGE can ride a mesh whose
+        # The web login look is no longer committed here: it is written to the config
+        # as it is edited, on the Look tab of the mesh's own domain (CfgLook). It is
+        # mesh-plane data, so neither the unaffiliated role nor the desktop role-class/
+        # platform clears below touch it (an unaffiliated IMAGE can ride a mesh whose
         # login page is themed — different scopes).
-        self.login_theme.commit(c)
+        # the design step writes: the superbrand block (id, title, public name)
+        # onto the config and the record file the mesh is described by. A refusal is
+        # shown inline by the step and never blocks Next (a page that refused its own
+        # Next would strand a person who cannot see why — the build refuses downstream).
+        if c.mode == "mesh" and self.superbrand is not None \
+                and self.superbrand.session is not None:
+            self.superbrand.commit(save=False)
         # The blank-EVERYTHING arm for the unaffiliated role is gone (decision
         # 2026-08-26): the look is legal on this image now, and blanking it here would
         # silently delete the very theme the operator just picked. What replaces it is
@@ -541,12 +608,16 @@ class BrandingPage(QtWidgets.QWizardPage):
         else:
             # custom-branding channel: blank the preset, collect the eight fields.
             c.theme = ""
-            c.branding_dir = self.fields["branding_dir"].text().strip()
-            c.wallpaper = self.fields["wallpaper"].text().strip()
-            c.grub_background = self.fields["grub_background"].text().strip()
-            c.grub_theme = self.fields["grub_theme"].text().strip()
-            c.login_background = self.fields["login_background"].text().strip()
-            c.brand_logo = self.fields["brand_logo"].text().strip()
+
+            def path(key):
+                # Explorer's "Copy as path" quotes come off (native Windows only)
+                return unquote_pasted_path(self.fields[key].text().strip())
+            c.branding_dir = path("branding_dir")
+            c.wallpaper = path("wallpaper")
+            c.grub_background = path("grub_background")
+            c.grub_theme = path("grub_theme")
+            c.login_background = path("login_background")
+            c.brand_logo = path("brand_logo")
             c.color_scheme = self.fields["color_scheme"].text().strip()
             c.accent_color = self.accent.text().strip()
         c.brand_locked = self.locked.isChecked()

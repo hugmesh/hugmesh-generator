@@ -6,6 +6,9 @@
 
 # ── Kernel & firmware & bootloader & initramfs ─────────────────────
 sys-kernel/gentoo-sources
+# pahole: the kernel link needs it for CONFIG_DEBUG_INFO_BTF (hardened-k8s.config BTF
+# block); it must be installed before Kconfig resolves. Also guarded in the builder.
+dev-util/pahole
 sys-kernel/linux-firmware
 sys-firmware/intel-microcode
 sys-kernel/dracut
@@ -24,6 +27,11 @@ app-misc/jq
 # ── Networking ─────────────────────────────────────────────────────
 net-misc/networkmanager
 net-misc/openssh
+# curl: keys-provision asks the mesh's baked control URL whether it answers as a
+# control server before a worker picks its login server (resolve_control_endpoint
+# in specs/etc/keys-provision/provision.sh). The stage3 seed already carries it;
+# naming it here puts it behind the requested-atom completeness gate.
+net-misc/curl
 net-firewall/iptables
 net-firewall/nftables
 net-firewall/firewalld
@@ -93,3 +101,4 @@ sys-fs/lvm2
 # build-x86-host-stage4.sh (mesh phase), like the RPi image. ArgoCD,
 # hugmesh.games and the backend workloads are deployed INTO the cluster
 # by ArgoCD, not emerged here.
+net-misc/chrony

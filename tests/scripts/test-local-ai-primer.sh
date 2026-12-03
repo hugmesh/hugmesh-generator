@@ -408,7 +408,7 @@ def sentence_list(text):
                 yield sent.strip()
 CLAIMS = [
     ("hugmesh-generator is the hub: Makefile, scripts/, tests/, docs/, specs/ (cluster manifests), studio/ (the desktop wizard, Python and Qt) and the image builders build-*-stage4.sh.", [
-        ("README.md", r'Crossdev / native build scripts that produce \*\*hardened Gentoo images\*\*'),
+        ("README.md", r'Crossdev (?:/|and) native build scripts that produce \*\*hardened Gentoo images\*\*'),
         ("scripts/clone-all-repos.sh", r'hugmesh-generator # itself is the repo this script ships in — it carries the cluster manifests'),
     ]),
     ("Every app is its own repo named hugmesh-<name>.", [
@@ -418,7 +418,7 @@ CLAIMS = [
         ("scripts/clone-all-repos.sh", r'Gateways \(ONE image, run 3x as pki/be/fe via SPRING_APPLICATION_NAME\) ── hugmesh-gateway # ── Spring backend services ── hugmesh-federation-api hugmesh-admin-bff-api hugmesh-mod-bff-api hugmesh-user-bff-api'),
     ]),
     ("Angular: hugmesh-host-shell, hugmesh-login-ui, hugmesh-admin-ui, hugmesh-user-ui.", [
-        ("scripts/clone-all-repos.sh", r'Angular host \+ federated remotes \(each Dockerfile -> nginx\) ── .*? hugmesh-host-shell hugmesh-admin-ui hugmesh-mod-ui hugmesh-user-ui hugmesh-login-ui'),
+        ("scripts/clone-all-repos.sh", r'Angular host \+ federated remotes \(each Dockerfile -> nginx\) ── (?:.*? )?hugmesh-host-shell hugmesh-admin-ui hugmesh-mod-ui hugmesh-user-ui hugmesh-login-ui'),
     ]),
     ("scripts/clone-all-repos.sh (run by make stack-clone) clones them into .stack-src/hugmesh-<name>.", [
         ("Makefile", r"GIT_REF='\$\(GIT_REF\)' \\ bash scripts/clone-all-repos\.sh"),
@@ -449,7 +449,7 @@ CLAIMS = [
         ("docs/LOCAL-STACK.md", r'# Run the ENTIRE HugMesh stack locally \(docker-compose\)'),
     ]),
     ("make stack-up builds and starts it.", [
-        ("Makefile", r'stack-up: stack-clone .*## clone -> build -> run the FULL stack'),
+        ("Makefile", r'stack-up: .*stack-clone .*## clone -> build -> run the FULL stack'),
     ]),
     ("make stack-seed is required afterwards: sign-in fails until it has run.", [
         ("docs/LOCAL-STACK.md", r'make stack-seed +# REQUIRED for real SSO login'),
@@ -463,8 +463,8 @@ CLAIMS = [
         ("Makefile", r'stack-e2e: ## run the Playwright e2e suite against the RUNNING local stack'),
     ]),
     ("make stack-halt stops and keeps the data; make stack-down deletes the volumes.", [
-        ("Makefile", r'stack-halt: ## stop the local stack but KEEP its data'),
-        ("Makefile", r'stack-down: ## stop the local stack and DROP ITS VOLUMES'),
+        ("Makefile", r'stack-halt: .*## stop the local stack but KEEP its data'),
+        ("Makefile", r'stack-down: .*## stop the local stack and DROP ITS VOLUMES'),
     ]),
     ("Rebuild ONE service: no Makefile target does this; run docker compose -f tests/stack/compose.local.yaml up -d --build hugmesh-user-bff-api (use the service name).", [
         ("tests/stack/compose.local.yaml", r'compose\.local\.yaml up -d --build'),
@@ -476,14 +476,14 @@ CLAIMS = [
     ]),
     ("Only the fe-gateway is published to the host (https://localhost:8488 is its TLS twin); every other service is reached by its compose name.", [
         ("docs/LOCAL-STACK.md", r'HTTPS twin \*\*https://localhost:8488\*\*'),
-        ("docs/LOCAL-STACK.md", r'Only the fe-gateway is published to the'),
+        ("docs/LOCAL-STACK.md", r'\| http://localhost:8088 \| \*\*Front door\*\* — fe-gateway'),
         ("docs/LOCAL-STACK.md", r"everything else is internal compose DNS"),
     ]),
     ("make view LANE=compose or LANE=kind serves the front doors in a browser.", [
         ("Makefile", r'view: ## serve the local front doors in the browser \(LANE=kind\|kind-svc\|compose'),
     ]),
     ("kind cluster (a slice of the real GitOps cluster).", [
-        ("specs/cluster/bootstrap/kind-local/README.md", r'It is a slice, not a small > production cluster'),
+        ("specs/cluster/bootstrap/kind-local/README.md", r'It is a slice, not a small production cluster'),
     ]),
     ("Order: make kind-up, then make kind-images, then make kind-doctor to check it, then make kind-e2e for the sign-in test.", [
         ("specs/cluster/bootstrap/kind-local/README.md", r'is `kind-up` THEN `kind-images`'),
@@ -599,7 +599,7 @@ CLAIMS = [
         ("scripts/kind-load-images.sh", r'Use BUILD_NETWORK=host'),
     ]),
     ("A cold Java build needs make stack-m2-bootstrap once, because the org-private Maven artifacts come from a local registry container.", [
-        ("docs/LOCAL-STACK.md", r'run \*\*`make stack-m2-bootstrap` once first\*\*'),
+        ("docs/LOCAL-STACK.md", r'[Rr]un \*\*`make stack-m2-bootstrap` once first\*\*'),
     ]),
     ("Its address changes when Docker restarts; make stack-m2-check refreshes it.", [
         ("Makefile", r're-running stack-m2-bootstrap'),
@@ -630,7 +630,7 @@ CLAIMS = [
         ("Makefile", r'Nineteen pods were in ImagePullBackOff'),
     ]),
     ("make kind-doctor reports this and never repairs.", [
-        ("specs/cluster/bootstrap/kind-local/README.md", r'It reports and exits non-zero; it never repairs'),
+        ("specs/cluster/bootstrap/kind-local/README.md", r'It > reports and exits non-zero\. It never repairs'),
     ]),
 ]
 
@@ -948,7 +948,7 @@ repo_control() { # <why> <file> <old> <new>
   if printf '%s\n' "$out" | grep -F "(j)" >/dev/null; then ok "negative control: $1 — caught by (j)"
   else bad "negative control: $1 — NOT caught by (j)"; printf '%s\n' "$out" | sed 's/^/       saw: /' | head -3; fi
 }
-repo_control "the Makefile no longer says stack-halt keeps the data" Makefile "stack-halt: ## stop the local stack but KEEP its data" "stack-halt: ## stop the local stack and drop its data"
+repo_control "the Makefile no longer says stack-halt keeps the data" Makefile "## stop the local stack but KEEP its data" "## stop the local stack and drop its data"
 repo_control "the local-stack doc moved the front door" docs/LOCAL-STACK.md "**http://localhost:8088** (the fe-gateway front door" "**http://localhost:9999** (the fe-gateway front door"
 repo_control "the image script no longer states the tunnel MTU" scripts/kind-load-images.sh "WireGuard is 1420" "WireGuard is 9000"
 repo_control "the clone script no longer groups the gateway with the Spring services" scripts/clone-all-repos.sh "# ── Spring backend services ──" "# ── Angular services ──"

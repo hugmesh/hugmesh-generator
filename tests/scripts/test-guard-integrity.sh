@@ -62,6 +62,40 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # GUARD_ALLOW does for the allowlist: this number describes THE REAL REPO, and a
 # synthesised one-suite tree cannot be measured against it.
 #
+# IT IS A FLOOR, NOT AN EQUALITY PIN (2026-11-11, GEN-3). Check 7 FAILS when fewer
+# suites gate a pull request than this number says, because a drop is the event
+# that lets a bad merge through. When MORE suites gate a PR, it PASSES and prints
+# how far above the floor the tree is. Raising the number is still welcome. It
+# re-arms the floor against an outright deletion, but nothing goes red when nobody
+# raises it.
+#
+# Why the equality pin had to go: every PR that gated a new suite had to bump this
+# one line. Two such PRs were each green alone. Git merges their two identical
+# edits of the line with no conflict, so whichever landed second left main one
+# suite above the recorded number ("coverage rose to N, baseline still says N-1"),
+# and every open PR's merge result went red with it until someone bumped the line
+# again. Reproduced on 2026-11-11 by landing two one-suite branches on origin/main
+# aedbb1fd: each printed "240 of 282" and passed alone, both merged cleanly, and
+# the result printed "rose to 241, baseline still says 240" with rc 1.
+# MEASURED over the Actions API on 2026-11-11: the 100 failed shell-suites runs
+# created 2026-10-29..2026-11-10 hold 137 failed jobs (latest attempt of each run).
+# 56 of them, on 44 branches, carry that FAIL line, all in the alpine job, which is
+# 56 of its 96 failures. Re-run attempts are not counted, so 56 is a lower bound.
+# shell-suites ran only on pull_request then (it runs on every push to main since
+# #946, check 7c), so main itself was recorded red by it
+# ("232 of 274 against the recorded 216", below) and nothing on main said so. The
+# history below is that hand-bump treadmill. Its doctrine, "measure, never
+# compute", still holds for anyone who raises the number.
+#
+# Per-suite protection never depended on the equality. Check 7b pins the
+# COMPLEMENT (PREMERGE_UNGATED below), so any gated suite that stops being gated is
+# NAMED whatever the count does. What 7b cannot see is a gated suite DELETED
+# outright, file and wiring both. That is what this floor still catches, once the
+# count falls below it. THE RESIDUAL: the headroom check 7 prints ("N above its
+# floor") is how many such deletions can pass unseen, and raising this number to
+# the measured count closes it again. Controls (i) and (i2) in the
+# negative-control battery pin both directions.
+#
 # 117 -> 125 on 2026-08-26, and the DENOMINATOR moved 126 -> 134 in the same
 # commit. Both moved for one reason: the census above matched `test-*.sh` only, so
 # the eight `*_test.sh` suites in tests/qemu/ and tests/menu/ were neither counted
@@ -701,17 +735,35 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # file on that tree (GUARD_PREMERGE=0), not computed:
 #     182 of 205 suites are named by a pull_request-triggered workflow
 # The ungated SET pin is unchanged at 23 — neither new suite was ever in it.
-# 194 -> 194 (denominator 217 -> 218) on 2026-10-07 for hugmesh-generator#697:
-# tests/scripts/test-local-ai-primer.sh is NEW AND NOT YET IN THE PRE-MERGE GATE. The suite is named
-# by .gitlab-ci.yml's post-merge orphan-guards-verify list only. The one line that gates it before a
-# merge belongs in .github/workflows/shell-suites.yml (the debian job's '' leg); that file is not
-# part of this change, so the line was left to whoever owns the workflow, not because it cannot be
-# pushed. The gated count therefore stays 194 while the denominator grows to 218, and the suite is
-# recorded in PREMERGE_UNGATED below. MEASURED by running this file on the branch: 194 of 218
-# suites. When the workflow line lands, raise this by one and delete the PREMERGE_UNGATED entry in
-# the same commit. (A sibling branch, feat/local-ai-dock-and-cli, adds its own suite to the same
-# workflow and sets this number to 195: whichever merges second raises it again.)
-PREMERGE_BASELINE="${GUARD_PREMERGE:-194}"
+# 192 -> 194 (denominator 215 -> 218, ungated SET 23 -> 24) on 2026-09-30 for
+# hugmesh-generator#659 (iss/659-x86-builder-resume-static-restore, on origin/main
+# 5c5ae084 — which already carried the 192 above): three new suites landed on
+# disk in the same commit that wires two of them. tests/scripts/
+# test-builder-resume-safety.sh (the --resume owner gate, seed choice, static
+# restore, link test, stale-mount refusal and umount_chroot, executed against
+# fixtures and stubs, with a mutation battery) and tests/scripts/
+# test-makefile-reown-skips-sysroot.sh (the Makefile's chown-artifacts never
+# descends into a build system) joined the gate in shell-suites.yml's alpine job
+# and .gitlab-ci.yml's orphan-guards-verify (which gained xz for the .tar.xz seed
+# fixtures). tests/scripts/test-builder-unmount-real.sh (the same unmount against
+# REAL stacked binds in a user+mount namespace) is ungated with its reason in
+# PREMERGE_UNGATED below and runs from `make builder-unmount-real-check`.
+# MEASURED by RUNNING this file on that tree (GUARD_PREMERGE=0), not computed:
+#     194 of 218 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (24 suite(s))
+#
+# Gated count unchanged, denominator +1 and ungated SET 24 -> 25, on 2026-10-14 for
+# #693: every signed-in call on kind answered 500 because the BFF manifests set only CASDOOR_ISSUER_URI and
+# the key fetch went to the public issuer host, which does not resolve in-cluster.
+# tests/scripts/test-bff-jwks-in-cluster.sh pins the in-cluster CASDOOR_JWKS_URI, its
+# Service closure and the NetworkPolicy admission offline. It is NOT yet named by
+# shell-suites.yml — the lane that wrote it could not edit .github — so it lands in
+# PREMERGE_UNGATED below with that reason (the set pin moves 24 -> 25) and is run
+# post-merge by .gitlab-ci.yml's lint:bff-jwks-in-cluster. MEASURED by RUNNING this
+# file on this branch merged with origin/main c0c46601:
+#     196 of 221 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (25 suite(s))
+# When the shell-suites.yml line lands: delete that entry and raise the baseline by one.
 
 # 192 -> 193 (denominator 215 -> 216) on 2026-09-30 for #663: the kind sign-in
 # answered 500 because the BFF autoscalers' maxReplicas (6) times the unconfigured
@@ -721,6 +773,452 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-194}"
 # MEASURED by RUNNING this file on the tree, not computed:
 #     suite added and wired                193 of 216
 # The ungated SET pin is unchanged at 23: the new suite was never in it.
+#
+# 194 / 193 -> 195 (denominator 219) on 2026-10-07: RE-MEASURED on the MERGE of
+# iss/659-x86-builder-resume-static-restore with origin/main f4a6a899, which carried
+# the 193 above from #663 while the branch carried the 194 above from #659 (both
+# written against 192 on 5c5ae084). The three suites are disjoint, so the gated count
+# is 192 + 2 + 1 and the denominator 215 + 3 + 1. MEASURED by RUNNING this file on
+# that merged tree (GUARD_PREMERGE=0), not computed:
+#     195 of 219 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (24 suite(s))
+#
+# 195 -> 196 (denominator 219 -> 220) on 2026-10-07: re-measured on the merge of this
+# branch with origin/main e14a94a7, which gained tests/scripts/test-edge-ai-ollama-pin.sh
+# (gated, baseline 193 -> 194 on main) after the 195 above was measured. MEASURED by
+# RUNNING this file on that merged tree (GUARD_PREMERGE=0), not computed:
+#     196 of 220 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (24 suite(s))
+#
+# 196 -> 197 (denominator 220 -> 221) on 2026-10-14: re-measured on the LANDING merge
+# of iss/582-per-domain-tor with origin/main c0c46601 (#708 landed after the branch's
+# last merge). This value line CONFLICTED: main said 196 of 220 (the #659 / #663 /
+# edge-ai-ollama-pin steps above, ungated SET 24) and the branch said 195 of 218
+# (its own 193 -> 194 -> 195 steps for tests/scripts/test-gateway-vanity-domains.sh,
+# written below, ungated SET 23). Main's block and its 24-entry PREMERGE_UNGATED are
+# kept; the branch adds exactly one gated suite, tests/scripts/
+# test-gateway-vanity-domains.sh (shell-suites.yml's extras job, helm). MEASURED by
+# RUNNING this file on the merged tree (GUARD_PREMERGE=0), not computed:
+#     197 of 221 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (24 suite(s))
+#
+# 197 -> 198 (denominator 221 -> 222) on 2026-10-14 for #629 (iss/629-tor-reconcile-
+# apply-export-report-onions, from origin/main 702b590d): one new suite,
+# tests/scripts/test-tor-export-sync.sh (the signed Tor export consumer + onion report),
+# landed on disk in the same commit that wires it into shell-suites.yml's alpine job
+# (beside tests/scripts/test-tor-node-contract.sh, which pins its wiring). MEASURED by
+# RUNNING this file on the tree with the suite wired (GUARD_PREMERGE=0), not computed:
+#     198 of 222 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (24 suite(s))
+# 198 of 224 -> 198 of 225 and ungated SET 26 -> 27 on 2026-10-14 for the 13a cut-over
+# matrix (origin/main e3e95369 measures 224 / 26 when run; the 222 / 24 above is the figure
+# at #629's own merge): tests/scripts/test-optional-services-cutover-matrix.sh
+# is a new suite that is NOT named by a pull_request workflow (it is wired post-merge by .gitlab-ci.yml and
+# recorded in PREMERGE_UNGATED above), so the denominator rose and the gated count did
+# not. MEASURED by RUNNING this file on the merge with e3e95369 (GUARD_PREMERGE=0), not computed:
+#     198 of 225 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (27 suite(s))
+# Re-measured on the merge with origin/main fc498f8a (GUARD_PREMERGE=0), after other suites
+# landed on main: 198 of 230 suites are named by a pull_request-triggered workflow, and
+# the ungated SET matches its pin exactly (32 suite(s)). The baseline 198 is unchanged.
+# tests/scripts/run-ungated-lane.sh's header counts (32 of 32, 8 of 32) were taken from
+# its E2E_UNGATED_DRY_RUN=1 output for both sets. The "stays 21/22" lines in the entries
+# above are history and are left as written.
+#
+# 198 -> 198 (denominator +1, ungated SET +1) on 2026-10-14 for #698 (Local AI without
+# Claude): tests/scripts/test-local-ai-no-claude.sh landed on disk and in .gitlab-ci.yml's
+# orphan-guards-verify job, but NOT in shell-suites.yml: the change that added it was
+# not permitted to edit .github, so the suite is recorded in PREMERGE_UNGATED below as a
+# wiring gap (the same shape as the two tests/desktop-governance entries there) and the
+# gated count does not move. Re-measured on 2026-10-15 on the merge of
+# feat/local-ai-dock-and-cli with origin/main a73be8ce (GUARD_PREMERGE=0), by RUNNING
+# this file, not computed:
+#     198 of 233 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (35 suite(s))
+# tests/scripts/run-ungated-lane.sh's header counts (35 of 35, 8 of 35) were taken from
+# its E2E_UNGATED_DRY_RUN=1 output for both sets.
+#
+# 198 -> 198 (denominator 237 -> 238, ungated SET 39 -> 40) on 2026-10-15 for the
+# per-run e2e password rotation: tests/scripts/test-password-rotation-per-run.sh landed
+# on disk and in .gitlab-ci.yml's lint:password-rotation-per-run, but NOT in
+# shell-suites.yml (that change was not permitted to edit .github), so it is recorded in
+# PREMERGE_UNGATED below as a wiring gap and the gated count does not move. MEASURED by
+# RUNNING this file on that branch (origin/main 298e5a72), not computed:
+#     198 of 238 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (40 suite(s))
+#
+# 198 -> 198 (denominator 238 -> 239, ungated SET 40 -> 41) on 2026-10-22 for the
+# Windows/Linux mesh-node launcher parity suite: tests/docker-mesh-node/
+# test-launcher-parity.sh landed on disk, in .gitlab-ci.yml's
+# lint:mesh-node-launcher-parity and in `make mesh-node-launcher-parity-check`, but NOT
+# in shell-suites.yml (that change was not permitted to edit .github), so it is recorded
+# in PREMERGE_UNGATED as a wiring gap and the gated count does not move. MEASURED by
+# RUNNING this file on that branch (origin/main cdcc8fcd), not computed:
+#     198 of 239 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+#
+# 198 -> 199 (denominator 240 -> 241) on 2026-10-28 for the live-ISO root pack guard:
+# tests/scripts/test-x86-live-root-pack.sh landed on disk, in shell-suites.yml's
+# container job (next to test-x86-artifact-integrity.sh, with squashfs-tools added to
+# its apt line) and in .gitlab-ci.yml's orphan-guards-verify. MEASURED by RUNNING this
+# file on that branch, not computed.
+#
+# 198 -> 200 (denominator 240 -> 242, ungated SET unchanged) on 2026-10-29 for the
+# games member + games admin screens round (#824): tests/stack/test-derive-games-admin.sh
+# (the ROLE_GAMES_ADMIN := ROLE_GAMES ∩ (ROLE_ADMIN ∪ ROLE_MOD) derivation) and
+# tests/scripts/test-games-screens-wiring.sh (compose/fe-route/route-access/kind-twin
+# wiring for the `games` remote and BFF) both landed on disk AND in shell-suites.yml
+# (:472 and :555), so the gated count moves by two. MEASURED by RUNNING this file, not
+# computed, on the branch tip AND on a scratch merge of the branch with origin/main
+# 62056111 (both print the same line; the base 8319b5c6 prints 198 of 240):
+#     200 of 242 suites are named by a pull_request-triggered workflow
+# Check 7's SET pin is still red on that tree for tests/boot/test-gpu-worker-node-labels.sh
+# (unwired on main since before this round; check 3 names it too) — that is main's
+# defect, not this change's, and it is NOT added to PREMERGE_UNGATED here.
+# Both steps met in the merge of origin/main 398b2327 into #824 (199 from the live-ISO
+# guard + the two games suites above): MEASURED by RUNNING this file on the merged tree:
+#     201 of 243 suites are named by a pull_request-triggered workflow
+#
+# 201 -> 202 (denominator 243 -> 243) on 2026-10-29 for tests/boot/test-gpu-worker-
+# node-labels.sh: it landed in 1abc9bf3 / 2ab3325f (2026-10-22) named by NOTHING —
+# check 3 and 7b both red on main — and it needs a docker daemon (it runs the real
+# keys-provision engine inside a kindest/node container), which none of the four
+# container jobs in shell-suites.yml has. It is now named by a NEW bare-runner job
+# there (`docker`, ubuntu-latest, no `container:`) and post-merge by .gitlab-ci.yml's
+# lint:gpu-worker-node-labels on the privileged runner. RUN on a Linux host with
+# docker and the pinned image before wiring: 17 passed / 0 failed, rc=0. MEASURED by
+# RUNNING this file: on the branch over origin/main 398b2327 it printed
+#     200 of 241 suites are named by a pull_request-triggered workflow
+# and, after merging origin/main 2b13b2f9 (which carries #824's two games suites and
+# its 201 of 243 above) into the branch, the merged tree printed
+#     202 of 243 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# — '201 of 243' + check 3/7b red again with the one SUITES line removed. This line
+# CONFLICTED with #824's (both raised it from 199); resolved by re-measuring, per the
+# doctrine above, not by keeping either number.
+#
+# 201 -> 202 (denominator 243 -> 244) on 2026-10-29 for tests/stack/test-route-access-
+# reconcile.sh: the guard over the local stack's route-access reconcile (`make stack-up`
+# now re-applies specs/cluster/manifests/route-access/initdb/20-schema.sql to the running
+# route-access-db, because initdb.d seeds the table only on the volume's first init and a
+# stack brought back after #824 held 1 of the 8 fe /games rows). Named in shell-suites.yml's
+# DEBIAN job (python:3.12-slim has make, which its `make -n stack-up` ordering leg needs);
+# its engine leg prints NOT RUN there and is gated post-merge by .gitlab-ci.yml's
+# lint:route-access-reconcile on a postgres:16-alpine service with REQUIRE_ENGINE=1. The
+# helper it guards, tests/stack/route-access-reconcile.sh, is a runtime script, not a
+# suite, and the census does not count it (denominator +1, not +2). MEASURED by RUNNING
+# this file on the branch over origin/main 2b13b2f9 (GUARD_PREMERGE=0), not computed:
+#     202 of 244 suites are named by a pull_request-triggered workflow
+# Check 3/7b stay red on that tree for tests/boot/test-gpu-worker-node-labels.sh (main's
+# defect since 2026-10-22; draft #826 wires it and raises this same line to 202 for THAT
+# suite over 243). The two steps are additive on BOTH numbers — #826 adds +1 gated / +0
+# total, this branch +1 gated / +1 total — so the merged tree must be re-measured and is
+# expected to read 203 of 244; this line is a conflict with #826 by construction, resolved
+# by re-measuring per the doctrine above, never by keeping either number.
+# 202 -> 203 (denominator 243 -> 244) in the merge of origin/main 31d76824 (which carries
+# #826's 202 of 243 above) into this branch. MEASURED by RUNNING this file on the merged
+# tree with GUARD_PREMERGE=0:
+#     203 of 244 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# and with ONLY shell-suites.yml's tests/stack/test-route-access-reconcile.sh SUITES line
+# removed: '202 of 244' + check 7 red naming that suite — so the +1/+1 is this branch's
+# one suite and nothing else.
+# 203 -> 204 (denominator 244 -> 245) on fix/secret-scan-20261029, which adds ONE suite,
+# tests/stack/test-gen-route-access-env.sh, and names it in shell-suites.yml's debian
+# leg. MEASURED by RUNNING this file with GUARD_PREMERGE=0 on that tree:
+#     204 of 245 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# and with ONLY that SUITES line removed: '203 of 245' + check 7 red naming that
+# suite — so the +1/+1 is this branch's one suite and nothing else.
+# 203 -> 204 (denominator 244 -> 245, ungated SET unchanged at 41) on 2026-10-29 for the
+# one-command org beta release: tests/scripts/test-release-beta.sh (scripts/release-beta.sh
+# against a recording gh stub, with a mutation battery) landed on disk AND in
+# shell-suites.yml's DEBIAN job (python:3.12-slim: bash + python3 + jq, GNU date) and in
+# .gitlab-ci.yml's lint:release-beta. MEASURED by RUNNING this file on the branch over
+# origin/main 17a2ee3a (which carries #830's 203 of 244 above), GUARD_PREMERGE=0:
+#     204 of 245 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# and with the suite on disk but its two CI lines absent: '203 of 245' + check 3 and
+# check 7 red naming it -- so the +1/+1 is this suite and nothing else.
+# Re-measured after merging origin/main 68c19492 (#837, no suite added): the same
+# '204 of 245', ungated SET 41.
+# Any other branch that also raises this line from 203 conflicts with this one by
+# construction: whichever lands second re-measures (expected 205 if both add one gated
+# suite) per the doctrine above, never keeps either number.
+# 204 -> 205 (denominator 245 -> 246) on 2026-10-30 when fix/secret-scan-20261029 (its block above,
+# test-gen-route-access-env.sh) merged origin/main 626664c0, which carries test-release-beta.sh (block
+# below). Both add one gated suite, so the merged tree is +2 over #830's 203. MEASURED by RUNNING this
+# file on the merged tree: '205 of 246 suites are named by a pull_request-triggered workflow'.
+# 205 -> 206 (denominator 246 -> 247) on 2026-10-30 for fix/x86-boot-firewall-snort-20261030,
+# which adds ONE gated suite: tests/scripts/test-x86-boot-firewall-snort.sh (wired in
+# .github/workflows/shell-suites.yml AND .gitlab-ci.yml orphan-guards-verify). MEASURED by
+# RUNNING this file on that branch (base origin/main 89a1eb6a, which measures '205 of 246'):
+#     206 of 247 suites are named by a pull_request-triggered workflow
+# A branch that also raises this from 205 conflicts here by construction; whichever lands
+# second re-measures (expected 207) per the doctrine above.
+# 206 -> 207 (denominator 247 -> 248) on 2026-10-30 for fix/selinux-enforcing-20261030, which
+# carries fix/x86-boot-firewall-snort-20261030 (206 of 247 above, merged first) and adds ONE gated
+# suite: tests/scripts/test-selinux-sysroot-labels.sh (wired in shell-suites.yml's extras job AND
+# .gitlab-ci.yml selinux-policy-verify). MEASURED by RUNNING this file with GUARD_PREMERGE=0 on
+# that tree: '207 of 248 suites are named by a pull_request-triggered workflow', ungated SET 41;
+# and with the suite on disk but its shell-suites.yml line absent: '206 of 248' + check 3 and
+# check 7 red naming it -- so the +1/+1 is this suite and nothing else.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for
+# feat/mesh-token-g5-generator-device-headscal-20261104, which adds ONE gated suite:
+# tests/device-registry/test-headscale-tag-ownership.sh (wired in shell-suites.yml's
+# host-docker job). MEASURED by RUNNING this file with GUARD_PREMERGE=0 on that branch
+# (base origin/main db240811, which measures '207 of 248'):
+#     208 of 249 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# A branch that also raises this from 207 conflicts here by construction; whichever lands
+# second re-measures (expected 209) per the doctrine above.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for feat/mesh-token-g4-generator-cluster-
+# wiring--20261104, which adds ONE gated suite: tests/scripts/test-admin-bff-mesh-token-secret-
+# refs.sh (wired in shell-suites.yml's ALPINE job, next to test-outbound-mtls-client.sh, AND
+# .gitlab-ci.yml lint:admin-bff-mesh-token-secret-refs). MEASURED by RUNNING this file on that
+# branch (base origin/main db240811, which measures '207 of 248'):
+#     208 of 249 suites are named by a pull_request-triggered workflow
+#     PASS the ungated SET matches its pin exactly (41 suite(s))
+# and with the suite on disk but its shell-suites.yml line absent: '207 of 249' + red naming it
+# as a new suite outside the gate -- so the +1/+1 is this suite and nothing else. A branch that
+# also raises this from 207 conflicts here by construction; whichever lands second re-measures
+# (expected 209) per the doctrine above, never keeps either number.
+# 207 -> 208 on 2026-11-04: tests/qemu/display_door_test.sh (the emulated-desktop
+# display door: loopback-only publish, per-run secret never logged, flags wired)
+# landed on disk in the same commit that names it in shell-suites.yml's alpine job,
+# so the denominator moves with the gated count (248 -> 249). MEASURED by running
+# this file on the tree, not computed:
+#     207 of 249 suites are named by a pull_request-triggered workflow   (on disk,
+#                                                                         not wired)
+#     208 of 249 suites are named by a pull_request-triggered workflow   (wired)
+# The ungated SET pin is unchanged at 41 — the suite was never in it.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/desktop-a-frite-installer-script-emmc,
+# which adds ONE gated suite: tests/scripts/test-frite-installer.sh (alpine job). MEASURED by
+# RUNNING this file on that tree (base origin/main db240811, which measures '207 of 248'):
+# '208 of 249 suites are named by a pull_request-triggered workflow'. Sibling desktop fix groups
+# landing the same day each add their own +1; whichever lands second re-measures on the merged
+# tree per the doctrine above.
+# 207 -> 208 (denominator unchanged at 249: the suite was on disk before it was wired) on 2026-11-04 for fix/viewer-guest-packages-20261104: ONE
+# new gated suite, tests/scripts/test-vm-display-guest.sh (the guest half of the resizable
+# emulated-desktop display: spice-vdagent atoms + ARM keywords + x86 kernel channel symbols +
+# the vm-autofit applier executed against a fixture sysfs), wired into shell-suites.yml's
+# debian job AND .gitlab-ci.yml's orphan-guards-verify SUITES. MEASURED by RUNNING this file
+# on that tree (GUARD_PREMERGE=0): '208 of 249 suites are named by a pull_request-triggered
+# workflow'; with the suite on disk but its shell-suites.yml line absent: '207 of 249' + check 3
+# and check 7 red naming it -- so the +1/+1 is this suite and nothing else. Ungated SET unchanged.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/viewer-harness-launchers-20261104,
+# which adds ONE gated suite: tests/qemu/display_argv_test.sh (wired in shell-suites.yml's
+# alpine job). MEASURED by RUNNING this file on that branch (base origin/main db240811,
+# which measures '207 of 248'): '208 of 249 suites are named by a pull_request-triggered
+# workflow', ungated SET unchanged. A branch that also raises this from 207 (#858 adds
+# tests/qemu/mesh_client_test.sh) conflicts here by construction; whichever lands second
+# re-measures (expected 209) per the doctrine above.
+# 207 -> 208 (denominator +1) on 2026-11-04: tests/scripts/test-frite-kernel-emulation-
+# symbols.sh joined the alpine job — the Frite kernel fragment must carry (and Kconfig
+# must keep) the sdhci-pci / virtio-gpu / virtio-input symbols that let the Frite
+# installer be proven in QEMU (install to an emulated eMMC, boot it to the greeter).
+# MEASURED in alpine:3 with the alpine job's apk set, checkout read-only, --network=none:
+# 24 passed / 0 failed, rc=0 (static tier; the resolution tier reports itself SKIPPED
+# there, no kernel tree), and its 30-mutation battery on a Gentoo host 30 caught / 0
+# survived. Ungated SET pin unchanged.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/desktop-e-arm-desktop-package-sets-20261104,
+# which adds ONE gated suite: tests/scripts/test-arm-desktop-package-sets.sh (wired in
+# shell-suites.yml's pull_request SUITES, .gitlab-ci.yml and tests/build-matrix/check.sh).
+# MEASURED by RUNNING this file with GUARD_PREMERGE=0 on that tree: '208 of 249 suites are
+# named by a pull_request-triggered workflow', ungated SET unchanged at 41; and with the suite
+# on disk but its shell-suites.yml line absent: '207 of 249' -- so the +1/+1 is this suite.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 when fix/games-two-realms-20261030, which
+# adds ONE gated suite (tests/scripts/test-games-two-realms.sh, in shell-suites.yml), merged
+# origin/main 8ed37a3c (207 of 248 above). MEASURED by RUNNING this file on the merged tree with
+# GUARD_PREMERGE=0: '208 of 249 suites are named by a pull_request-triggered workflow', ungated SET 41.
+# 208 unchanged, denominator 249 -> 250, on 2026-11-05 when the same branch added
+# tests/casdoor/test-casdoor-render-boot.sh (docker: it boots the real casdoor image on a
+# conf rendered from the manifests), recorded in PREMERGE_UNGATED below with its reason, so
+# only the denominator and the ungated SET (41 -> 42) moved. Also on that date
+# tests/scripts/test-games-two-realms.sh MOVED from shell-suites.yml's debian/python job to
+# its tool-heavy job (curl + kubectl live there): a move, not a listing change, so the 208
+# is the same 208. MEASURED by RUNNING this file: '208 of 250 suites are named by a
+# pull_request-triggered workflow'.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/emulated-mesh-tailscale-tor-20261104,
+# which adds ONE gated suite: tests/scripts/test-stage4-pack-ownership.sh (the ARM stage4
+# tarball's owners, executed per builder; wired in shell-suites.yml's alpine job AND
+# .gitlab-ci.yml orphan-guards-verify). MEASURED by RUNNING this file on that branch (base
+# origin/main 8ed37a3c): '208 of 249 suites are named by a pull_request-triggered workflow'.
+# A branch that also raises this from 207 conflicts here by construction; whichever lands
+# second re-measures (expected 209) per the doctrine above.
+# 208 -> 209 (denominator 249 -> 250) on the same branch: tests/qemu/mesh_client_test.sh (the
+# emulated mesh client's KEYS payload, its manifest-following grade and the fleet's
+# control-first boot order; wired in shell-suites.yml's alpine job beside
+# mesh-cluster_test.sh). MEASURED by RUNNING this file on that branch:
+# '209 of 250 suites are named by a pull_request-triggered workflow'.
+# 209 -> 210 (denominator 250 -> 251) on fix/desktop-c-frite-builder-medium-format--20261104:
+# tests/scripts/test-frite-install-layout.sh (the Frite raw media + the eMMC install
+# layout, assembled as files; wired in shell-suites.yml's alpine job). MEASURED by RUNNING
+# this file on that branch: '210 of 251 suites are named by a pull_request-triggered workflow'.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/seed-lockout-473-20261104
+# (#473, seed side), which adds ONE gated suite: tests/stack/test-seed-e2e-lockout.sh (wired
+# in shell-suites.yml's alpine job AND .gitlab-ci.yml lint:seed-password-reconcile). MEASURED
+# by RUNNING this file on that branch (base origin/main db240811, which measures '207 of 248'):
+#     208 of 249 suites are named by a pull_request-triggered workflow
+# and with the suite on disk but its shell-suites.yml line absent: '207 of 249' + check 3 and
+# check 7 red naming it -- so the +1/+1 is this suite and nothing else. Ungated SET stays 41.
+# 207 -> 209 (denominator 248 -> 250) on 2026-11-04 for fix/desktop-d-arm-qemu-harness-for-frite-h-20261104,
+# which adds TWO gated suites: tests/qemu/launch_arm_medium_test.sh and
+# tests/qemu/frite_emmc_layout_test.sh (both wired in shell-suites.yml's alpine job). MEASURED by
+# RUNNING this file on that branch: '209 of 250 suites are named by a pull_request-triggered
+# workflow'. A branch that also raises this from 207 (e.g. the mesh-fleet one) conflicts here by
+# construction; whichever lands second re-measures per the doctrine above.
+# 208 -> 210 (denominator 249 -> 251) when that branch merged origin/main (which carries the
+# #473 bump above): the two launch-arm/frite-emmc suites on top of 208 of 249. MEASURED by
+# RUNNING this file on the merge tree: '210 of 251 suites are named by a pull_request-triggered
+# workflow'.
+# 208 -> 209 (denominator 249 -> 250) on 2026-11-04 for feat/mesh-token-g3-generator-local-stack-hea-20261104
+# (#889), which adds ONE gated suite: tests/stack/test-headscale-local.sh (the HEADSCALE=1
+# local-mesh headscale guard, wired in shell-suites.yml's debian job). It was written against
+# db240811 as 207 -> 208, then main took the seed-lockout block above, so it was RE-MEASURED
+# on the merge with origin/main by RUNNING this file with GUARD_PREMERGE=0:
+#     209 of 250 suites are named by a pull_request-triggered workflow
+# and with the suite on disk but its shell-suites.yml line absent: '208 of 250' + check 3 and
+# check 7 red naming it -- so the +1/+1 is this suite and nothing else. Ungated SET stays 41.
+# 208 -> 209 (denominator 249 -> 250) on 2026-11-04 for ci/qemu-bdd-spike-20261104 (the
+# operator-approved QEMU-on-Actions trial), which adds ONE gated suite:
+# tests/qemu/actions-kvm-smoke_test.sh, the runner for tests/qemu/features/actions-kvm-smoke.feature,
+# wired in its OWN pull_request workflow .github/workflows/qemu-bdd-spike.yml (it needs KVM and
+# a downloaded ISO, so it is not a shell-suites.yml job). MEASURED by RUNNING this file on that
+# branch (base origin/main db6ec282):
+#     209 of 250 suites are named by a pull_request-triggered workflow
+# and with the suite on disk but qemu-bdd-spike.yml absent: '208 of 250' + check 3 and check 7
+# red naming it -- so the +1/+1 is this suite and nothing else. Ungated SET stays 41.
+# 207 -> 208 (denominator 248 -> 249) on 2026-11-04 for fix/standalone-login-password-20261104
+# (base origin/main 8ed37a3c), which adds ONE gated suite:
+# tests/scripts/test-standalone-login-firstboot.sh, wired in shell-suites.yml's debian job
+# beside test-passhash-lib.sh. MEASURED by RUNNING this file on that tree:
+# '208 of 249 suites are named by a pull_request-triggered workflow', with only this
+# baseline line red. The suite was first run in python:3.12-slim (the debian job's image,
+# openssl + passwd installed as that job does, GITHUB_ACTIONS=true so its libpam layer is
+# REQUIRED): 43 passed, 0 failed.
+# 207 -> 209 (denominator 248 -> 250) on 2026-11-04 for fix/desktop-f-greeter-sso-offline-cache,
+# which adds TWO gated suites: tests/desktop-governance/test-sso-greeter.sh (shell-suites.yml alpine
+# + debian jobs, .gitlab-ci.yml desktop-governance-verify) and tests/scripts/test-desktop-sso-bake.sh
+# (alpine job + the same gitlab job). MEASURED by RUNNING this file on that tree: '209 of 250 suites
+# are named by a pull_request-triggered workflow', ungated SET 41. A branch landing beside it
+# re-measures per the doctrine above.
+# MERGED (origin/main with #473 + #860 + this branch): 207 + 1 (#473) + 1 (#860) + 2 (this branch)
+# = 211 of 252, MEASURED by running this file on the merged tree.
+# 211 -> 212 (denominator 252 -> 253) on 2026-11-05 for fix/frite-img-media-consumers-20261105
+# (follow-up to #881, which made the frite media raw MBR+FAT32 .live.img/.installer.img),
+# which adds ONE gated suite: tests/scripts/test-verify-artifact-neutrality-frite.sh, wired
+# in shell-suites.yml's alpine job (binutils, file and xorriso added to its apk line for
+# the gate's host preflight) AND .gitlab-ci.yml lint:artifact-neutrality-frite. MEASURED by
+# RUNNING this file with GUARD_PREMERGE=0 on that tree (base origin/main 3396828f, pinned
+# at 211): '212 of 253 suites are named by a pull_request-triggered workflow', ungated
+# SET 41; and with the suite on disk but its CI lines absent: '211 of
+# 253' + check 3 and check 7 red naming it -- so the +1/+1 is this suite and nothing else.
+# MERGED (origin/main 3396828f into feat/mesh-token-g4-generator-cluster-wiring--20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/viewer-harness-entrypoint-runner-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/desktop-d-arm-qemu-harness-for-frite-h-20261104): 213 of 254, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/desktop-a-frite-installer-script-emmc--20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/viewer-guest-packages-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/viewer-harness-launchers-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/viewer-guest-kernel-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/desktop-b-frite-kernel-fragment-for-em-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/desktop-e-arm-desktop-package-sets-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into fix/games-two-realms-20261030): 212 of 254, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into feat/mesh-token-g3-generator-local-stack-hea-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3396828f into ci/qemu-bdd-spike-20261104): 212 of 253, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3f3ed7bb into fix/emulated-mesh-tailscale-tor-20261104): 214 of 255, MEASURED by running this file on the merged tree.
+# 208 -> 210 (denominator 249 -> 251) on 2026-11-04 for fix/headscale-security-tag-owners-20261104,
+# which adds TWO gated suites: tests/device-registry/test-headscale-security-tag-owners.sh
+# (shell-suites.yml debian leg 1) and tests/device-registry/test-headscale-security-tag-live.sh
+# (shell-suites.yml host-docker job). MEASURED by RUNNING this file with GUARD_PREMERGE=0 on
+# that branch (base origin/main b1b50db4): '210 of 251 suites are named by a
+# pull_request-triggered workflow', ungated SET stays 41.
+# MERGED (origin/main fbe7f940 at 211 of 252 + this branch's 2) = 213 of 254, MEASURED by
+# running this file with GUARD_PREMERGE=0 on the merged tree; ungated SET stays 41.
+# MERGED (origin/main 3f3ed7bb into fix/viewer-guest-kernel-20261104): 214 of 255, MEASURED by running this file on the merged tree.
+
+# MERGED (origin/main 3f3ed7bb into fix/games-two-realms-20261030): 214 of 256, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 3f3ed7bb into fix/emulated-mesh-tailscale-tor-20261104): 216 of 257, MEASURED by running this file on the merged tree.
+# MERGED (origin/main 7e4a5c14): 232 of 274, MEASURED by running this file with GUARD_PREMERGE=0 on
+# win/main-red-fix-20261109 (the 2026-11-05 merges each gated suites without moving this line).
+# MERGED (origin/main 3214d8f6 into fix/fe-template-route-parity-20261104): this branch adds ONE
+# gated suite, tests/scripts/test-fe-template-route-parity.sh (shell-suites.yml node job)
+# = 233 of 275, MEASURED by running this file with GUARD_PREMERGE=0 on the merged tree;
+# ungated SET stays 42.
+# 233 -> 234 on 2026-11-10 (feat/studio-nvd-key-20261110): +1 gated, +1 total —
+# tests/pentest/test-run-sca-nvd-key.sh, named by shell-suites.yml and .gitlab-ci.yml's
+# lint:run-sca-nvd-key. PREMERGE_UNGATED is untouched. Measured by running this file.
+# MERGED (origin/main 3e020b2b into fix/worker-breakglass-root-key): this branch adds ONE
+# gated suite, tests/scripts/test-keys-breakglass-root-key.sh (shell-suites.yml alpine job)
+# = 235 of 277, MEASURED by running this file with GUARD_PREMERGE=0 on the merged tree;
+# ungated SET stays 42.
+# MERGED (origin/main 267f1a0a into fix/worker-breakglass-root-key): main gated no new suite
+# since 3e020b2b, so this stays 235 of 277, MEASURED by running this file with GUARD_PREMERGE=0
+# on the merged tree; ungated SET stays 42.
+# 232 -> 234 (denominator 274 -> 276) on 2026-11-09 for fix/compose-db-passwords-20261104
+# (hugmesh-generator#857), which adds TWO gated suites, both in shell-suites.yml's debian
+# leg 1: tests/scripts/test-compose-no-literal-passwords.sh and
+# tests/stack/test-gen-stack-db-env.sh. Its base, origin/main 7e4a5c14, already
+# MEASURED 232 of 274 against the recorded 216 (the check was red on main); 234 of 276
+# MEASURED by running this file on the branch.
+# MERGED (origin/main 1c1da933 into fix/compose-db-passwords-20261104): main 233 of 275 + this
+# branch's 2 = 235 of 277, MEASURED by running this file with GUARD_PREMERGE=0 on the merged tree.
+# MERGED (origin/main 3e020b2b into fix/compose-db-passwords-20261104): main 234 of 276 + this
+# branch's 2 = 236 of 278, MEASURED by running this file with GUARD_PREMERGE=0 on the merged tree.
+# 236 -> 237 on 2026-11-11 (fix/qemu-no-egress): +1 gated, +1 total —
+# tests/qemu/no_egress_argv_test.sh, named by shell-suites.yml. PREMERGE_UNGATED is
+# untouched. MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 237 of 279.
+# 237 -> 238 on 2026-11-11 (fix/sec-new-7-s02-codeql-9--20261111): +1 gated, +1 total —
+# tests/scripts/test-edge-ai-analysis-ssrf.sh, named by shell-suites.yml's debian
+# edge-ai-analysis leg. PREMERGE_UNGATED is untouched. MEASURED with GUARD_PREMERGE=0 on
+# the branch over origin/main 39b953ad: 238 of 280.
+# 238 -> 239 on 2026-11-11 (fix/control-endpoint-lan-first-20261111, merged with origin/main b3eafff5): +1 gated, +1 total —
+# tests/scripts/test-control-endpoint-lan-first.sh, named by shell-suites.yml (debian leg)
+# and .gitlab-ci.yml's orphan-guards-verify. PREMERGE_UNGATED is untouched. MEASURED by
+# running this file on the merged tree: 239 of 281.
+# PR #983 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 239 of 281.
+# PR #983 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 239 of 281.
+# PR #983 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 239 of 281.
+# PR #983 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 239 of 281.
+# PR #926 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 240 of 282.
+# PR #972 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 242 of 284.
+# PR #966 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 243 of 285.
+# PR #984 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 244 of 286.
+# PR #1016 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 245 of 287.
+# PR #993 landing 2026-11-11: MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main: 246 of 288.
+# Integration batch 2026-11-12: MEASURED with GUARD_PREMERGE=0 on the combined tree: 252 of 294.
+# PR #1004 merged with origin/main 19a2909f (after the integration batch): MEASURED with GUARD_PREMERGE=0 on the merged tree: 253 of 295.
+# Integration batch2-20261112: MEASURED with GUARD_PREMERGE=0 on the combined tree: 253 of 295.
+# +1 gated, +1 total on feat/desktop-config-20261111: tests/scripts/test-desktop-config-lib.sh,
+# named by shell-suites.yml (alpine) and the .gitlab-ci.yml desktop job. PREMERGE_UNGATED
+# untouched. MEASURED with GUARD_PREMERGE=0 on the tree merged with origin/main 99afee80: 254 of 296.
+# Integration batch3-20261112: MEASURED with GUARD_PREMERGE=0 on the combined tree: 254 of 296.
+# 254 -> 262 on 2026-11-12 (fix/x86-selinux-xserver-policy-skew-20261112, over origin/main 111f0f82):
+# main itself measured 261 of 303 (the merges of the day wired suites without moving the
+# floor); this branch adds tests/scripts/test-sec-policy-keyword-coherence.sh, named by
+# shell-suites.yml's debian leg. PREMERGE_UNGATED untouched. MEASURED with GUARD_PREMERGE=0
+# on the branch: 262 of 304.
+# Main CI merge-collision fix 2026-11-12: main itself measured 261 of 303 (merges after
+# batch3 gated suites without moving the floor); +1 gated, +1 total for
+# tests/scripts/test-github-workflows-wellformed.sh, named by shell-suites.yml (debian)
+# and .github/workflows/workflows-wellformed.yml. PREMERGE_UNGATED untouched.
+# MEASURED with GUARD_PREMERGE=0 on the tree based on origin/main 111f0f82: 262 of 304.
+# Merge of origin/main 7c266b78 (#1090) into the main-CI fix: both sides' suites gated.
+# MEASURED with GUARD_PREMERGE=0 on the merged tree: 263 of 305.
+# 241 -> 242 (feat/headscale-onion-control-20261111): +1 gated, +2 total —
+# tests/scripts/test-mesh-control-onion.sh (shell-suites.yml debian leg, orphan-guards-
+# verify) and tests/scripts/test-mesh-control-onion-live.sh, which joins PREMERGE_UNGATED
+# (opt-in on the real Tor network by design).
+# Merge of origin/main 96e0f6df into feat/headscale-onion-control-20261111: MEASURED with GUARD_PREMERGE=0 on the merged tree: 247 of 290.
+# 247 -> 248 (feat/headscale-onion-control-20261111, round 2): +1 gated, +1 total —
+# tests/scripts/test-mesh-control-headscale-start.sh, named by shell-suites.yml's host
+# docker job (it starts the pinned headscale). PREMERGE_UNGATED is untouched. MEASURED
+# with GUARD_PREMERGE=0 on the branch merged with origin/main 96e0f6df: 248 of 291.
+# Mesh control over Tor (#1086) replayed onto main + #1091: MEASURED with GUARD_PREMERGE=0 on that tree: 265 of 308.
+# ci-gates unit: +1 gated, +1 total — tests/scripts/test-catalog-internal-consistency.sh
+# (shell-suites.yml alpine job, orphan-guards-verify). PREMERGE_UNGATED untouched.
+# MEASURED with GUARD_PREMERGE=0 on origin/main 32251755 plus this change: 280 of 323.
+PREMERGE_BASELINE="${GUARD_PREMERGE:-280}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
@@ -732,6 +1230,32 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-194}"
 # The ungated SET pin is unchanged at 23: none of the ten is in PREMERGE_UNGATED.
 # tests/e2e-extra-personas.sh is NOT counted: it is a sourced data library named
 # in NOT_SUITES, verified to be sourced.
+#
+# 193 -> 194 (denominator 216 -> 217) on 2026-10-07 for #582 (iss/582-per-domain-tor,
+# merged onto origin/main f4a6a899, which carried the 193 above for #663; this branch
+# had earlier written the same 192 -> 193 step for its own suite against 20178822,
+# before #663 landed on main, so the two met in a merge conflict on this line and
+# the branch's step is re-measured here on top of main's): one new suite, wired into
+# shell-suites.yml's extras job (helm): tests/scripts/test-gateway-vanity-domains.sh
+# — the fe-gateway's vanity-subdomain route and Ingress hosts per brand domain,
+# rendered with a real `helm template`. MEASURED by RUNNING this file on the merged
+# tree (GUARD_PREMERGE=0), not computed:
+#     194 of 217 suites are named by a pull_request-triggered workflow
+# The ungated SET pin is unchanged at 23 — the new suite was never in it.
+#
+# 194 -> 195 (denominator 217 -> 218) on 2026-10-07, the merge of origin/main
+# e14a94a7 into iss/582-per-domain-tor. Main and this branch had EACH raised the value
+# line above from 193 to 194, for a different new suite, so git merged the identical
+# one-line edit with no conflict and the file said 194 for a tree that now holds two
+# new suites: main's tests/scripts/test-edge-ai-ollama-pin.sh and this branch's
+# tests/scripts/test-gateway-vanity-domains.sh. Each side measured green alone
+# (194 of 217); the merged tree printed
+#     FAIL pre-merge suite coverage rose to 195, baseline still says 194
+# MEASURED by RUNNING this file on the merged tree (GUARD_PREMERGE=0), not computed:
+#     195 of 218 suites are named by a pull_request-triggered workflow
+# The ungated SET pin is unchanged at 23 — neither suite was ever in it. A merge that
+# lands another suite after this one must re-measure again: a silent clean merge of
+# this line is exactly how the number went stale.
 
 # 164 -> 165 on 2026-09-16: tests/scripts/test-argocd-serverside-diff.sh joined the
 # gate with the harbor Server-Side Diff annotation (hugmesh-generator#354). MEASURED
@@ -854,10 +1378,128 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-194}"
 # job's SUITES list. Nothing about the other eight changed; they still need a
 # node_modules and a chromium no shell-suites image carries.
 PREMERGE_UNGATED=(
+  # Lands outside the pull_request gate ONLY because wiring it there means an edit under
+  # .github/workflows/shell-suites.yml, which the change that added it (#368) was not
+  # permitted to make. It is NOT an exemption on the merits: it needs bash, python3 and
+  # ssh-keygen, no root and no network, and runs the real docker/build-image.sh against
+  # fake builders. It was MEASURED only on a developer host, NOT in a shell-suites image
+  # (ssh-keygen may be absent from the python:3.12-slim job). It also runs inside
+  # `make matrix-check` as a non-gating smoke and as `make build-image-dial-identity-check`.
+  # Wire it into shell-suites.yml, measure it there, DELETE this entry and raise
+  # PREMERGE_BASELINE by one.
+  tests/build-image-dial-identity.sh
   tests/casdoor/test-jwt-custom-token.sh
+  # Needs a docker daemon: it renders every Casdoor's app.conf with the manifest's own
+  # initContainer script inside casbin/casdoor:3.80.0, then boots that image against
+  # postgres:16-alpine on a password carrying | & / \ ' " $ % # ; ? @ a tab and (after
+  # ALTER USER) a newline, and asserts /api/health plus the seeded catalog. No
+  # shell-suites container job has a daemon (that is why test-jwt-custom-token.sh above
+  # is here too), and the one job that does (host docker) is a listing in
+  # .github/workflows/shell-suites.yml that the change adding this suite (#848) was
+  # permitted to touch only to re-home test-games-two-realms.sh. It exits 2 without
+  # docker, never 0. Gated post-merge by .gitlab-ci.yml's casdoor-render-boot-gate; run
+  # it with `make casdoor-render-boot-check`. The hermetic half (the same render script
+  # under sh, the same hostile values, no containers) IS pre-merge gated inside
+  # tests/scripts/test-games-two-realms.sh. MEASURED 2026-11-05 on a Linux host with
+  # docker: 39 passed / 0 failed, rc=0. TO CLOSE THIS: add the path to the host-docker
+  # job's SUITES list in shell-suites.yml, DELETE this entry, raise PREMERGE_BASELINE by one.
+  tests/casdoor/test-casdoor-render-boot.sh
+  # NOT an exemption, a wiring gap: this suite is offline (bash + python3 + PyYAML)
+  # and WOULD run in the shell-suites image, but wiring it into
+  # .github/workflows/shell-suites.yml is an edit the author of this suite was not
+  # permitted to make. It is gated post-merge today by .gitlab-ci.yml's
+  # desktop-governance-verify. TO CLOSE THIS: add the path to the SUITES list in
+  # shell-suites.yml (with py3-yaml in that job's apk set), delete this entry and
+  # raise PREMERGE_BASELINE by one to the number this file then prints.
+  tests/desktop-governance/test-governance-flags-visible.sh
+  # NOT a claim that it cannot gate: it needs only bash + python3 + openssl, the
+  # tool set its three siblings in tests/desktop-governance/ already run under in
+  # shell-suites.yml. It is listed solely because the change that added it could
+  # not edit .github/workflows/shell-suites.yml. It IS run post-merge, by
+  # .gitlab-ci.yml's desktop-governance-verify. WIRE IT into that SUITES list, then
+  # delete this entry and raise PREMERGE_BASELINE by one.
+  tests/desktop-governance/test-sso-token-producer.sh
+  # NOT an exemption, a wiring gap: the Windows/Linux mesh-node launcher parity suite
+  # (Pester 5.6.1 over both real launchers and an argv-recording docker stub). It needs
+  # bash plus pwsh, OR bash plus docker to run the pinned PowerShell image; no root, no
+  # network once Pester is present. It is listed solely because wiring it into
+  # .github/workflows/shell-suites.yml is an edit the change that added it was not
+  # permitted to make. It IS run post-merge by .gitlab-ci.yml's
+  # lint:mesh-node-launcher-parity and locally by `make mesh-node-launcher-parity-check`.
+  # TO CLOSE THIS: add a shell-suites job on a pwsh image (ubuntu-latest runners ship
+  # pwsh; Pester 5.6.1 must be installed), DELETE this entry and raise PREMERGE_BASELINE
+  # by one to the number this file then prints.
+  tests/docker-mesh-node/test-launcher-parity.sh
+  # NOT for want of the hugmesh-admin-bff-api sibling (public now; shell-suites.yml's
+  # layer-a job checks it out at a pin): its two policy-mode checks are red against the
+  # BFF's `database` declaration by design until the #634 cut-over (#634 item 4). Its
+  # cross-repo fixture identity leg IS gated, as test-layer-a-bff-fixture-identity.sh.
+  # TO CLOSE THIS: after #634, add it to the layer-a job, DELETE this entry, raise
+  # PREMERGE_BASELINE by one.
   tests/device-registry/test-layer-a-headscale-acl.sh
   tests/egress-vpn/test-secret-contract.sh
+  # Offline, bash + python3 only, 48 passed / 0 failed on 2026-10-14 (#654 D12:
+  # the driver refuses `commit` for a Tor address; its three-mutation battery is
+  # inside). It belongs in shell-suites.yml's ALPINE job beside
+  # tests/go-live/test-go-live-driver.sh, and .gitlab-ci.yml's
+  # orphan-guards-verify already runs it post-merge. Listed here, not gated,
+  # only because the lane that added it may not edit .github/: the operator adds
+  # the one line there, raises PREMERGE_BASELINE by one and drops this entry.
+  tests/go-live/test-onion-refuse.sh
   tests/pentest/nuclei/test-templates.sh
+  # NOT UNGATEABLE, JUST NOT GATED YET: python3 + bash over synthetic fixture logs, no
+  # network, no root, no docker -- it would run in any shell-suites image. It sits
+  # here only because naming it in shell-suites.yml is an edit under .github/, which
+  # the change that added it was not allowed to make. THE FOLLOW-UP IS TO ADD IT TO
+  # THAT WORKFLOW'S SUITES LIST, DELETE THIS ENTRY AND RAISE PREMERGE_BASELINE BY ONE. It is
+  # run today by `make binpkg-reuse-report-check`.
+  tests/scripts/test-binpkg-reuse-report.sh
+  # NOT YET IN THE PULL_REQUEST GATE, and that is the only reason it is here: it is
+  # offline, bash + python3 only, and belongs in shell-suites.yml beside
+  # test-lsm-posture-honesty.sh (same job). It is gated post-merge by .gitlab-ci.yml's
+  # lint:btf-pahole-pairing. The lane that wrote it (hugmesh-generator#760) was
+  # forbidden to edit anything under .github, so: add the path to that SUITES list,
+  # delete this entry and raise PREMERGE_BASELINE by one to the number check 7 prints.
+  tests/scripts/test-btf-pahole-pairing.sh
+  # CANNOT gate: it needs a kernel SOURCE tree plus gcc, flex, bison and pahole, none
+  # of which a shell-suites image carries, and it exits 2 (never a silent pass) when
+  # given no tree. Run it with `make btf-kconfig-resolve-check KERNEL_TREE=<tree>`.
+  tests/scripts/test-btf-kconfig-resolve.sh
+  # NOT an exemption, a wiring gap: offline, python3 + os.walk over the checkout,
+  # no network, no root. It sits here only because naming it in shell-suites.yml is
+  # an edit under .github/, which the change that added it (the group-call SFU design
+  # page, #734) was not allowed to make. Run post-merge by .gitlab-ci.yml's
+  # lint:group-call-sfu-doc-honesty. Measured only on a developer host, not in a
+  # shell-suites image: check that before gating it. The operator adds the line to
+  # shell-suites.yml, raises PREMERGE_BASELINE by one and drops this entry.
+  tests/scripts/test-group-call-sfu-doc-honesty.sh
+  # NOT an exemption, a wiring gap: the lane that added this suite (#509) may not
+  # edit .github/. It runs every stage4 builder with --print-plan and needs only
+  # bash, sed, paste and timeout, but is UNMEASURED in the shell-suites images
+  # (ALPINE/python:3.12-slim), so check that before gating it. The operator adds the
+  # one line to shell-suites.yml, raises PREMERGE_BASELINE by one and drops this
+  # entry. .gitlab-ci.yml's lint:domain-idp-flag runs it post-merge meanwhile.
+  tests/scripts/test-domain-idp-flag.sh
+  # Needs `unshare -Urm` (a private user+mount namespace) to stack REAL bind
+  # mounts under a scratch build system and drive the x86 builder's own
+  # umount_chroot, stale-mount listing and printed umount commands against the
+  # kernel, through eight spellings of the build system's path (#659). Docker's
+  # default seccomp profile blocks those namespaces, so in every shell-suites
+  # image it exits 2 SKIPPED-LOUDLY having run ZERO assertions — MEASURED in
+  # alpine:3 with that job's apk set before it was listed here. Gating it would
+  # raise the coverage number by one and gate nothing. `make
+  # builder-unmount-real-check` runs it on a developer host (16 passed there,
+  # 2026-09-30); the same code paths are proven against a fixture table,
+  # pre-merge, by tests/scripts/test-builder-resume-safety.sh.
+  tests/scripts/test-builder-unmount-real.sh
+  # NOT YET IN THE PULL_REQUEST GATE, and that is the only reason it is here: it is
+  # offline, PyYAML-only, ~12 s, and belongs beside test-db-connection-budget.sh in
+  # shell-suites.yml's debian job. The lane that wrote it (hugmesh-generator#693,
+  # 2026-10-07) was forbidden to edit anything under .github, so until that one
+  # line lands it runs post-merge in .gitlab-ci.yml's lint:bff-jwks-in-cluster and
+  # locally under `make e2e-ungated`. When the line lands: delete this entry and
+  # raise PREMERGE_BASELINE 196 -> 197 (check 7 will say so).
+  tests/scripts/test-bff-jwks-in-cluster.sh
   tests/scripts/test-e2e-cli-lane.sh
   tests/scripts/test-e2e-coverage-matrix.sh
   tests/scripts/test-e2e-env-interface-dimensions.sh
@@ -874,13 +1516,30 @@ PREMERGE_UNGATED=(
   # kind cluster up but no metrics-server synced it goes RED with 2 failures.
   # See the "NOT LISTED HERE" entry in .github/workflows/shell-suites.yml.
   tests/scripts/test-kind-metrics-api.sh
-  # NEW (hugmesh-generator#697) and offline (python3 and bash only), so it BELONGS in the debian
-  # job of .github/workflows/shell-suites.yml; it is listed here only because that one line is not
-  # part of this change. Post-merge it runs from .gitlab-ci.yml's orphan-guards-verify. Delete this
-  # entry and raise PREMERGE_BASELINE by one with the line.
-  tests/scripts/test-local-ai-primer.sh
+  # Pure offline derivation (python3 + PyYAML + bash), wired post-merge by .gitlab-ci.yml's
+  # lint:optional-services-cutover-matrix. It is NOT in the pull_request gate only because
+  # adding it to .github/workflows/shell-suites.yml is an edit that PR did not make; gate it
+  # there (the job image needs PyYAML) and delete this entry.
+  tests/scripts/test-optional-services-cutover-matrix.sh
   tests/scripts/test-federation-module-slugs.sh
   tests/scripts/test-liquibase-grant-roles.sh
+  # NOT an exemption, a wiring gap: offline, bash + python3 + git only (it builds a
+  # PATH with no claude binary and runs scripts/local-ai.sh under it), so it WOULD run
+  # in the shell-suites debian job. It is listed solely because the change that added
+  # it (#698, the Local AI dock and CLI) was not permitted to edit
+  # .github/workflows/shell-suites.yml. It IS run post-merge, by .gitlab-ci.yml's
+  # orphan-guards-verify. TO CLOSE THIS: add the path to that job's SUITES list, delete
+  # this entry and raise PREMERGE_BASELINE by one to the number this file then prints.
+  tests/scripts/test-local-ai-no-claude.sh
+  # NOT an exemption, a wiring gap: offline, bash + python3 + curl + jq + openssl
+  # (temp credentials files and a stub homeserver on 127.0.0.1), so it WOULD run in
+  # the shell-suites alpine or debian job. It is listed solely because the change that
+  # added it (the per-run e2e password rotation, 2026-10-15) was not permitted to edit
+  # .github/workflows/shell-suites.yml. It IS run post-merge, by .gitlab-ci.yml's
+  # lint:password-rotation-per-run, with its mutation battery. TO CLOSE THIS: add
+  # the path to a shell-suites job, delete this entry and raise PREMERGE_BASELINE by
+  # one to the number this file then prints.
+  tests/scripts/test-password-rotation-per-run.sh
   # RED ON MAIN, and the reds are real defects rather than suite bugs: a jetson
   # builder that bakes the cluster tree without resolving the gate at all, two
   # selection-rendered artefacts the boot path still sources from git, a git
@@ -913,7 +1572,28 @@ PREMERGE_UNGATED=(
   # .gitlab-ci.yml's lint:optional-service-slug-closure — nothing on the GitHub side
   # runs it; `make e2e-ungated` runs it locally. Leave it listed until #106 lands.
   tests/scripts/test-optional-service-slug-closure.sh
+  # Lands outside the pull_request gate ONLY because wiring it there means an edit
+  # under .github/workflows/shell-suites.yml, which the change that added it was
+  # not permitted to make (operator action, 2026-10-14). It is NOT an exemption on
+  # the merits: both suites are offline (python3 + openssl + bash; the netpol one also
+  # takes kubectl when present). They were MEASURED only on a developer host, NOT in a
+  # shell-suites image, and are run post-merge by .gitlab-ci.yml's lint:pg-tls-preflight
+  # and lint:netpol-egress-scope. Wire both into shell-suites.yml's DEBIAN job, measure
+  # them there, and DELETE both entries (PREMERGE_BASELINE then moves 198 -> 200). Added
+  # ungated: denominator +2 and the ungated SET +2, baseline unchanged at 198
+  # (RE-MEASURED on this branch merged with origin/main 9b1b733c, GUARD_PREMERGE=0: this
+  # file prints "198 of 228" and "(30 suite(s))").
+  tests/scripts/test-netpol-egress-scope.sh
+  tests/scripts/test-pg-tls-preflight.sh
   tests/scripts/test-service-env-contract.sh
+  # Lands outside the pull_request gate for the reason given above
+  # tests/scripts/test-netpol-egress-scope.sh and tests/scripts/test-pg-tls-preflight.sh:
+  # wiring it there is an edit under .github/workflows/shell-suites.yml, which the
+  # change that added it was not permitted to make. It is offline (python3 with PyYAML
+  # and tomllib, bash; kubectl optional) and is run post-merge by .gitlab-ci.yml's
+  # lint:tuwunel-instance-block-sync. Wire it into shell-suites.yml and DELETE this
+  # entry (PREMERGE_BASELINE then moves 198 -> 199).
+  tests/scripts/test-tuwunel-instance-block-sync.sh
   tests/stack/test-gateway-auth-flag-parity.sh
   tests/stack/test-m2-bootstrap.sh
   # Needs a host tor binary and the PUBLIC Tor network for minutes (it mints a real
@@ -923,13 +1603,36 @@ PREMERGE_UNGATED=(
   # tests/stack/test-tor-flip-wiring.sh drives it against stub harnesses (#585).
   tests/stack/test-tor-onion-mechanism.sh
   tests/stack/test-web-locales-wiring.sh
+  # OPT-IN BY DESIGN, never default CI: it publishes a THROWAWAY onion on the real Tor
+  # network (a test headscale with no real users) and needs docker plus internet for
+  # Tor. The offline half — every script it drives, against stubs — IS pre-merge gated:
+  # tests/scripts/test-mesh-control-onion.sh. Run it by hand on a host with docker.
+  tests/scripts/test-mesh-control-onion-live.sh
 )
 if [ -n "${GUARD_PREMERGE_UNGATED+x}" ]; then UNGATED_TEXT="${GUARD_PREMERGE_UNGATED}"
 else UNGATED_TEXT="$(printf '%s\n' "${PREMERGE_UNGATED[@]}")"; fi
 
+# Check 7c (hugmesh-generator#946): pull-request-gated suites that NO workflow runs on a
+# push to main without a paths filter. A merge collision (two PRs, each green alone)
+# then turns nothing red on main. Each entry says why it is exempt; a stale entry (the
+# suite now runs on main, or is no longer gated at all) is itself a finding.
+MAIN_LANE_EXEMPT=(
+  # Gated by studio-tests.yml's pytest job, which is path-filtered on pull requests and
+  # runs on main only for the release files. It pins the Studio's Tor domain wiring, so
+  # it moves only with studio/** changes, and studio-tests.yml is where it belongs.
+  tests/scripts/test-studio-tor-domain-pins.sh
+  # Gated by qemu-bdd-spike.yml, path-filtered to its own three files (the workflow, the
+  # feature and this runner): it boots a pinned Alpine ISO under KVM and reads nothing
+  # else in the tree, so a merge can break it only by changing one of those files, and
+  # that change runs it. Booting an ISO on every merge would buy nothing.
+  tests/qemu/actions-kvm-smoke_test.sh
+)
+if [ -n "${GUARD_MAIN_EXEMPT+x}" ]; then MAIN_EXEMPT_TEXT="${GUARD_MAIN_EXEMPT}"
+else MAIN_EXEMPT_TEXT="$(printf '%s\n' "${MAIN_LANE_EXEMPT[@]}")"; fi
+
 echo "== guard integrity: every guard can fail, and something runs it =="
 
-REPO="${GUARD_ROOT}" ALLOW_UNWIRED="${ALLOW_TEXT}" PREMERGE_BASELINE="${PREMERGE_BASELINE}" PREMERGE_UNGATED="${UNGATED_TEXT}" python3 - <<'PY'
+REPO="${GUARD_ROOT}" ALLOW_UNWIRED="${ALLOW_TEXT}" PREMERGE_BASELINE="${PREMERGE_BASELINE}" PREMERGE_UNGATED="${UNGATED_TEXT}" MAIN_EXEMPT="${MAIN_EXEMPT_TEXT}" python3 - <<'PY'
 import os, re, sys
 
 repo = os.environ["REPO"]
@@ -1454,16 +2157,19 @@ if any(re.search(r"\bguard_require_(tools|capability)\b",
 # This check does NOT demand the 123 be wired: which of them can even run in a
 # hosted runner (docker, qemu, kind, node) is a real design question, not
 # something a static analyser should force. What it refuses to allow is the
-# number being INVISIBLE. It prints the ratio on every run and pins it, so the
-# gap is a stated fact rather than an inference nobody draws, and so neither
-# direction of drift is silent: unwiring a gated suite fails, and gating a new
-# one fails until the baseline is raised to match (the same honesty rule check 4
-# already applies to ALLOW_UNWIRED).
+# number being INVISIBLE. It prints the ratio on every run and holds it to a
+# FLOOR, so the gap is a stated fact rather than an inference nobody draws.
+# Neither direction of drift is silent: falling below the floor FAILS, and rising
+# above it PASSES with a line that says by how much. Rising used to fail too,
+# until the baseline was raised to match. That made every pair of PRs that each
+# gated a suite red on whichever landed second (GEN-3, see the PREMERGE_BASELINE
+# header). Unwiring any one gated suite is named by 7b below, whatever the count.
 print()
 print("-- 7) how many suites actually gate a pull request --")
 PREMERGE_BASELINE = int(os.environ.get("PREMERGE_BASELINE", "0"))
 wf_dir = os.path.join(repo, ".github", "workflows")
 pr_wf, wf_text = [], ""
+main_wf, main_text = [], ""   # check 7c: workflows that run on EVERY push to main
 if os.path.isdir(wf_dir):
     for fn in sorted(os.listdir(wf_dir)):
         if not fn.endswith((".yml", ".yaml")):
@@ -1482,6 +2188,33 @@ if os.path.isdir(wf_dir):
                 if line.strip() and not line.startswith((" ", "\t")):
                     break
                 on_block.append(line)
+        # Check 7c's half: a `push` trigger that fires on main with no paths filter
+        # (the inline `on: [push, …]` form counts; `branches` must name main).
+        push_lines, in_push, push_indent = [], False, 0
+        for line in on_block[1:]:
+            m = re.match(r"^(\s+)push\s*:", line)
+            if m:
+                in_push, push_indent = True, len(m.group(1))
+                push_lines.append(line)
+                continue
+            if in_push:
+                ind = len(line) - len(line.lstrip())
+                if line.strip() and not line.lstrip().startswith("#") and ind <= push_indent:
+                    in_push = False
+                    continue
+                push_lines.append(line)
+        push_body = "\n".join(l for l in push_lines if not l.lstrip().startswith("#"))
+        inline_push = bool(on_block) and re.search(r"\bpush\b", on_block[0])
+        on_main = bool(inline_push) or (
+            bool(push_lines)
+            and not re.search(r"^\s+paths(-ignore)?\s*:", push_body, re.M)
+            and (not re.search(r"^\s+branches(-ignore)?\s*:", push_body, re.M)
+                 or (re.search(r"^\s+branches\s*:", push_body, re.M)
+                     and re.search(r"(?<![\w/-])main(?![\w/-])", push_body))))
+        if on_main:
+            main_wf.append(fn)
+            main_text += "\n".join(
+                l for l in t.split("\n") if not l.lstrip().startswith("#")) + "\n"
         if re.search(r"\bpull_request\b", "\n".join(on_block)):
             pr_wf.append(fn)
             # Comment lines are STRIPPED before matching. A workflow that documents
@@ -1510,9 +2243,12 @@ elif n < PREMERGE_BASELINE:
     bad("pre-merge suite coverage DROPPED to %d, baseline is %d — a suite that used "
         "to block a bad merge no longer does" % (n, PREMERGE_BASELINE))
 else:
-    bad("pre-merge suite coverage rose to %d, baseline still says %d — raise "
-        "PREMERGE_BASELINE to %d so the recorded number stays true"
-        % (n, PREMERGE_BASELINE, n))
+    # A FLOOR, not an equality pin (GEN-3): more gated suites is never a defect.
+    # Two PRs that each gate a suite must both stay green in either landing order.
+    ok("pre-merge suite coverage %d/%d is %d above its floor of %d — nothing "
+       "dropped out of the gate (raising PREMERGE_BASELINE to %d is optional; "
+       "it re-arms the floor against an outright deletion)"
+       % (n, total, n - PREMERGE_BASELINE, PREMERGE_BASELINE, n))
 
 # ── 7b) WHICH suites are ungated, not merely how many ────────────────────────
 # The count above cannot see a ONE-FOR-ONE SWAP: delist a gated suite and gate a
@@ -1552,12 +2288,47 @@ else:
             print("         %s" % s)
     if delisted or regated:
         print("         the pin must be REPLACED with the measured list below "
-              "(and PREMERGE_BASELINE set to %d):" % n)
+              "(and PREMERGE_BASELINE, a floor, must not exceed %d):" % n)
         for s in actual_ungated:
             print("           %s" % s)
     else:
         ok("the ungated SET matches its pin exactly (%d suite(s)) — a one-for-one "
            "swap cannot hide a delisting behind an unchanged count" % len(pinned_ungated))
+
+# ── 7c) the gated suites ALSO run on main (hugmesh-generator#946) ────────────
+# A pull request is checked against the main it branched from. Two PRs that are each
+# green alone can merge into a main that is red, and when the suites run only on
+# pull_request nothing says so until the next PR inherits the red: eight such
+# collisions landed in one afternoon before this. So every gated suite must also be
+# named by a workflow that runs on EVERY push to main (no paths filter), unless
+# MAIN_EXEMPT records why not. A stale exemption is a finding too.
+exempt = sorted(l.strip() for l in os.environ.get("MAIN_EXEMPT", "").splitlines()
+                if l.strip())
+on_main_set = {s for s in gated
+               if s in main_text or (os.path.dirname(s) + "/*.sh") in main_text}
+not_on_main = sorted(set(gated) - on_main_set)
+if not pr_wf:
+    ok("no pull_request workflow in this tree — nothing is gated, so nothing has to "
+       "run on main either")
+else:
+    print("         push-to-main workflows (unfiltered): %s"
+          % (", ".join(main_wf) if main_wf else "NONE"))
+    unexplained = [s for s in not_on_main if s not in exempt]
+    stale = [s for s in exempt if s not in not_on_main]
+    if unexplained:
+        bad("gated suite(s) that NO workflow runs on a push to main — a merge "
+            "collision that breaks them turns nothing red on main (add the suite to a "
+            "push-to-main workflow, or record why not in MAIN_LANE_EXEMPT):")
+        for s in unexplained:
+            print("         %s" % s)
+    if stale:
+        bad("MAIN_LANE_EXEMPT names suite(s) that run on main now, or are not gated "
+            "at all — drop the entry:")
+        for s in stale:
+            print("         %s" % s)
+    if not unexplained and not stale:
+        ok("%d of %d gated suites also run on every push to main; %d exempt, each "
+           "with its reason" % (len(on_main_set), len(gated), len(exempt)))
 
 # ── 8) `| grep -q` UNDER pipefail IS A COIN FLIP ─────────────────────────────
 # `grep -q` exits the instant it matches and closes its end of the pipe. If the
@@ -1768,22 +2539,104 @@ echo "== ${P} passed, ${F} failed =="
   neg_case "guard_require_* called without sourcing the helper" \
            "without sourcing tests/lib/guard-preflight.sh"
 
-  # (i) check 7's own red: a suite that IS pull_request-gated while the recorded
-  #     PREMERGE_BASELINE still says none is. The tree is otherwise CLEAN, so this
-  #     case can only be biting on check 7. Without it the baseline could be pinned
-  #     at a number nothing ever compares against — a check that only ever agrees
-  #     with itself is the exact shape this file exists to catch.
-  build_tree 'P=0; F=0
+  # (i) and (i2): check 7 is a FLOOR (GEN-3), and these two pin both directions of it.
+  #     ONE miniature tree serves both. It has three suites, all named in .gitlab-ci.yml
+  #     so checks 1/2/3 are clean. pr.yml gates the ones it is told to, and
+  #     GUARD_PREMERGE_UNGATED is handed the EXACT complement, so 7b is clean too. Only
+  #     check 7's own comparison can decide the verdict.
+  #     (i)  THE DROP. One suite is gated, the floor says 2, and the ungated set AGREES
+  #          with the tree. That is the shape of a gated suite DELETED outright (file
+  #          and wiring), the one case 7b cannot name. The count must fall below the
+  #          floor and go RED. Without this control the floor could be compared against
+  #          nothing at all, a check that only ever agrees with itself. total is 3 here,
+  #          ABOVE the floor, so a comparison against the wrong number is caught as well.
+  #     (i2) THE RISE, the GEN-3 regression itself. Two suites are gated and the floor
+  #          says 1: one PR raised the line, a second PR gated a suite on top without
+  #          raising it, and git merged both cleanly. That must be GREEN (rc 0), and the
+  #          line must say how far above the floor it is, so a rise is never silent.
+  #          Before GEN-3 this exact tree printed "coverage rose to 2, baseline still
+  #          says 1" and exited 1.
+  #     Clean bodies go through build_tree, and the extra suites are counter-free, for
+  #     the self-flagging reason control (j) records below.
+  floor_tree() { # floor_tree "SUITE..." -> pr.yml gates exactly those suites
+    build_tree 'P=0; F=0
 ok(){ echo "  PASS $*"; P=$((P+1)); }
 bad(){ echo "  FAIL $*"; F=$((F+1)); }
 ok "nothing wrong"
 echo "== ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]'
-  mkdir -p "${NEG}/tree/.github/workflows"
-  printf 'name: pr\non:\n  pull_request:\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash tests/probe/test-probe.sh\n' \
-    > "${NEG}/tree/.github/workflows/pr.yml"
-  neg_case "a pre-merge-gated suite the baseline does not record" \
-           "raise PREMERGE_BASELINE"
+    mkdir -p "${NEG}/tree/.github/workflows"
+    printf 'echo second\nexit 0\n' > "${NEG}/tree/tests/probe/test-second.sh"
+    printf 'echo third\nexit 0\n'  > "${NEG}/tree/tests/probe/test-third.sh"
+    printf 'probe-job:\n  script:\n    - bash tests/probe/test-probe.sh\n    - bash tests/probe/test-second.sh\n    - bash tests/probe/test-third.sh\n' \
+      > "${NEG}/tree/.gitlab-ci.yml"
+    printf 'name: pr\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n' \
+      > "${NEG}/tree/.github/workflows/pr.yml"
+    local s
+    for s in $1; do printf '      - run: bash %s\n' "${s}" >> "${NEG}/tree/.github/workflows/pr.yml"; done
+  }
+  floor_tree "tests/probe/test-probe.sh"
+  drop_out="$(GUARD_SELFTEST_CHILD=1 GUARD_ROOT="${NEG}/tree" GUARD_ALLOW="" GUARD_MAIN_EXEMPT="" GUARD_PREMERGE=2 \
+              GUARD_PREMERGE_UNGATED="$(printf '%s\n' tests/probe/test-second.sh tests/probe/test-third.sh)" \
+              bash "${SELF}" 2>&1)"; drop_rc=$?
+  if [ "${drop_rc}" -ne 0 ] \
+     && printf '%s' "${drop_out}" | grep -F "pre-merge suite coverage DROPPED to 1, baseline is 2" >/dev/null \
+     && printf '%s' "${drop_out}" | grep -F "the ungated SET matches its pin exactly" >/dev/null; then
+    ok "negative control bites: gated suites falling BELOW the floor, with the ungated set agreeing (an outright deletion)"
+  else
+    bad "negative control did NOT bite (rc=${drop_rc}): gated suites falling BELOW the floor, with the ungated set agreeing (an outright deletion)"
+    printf '%s\n' "${drop_out}" | sed 's/^/           /'
+  fi
+  floor_tree "tests/probe/test-probe.sh tests/probe/test-second.sh"
+  rise_out="$(GUARD_SELFTEST_CHILD=1 GUARD_ROOT="${NEG}/tree" GUARD_ALLOW="" GUARD_MAIN_EXEMPT="" GUARD_PREMERGE=1 \
+              GUARD_PREMERGE_UNGATED="tests/probe/test-third.sh" \
+              bash "${SELF}" 2>&1)"; rise_rc=$?
+  if [ "${rise_rc}" -eq 0 ] \
+     && printf '%s' "${rise_out}" | grep -F "pre-merge suite coverage 2/3 is 1 above its floor of 1" >/dev/null \
+     && ! printf '%s' "${rise_out}" | grep -F "  FAIL " >/dev/null; then
+    ok "positive control: gated suites RISING above the floor pass and say by how much (GEN-3: two PRs that each gate a suite, either landing order)"
+  else
+    bad "positive control FAILED (rc=${rise_rc}): gated suites rising above the floor must pass with a notice (GEN-3)"
+    printf '%s\n' "${rise_out}" | sed 's/^/           /'
+  fi
+
+  # (k) check 7c (hugmesh-generator#946): every gated suite must ALSO run on a push to
+  #     main. One floor_tree gates two suites; pr.yml's trigger is then rewritten.
+  #     (k1) pull_request only: both gated suites are named as not running on main.
+  #     (k2) push to main WITH a paths filter: still not every push, still red.
+  #     (k3) an exemption for a suite that does run on main is stale, and red.
+  #     (k4) the inline `on: [pull_request, push]` form counts as running on main.
+  main_case() { # main_case NAME TRIGGER_BLOCK EXEMPT WANT_RC MUST_CONTAIN
+    floor_tree "tests/probe/test-probe.sh tests/probe/test-second.sh"
+    python3 - "${NEG}/tree/.github/workflows/pr.yml" "$2" <<'PYK'
+import re, sys
+p, trig = sys.argv[1], sys.argv[2]
+t = open(p).read()
+t = re.sub(r"^on:\n(?:  .*\n)+", trig.replace("\\n", "\n") + "\n", t, count=1, flags=re.M)
+open(p, "w").write(t)
+PYK
+    local out rc
+    out="$(GUARD_SELFTEST_CHILD=1 GUARD_ROOT="${NEG}/tree" GUARD_ALLOW="" GUARD_PREMERGE=2 \
+           GUARD_PREMERGE_UNGATED="tests/probe/test-third.sh" GUARD_MAIN_EXEMPT="$3" \
+           bash "${SELF}" 2>&1)"; rc=$?
+    if { [ "$4" = 0 ] && [ "${rc}" -eq 0 ]; } || { [ "$4" != 0 ] && [ "${rc}" -ne 0 ]; }; then
+      if printf '%s' "${out}" | grep -F "$5" >/dev/null; then
+        ok "check 7c control: $1"; return
+      fi
+    fi
+    bad "check 7c control FAILED (rc=${rc}, want ${4}): $1"
+    printf '%s\n' "${out}" | sed 's/^/           /'
+  }
+  main_case "pull_request only: the gated suites are named as not running on main" \
+    'on:\n  pull_request:' "" 1 "gated suite(s) that NO workflow runs on a push to main"
+  main_case "push to main with a paths filter does not count" \
+    "on:\n  pull_request:\n  push:\n    branches: [main]\n    paths:\n      - 'studio/**'" \
+    "" 1 "gated suite(s) that NO workflow runs on a push to main"
+  main_case "an exemption for a suite that runs on main is stale" \
+    'on:\n  pull_request:\n  push:\n    branches: [main]' "tests/probe/test-second.sh" 1 \
+    "MAIN_LANE_EXEMPT names suite(s) that run on main now"
+  main_case "the inline form on: [pull_request, push] runs on main" \
+    'on: [pull_request, push]' "" 0 "2 of 2 gated suites also run on every push to main"
 
   # (j) THE BLIND SPOT ITSELF: an orphaned suite named in the OTHER convention.
   #     Until 2026-08-26 the census walked for `test-*.sh` only, so a file called
@@ -1881,7 +2734,7 @@ echo "== ${P} passed, ${F} failed =="
   printf 'all:\n\t@true\n' > "${NEG}/tree/Makefile"
   printf 'name: pr\non:\n  pull_request:\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash tests/probe/test-probe.sh\n      - run: bash tests/probe/test-third.sh\n' \
     > "${NEG}/tree/.github/workflows/pr.yml"
-  swap_out="$(GUARD_SELFTEST_CHILD=1 GUARD_ROOT="${NEG}/tree" GUARD_ALLOW="" \
+  swap_out="$(GUARD_SELFTEST_CHILD=1 GUARD_ROOT="${NEG}/tree" GUARD_ALLOW="" GUARD_MAIN_EXEMPT="" \
               GUARD_PREMERGE=2 GUARD_PREMERGE_UNGATED="tests/probe/test-third.sh" \
               bash "${SELF}" 2>&1)"; swap_rc=$?
   if [ "${swap_rc}" -ne 0 ] \

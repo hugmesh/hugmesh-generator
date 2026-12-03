@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from . import roles
+from . import json_files, roles
 
 from .config import (
     BUILTIN_DEFAULT_SERVICES,
@@ -56,6 +56,7 @@ from .config import (
     resolve_installer_ui_default,
     resolve_platform_defaults,
     strip_platform_unsupported,
+    with_service_slug,
 )
 
 WORKLIST_SCHEMA = "hugmesh-worklist/v1"
@@ -88,41 +89,6 @@ WORKLIST_INFRA_SERVICES = ("tor", "egress-vpn")
 # node slug instead; every other platform expresses neither, so the selection is
 # dropped there rather than emitted as a flag the builder would ignore.
 _TOR_WITH_FLAG_PLATFORMS = ("x86",)
-
-
-def with_service_slug(services, slug: str) -> list[str]:
-    """``services`` (an ImageConfig.optional_services value) with ``slug`` ADDED —
-    additively, the way a per-node infra toggle means it.
-
-    ``--optional-services`` is an ALLOW-LIST that REPLACES the builder's own default
-    (build-rpi5-stage4.sh:262 / build-x86-host-stage4.sh:196), so a bare append is
-    only right when the list already names services. The three other shapes each
-    used to lose something without a word:
-
-    * ``[]`` (emit nothing, the builder default applies) -> ``["tor"]`` emitted
-      ``--optional-services tor`` and silently DROPPED akkoma/tuwunel/phpbb from the
-      node. It becomes the builder default plus the slug.
-    * ``[SERVICES_NONE]`` (the explicit "no optional services") -> ``["none", "tor"]``
-      emitted the literal slug ``none``. It becomes just the slug.
-    * ``[SERVICES_ALL, ...]`` -> ``--all-services`` expands to the USER-LEVEL set only,
-      which by construction excludes every infra slug, so the slug was dropped. It
-      becomes the user-level set spelled out, plus whatever else was listed, plus the
-      slug (both builders' own all-expansion keeps nothing beyond the user-level set).
-    """
-    svcs = [str(s) for s in (services or [])]
-    if slug in svcs:
-        return svcs
-    if svcs == [SERVICES_NONE]:
-        base: list[str] = []
-    elif SERVICES_ALL in svcs:
-        base = list(USER_LEVEL_SERVICES) + [
-            s for s in svcs if s not in (SERVICES_ALL, SERVICES_NONE)
-            and s not in USER_LEVEL_SERVICES]
-    elif not svcs:
-        base = list(BUILTIN_DEFAULT_SERVICES)
-    else:
-        base = svcs
-    return [*base, slug]
 
 
 def resolve_encrypt_root(entry: "WorklistEntry", base_encrypt_root: bool) -> bool:
@@ -204,6 +170,61 @@ def duplicate_hostnames(entries: list["WorklistEntry"],
     return dups
 
 
+# The platforms whose NODE entries take the board's RAM (--ram-gb): the Raspberry Pi and
+# the two Orange Pi node boards. x86 / jetson builders do not take it. Shared by the GUI
+# WorklistPage (RAM column) and the TUI WorklistScreen (`ram N GB`).
+RAM_PLATFORMS = ("rpi5", "orangepi5", "orangepi4-lts")
+RAM_PLATFORM_NAMES = {"rpi5": "Raspberry Pi", "orangepi5": "Orange Pi 5 / 5 Plus",
+                      "orangepi4-lts": "Orange Pi 4 LTS"}
+
+
+def takes_ram(role: str, platform: str) -> bool:
+    """Does a (role, platform) worklist row carry a board RAM (--ram-gb)? Node roles
+    with a RAM floor (scripts/_roles-lib.sh HUGMESH_ROLE_MIN_RAM_GB) on RAM_PLATFORMS."""
+    return platform in RAM_PLATFORMS and roles.min_ram_gb(role) is not None
+
+
+def ram_problem(role: str, platform: str, ram_gb: str, board: str = "") -> str:
+    """Why ``ram_gb`` cannot be this row's board RAM ("" = fine). The builders' own
+    gate (hugmesh_role_ram_check): a whole number of GB, at or above the role's floor;
+    "" is fine except for a role that REQUIRES it (omnibus); and a ``board`` that is
+    never sold with the floor (a Pi 4 omnibus) is refused whatever the RAM says."""
+    ram = str(ram_gb or "").strip()
+    if not takes_ram(role, platform):
+        return "" if not ram else f"{role}.{platform} takes no board RAM"
+    floor = roles.min_ram_gb(role) or 0
+    if board and not roles.board_fits_role(role, board):
+        return (f"{role} needs at least {floor} GB of RAM, and {board} is sold with at "
+                f"most {max(roles.board_ram_gb(board))} GB")
+    if not ram:
+        if roles.ram_required(role):
+            return (f"{role} on the {RAM_PLATFORM_NAMES.get(platform, platform)} needs its "
+                    f"board's RAM ({floor} GB or more): one image serves every RAM size")
+        return ""
+    if not ram.isdigit() or ram.startswith("0"):
+        return f"the RAM must be a whole number of GB, e.g. 8 (got {ram!r})"
+    if int(ram) < floor:
+        return f"{role} needs at least {floor} GB of RAM (got {ram})"
+    return ""
+
+
+def takes_person(role: str) -> bool:
+    """Does a row of a MESH worklist carry a person (``desktop_user``)? The desktop-class
+    rows only — a person's own device (laptop, chromebook, ...); a cluster node never
+    does. The one predicate behind the window's who-uses-it popup and the text UI's
+    ``who``, like :func:`takes_ram` for the board RAM."""
+    return image_class("mesh", role) == "desktop"
+
+
+def person_problem(role: str, user: str) -> str:
+    """Why this row cannot be built yet for want of its person ("" = fine): a person's
+    device must say who uses it, because the account and the image's ``--person-role``
+    both come from the name (the window's Next stays disabled until it is given)."""
+    if takes_person(role) and not (user or "").strip():
+        return f"{role} is a person's device: name who uses it"
+    return ""
+
+
 def entry_id(role: str, platform: str) -> str:
     """The STABLE worklist entry id — ``f"{role}.{platform}"``. One id per role x
     platform combo; board/flavor are row ATTRIBUTES, so an id never dangles when a
@@ -261,6 +282,15 @@ class WorklistEntry:
     # role-derived name); non-"" = THIS image's -H/--hostname. Timezone and the
     # default account stay mesh-wide on the base — the issue accepts that for both.
     hostname: str = ""
+    # GB of RAM on the Raspberry Pi / Orange Pi board this NODE entry is for
+    # (ImageConfig.ram_gb -> --ram-gb). "" = not stated; REQUIRED for an omnibus
+    # entry on rpi5/orangepi5 (16 GB+). Serialized OMIT-WHEN-EMPTY, so every entry
+    # saved before the field existed keeps its bytes.
+    ram_gb: str = ""
+    # The Desktop step's spec for THIS row (core/desktop_spec.py; "per build being made",
+    # operator ask 2026-11-11): materialize() stamps it onto the row's image when set,
+    # else the row inherits the base's. Serialized OMIT-WHEN-EMPTY (pre-field bytes kept).
+    desktop_spec: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -301,6 +331,8 @@ class WorklistEntry:
             **({"desktop_user_roles": list(self.desktop_user_roles)}
                if self.desktop_user_roles != [self.desktop_user_role] else {}),
             "hostname": self.hostname,
+            **({"ram_gb": str(self.ram_gb)} if self.ram_gb else {}),
+            **({"desktop_spec": copy.deepcopy(self.desktop_spec)} if self.desktop_spec else {}),
         }
 
     @classmethod
@@ -326,6 +358,10 @@ class WorklistEntry:
             vals.pop("desktop_user_roles")
         if not isinstance(vals.get("desktop_user_role", ""), str):
             vals.pop("desktop_user_role")
+        if "desktop_spec" in vals:
+            from .desktop_spec import DesktopSpec
+            raw = vals["desktop_spec"]
+            vals["desktop_spec"] = DesktopSpec.from_dict(raw).to_dict() if isinstance(raw, dict) else {}
         return cls(**vals)
 
 
@@ -462,6 +498,7 @@ class WorklistConfig:
         cfg.board = entry.board
         cfg.flavor = entry.flavor
         cfg.desktop = entry.desktop
+        cfg.ram_gb = str(entry.ram_gb or "")
 
         # 1b. Platform-aware default resolution — BEFORE the role-class gating in step 5
         #    (clear_role_class_fields keys image_class() on cfg.role, so a leaked x86
@@ -510,6 +547,12 @@ class WorklistConfig:
         #    no merging) + the encrypt_root resolution + the collision-guard subdir.
         cfg.packages_add = entry.packages_add
         cfg.packages_drop = entry.packages_drop
+        # 4'. The Desktop step's per-row spec (core/desktop_spec.py): the row's own wins,
+        #     else the base's is inherited (the single-image shape synthesize() wraps).
+        #     Emission is gated on the image producing a desktop, so a node row never
+        #     carries it to a builder.
+        if entry.desktop_spec:
+            cfg.desktop_spec = copy.deepcopy(entry.desktop_spec)
         cfg.encrypt_root = self._resolve_encrypt_root(entry)
         cfg.build_subdir = entry.build_subdir
 
@@ -608,8 +651,7 @@ def load_any(path: str) -> tuple[ImageConfig, "WorklistConfig | None"]:
     The single loader both UIs and the headless ``--print-commands`` path share, so the
     118 matrix flat configs and all user saves keep loading unchanged while an envelope
     is never silently degraded (ImageConfig.load raises on the same discriminator)."""
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    data = json_files.load(path)          # Notepad/PowerShell saves (BOM, UTF-16) too
     if isinstance(data, dict) and "schema" in data:
         wl = WorklistConfig.from_dict(data)
         return wl.base, wl

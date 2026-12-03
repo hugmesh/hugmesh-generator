@@ -51,6 +51,15 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 # the build host's libcrypt provably supports it, SHA-512 crypt ($6$) fallback.
 # shellcheck source=scripts/_passhash-lib.sh
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
+# shellcheck source=scripts/_domain-idp-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_domain-golive-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-golive-lib.sh"
+# Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
+# /etc/pam.d/lightdm stack and helper every desktop image bakes. See
+# scripts/_desktop-sso-lib.sh and docs/DESKTOP-LOGIN-SSO.md.
+# shellcheck source=scripts/_desktop-sso-lib.sh
+source "${SCRIPT_DIR}/scripts/_desktop-sso-lib.sh"
 # THE role vocabulary (scripts/_roles-lib.sh) — the SAME declaration the x86, jetson
 # and Studio channels read. rpi5 already spelled the node roles long; what it gains
 # here is accepting `be`/`fe` (the Studio persisted `be/rpi5` and `fe/rpi5` entry ids,
@@ -81,6 +90,19 @@ source "${SCRIPT_DIR}/scripts/_binpkg-pool-lib.sh"
 # docs/SHARED-BINPKG.md.
 # shellcheck source=scripts/_shared-assets-lib.sh
 source "${SCRIPT_DIR}/scripts/_shared-assets-lib.sh"
+# Mounts left under the build system by a crashed run are listed and refused
+# before rm -rf can go through them (#659). This builder shares only THAT part
+# of the resume library with the x86 builder: its static-library restore and
+# link test do not apply here, because the aarch64 cross-compiler links
+# against its own built-in sysroot (/usr/aarch64-unknown-linux-gnu, measured
+# with `aarch64-unknown-linux-gnu-gcc -print-sysroot` on the host and in the
+# builder image), never against ${SYSROOT}, whose stripped *.a files are
+# therefore never on the link path; and its image is filled from a tarball
+# packed by hmr_pack_owner_args, which forces every owner to root on a sysroot
+# that is not root-owned at its top and maps every uid/gid the target does not
+# define to root otherwise, so a user-owned sysroot cannot leak into it.
+# shellcheck source=scripts/_builder-resume-lib.sh
+source "${SCRIPT_DIR}/scripts/_builder-resume-lib.sh"
 # Signed-kernel artifact cache (G4): a cross-compiled kernel + module tree + DTBs is
 # reusable across images of the SAME board when board + kernel version + kernel config
 # + SIGNING KEY FINGERPRINT all match. See scripts/_kernel-cache-lib.sh.
@@ -90,11 +112,20 @@ source "${SCRIPT_DIR}/scripts/_kernel-cache-lib.sh"
 # A frozen python3_NN literal is a BUG — see docs/PYTHON-TARGETS-SEED-DRIFT.md.
 # shellcheck source=scripts/_python-targets-lib.sh
 source "${SCRIPT_DIR}/scripts/_python-targets-lib.sh"
+# The Studio Desktop step (default session, extra local accounts, Flatpak apps,
+# Python targets, portage overlay). Every DC_* knob defaults to "emit nothing".
+# shellcheck source=scripts/_desktop-config-lib.sh
+source "${SCRIPT_DIR}/scripts/_desktop-config-lib.sh"
+# shellcheck source=scripts/_extra-drivers-lib.sh
+source "${SCRIPT_DIR}/scripts/_extra-drivers-lib.sh"
 # shellcheck source=scripts/_portage-config-lib.sh
 source "${SCRIPT_DIR}/scripts/_portage-config-lib.sh"
 # ── BEGIN shared block: SELinux node-policy lib ───────────────────────────────
 # shellcheck source=scripts/_selinux-policy-lib.sh
 source "${SCRIPT_DIR}/scripts/_selinux-policy-lib.sh"
+# Whether this image carries SELinux, worded the same in every build summary and
+# in publish-manifest.json (riscv64 ships "no SELinux"; hugmesh-generator#1059).
+source "${SCRIPT_DIR}/scripts/_selinux-posture-lib.sh"
 # ── END shared block: SELinux node-policy lib ─────────────────────────────────
 # shellcheck source=scripts/_dracut-cross-lib.sh
 source "${SCRIPT_DIR}/scripts/_dracut-cross-lib.sh"
@@ -134,6 +165,15 @@ source "${SCRIPT_DIR}/scripts/_node-storage-bake-lib.sh"
 # EXCLUDE_SERVICES). See the lib header for the observed symptoms.
 # shellcheck source=scripts/_optional-services-lib.sh
 source "${SCRIPT_DIR}/scripts/_optional-services-lib.sh"
+# The ENV=prod clean-up of the baked cluster tree (test-harness prune, :dev pin,
+# static prod-hygiene self-check), shared with build-x86-host-stage4.sh.
+# shellcheck source=scripts/_prod-gate-lib.sh
+source "${SCRIPT_DIR}/scripts/_prod-gate-lib.sh"
+# Cluster NODE plumbing shared with the Orange Pi node builders: here only the
+# headscale-host rule (pki/omnibus/generic) and the k8s topology word, so the two
+# builders cannot disagree about which roles run the mesh control server.
+# shellcheck source=scripts/_node-role-lib.sh
+source "${SCRIPT_DIR}/scripts/_node-role-lib.sh"
 
 WORK_DIR=""
 # Per-BOARD build subdirectory under WORK_DIR. The heavy, ARCH-SPECIFIC build
@@ -176,6 +216,11 @@ PACKAGES_ONLY=false   # --packages-only: prebuild the per-board binpkg pool then
 # field. NB: it can NOT bypass the kernel tier (a kernel-less image is unbootable,
 # not degraded; --skip-kernel is the only sanctioned kernel opt-out).
 ALLOW_MISSING_PACKAGES=false
+# --linux-firmware / --no-linux-firmware (DEFAULT ON) and --extra-drivers LIST: the DESKTOP
+# role's firmware package and "Additional drivers" (scripts/_extra-drivers-lib.sh). Cluster
+# node roles ignore both.
+LINUX_FIRMWARE=true
+EXTRA_DRIVERS=""
 # --no-emerge-plan : skip the read-only `--pretend` plan-preview pass that runs
 # before the system and image emerges (scripts/_emerge-plan-lib.sh). The pass
 # is a SECOND full dependency resolution per planned section — real, unmeasured
@@ -216,6 +261,8 @@ BUILD_IMG=true          # produce the flashable raw .img (the Pi live USB)
 BUILD_ISO=false         # no installer/ISO by default for the Pi (--iso to force)
 BUILD_TAR=true          # also emit the mounted-filesystem tarball (.fs.tar.xz)
 ROOT_MiB=9216           # ext4 root partition size in the .img (growroot expands it on first boot)
+IMG_SIZE_SET=false      # true once --img-size is given (omnibus raises the default only when it was not)
+RAM_GB=""               # --ram-gb N : GB of RAM on the board to be flashed (REQUIRED for --role omnibus)
 GROW_POLICY="fill"      # first-boot grow policy baked into /etc/growfs.conf: fill|none|<size> (see growroot)
 SD_ONLY=false           # use literal /dev/mmcblk0p2 instead of PARTUUID/LABEL identity
 COMPRESS_IMG=false      # xz-compress the finished .img (preset: COMPRESS_LEVEL)
@@ -225,7 +272,7 @@ PACKAGES_ADD=""          # --packages-add : atoms to add on top of the derived s
 PACKAGES_DROP=""         # --packages-drop: default-set atoms to remove (mandatory floor honored)
 TIMEZONE="UTC"
 HOSTNAME=""
-ROLE="generic"          # generic | pki | backend | frontend | desktop  (unchanged;
+ROLE="generic"          # generic | pki | backend | frontend | omnibus | desktop  (unchanged;
                         # be/fe are accepted aliases — see scripts/_roles-lib.sh)
 DESKTOP="none"          # derived: 'light' for --role desktop, else none (--print-plan/banner display only)
 CLUSTER_DOMAIN="hugmesh.net"
@@ -301,6 +348,10 @@ ENV="test"
 #   outside the tailnet unless /etc/hugmesh/go-live exists.
 # public: the above restrictions are lifted (rebuild-time go-live).
 RELEASE_STATE="internal"
+# Pinned first-party release tag for ENV=prod: gate_env_apps replaces every
+# floating `:dev` first-party image tag in the baked tree with it, so the static
+# prod-hygiene gate finds none. Same default and flag as build-x86-host-stage4.sh.
+RELEASE_TAG="${RELEASE_TAG:-$(date -u +%Y%m%d)}"
 CONFIG_FILE=""                      # optional drop-in brand profile (sourced)
 DEFAULT_USER="pi"
 # NO baked default password. Real creds come from the KEYS USB ($6$ hashes in
@@ -316,6 +367,8 @@ DEFAULT_USER="pi"
 STANDALONE=false        # --standalone : local user, no mesh, LUKS2-encrypted root
 LOCAL_USER=""           # --local-user NAME : the standalone local login account
 LOCAL_USER_PASS=""      # --local-pass PASS : plaintext; hashed at build, never baked raw
+LOCAL_PASS_FILE=""      # --local-pass-file FILE : the same password read from a file (keeps it off argv)
+LOCAL_ADMIN=false       # --local-admin : the local login account is an administrator (sudo); without it, it is not, on ANY image
 ROLE_CLIENT=false       # true for --role desktop; false for the k8s cluster-node roles
 # ── LUKS2 root encryption — independently triggerable from --standalone,
 # same as build-x86-host-stage4.sh/build-frite-stage4.sh: encrypts the ROOT of
@@ -396,9 +449,23 @@ SEED_STAGE3_URL="https://distfiles.gentoo.org/releases/arm64/autobuilds/latest-s
 
 # Mesh VPN (installed as upstream static arm64 binaries, not emerged)
 HEADSCALE_VERSION="0.23.0"
+# Opt-in: ALSO list Tailscale's public DERP map in headscale. Default OFF: the pki
+# node's headscale runs its embedded relay only, so the mesh starts and relays
+# offline (docs/HEADSCALE-DERP.md). --headscale-public-derp or env/brand.conf
+# HEADSCALE_PUBLIC_DERP=true bakes /etc/hugmesh/headscale-public-derp.
+HEADSCALE_PUBLIC_DERP="${HEADSCALE_PUBLIC_DERP:-false}"
 TAILSCALE_VERSION="1.78.1"
 SKIP_MESH=false
 SKIP_TAILSCALE=false
+# --with-tailscale keeps the tailnet client on a --standalone desktop (situation 2
+# of docs/DESKTOP-LOGIN-SSO.md: on a tailnet, never mesh-associated); --skip-mesh
+# drops it. "" = the posture default (mesh desktop ON, --standalone OFF).
+MESH_FORCED=""
+# Greeter SSO (the Casdoor/OIDC device-flow sign-in at lightdm). ON for a mesh
+# desktop; --standalone turns it OFF unless --with-sso / --sso-issuer.
+SKIP_SSO=false
+SSO_FORCED=""
+SSO_ISSUER=""
 
 # --print-plan: resolve + validate everything, print the machine-greppable build
 # plan (one PLAN_KEY=VALUE per line) and exit 0 BEFORE any mutation (no root, no
@@ -441,7 +508,7 @@ DESCRIPTION
     --board rpi3 is DESKTOP-ONLY (1GB RAM is not enough headroom for
     this repo's hardened SELinux/containerd/kubelet k8s stack on top of
     it): it must be combined with --role desktop, and hard-errors on
-    every other --role (generic/pki/backend/frontend).
+    every other --role (generic/pki/backend/frontend/omnibus).
 
     Run as root (sudo).  The cross-emerge merges into the sysroot's
     package database and writes the host emerge log/cache, so real root
@@ -664,8 +731,9 @@ OPTIONS
         boot partition and alignment — so it flashes fast and is NOT padded
         to the size of the target USB. growroot then expands the root to fill
         the medium (or the --grow cap) on first boot, so this only needs to
-        fit the stage4 plus a little headroom.
-        Default: 9216
+        fit the stage4 plus a little headroom. A stage4 that does not fit is
+        not an error: the root is grown to the payload plus ~15%.
+        Default: 9216 (omnibus: 20480)
 
     --grow fill|none|<size>
         First-boot grow policy baked into the image (/etc/growfs.conf, read
@@ -702,11 +770,24 @@ OPTIONS
 
   System
     -r, --role ROLE
-        Node role. One of: generic | pki | backend | frontend | desktop.
-        The old short x86 spellings are ACCEPTED here too, forever, and are
-        normalized at parse time: be=backend, fe=frontend. (One vocabulary
-        across every platform — scripts/_roles-lib.sh.)
+        Node role. One of: generic | pki | backend | frontend | omnibus |
+        desktop. omnibus is ONE node running every cluster role (the
+        control plane plus the backend and frontend tiers) — the same role
+        x86 builds; it needs --ram-gb 16 (a 16 GB Pi 5) and is refused
+        on --board rpi4 (8 GB at most) and --board rpi3. The old short x86 spellings are ACCEPTED here too,
+        forever, and are normalized at parse time: be=backend, fe=frontend,
+        full=omnibus. (One vocabulary across every platform —
+        scripts/_roles-lib.sh.)
         Default: generic
+
+    --ram-gb N
+        GB of RAM on the board you will flash (Pi 4: 1/2/4/8, Pi 5:
+        1/2/4/8/16). The image is the same for every RAM size, so the build
+        cannot see it. REQUIRED for --role omnibus, which needs at least
+        16 GB (the whole stack asks the scheduler for about 8.3 GiB before
+        the OS, measured); optional for the others, refused below their
+        floor when given: backend 8 GB (its tier alone asks for 4 GiB),
+        pki 4 GB, frontend 4 GB. Ignored (with a warning) for --role desktop/generic.
 
     -H, --hostname NAME
         Target system hostname.
@@ -745,6 +826,16 @@ OPTIONS
         tailscale client are installed as upstream static aarch64
         binaries rather than emerged, so no overlay is required.
 
+    --mesh-control-transport lan|lan+onion|onion
+        How nodes reach the control plane on first boot. Default lan. A Tor
+        transport bakes tor + the node-local control relay (OPT-IN fallback
+        behind a stable control name; docs/MESH-CONTROL-OVER-TOR.md).
+        (env/brand.conf: MESH_CONTROL_TRANSPORT)
+    --headscale-public-derp
+        Also list Tailscale's public DERP map in the pki node's headscale.
+        Default: OFF — the embedded relay only, so the mesh starts and relays
+        offline (docs/HEADSCALE-DERP.md). env/brand.conf: HEADSCALE_PUBLIC_DERP=true
+
     --headscale-version VER
         Headscale release to install (from GitHub releases).
         Default: 0.23.0
@@ -755,6 +846,21 @@ OPTIONS
 
     --skip-tailscale
         Install headscale only; omit the tailscale client.
+
+    --with-tailscale
+        Keep the tailnet client on a --standalone desktop (which drops it
+        by default), so the greeter SSO can reach an IdP over a tailnet.
+        The image stays standalone: no mesh association, ungoverned.
+
+    --with-sso | --no-sso | --skip-sso
+        Greeter SSO sign-in (Casdoor/OIDC device flow) ON/OFF for --role desktop.
+        Default ON; --standalone turns it off unless --with-sso. The local
+        password login is always kept; with SSO off the greeter says so.
+
+    --sso-issuer URL
+        The IdP for the greeter SSO sign-in (https://HOST[/PATH]; default
+        https://id.<domain>). Implies --with-sso. Changeable later by an
+        admin: sso-greeter configure.
 
     --skip-mesh
         Do not install headscale or tailscale at all.
@@ -774,6 +880,9 @@ OPTIONS
         Plaintext; hashed at build (yescrypt, $6$ fallback), never baked raw. Omit
         it and a random one-time password is minted + printed once at first
         boot instead.
+    --local-admin
+        Make the local login account an administrator (sudo). Without it the
+        account is NOT one on any image, and root stays locked.
 
     --encrypt-root
         LUKS2-encrypt the root partition (installer ISO path only; the
@@ -903,6 +1012,14 @@ OPTIONS
         to deliberately build without one).  Use only when you have read
         the missing-atom list and accept a degraded image.
 
+    --linux-firmware | --no-linux-firmware
+
+        DESKTOP role: include sys-kernel/linux-firmware (Wi-Fi/Bluetooth/camera blobs). DEFAULT ON.
+
+    --extra-drivers LIST
+
+        DESKTOP role "Additional drivers": comma list of ids from scripts/_extra-drivers-lib.sh.
+
     --no-emerge-plan
         Skip the read-only --pretend plan preview emitted before the system
         and image emerges (the Studio's up-front resolved-package list).
@@ -934,6 +1051,31 @@ OPTIONS
                go-live app is kept (creds from the keys USB) and the LAN wildcard
                DNS app is pruned. ACME is ADDITIVE to the internal cluster CA.
                Prints a LOUD announced banner before building.
+               Also prunes the ENV=test e2e harness (apps/99-test-runner.yaml,
+               manifests/test-runner), pins first-party :dev image tags to
+               --release-tag, and fails the build if the static prod-hygiene
+               check (scripts/validate-prod-hygiene.sh) finds anything left.
+    --release-tag TAG
+        The tag ENV=prod pins first-party :dev image tags to. Letters, digits,
+        . _ - only, and not dev/main/latest; with --env prod a bad tag is
+        refused before the build starts. Default: the UTC build date (YYYYMMDD).
+
+  Per-domain identity provider (issue #47)
+    --domain-idp DOMAIN=own|superdomain
+        Repeatable. Which Casdoor serves DOMAIN's sign-in: own = a dedicated
+        instance, superdomain = the mesh's (the default; bakes nothing). Only
+        `own` is recorded, as DOMAIN=own in /etc/hugmesh/domain-idp. DOMAIN
+        must be a lowercase DNS name and cannot be --cluster-domain. See
+        docs/DOMAIN-IDP.md.
+
+  Go live when ready (issue #1201)
+    --domain-go-live DOMAIN=PROVIDER
+        Repeatable. DOMAIN goes public on its own once the node has booted and
+        the mesh's pods are ready (on the public-edge node only), through the
+        go-live PROVIDER: cloudflare-tunnel | byo-domain | duckdns |
+        tailscale-funnel | router-portforward. Baked as /etc/hugmesh/domain-go-live
+        and acted on by hugmesh-go-live-at-ready. Provider API keys never go here:
+        they ride the KEYS stick. Node roles only. See docs/GO-LIVE-WHEN-READY.md.
 
   General
     --print-plan
@@ -1080,6 +1222,9 @@ while [[ $# -gt 0 ]]; do
         --allow-missing-packages) ALLOW_MISSING_PACKAGES=true; shift ;;
         # Skip the read-only --pretend plan preview (see EMERGE_PLAN_ENABLED).
         --no-emerge-plan) EMERGE_PLAN_ENABLED=false; shift ;;
+        --linux-firmware|--no-linux-firmware)
+            [ "$1" = "--linux-firmware" ] && LINUX_FIRMWARE=true || LINUX_FIRMWARE=false; shift ;;
+        --extra-drivers)     EXTRA_DRIVERS="$2"; shift 2 ;;
         --build-subdir)       BUILD_SUBDIR="$2";       shift 2 ;;
         -s|--specs-dir)       SPECS_DIR="$2";          shift 2 ;;
         -t|--target)          CROSS_TARGET="$2";       shift 2 ;;
@@ -1096,8 +1241,11 @@ while [[ $# -gt 0 ]]; do
         -r|--role)            ROLE="$2";               shift 2 ;;
         -C|--config)          CONFIG_FILE="$2";        shift 2 ;;  # sourced above
         --env)                ENV="$2";                shift 2 ;;
+        --release-tag)        RELEASE_TAG="$2";        shift 2 ;;
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
+        --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand)              BRAND="$2";              shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";        shift 2 ;;
@@ -1115,6 +1263,8 @@ while [[ $# -gt 0 ]]; do
         --standalone)         STANDALONE=true;         shift   ;;
         --local-user)         LOCAL_USER="$2";          shift 2 ;;
         --local-pass|--local-user-password) LOCAL_USER_PASS="$2"; shift 2 ;;
+        --local-pass-file)    LOCAL_PASS_FILE="$2"; case "$2" in /*) ;; *) LOCAL_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
+        --local-admin)        LOCAL_ADMIN=true; shift ;;
         --encrypt-root)       ENCRYPT_ROOT=true;       shift   ;;
         --luks-pass|--root-unlock-pass) LUKS_PASS="$2"; shift 2 ;;
         # DEPRECATED no-ops: images no longer bake a fallback password (random
@@ -1126,8 +1276,20 @@ while [[ $# -gt 0 ]]; do
         # User package deltas (validated + mandatory-floor-checked below); -p stays
         # the frozen legacy extra-packages spelling, --packages-add is the new one.
         --packages-add)       PACKAGES_ADD="$2";       shift 2 ;;
+        # ── Studio Desktop step (scripts/_desktop-config-lib.sh) ──
+        --default-session)       DC_DEFAULT_SESSION="$2"; shift 2 ;;
+        --extra-local-users)     DC_EXTRA_USERS="$2";     shift 2 ;;
+        --extra-local-pass-file) DC_EXTRA_PASS_FILE="$2"; case "$2" in /*) ;; *) DC_EXTRA_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
+        --flatpak-apps)          DC_FLATPAK_APPS="$2";    shift 2 ;;
+        --flatpak-remotes)       DC_FLATPAK_REMOTES="$2"; shift 2 ;;
+        --python-extra-targets)  PT_EXTRA_TARGETS="$2";   shift 2 ;;
+        --python-single-target)  PT_SINGLE_TARGET="$2";   shift 2 ;;
+        --package-use)           DC_PACKAGE_USE="$2";     shift 2 ;;
+        --accept-keywords)       DC_ACCEPT_KEYWORDS="$2"; shift 2 ;;
         --packages-drop)      PACKAGES_DROP="$2";      shift 2 ;;
         --headscale-version)  HEADSCALE_VERSION="$2";  shift 2 ;;
+        --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
+        --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";  shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;        shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;   shift   ;;
@@ -1157,14 +1319,19 @@ while [[ $# -gt 0 ]]; do
         # fail-closed below (_validate_vault), baked by bake_vault_conf on node roles.
         --vault-addr)         VAULT_ADDR="$2";        shift 2 ;;
         --vault-external-addr) VAULT_EXTERNAL_ADDR="$2"; shift 2 ;;
-        --skip-mesh)          SKIP_MESH=true;          shift   ;;
+        --skip-mesh)          SKIP_MESH=true; MESH_FORCED=off; shift   ;;
         --skip-tailscale)     SKIP_TAILSCALE=true;     shift   ;;
+        --with-tailscale)     SKIP_MESH=false; SKIP_TAILSCALE=false; MESH_FORCED=on; shift ;;
+        --skip-sso|--no-sso)  SKIP_SSO=true;  SSO_FORCED=off; shift ;;
+        --with-sso)           SKIP_SSO=false; SSO_FORCED=on;  shift ;;
+        --sso-issuer)         SSO_ISSUER="${2:-}";        shift 2 ;;
         --skip-kernel)        SKIP_KERNEL=true;        shift   ;;
         --img)                BUILD_IMG=true;          shift   ;;
         --no-img)             BUILD_IMG=false;         shift   ;;
         --iso)                BUILD_ISO=true;          shift   ;;
         --both)               BUILD_IMG=true; BUILD_ISO=true; shift ;;
-        --img-size)           ROOT_MiB="$2";           shift 2 ;;
+        --img-size)           ROOT_MiB="$2"; IMG_SIZE_SET=true; shift 2 ;;
+        --ram-gb)             RAM_GB="$2";             shift 2 ;;
         --grow)               GROW_POLICY="$2";        shift 2 ;;
         --no-grow)            GROW_POLICY="none";      shift   ;;
         --sd-only)            SD_ONLY=true;            shift   ;;
@@ -1193,12 +1360,33 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+# --headscale-public-derp / HEADSCALE_PUBLIC_DERP: one spelling, checked before any work.
+case "${HEADSCALE_PUBLIC_DERP}" in
+    true|1|yes|on)   HEADSCALE_PUBLIC_DERP=true ;;
+    false|0|no|off|"") HEADSCALE_PUBLIC_DERP=false ;;
+    *) err "HEADSCALE_PUBLIC_DERP must be true or false (got '${HEADSCALE_PUBLIC_DERP}')"; exit 1 ;;
+esac
+# --mesh-control-transport / MESH_CONTROL_TRANSPORT (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md):
+# lan (the default) changes nothing; a Tor transport needs tor + the relay on the image.
+MESH_CONTROL_TRANSPORT="${MESH_CONTROL_TRANSPORT:-lan}"
+case "${MESH_CONTROL_TRANSPORT}" in
+    lan) ;;
+    lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
+    *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
+esac
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
 # arg parse, so every downstream word-split (`for s in ${OPTIONAL_SERVICES}`,
 # `case " ${OPTIONAL_SERVICES} "`) sees clean slugs. Mirrors EXCLUDE_SERVICES.
 OPTIONAL_SERVICES="${OPTIONAL_SERVICES//,/ }"
+
+# A list of ONLY explicit-deselect tokens ("-anubis") is a veto, not a selection: it
+# keeps the built-in default instead of replacing it (hugmesh-generator#384). Runs
+# AFTER the comma normalisation (so "-anubis,-foo" is seen as tokens) and BEFORE the
+# `all` expansion below (a list holding `all` is not negative-only, so that arm is
+# untouched). The rule lives in scripts/_optional-services-lib.sh, once, for both builders.
+_opt_negative_only_keeps_defaults
 
 # FULL-SET sentinel: OPTIONAL_SERVICES=all (or --all-services, which sets the same
 # token) expands to EVERY user-level slug. Done HERE — after arg parse, before the
@@ -1361,7 +1549,7 @@ if ${BUILD_ISO}; then SKIP_ISO=false; else SKIP_ISO=true; fi
 # (the case block, the artifact name, /etc/hugmesh/role) sees two spellings.
 ROLE="$(hugmesh_role_validate "${ROLE}" rpi5)" || exit 1
 case "${ROLE}" in
-    generic|pki|backend|frontend) ;;
+    generic|pki|backend|frontend|omnibus) ;;
     desktop) ROLE_CLIENT=true; DESKTOP="light" ;;
     # UNREACHABLE via the CLI (validate ran first); fail-closed net for drift between
     # this block and HUGMESH_ROLES_RPI5 in scripts/_roles-lib.sh.
@@ -1402,6 +1590,22 @@ if [ "${BOARD}" = "rpi3" ] && ! ${ROLE_CLIENT}; then
     exit 1
 fi
 
+# ── RAM floor (scripts/_roles-lib.sh HUGMESH_ROLE_MIN_RAM_GB) ───────────────────
+# The image is the same for a 1 GB and an 8 GB board, so the RAM is DECLARED with
+# --ram-gb. omnibus (every cluster role on one node) requires it and needs 16 GB;
+# the other node roles are checked only when it is given. Before --print-plan, so a
+# refusal is a plain non-zero exit with no plan (tests/build-matrix/check.sh).
+if ${ROLE_CLIENT} || [ "${ROLE}" = "generic" ]; then
+    [ -z "${RAM_GB}" ] || warn "--ram-gb ${RAM_GB} is ignored for --role ${ROLE} (no RAM floor on this role)."
+else
+    hugmesh_role_ram_check "${ROLE}" "${RAM_GB}" "${BOARD}" || exit 1
+fi
+# omnibus carries every tier's images and volumes on one root: raise the compact
+# .img root to the x86/Jetson omnibus size unless --img-size was given.
+if [ "${ROLE}" = "omnibus" ] && ! ${IMG_SIZE_SET}; then
+    ROOT_MiB=20480
+fi
+
 # Client-desktop make.conf USE (appended LAST in make.conf.tmpl so it overrides
 # the hardened headless -X/-gtk posture for --role desktop only; mirrors
 # build-x86-host-stage4.sh's CLIENT_USE mechanism). k8s cluster-node roles
@@ -1422,14 +1626,41 @@ fi
 
 # ── STANDALONE posture (composable onto --role desktop only — every OTHER
 # --role is a k8s cluster node, so this hard-errors on those) ──────────────
+# --sso-issuer names the IdP, so it means SSO ON (also on a standalone desktop,
+# whose default is off); with --no-sso/--skip-sso it is a contradiction.
+if [ -n "${SSO_ISSUER}" ]; then
+    [ "${SSO_FORCED}" = off ] && { err "--sso-issuer conflicts with --no-sso/--skip-sso"; exit 1; }
+    [[ "${SSO_ISSUER}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]] \
+        || { err "--sso-issuer must be https://HOST[:PORT][/PATH] (got '${SSO_ISSUER}')"; exit 1; }
+    SSO_FORCED=on; SKIP_SSO=false
+fi
 if ${STANDALONE}; then
     ${ROLE_CLIENT} || { err "--standalone only composes onto --role desktop (got --role ${ROLE})"; exit 1; }
-    SKIP_MESH=true
-    SKIP_TAILSCALE=true
+    # Default posture is mesh-OFF. --with-tailscale keeps the tailnet client
+    # (the mesh binaries + tailscaled) so the greeter SSO can reach an IdP over a
+    # tailnet. It does NOT associate the device with a mesh: the SSO posture stays
+    # standalone (ungoverned), and the device joins a tailnet only when an admin
+    # runs `tailscale up --login-server=...` (or a KEYS stick provisions it).
+    if [ "${MESH_FORCED}" = on ]; then
+        ${SKIP_TAILSCALE} && { err "--with-tailscale conflicts with --skip-tailscale"; exit 1; }
+    else
+        SKIP_MESH=true
+        SKIP_TAILSCALE=true
+    fi
+    # SSO off by default on a standalone box; --with-sso / --sso-issuer keeps the
+    # greeter sign-in (it then needs the IdP reachable, e.g. over a tailnet).
+    [ "${SSO_FORCED}" = on ] || SKIP_SSO=true
     ENCRYPT_ROOT=true        # guarantee the installer artifact (the FDE path)
     [ -z "${LOCAL_USER}" ] && LOCAL_USER="${DEFAULT_USER}"
-    info "STANDALONE desktop: no mesh; local user '${LOCAL_USER}'; LUKS2-encrypted root (installer ISO)"
+    info "STANDALONE desktop: $([ "${MESH_FORCED}" = on ] && echo 'tailnet client kept (--with-tailscale), no mesh association' || echo 'no mesh'); local user '${LOCAL_USER}'; LUKS2-encrypted root (installer ISO)"
 fi
+
+# tailscaled version floor (scripts/_download-lib.sh): the shared init script passes
+# --no-logs-no-support, which tailscaled only accepts from 1.32.0 on. Refuse an older
+# --tailscale-version HERE, after the --standalone posture above has settled whether
+# tailscale ships at all and before any download, instead of shipping a mesh client
+# that exits on an unknown flag.
+${SKIP_MESH} || ${SKIP_TAILSCALE} || dlv_tailscale_version_ok "${TAILSCALE_VERSION}" || exit 1
 
 # --encrypt-root independent of --standalone: forces the installer ISO, since
 # encryption happens at INSTALL time (specs-rpi5/installer/install.sh), not by
@@ -1448,6 +1679,12 @@ fi
 
 # ── Standalone local-user password → build-time hash (never baked in plaintext,
 # mirrors build-x86-host-stage4.sh) ─────────────────────────────────────────
+# --local-pass-file: the login password arrives in a 0600 file (Studio/TUI), never
+# on argv. Read it here, before hashing; the file itself is the caller's to remove.
+if [ -n "${LOCAL_PASS_FILE}" ]; then
+    LOCAL_USER_PASS="$(ph_read_pass_file "${LOCAL_PASS_FILE}")" \
+        || { err "--local-pass-file ${LOCAL_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
+fi
 LOCAL_PASSHASH=""
 if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
     [ -n "${LOCAL_USER}" ] && DEFAULT_USER="${LOCAL_USER}"
@@ -1463,7 +1700,7 @@ if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
             *)      info "Standalone local user '${DEFAULT_USER}': password hashed at build time (SHA-512 crypt fallback — build-host libcrypt lacks yescrypt; plaintext not baked)." ;;
         esac
     else
-        ${STANDALONE} && warn "Standalone build with no --local-pass: a RANDOM one-time password is minted at first boot (printed once to console)."
+        ${STANDALONE} && warn "Standalone build with no --local-pass: a real build refuses this on a desktop (no login would exist behind the greeter)."
     fi
 fi
 
@@ -1504,6 +1741,10 @@ _require_match "--org"           "${ORG}"            "${_RE_ORG}"
 _require_match "--cluster-domain" "${CLUSTER_DOMAIN}" "${_RE_DNS}"
 # Orchestration superdomain: DNS-validated like --cluster-domain, only when set.
 [ -n "${SUPERDOMAIN}" ] && _require_match "--superdomain" "${SUPERDOMAIN}" "${_RE_DNS}"
+# --domain-idp (#509): vocabulary + DNS shape were checked as each flag was read; this is
+# the cross-check against --cluster-domain.
+domain_idp_check "${CLUSTER_DOMAIN}" ""
+domain_golive_check "${ROLE}" "${ROLE_CLIENT}"   # #1201: node images only
 _require_match "--games-domain"  "${GAMES_DOMAIN}"   "${_RE_DNS}"
 _require_match "--hostname"      "${HOSTNAME}"       "${_RE_DNS}"
 _require_match "--user"          "${DEFAULT_USER}"   "${_RE_USER}"
@@ -1627,6 +1868,11 @@ case "${ENV}" in
     test|prod) ;;
     *) err "--env must be one of: test | prod  (got '${ENV}')"; exit 1 ;;
 esac
+# ENV=prod pins first-party :dev image tags to RELEASE_TAG at bake time; refuse a
+# floating or malformed tag NOW, not after the emerge phase (scripts/_prod-gate-lib.sh).
+if [ "${ENV}" = "prod" ]; then
+    prod_gate_validate_release_tag "${RELEASE_TAG}" || exit 1
+fi
 
 # ── Validate the release-state posture (baked into the image) ─────────────
 case "${RELEASE_STATE}" in
@@ -1754,6 +2000,45 @@ _sed_rep_escape() {
 # Usage: render_template <src> <dst>
 # All brand/domain/identity/kernel substitutions go through _sed_rep_escape so a
 # value carrying sed metacharacters cannot corrupt or inject into the s-program.
+# ── rpi_selinux_boot_variants <bootdir> ───────────────────────────────────────
+# The Pi firmware has NO boot menu, so the SELinux entries the GRUB/extlinux images
+# carry (#863 refute, blockers 3 and 4) are files on the FAT boot partition here:
+#   cmdline-enforcing-test.txt  cmdline.txt + enforcing=1, used by tryboot.txt;
+#   tryboot.txt                 config.txt + 'cmdline=cmdline-enforcing-test.txt'.
+#                               Pi 4/5 firmware reads tryboot.txt INSTEAD of config.txt
+#                               for ONE boot while its tryboot flag is set, then falls
+#                               back on its own (a hang is cleared by a power cycle).
+#                               The kernel sets that flag on a restart whose argument
+#                               contains "tryboot". This image runs sysvinit, NOT systemd:
+#                               `reboot "0 tryboot"` is a usage error there (halt.c:
+#                               leftover args -> usage(), exit 1); the sysvinit spelling
+#                               is `reboot -m "0 tryboot"` (LINUX_REBOOT_CMD_RESTART2 with
+#                               that message). -m implies -f: it syncs and restarts
+#                               WITHOUT running the shutdown runlevel.
+#                               Pi 3 firmware has no tryboot and ignores the file;
+#   cmdline-rescue.txt          cmdline.txt + enforcing=0. The permissive rescue: from
+#                               any computer, add 'cmdline=cmdline-rescue.txt' as the
+#                               last line of config.txt (see the note there).
+# DERIVED from the FINAL cmdline.txt/config.txt, never templated separately, so a
+# root= rewrite (build_img's PARTUUID, the installer's NVMe/LUKS seds) or a config
+# edit can never leave them pointing at another root. Every writer that changes
+# cmdline.txt or config.txt calls this again afterwards; the installer carries the
+# same function (specs-rpi5/installer/install.sh) and the shell-suite pins both.
+rpi_selinux_boot_variants() {
+    local b="${1:?rpi_selinux_boot_variants: boot dir required}" base
+    [ -s "${b}/cmdline.txt" ] && [ -s "${b}/config.txt" ] \
+        || { err "rpi_selinux_boot_variants: ${b} has no cmdline.txt/config.txt"; return 1; }
+    base="$(tr -d '\n' < "${b}/cmdline.txt")"
+    case " ${base} " in
+        *" enforcing="*) err "rpi_selinux_boot_variants: ${b}/cmdline.txt already carries enforcing= ('${base}')"; return 1 ;;
+    esac
+    printf '%s enforcing=0\n' "${base}" > "${b}/cmdline-rescue.txt" || return 1
+    printf '%s enforcing=1\n' "${base}" > "${b}/cmdline-enforcing-test.txt" || return 1
+    { cat "${b}/config.txt" \
+      && printf '\n# tryboot.txt: config.txt for ONE boot while the firmware tryboot flag is set (SELinux\n# enforcing trial). Start it with: reboot -m "0 tryboot" (sysvinit; plain reboot takes no\n# argument). Regenerated from config.txt at build/install time.\n[all]\ncmdline=cmdline-enforcing-test.txt\n'; } \
+        > "${b}/tryboot.txt" || return 1
+}
+
 render_template() {
     local src="$1" dst="$2"
     local cbuild
@@ -1776,6 +2061,7 @@ render_template() {
         -e "s|@@DEFAULT_USER@@|$(_sed_rep_escape "${DEFAULT_USER}")|g" \
         -e "s|@@STANDALONE@@|$(_sed_rep_escape "${STANDALONE}")|g" \
         -e "s|@@LOCAL_PASSHASH@@|$(_sed_rep_escape "${LOCAL_PASSHASH}")|g" \
+        -e "s|@@LOCAL_ADMIN@@|$(_sed_rep_escape "${LOCAL_ADMIN}")|g" \
         -e "s|@@BRAND@@|$(_sed_rep_escape "${BRAND}")|g" \
         -e "s|@@BRAND_TITLE@@|$(_sed_rep_escape "${BRAND_TITLE}")|g" \
         -e "s|@@DOMAIN@@|$(_sed_rep_escape "${CLUSTER_DOMAIN}")|g" \
@@ -1976,13 +2262,14 @@ _mgd_pg() {  # tree endpoint dbname consumer_manifest db_app db_manifest
     rm -rf "${tree}/${dbman}"
 }
 # Casdoor PG: NO app prune (05-casdoor IS the IdP). Flip host+port+sslmode inside
-# the single libpq dataSourceName string (dbname=casdoor kept), drop the bundled
+# the single dataSourceName postgres:// URL (user:password@HOST:PORT/casdoor?sslmode=;
+# the credentials are __TOKEN__ placeholders the initContainer renders), drop the bundled
 # pg.yaml manifest + its kustomization line. Managed PG enforces TLS -> require.
 _mgd_pg_casdoor() {  # tree endpoint(host[:port])
     local tree="$1" ep="$2" h p
     h="${ep%%:*}"; p="5432"; case "${ep}" in *:*) p="${ep##*:}";; esac
     local cm="${tree}/manifests/casdoor/app-conf-configmap.yaml"
-    [ -f "${cm}" ] && sed -i -E "s#host=[^ ]+ port=[0-9]+#host=${h} port=${p}#; s#sslmode=[a-z-]+#sslmode=require#" "${cm}"
+    [ -f "${cm}" ] && sed -i -E "/dataSourceName/ { s#@[^@:/]+:[0-9]+/#@${h}:${p}/#; s#sslmode=[a-z-]+#sslmode=require#; }" "${cm}"
     rm -f "${tree}/manifests/casdoor/pg.yaml"
     _opt_drop_kustomize_line "${tree}/manifests/casdoor/kustomization.yaml" pg.yaml
 }
@@ -2118,15 +2405,25 @@ parameterize_games_domain() {
     local tree="${SYSROOT}/var/lib/hugmesh/cluster"
     [ -d "${tree}" ] || return 0
     local f n=0
+    # The games-realm issuer host. A GAMES_DOMAIN in its own zone gets id.<GAMES_DOMAIN>.
+    # The default games.<primary> gets the single-label games-id.<primary>, because
+    # id.games.<primary> is two labels deep: the *.<primary> wildcard certificate does
+    # not cover it and no wildcard route or tunnel rule matches it.
+    local gid
+    case "${GAMES_DOMAIN}" in
+        games.hugmesh.net|"games.${CLUSTER_DOMAIN:-hugmesh.net}") gid="games-id.${GAMES_DOMAIN#games.}" ;;
+        *) gid="id.${GAMES_DOMAIN}" ;;
+    esac
     # URL-SCHEME-ANCHORED: only rewrite hugmesh.games when it is a HOST (right
     # after the // of https://...), so the games-realm origin/issuer/redirect/website
     # URLs flip to ${GAMES_DOMAIN} while the canonical IMAGE repo paths
     # (hugmesh/hugmesh.games-backend, .../hugmesh.games/backend) are
     # left untouched.
     while IFS= read -r -d '' f; do
-        if grep -q '//id\.hugmesh\.games\|//hugmesh\.games' "${f}" 2>/dev/null; then
+        if grep -q '//id\.hugmesh\.games\|//hugmesh\.games\|: id\.hugmesh\.games$' "${f}" 2>/dev/null; then
             sed -i -E \
-                -e "s|//id\\.hugmesh\\.games|//id.${GAMES_DOMAIN}|g" \
+                -e "s|//id\\.hugmesh\\.games|//${gid}|g" \
+                -e "s#^([[:space:]-]*(host|hostname): )id\\.hugmesh\\.games\$#\\1${gid}#" \
                 -e "s|//hugmesh\\.games|//${GAMES_DOMAIN}|g" \
                 "${f}"
             n=$((n+1))
@@ -2134,11 +2431,15 @@ parameterize_games_domain() {
     done < <(find "${tree}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.sql' \) -print0 2>/dev/null)
     info "Games domain: parameterized games host URLs -> ${GAMES_DOMAIN} in ${n} file(s)"
     # If the operator set a CUSTOM GAMES_DOMAIN (e.g. the real <brand>.games TLD),
-    # the games PUBLIC host (gateway-be route host + ingress extraHost) must follow
+    # the games PUBLIC host (the portal Ingress + the tunnel rule) must follow
     # it; the default "games.hugmesh.net" otherwise composes with rebrand.
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
-        local be="${tree}/apps/20-gateway-be.yaml"
-        [ -f "${be}" ] && sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${be}"
+        local hf
+        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml"; do
+            if [ -f "${hf}" ]; then
+                sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${hf}"
+            fi
+        done
         info "Games domain: custom GAMES_DOMAIN — games host rewritten to ${GAMES_DOMAIN}"
     fi
 }
@@ -2149,6 +2450,15 @@ gate_env_apps() {
     if [ "${ENV}" = "prod" ]; then
         rm -f "${apps}/09-lan-dns.yaml" && \
             info "ENV=prod: pruned LAN wildcard-DNS app 09-lan-dns.yaml from the baked tree"
+        # Prune the ENV=test e2e harness, pin :dev tags and run the static
+        # prod-hygiene self-check (scripts/_prod-gate-lib.sh). This used to exist
+        # on x86 only, so ENV=prod Pi and Orange Pi node images shipped the
+        # tier:test test-runner Application. RELEASE_TAG has a default here
+        # because the Orange Pi node builders load this function without it.
+        prod_gate_cluster_tree "${SYSROOT}/var/lib/hugmesh/cluster" \
+            "${RELEASE_TAG:-$(date -u +%Y%m%d)}" \
+            "${SCRIPT_DIR}/scripts/validate-prod-hygiene.sh" \
+            || { err "ENV=prod: the baked cluster tree is not clean for prod (see above); refusing to build a prod image"; exit 1; }
     else
         # ENV=test
         rm -f "${apps}/12-cloudflared.yaml" && \
@@ -2195,6 +2505,13 @@ gate_env_apps() {
             [ -f "${gw}" ] && sed -i -E 's/^([[:space:]]*className: )nginx$/\1nginx-internal/' "${gw}"
         done
         info "RELEASE_STATE=internal: be/fe gateways repointed className nginx -> nginx-internal"
+        # The games portal and the games-realm issuer have their own Ingresses.
+        local gi
+        for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
+            if [ -f "${gi}" ]; then
+                sed -i -E 's/^([[:space:]]*ingressClassName: )nginx$/\1nginx-internal/' "${gi}"
+            fi
+        done
 
         # c) tier-ingress.yaml's backend/frontend admit-lists currently let
         #    the PUBLIC ingress-nginx namespace in; with the public
@@ -2277,6 +2594,13 @@ bake_host_firewall() {
     cp "${SHARED_SPECS}/etc/init.d/hugmesh-go-live-reconcile"   "${SYSROOT}/etc/init.d/hugmesh-go-live-reconcile"
     chmod +x "${SYSROOT}/etc/init.d/hugmesh-go-live-reconcile"
     cp "${SHARED_SPECS}/etc/cron.d/hugmesh-go-live-reconcile"   "${SYSROOT}/etc/cron.d/hugmesh-go-live-reconcile"
+    # "Go live when ready" (#1201): inert without /etc/hugmesh/domain-go-live; acts only
+    # on the public-edge node (hugmesh.net/backend=true), once per opted-in domain.
+    cp "${SHARED_SPECS}/usr/sbin/hugmesh-go-live-at-ready"     "${SYSROOT}/usr/sbin/hugmesh-go-live-at-ready"
+    chmod +x "${SYSROOT}/usr/sbin/hugmesh-go-live-at-ready"
+    cp "${SHARED_SPECS}/etc/init.d/hugmesh-go-live-at-ready"   "${SYSROOT}/etc/init.d/hugmesh-go-live-at-ready"
+    chmod +x "${SYSROOT}/etc/init.d/hugmesh-go-live-at-ready"
+    cp "${SHARED_SPECS}/etc/cron.d/hugmesh-go-live-at-ready"   "${SYSROOT}/etc/cron.d/hugmesh-go-live-at-ready"
     info "RELEASE_STATE=${RELEASE_STATE:-internal}: baked the host nftables backstop (hugmesh-firewall-reconcile renders + loads the live ruleset at boot + every 60s) + the go-live wizard (driver/registry/CLI/ncurses front-ends) + the web-UI go-live effector (hugmesh-go-live-reconcile)"
 }
 
@@ -2309,6 +2633,13 @@ rebrand_sysroot() {
     local roots=("${SYSROOT}/var/lib/hugmesh/cluster" "${SYSROOT}/etc/hugmesh")
     local f
     while IFS= read -r -d '' f; do
+        # The Akkoma image ref ghcr.io/hugmesh/hugmesh-akkoma must NOT rebrand either:
+        # every brand pulls the one HugMesh-published, signed image (there is no
+        # <org>/<brand>-akkoma), and on a branded device ArgoCD reads the akkoma
+        # manifests from the brand's own generator repo, which carries this ref
+        # verbatim. Hidden behind @@SDSYSAKKOMAIMG@@ first, restored last
+        # (images/akkoma/README.md, "Branded meshes"; tests/scripts/
+        # test-akkoma-image-pin.sh drives this function in all three builders).
         # FROZEN protocol identity must NOT rebrand (scripts/tooling/tokens.json
         # frozen_protocol_constants; tests/scripts/test-rebrand-frozen-label-keys.sh
         # drives this exact function over every builder):
@@ -2363,13 +2694,32 @@ rebrand_sysroot() {
         # agreement with what the served render produces. Default brand: the whole
         # function early-returns, so this is a byte no-op.
         # Pinned by tests/scripts/test-eso-remoteref-brand.sh.
+        # Filesystem paths on the IMAGE (/etc/hugmesh, /usr/sbin/hugmesh-*,
+        # /var/log/hugmesh-*, ...) are never renamed by a rebrand, so a path
+        # literal must not be either: hidden behind @@SDSYSFSPATH@@ first,
+        # restored last (bootstrap.sh read /etc/<org>/release-state and a cron
+        # ran /usr/sbin/<brand>-node-storage-reconcile, neither of which exists).
         sed -i \
+            -e "s#/etc/hugmesh#/etc/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/lib/hugmesh#/var/lib/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/log/hugmesh#/var/log/@@SDSYSFSPATH@@#g" \
+            -e "s#/var/cache/hugmesh#/var/cache/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/lib/hugmesh#/usr/lib/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/libexec/hugmesh#/usr/libexec/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/sbin/hugmesh#/usr/sbin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/bin/hugmesh#/usr/bin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/local/sbin/hugmesh#/usr/local/sbin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/local/bin/hugmesh#/usr/local/bin/@@SDSYSFSPATH@@#g" \
+            -e "s#/usr/share/hugmesh#/usr/share/@@SDSYSFSPATH@@#g" \
+            -e "s#/run/hugmesh#/run/@@SDSYSFSPATH@@#g" \
+            -e "s#/opt/hugmesh#/opt/@@SDSYSFSPATH@@#g" \
             -e "s|\(~1vault-base, value: \"\)hugmesh\(\"\)|\1@@SDSYSVAULTBASE@@\2|g" \
             -e "s|\(vault-base: \"\)hugmesh\(\"\)|\1@@SDSYSVAULTBASE@@\2|g" \
             -e "s|^hugmesh\.net/|@@SDSYSKEY@@/|g" \
             -e "s|\([ {(,=\"'\`]\)hugmesh\.net/|\1@@SDSYSKEY@@/|g" \
             -e "s|hugmesh\\\\\.net/|@@SDSYSKEYESC@@/|g" \
             -e "s|platform\.hugmesh\.net|@@SDSYSAPIGRP@@|g" \
+            -e "s|ghcr\.io/hugmesh/hugmesh-akkoma|@@SDSYSAKKOMAIMG@@|g" \
             -e "s|HugMesh Systems|${_btitle}|g" \
             -e "s|//id\.hugmesh\.games|//id.${_games}|g" \
             -e "s|//hugmesh\.games|//${_games}|g" \
@@ -2378,9 +2728,11 @@ rebrand_sysroot() {
             -e "s|hugmesh-|${_brand}-|g" \
             -e "s|hugmesh|${_org}|g" \
             -e "s|@@SDSYSAPIGRP@@|platform.hugmesh.net|g" \
+            -e "s|@@SDSYSAKKOMAIMG@@|ghcr.io/hugmesh/hugmesh-akkoma|g" \
             -e "s|@@SDSYSKEYESC@@/|hugmesh\\\\.net/|g" \
             -e "s|@@SDSYSKEY@@/|hugmesh.net/|g" \
             -e "s|@@SDSYSVAULTBASE@@|${_brand}|g" \
+            -e "s#@@SDSYSFSPATH@@#hugmesh#g" \
             "${f}"
     done < <(find "${roots[@]}" -type f -print0 2>/dev/null)
     info "Rebrand complete (compound names like '${BRAND}-host-shell' may want review)."
@@ -2575,6 +2927,11 @@ _validate_pkg_atoms() { # LABEL VALUE
         [[ "${_a}" =~ ${_PKG_ATOM_RE} ]] || { err "invalid ${_lbl} atom: '${_a}' — want a category/name atom (e.g. app-editors/vim)"; exit 1; }
     done
 }
+# ── Studio Desktop step: validate every DC_* flag at ARGV time; fold its
+# Flatpak dependency into --packages-add (last-wins: folded ONCE, here).
+dc_validate "build-rpi5" arm64 "${ROLE_CLIENT}" false "LXDE" "" "${LOCAL_USER:-${DEFAULT_USER}}" \
+    || { err "Desktop-step flags rejected (see above)"; exit 1; }
+PACKAGES_ADD="$(dc_fold_packages_add "${PACKAGES_ADD}")"
 _validate_pkg_atoms --packages-add  "${PACKAGES_ADD}"
 _validate_pkg_atoms --packages-drop "${PACKAGES_DROP}"
 # Tier-1 mandatory atoms (base + role class). Dropping one is rejected (Decision #5:
@@ -2641,8 +2998,16 @@ if ${PRINT_PLAN}; then
     _plan BRAND              "${BRAND}"
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
+    domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     _plan HOSTNAME           "${HOSTNAME}"
-    _plan K8S                "$(${ROLE_CLIENT} && echo none || { [ "${ROLE}" = "pki" ] && echo control-plane || echo worker; })"
+    _plan K8S                "$(${ROLE_CLIENT} && echo none || node_role_k8s_topology "${ROLE}")"
+    # Additive keys, printed only when --ram-gb was given (every pre-existing plan
+    # stays byte-identical): the declared RAM and this role's floor.
+    if [ -n "${RAM_GB}" ] && ! ${ROLE_CLIENT} && [ "${ROLE}" != "generic" ]; then
+        _plan RAM_GB             "${RAM_GB}"
+        _plan RAM_FLOOR_GB       "$(hugmesh_role_min_ram_gb "${ROLE}")"
+    fi
     _plan OPTIONAL_SERVICES  "$(${ROLE_CLIENT} && echo "n/a (role=desktop; no cluster GitOps tree baked)" || echo "${OPTIONAL_SERVICES:-none}")"
     # Additive PLAN_ key (grep -qx consumers unaffected): what the tor NODE gates will
     # do, from the SAME predicate + arrays they call — `off`, or the packages and
@@ -2654,6 +3019,8 @@ if ${PRINT_PLAN}; then
     _plan IDP_CLIENT_ID      "${IDP_CLIENT_ID:-none}"
     _plan IDP_JWKS           "${IDP_JWKS:-none}"
     _plan STANDALONE         "${STANDALONE}"
+    _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
+    _plan SSO_ISSUER         "$(${SKIP_SSO} && echo none || echo "${SSO_ISSUER:-https://id.${CLUSTER_DOMAIN}}")"
     _plan LOCAL_USER         "${LOCAL_USER:-$DEFAULT_USER}"
     _plan LOCAL_PASS         "$([ -n "${LOCAL_PASSHASH}" ] && echo REDACTED || echo none)"
     _plan ENCRYPT_ROOT       "${ENCRYPT_ROOT}"
@@ -2672,7 +3039,27 @@ if ${PRINT_PLAN}; then
     ${ROLE_CLIENT} && _kernel_plan_desc="${_kernel_plan_desc} + desktop.config"
     _plan KERNEL             "raspberrypi-arm64 (defconfig=${RPI_DEFCONFIG} + ${_kernel_plan_desc})"
     _plan FLAGS_EFFECTIVE    "env=${ENV} img=${BUILD_IMG} iso=${BUILD_ISO} tar=${BUILD_TAR} img_size=${ROOT_MiB} grow=${GROW_POLICY} sd_only=${SD_ONLY} compress=${COMPRESS_IMG} compress_level=${COMPRESS_LEVEL} resume=${RESUME} skip_kernel=${SKIP_KERNEL} skip_mesh=${SKIP_MESH} skip_tailscale=${SKIP_TAILSCALE} pcie_gen3=${PCIE_GEN3} permit_root_login=${PERMIT_ROOT_LOGIN} enable_wifi=${ENABLE_WIFI} enable_bluetooth=${ENABLE_BLUETOOTH} enable_games=${ENABLE_GAMES} standalone=${STANDALONE} encrypt_root=${ENCRYPT_ROOT}"
+    while read -r _dck _dcv; do _plan "${_dck}" "${_dcv}"; done < <(dc_plan_lines)
     exit 0
+fi
+
+# ── A standalone DESKTOP needs its login password (real builds only) ──────────
+# Root is locked and there is no KEYS stick or SSO, so the --local-pass account is
+# the only way in, and its first-boot random one-time password goes to a console
+# that sits behind the graphical greeter. The Studio and the TUI refuse this
+# before dispatch; this is the same refusal for the CLI/Makefile path. After
+# --print-plan, so the plan channel (and matrix.tsv) still describe the config.
+if ${STANDALONE} && ${ROLE_CLIENT} && [ -z "${LOCAL_PASSHASH}" ]; then
+    err "--standalone desktop build with no --local-pass/--local-pass-file: the image would boot to a greeter nobody can log in to (root is locked; no KEYS stick, no SSO). Pass --local-pass-file FILE (preferred: keeps the password off the process list) or --local-pass PASS."
+    exit 1
+fi
+
+# ── Admin is opt-in (operator rule: the local login account is not admin unless asked) ──
+# Without --local-admin the local account (or the keyless fallback account) is NOT in
+# wheel and has no sudoers grant; root stays locked. Say so at build time so a box
+# nobody can administer is never a surprise (first boot says it on the console too).
+if ! ${LOCAL_ADMIN}; then
+    warn "No --local-admin: the local login account will NOT be an administrator. On a standalone or keyless (no KEYS stick) boot root is locked, so nobody on the device can use sudo; pass --local-admin to make the local account the administrator (docs/STANDALONE-DESKTOP.md)."
 fi
 
 # ── Stage4 package-set resolver (single source of truth) ──────────────────────
@@ -2779,6 +3166,11 @@ resolve_stage4_packages() {
         STAGE4_PACKAGES+=("${TOR_NODE_PACKAGES[@]}")
         _rsp_info "OPTIONAL_SERVICES: tor selected — added ${TOR_NODE_PACKAGES[*]} to the node packages (v3 onion daemon; keypair off-git, minted first-boot)"
     fi
+    # Mesh control over Tor (OPT-IN): the same net-vpn/tor as a control-plane client.
+    if [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ] && ! _tor_node_selected; then
+        STAGE4_PACKAGES+=("${TOR_NODE_PACKAGES[@]}")
+        _rsp_info "MESH_CONTROL_TRANSPORT ${MESH_CONTROL_TRANSPORT}: added ${TOR_NODE_PACKAGES[*]} (control-plane Tor client)"
+    fi
 
     # LUKS2 root (--encrypt-root): dracut generates the disk-boot initramfs that
     # unlocks it. cryptsetup/lvm2 are already unconditional in packages.list (used
@@ -2840,6 +3232,28 @@ for tool in "${CROSS_TARGET}-gcc" "${CROSS_TARGET}-strip" curl tar file; do
         exit 1
     fi
 done
+
+# ── Kernel BTF needs pahole on THIS host (t=0 instead of after @stage4) ──
+# The Pi kernel is cross-linked here, on the build host, and hardened-k8s.config
+# enables CONFIG_DEBUG_INFO_BTF. Kconfig reads PAHOLE_VERSION when it resolves, so
+# without dev-util/pahole on PATH olddefconfig drops BTF with no message and the
+# post-olddefconfig guard in the kernel phase only catches it after the whole
+# cross @stage4 (hours). Dockerfile.build's final stage emerges dev-util/pahole;
+# a builder image built before that line (a stale `hugmesh-builder`) lacks it,
+# and `make` only rebuilds the image when it is missing, not when it is old.
+# Checked again right before the kernel is configured.
+rpi_require_btf_pahole() {
+    if command -v pahole >/dev/null 2>&1; then
+        return 0
+    fi
+    err "pahole not found on the build host, but ${SPECS_DIR}/kernel/hardened-k8s.config enables CONFIG_DEBUG_INFO_BTF: make olddefconfig would drop BTF silently and the bpf LSM could not attach a program."
+    err "Fix: rebuild the builder image (make docker-image); Dockerfile.build's final stage emerges dev-util/pahole, so a builder image without it is older than that line. On a bare host: emerge dev-util/pahole. --skip-kernel skips this check."
+    return 1
+}
+if ! ${SKIP_KERNEL}; then
+    rpi_require_btf_pahole || exit 1
+    info "pahole:       $(pahole --version 2>/dev/null || echo present) (kernel BTF)"
+fi
 
 # ── Cross-dracut (--encrypt-root) fail-FAST preflight ───────────────
 # An --encrypt-root RPi5 installer (ISO) needs an arm64 disk-boot initramfs,
@@ -3101,6 +3515,9 @@ command -v m4                &>/dev/null || HOST_POLICY_TOOLS+=(sys-devel/m4)
 # these on the ROOT!=/ merge (session 20260716-160638-f8c153).
 command -v sefcontext_compile &>/dev/null || HOST_POLICY_TOOLS+=(sys-libs/libselinux)
 command -v semodule           &>/dev/null || HOST_POLICY_TOOLS+=(sys-apps/policycoreutils)
+# Refresh the Gentoo tree before ANY emerge of this image (host tools, @system, payload): a build
+# must resolve against the newest tree, not the one frozen into the builder image.
+pcs_sync_portage_tree
 if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
     readarray -t HOST_POLICY_TOOLS < <(printf '%s\n' "${HOST_POLICY_TOOLS[@]}" | sort -u)
     if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ] && command -v emerge &>/dev/null; then
@@ -3126,6 +3543,27 @@ if [ "${#HOST_POLICY_TOOLS[@]}" -ne 0 ]; then
         err "selinux-base's 'emake base' assembles base.pp with the host checkpolicy/checkmodule/semodule_package."
         exit 1
     fi
+fi
+
+# ── HOST gpep517 floor (cross-built python C extensions) ──────────────────────
+# Every python wheel in this cross build is built by the HOST gpep517 with
+# --sysroot. gpep517 < 23 breaks every python C extension against setuptools-84
+# ("patched_config_vars() takes 0 positional arguments but 9 were given", shown
+# by portage only as "Wheel build failed"), so libselinux[python] and pypax fail
+# in @system and the whole payload is skipped (rpi5 run 2026-10-21). The
+# 2026-09-24 builder image ships gpep517-20 as its only stable version, and
+# --with-bdeps=n means the cross emerge never upgrades it. Full rationale in
+# scripts/_host-guard-lib.sh. Must run before the first cross_emerge.
+hostguard_ensure_cross_gpep517 || exit 1
+# --role desktop cross-builds gnome-base/librsvg (a Rust crate: gtk+:3, the adwaita icon
+# themes and, behind them, dbus/elogind/polkit/pam in the same --keep-going graph). The
+# build container's rustc ships the HOST std only, so its configure died with
+# "error[E0463]: can't find crate for std" (2026-11-12 rpi5 desktop run: 13 packages
+# failed and the payload gate refused the image). The node roles cross-build no Rust
+# crate. Full rationale: hostguard_ensure_cross_rust_std in scripts/_host-guard-lib.sh.
+# Must run before the first cross_emerge.
+if ${ROLE_CLIENT}; then
+    hostguard_ensure_cross_rust_std aarch64-unknown-linux-gnu "${SHARED_DISTDIR:-}" || exit 1
 fi
 info "Host SELinux policy build tools present (checkpolicy, checkmodule, semodule_package, m4)"
 
@@ -3200,6 +3638,20 @@ info "stage3 seed verified: ${STAGE3_LOCAL}"
 
 banner "Extracting stage3 into sysroot"
 
+# NEVER touch a sysroot that still has mounts under it, on EITHER branch: the
+# disk-initramfs step below binds host /proc, /sys and /dev under it, and a
+# build killed in that step leaves them attached — the non-resume `rm -rf`
+# would then delete straight through host /dev. Same check and the same
+# refusal as the x86 builder (#659): the listing comes from the kernel's own
+# mount table (symlinks resolved, escapes undone), and the refusal prints every
+# mount as the umount command that removes it, once per stacked layer.
+if [ -d "${SYSROOT}" ]; then
+    _stale_mounts="$(hmr_stale_mounts "${SYSROOT}")"
+    if [ -n "${_stale_mounts}" ]; then
+        hmr_stale_mount_refuse "${SYSROOT}" "${_stale_mounts}"
+        exit 1
+    fi
+fi
 if [ -f "${SYSROOT}/etc/gentoo-release" ] && ${RESUME}; then
     info "Sysroot already populated and --resume set, skipping extraction"
 else
@@ -3376,8 +3828,17 @@ fi
 cp "${SPECS_DIR}/portage/env/"*.conf                      "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
 # Per-package user patches auto-applied by eapply_user (called from each ebuild's
 # default src_prepare). cross_emerge runs with PORTAGE_CONFIGROOT=${SYSROOT}, so
-# portage reads them from ${SYSROOT}/etc/portage/patches/<cat>/<pkg>/. Currently
-# holds net-misc/networkmanager's cross jansson-SONAME fix (see that .patch).
+# portage reads them from ${SYSROOT}/etc/portage/patches/<cat>/<pkg>/.
+# The sysroot copy is REBUILT from specs every run, never added to: a --resume
+# sysroot otherwise keeps a patch the specs have dropped, and portage applies a
+# patch in an unversioned <pkg>/ dir to EVERY future version of that package.
+# That is how the old net-misc/networkmanager cross jansson-SONAME patch killed
+# NetworkManager 1.58.1 in src_prepare ("Hunk #1 FAILED at 296"): 1.58.1's own
+# meson.build already prefixes the cross sys_root, so the patch was removed.
+# A new patch here goes in a VERSIONED dir (<cat>/<pkg>-<ver>/), which
+# studio/tests/test_portage_user_patches.py enforces.
+rm -rf "${SYSROOT}/etc/portage/patches"
+mkdir -p "${SYSROOT}/etc/portage/patches"
 if [ -d "${SPECS_DIR}/portage/patches" ]; then
     cp -a "${SPECS_DIR}/portage/patches/."             "${SYSROOT}/etc/portage/patches/"
 fi
@@ -3399,6 +3860,9 @@ render_template "${SPECS_DIR}/portage/make.conf.tmpl"     "${SYSROOT}/etc/portag
 # sysroot, because an emerge run under a wrong pin installs the wrong
 # interpreter and the probe would then read its own effect back in. Fails the
 # build rather than guessing. Analysis: docs/PYTHON-TARGETS-SEED-DRIFT.md.
+# The Studio Desktop step's portage overlay: AFTER the last pcs_sync_dir of
+# package.use / package.accept_keywords (they prune unknown files).
+dc_apply_portage_overlay "${SYSROOT}" "build-rpi5"
 pt_apply_seed_targets "${SYSROOT}" "build-rpi5" \
     || { err "could not derive PYTHON_TARGETS from the stage3 seed (see above)"; exit 1; }
 # ── Shared build assets in the rendered make.conf — SB-SHARED-ASSETS-BEGIN ───
@@ -3664,6 +4128,14 @@ cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-reconcile"   "${SYSROOT}/usr/sbin/hugme
 # Its ingress half (#614): admits the exported onions as fe-gateway Ingress hosts from a
 # control-plane node; run by the same cron drop-in (*/5), inert without a hostname.
 cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-ingress-admit" "${SYSROOT}/usr/sbin/hugmesh-tor-ingress-admit"; chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-ingress-admit"
+# Its export half (#629, the node side of hugmesh-admin-bff-api#108): fetches admin-bff's
+# SIGNED per-node Tor export over the node's mTLS identity, verifies it against the baked
+# key-USB public half (tor-verify.sh sources the SAME registry-verify.sh baked above),
+# applies the managed upstream / domain-list files atomically, re-runs the reconcile, and
+# reports the exported onions back. Run every minute by the same cron drop-in, so it is
+# inert unless tor is selected; a node without node.env does nothing.
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-export-sync" "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"; chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"
+cp "${SHARED_SPECS}/usr/lib/hugmesh/tor-verify.sh"    "${SYSROOT}/usr/lib/hugmesh/tor-verify.sh"
 cp "${SHARED_SPECS}/etc/init.d/hugmesh-tor-reconcile" "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"; chmod +x "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-tor-reconcile"  "${SYSROOT}/etc/hugmesh/registry/cron-tor-reconcile"
 
@@ -3693,11 +4165,19 @@ chmod +x "${SYSROOT}/usr/share/hugmesh/generator/scripts/gen-keystores.sh" "${SY
 mkdir -p "${SYSROOT}/etc/hugmesh"
 echo "${ROLE}"           > "${SYSROOT}/etc/hugmesh/role"
 echo "${CLUSTER_DOMAIN}" > "${SYSROOT}/etc/hugmesh/cluster-domain"
+# omnibus only: record its RAM floor (/etc/hugmesh/min-ram-mb) on the image.
+if [ "${ROLE}" = "omnibus" ]; then
+    node_role_bake_min_ram "${SYSROOT}" "${ROLE}"
+fi
 # Orchestration superdomain (WS-SUPER-B): record the mesh plane the image joins.
 if [ -n "${SUPERDOMAIN}" ]; then
     echo "${SUPERDOMAIN}" > "${SYSROOT}/etc/hugmesh/superdomain"
     info "Baked orchestration superdomain -> /etc/hugmesh/superdomain (${SUPERDOMAIN})"
 fi
+# Per-domain IdP choice (#509): /etc/hugmesh/domain-idp, own domains only; absent otherwise.
+domain_idp_bake "${SYSROOT}/etc/hugmesh"
+# Go live when ready (#1201): /etc/hugmesh/domain-go-live; absent without --domain-go-live.
+domain_golive_bake "${SYSROOT}/etc/hugmesh"
 # Runtime ENV marker (test|prod). Read by bootstrap/provision; also documents
 # the image's posture. test => LAN wildcard DNS authoritative; prod => public.
 echo "${ENV}"            > "${SYSROOT}/etc/hugmesh/env"
@@ -3707,6 +4187,31 @@ echo "${ENV}"            > "${SYSROOT}/etc/hugmesh/env"
 if [ -n "${HEADSCALE_URL:-}" ]; then
     echo "${HEADSCALE_URL}" > "${SYSROOT}/etc/hugmesh/headscale-url"
     info "Baked HEADSCALE_URL=${HEADSCALE_URL} -> /etc/hugmesh/headscale-url"
+fi
+# Public Tailscale DERP map opt-in (default OFF: headscale's embedded relay only).
+# keys-provision reads the marker at first boot; provision.json .headscale.public_derp
+# outranks it either way.
+if [ "${HEADSCALE_PUBLIC_DERP}" = true ]; then
+    mkdir -p "${SYSROOT}/etc/hugmesh"
+    echo true > "${SYSROOT}/etc/hugmesh/headscale-public-derp"
+    info "Baked HEADSCALE_PUBLIC_DERP=true -> /etc/hugmesh/headscale-public-derp (public Tailscale DERP map opted in)"
+else
+    rm -f "${SYSROOT}/etc/hugmesh/headscale-public-derp"
+fi
+# Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): the node-local control
+# relay + keeper and the transport default keys-provision falls back to. lan bakes none
+# of it. (In a Tor mode headscale runs without OIDC: keys-provision removes the block.)
+if [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ]; then
+    mkdir -p "${SYSROOT}/usr/sbin" "${SYSROOT}/etc/init.d"
+    cp "${SHARED_SPECS}/usr/sbin/hugmesh-mesh-control-relay" "${SYSROOT}/usr/sbin/hugmesh-mesh-control-relay"
+    chmod +x "${SYSROOT}/usr/sbin/hugmesh-mesh-control-relay"
+    for _mc in hugmesh-mesh-control-relay hugmesh-mesh-control-keeper; do
+        cp "${SHARED_SPECS}/etc/init.d/${_mc}" "${SYSROOT}/etc/init.d/${_mc}"; chmod +x "${SYSROOT}/etc/init.d/${_mc}"
+    done
+    echo "${MESH_CONTROL_TRANSPORT}" > "${SYSROOT}/etc/hugmesh/mesh-control-transport"
+    info "Baked mesh control over Tor (${MESH_CONTROL_TRANSPORT}): relay + keeper; keys-provision links them from the KEYS stick"
+else
+    rm -f "${SYSROOT}/etc/hugmesh/mesh-control-transport"
 fi
 # Mesh secrets store (#224): the Vault connection facts keys-provision seeds ESO
 # from when the KEYS manifest has no .vault block. "" = byte no-op; desktop = warn.
@@ -3758,6 +4263,9 @@ mkdir -p "${SYSROOT}/etc/local.d"
     err "missing first-boot finaliser template: ${SHARED_SPECS}/etc/local.d/01-firstboot.start.tmpl"; exit 1; }
 render_template "${SHARED_SPECS}/etc/local.d/01-firstboot.start.tmpl" "${SYSROOT}/etc/local.d/01-firstboot.start"
 chmod +x "${SYSROOT}/etc/local.d/01-firstboot.start"
+# Root-only: the finaliser carries the crypt(3) hash of --local-pass, and a
+# world-readable copy in the image (and on the live ISO) is an offline-crack target.
+chmod go-rwx "${SYSROOT}/etc/local.d/01-firstboot.start"
 
 # Hostname, timezone, locale
 echo "${HOSTNAME}" > "${SYSROOT}/etc/hostname"
@@ -3781,13 +4289,13 @@ mkdir -p "${SYSROOT}/etc/runlevels/default"
 # NOTE: no 'firewall' entry — that name is an OpenRC virtual and firewalld is a
 # deliberate ARM exclusion anyway (the old unconditional entry was DANGLING);
 # hugmesh-firewall-reconcile (nftables, cluster roles below) owns the firewall.
-DEFAULT_SVCS=(sshd NetworkManager cronie haveged growroot keys-provision auditd local)
+DEFAULT_SVCS=(sshd NetworkManager cronie haveged growroot keys-provision auditd local chronyd)
 if ! ${ROLE_CLIENT}; then
     # hugmesh-firewall-reconcile's files are only ever baked for cluster-node
     # roles (bake_host_firewall() is called from inside the `! ROLE_CLIENT &&
     # -d cluster` block above) — enabling the service here too, never on the
     # desktop branch below, mirrors build-x86-host-stage4.sh's own SVCS split.
-    DEFAULT_SVCS+=(hugmesh-firewall-reconcile hugmesh-coturn-firewall hugmesh-go-live-reconcile containerd kubelet)
+    DEFAULT_SVCS+=(hugmesh-firewall-reconcile hugmesh-coturn-firewall hugmesh-go-live-reconcile hugmesh-go-live-at-ready containerd kubelet)
 else
     # Desktop session bring-up: dbus + elogind (seat/login manager) + the
     # display-manager OpenRC service (provided by gui-libs/display-manager-init,
@@ -3804,16 +4312,42 @@ else
 [LightDM]
 [Seat:*]
 greeter-session=lightdm-gtk-greeter
+# lightdm falls back to a compiled-in "lightdm-session" wrapper that Gentoo does not ship;
+# without this line every login authenticates and then the session exits (rc 1) back to the greeter.
+session-wrapper=/etc/lightdm/Xsession
 user-session=LXDE
 LIGHTDM
+    # Studio Desktop step: default session, extra local accounts, Flatpak apps.
+    dc_bake_desktop "${SYSROOT}" "build-rpi5" || { err "Desktop-step bake failed (see above)"; exit 1; }
+    # Emulated-desktop display (QEMU runner --display spice): the session-side
+    # autofit applier (xrandr --auto on a virtio-gpu/qxl preferred-mode change) and
+    # the boot-time spice-vdagentd starter (only when the SPICE virtio port exists,
+    # so a physical board never shows a failed service). Packages come from the
+    # desktop list (spice-vdagent + its policy module). No DRM_VIRTIO_GPU in this
+    # board's kernel yet, so the applier is dormant until that lands; the files
+    # are staged now so the five desktop images stay 1:1.
+    mkdir -p "${SYSROOT}/usr/libexec/hugmesh" "${SYSROOT}/etc/xdg/autostart" "${SYSROOT}/etc/local.d"
+    cp "${SHARED_SPECS}/usr/libexec/hugmesh/vm-autofit"               "${SYSROOT}/usr/libexec/hugmesh/vm-autofit"
+    cp "${SHARED_SPECS}/etc/xdg/autostart/hugmesh-vm-autofit.desktop" "${SYSROOT}/etc/xdg/autostart/hugmesh-vm-autofit.desktop"
+    cp "${SHARED_SPECS}/etc/local.d/20-spice-vdagent.start"          "${SYSROOT}/etc/local.d/20-spice-vdagent.start"
+    chmod 0755 "${SYSROOT}/usr/libexec/hugmesh/vm-autofit" "${SYSROOT}/etc/local.d/20-spice-vdagent.start"
+    # Greeter SSO login path (scripts/_desktop-sso-lib.sh): /etc/pam.d/lightdm with
+    # the device-flow helper in front of the local password path, the greeter hint
+    # and (SSO on, mesh posture) the baked desktop-governance templates. Staged
+    # pre-emerge so CONFIG_PROTECT keeps the stack; asserted after the emerge.
+    desktop_sso_bake "${SYSROOT}" "${SHARED_SPECS}" \
+        "$(${SKIP_SSO} && echo false || echo true)" "${CLUSTER_DOMAIN}" "${BRAND_TITLE}" \
+        "$(${STANDALONE} && echo standalone || echo mesh)" "${SSO_ISSUER}" \
+        || { err "greeter SSO bake failed (see above)"; exit 1; }
 fi
 # Opt-in host-binary auto-update: link the boot oneshot + cadence cron into the
 # default runlevel as PLUMBING (every node), but the poller is DEFAULT-OFF / INERT —
 # it pulls nothing until a superadmin sets enabled:true in the hugmesh-update-policy
 # ConfigMap (fail-safe-to-OFF: an absent/unreachable policy => NO pull).
 DEFAULT_SVCS+=(hugmesh-update)
-# headscale runs on the PKI/identity node (and on a generic all-in-one image)
-if [ "${ROLE}" = "pki" ] || [ "${ROLE}" = "generic" ]; then
+# headscale runs on the PKI/identity node, the one-node omnibus cluster and a
+# generic all-in-one image (node_role_runs_headscale, scripts/_node-role-lib.sh).
+if node_role_runs_headscale "${ROLE}"; then
     DEFAULT_SVCS+=(headscale)
 fi
 # tailscale client everywhere unless the mesh / client is skipped
@@ -3878,7 +4412,7 @@ done
 # role's run (the cross-build does pki first) can leave a headscale runlevel symlink
 # behind that a worker image would then background-start. Remove it for any role that
 # must NOT run the control server. (Pi audit finding, 2026-06-13.)
-if [ "${ROLE}" != "pki" ] && [ "${ROLE}" != "generic" ]; then
+if ! node_role_runs_headscale "${ROLE}"; then
     rm -f "${SYSROOT}/etc/runlevels/default/headscale"
 fi
 
@@ -4000,6 +4534,8 @@ banner "Emerging role payload (stage4, cross-compiled)"
 # prerequisites") — the SAME single-sourced resolver the qemu preflight
 # consulted at t=0, so the two can never drift.
 mapfile -t STAGE4_PACKAGES < <(resolve_stage4_packages)
+xd_validate "${EXTRA_DRIVERS}" || { err "--extra-drivers: see the list above"; exit 1; }
+xd_apply_packages STAGE4_PACKAGES ${ROLE_CLIENT} "${LINUX_FIRMWARE}" "${EXTRA_DRIVERS}"
 
 info "Package count: ${#STAGE4_PACKAGES[@]}"
 # A single unsatisfiable atom (bad name, REQUIRED_USE, masked dep) fails the
@@ -4009,6 +4545,13 @@ info "Package count: ${#STAGE4_PACKAGES[@]}"
 # EMERGE-GROUP BANNER (image): STAGE4_PACKAGES IS the role package set — the image
 # payload. The per-package retry loop below is the SAME group (it re-runs the very
 # atoms this batch just failed on), so it deliberately does NOT re-announce.
+# ── HOST nullmail account seed: nullmailer's postinst chowns by NAME on the host ──
+# (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
+if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
+    pcs_seed_host_nullmail_acct
+    pcs_seed_host_selinux_base
+    pcs_seed_host_samba_bdeps
+fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
 # parity, one line vs the batch line's if-wrapper). Runs AFTER @system so the
@@ -4021,8 +4564,13 @@ emerge_plan_emit image cross_emerge --update --deep --newuse --keep-going "${CRO
 banner "Emerge group: image"
 if ! cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${STAGE4_PACKAGES[@]}"; then
     warn "Batch emerge failed (unsatisfiable atom?); retrying per-package so the rest still install"
+    pcs_keep_portage_logs "${BUILD_ROOT:-/out}/log/portage-build"
     for _pkg in "${STAGE4_PACKAGES[@]}"; do
+        # A package whose binpkg step dies ("Failed to create binpkg file": portage 3.0.83's
+        # gpkg-helper loses ROOT for some packages — parted, noto) installs fine without
+        # FEATURES=buildpkg. Retry once without it so one packing failure cannot drop a payload atom.
         cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
+            || FEATURES="${FEATURES:-} -buildpkg" cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
             || warn "  skipped ${_pkg}"
     done
 fi
@@ -4072,6 +4620,11 @@ if [ "${DESKTOP}" = "light" ] && [ ! -e "${SYSROOT}/etc/init.d/display-manager" 
     err "       (gui-libs/display-manager-init did not emerge) — the desktop would boot to a console. Aborting."
     exit 1
 fi
+# Greeter SSO stack: x11-misc/lightdm's own /etc/pam.d/lightdm must have been
+# parked by CONFIG_PROTECT, not swapped in (scripts/_desktop-sso-lib.sh).
+if [ "${DESKTOP}" = "light" ]; then
+    desktop_sso_verify "${SYSROOT}" || { err "greeter SSO stack did not survive the payload emerge — refusing to ship a greeter with no SSO path"; exit 1; }
+fi
 info "Stage4 payload verified (${_payload_bins[*]})"
 
 # ── REQUESTED-ATOM COMPLETENESS GATE (scripts/_payload-gate-lib.sh) ───────────
@@ -4117,7 +4670,9 @@ fi
 if [ -d "${SYSROOT}/boot" ]; then
     render_template "${SPECS_DIR}/boot/config.txt.tmpl"   "${SYSROOT}/boot/config.txt"
     render_template "${SPECS_DIR}/boot/cmdline.txt.tmpl"  "${SYSROOT}/boot/cmdline.txt"
-    info "Boot config written (config.txt + cmdline.txt) over the firmware defaults"
+    rpi_selinux_boot_variants "${SYSROOT}/boot" \
+        || { err "could not derive the SELinux boot files (cmdline-rescue.txt, cmdline-enforcing-test.txt, tryboot.txt)"; exit 1; }
+    info "Boot config written (config.txt + cmdline.txt + SELinux rescue/trial files) over the firmware defaults"
 fi
 
 if ${SKIP_MESH}; then
@@ -4372,6 +4927,14 @@ else
             rpi3) _kernel_fragments+=("${SPECS_DIR}/kernel/bcm2837-pi3.config") ;;
         esac
         ${ROLE_CLIENT} && _kernel_fragments+=("${SPECS_DIR}/kernel/desktop.config")
+        # Touchpads/Logitech/UVC cameras/Wi-Fi/Bluetooth defaults + --extra-drivers, generated from
+        # scripts/_extra-drivers-lib.sh so every ARM desktop board shares one list. The file is a
+        # fragment like the others, so kernel_cache_derive below keys on its content.
+        if ${ROLE_CLIENT}; then
+            _xd_frag="${BUILD_ROOT}/desktop-hw.config"
+            { xd_default_fragment config; xd_kernel_fragment config "${EXTRA_DRIVERS}"; } > "${_xd_frag}"
+            _kernel_fragments+=("${_xd_frag}")
+        fi
         info "Config fragments: ${_kernel_fragments[*]}"
 
         # Consult the signed-kernel cache now that the fragment set is decided (the
@@ -4388,6 +4951,10 @@ else
             info "Kernel: every artifact-integrity gate below still runs against the restored sysroot."
         else
         pushd "${KERNEL_SRC}" >/dev/null
+
+        # pahole must be on PATH BEFORE the first Kconfig run (PAHOLE_VERSION is
+        # read while it resolves); the same check as the t=0 preflight above.
+        rpi_require_btf_pahole || exit 1
 
         # Start from board defconfig
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" "${RPI_DEFCONFIG}"
@@ -4411,7 +4978,7 @@ else
         # hardening (e.g. a defconfig bump dropping a dep that olddefconfig
         # then prunes), mirroring the x86 build's guard — stable, long-standing
         # KSPP/LSM symbols only. A malformed CONFIG_LSM == SELinux disabled.
-        for must in CONFIG_SECURITY_SELINUX CONFIG_SECURITY_SELINUX_BOOTPARAM \
+        for must in CONFIG_SECURITY_SELINUX CONFIG_SECURITY_SELINUX_BOOTPARAM CONFIG_SECURITY_SELINUX_DEVELOP \
                     CONFIG_STACKPROTECTOR_STRONG CONFIG_FORTIFY_SOURCE \
                     CONFIG_HARDENED_USERCOPY; do
             grep -q "^${must}=y" .config || { err "hardened kernel option ${must} not enabled after olddefconfig"; exit 1; }
@@ -4433,6 +5000,7 @@ else
                     CONFIG_IP6_NF_IPTABLES_LEGACY \
                     CONFIG_IP_NF_MANGLE CONFIG_NF_NAT CONFIG_NF_NAT_MASQUERADE \
                     CONFIG_NF_TABLES CONFIG_NF_TABLES_IPV4 CONFIG_NF_TABLES_IPV6 \
+                    CONFIG_NF_TABLES_INET \
                     CONFIG_NFT_NAT CONFIG_NFT_MASQ CONFIG_NFT_CT \
                     CONFIG_IP6_NF_IPTABLES CONFIG_IP6_NF_FILTER CONFIG_IP6_NF_NAT \
                     CONFIG_IP6_NF_MANGLE \
@@ -4473,6 +5041,14 @@ else
                 *) err "CONFIG_LSM names '${_l}', which this guard cannot verify — add its enabling CONFIG_* symbol to the case above"; exit 1 ;;
             esac
             grep -q "^${_sym}=y$" .config || { err "CONFIG_LSM names '${_l}' but ${_sym} is not =y after olddefconfig — the kernel would SILENTLY DROP it from the LSM stack"; exit 1; }
+        done
+        # BTF is what lets a BPF_PROG_TYPE_LSM program attach to the bpf LSM that
+        # CONFIG_LSM names. olddefconfig drops CONFIG_DEBUG_INFO_BTF silently when
+        # dev-util/pahole is missing on the BUILD HOST (Dockerfile.build installs it
+        # in its final stage; a stale builder image lacks it) or when a struct
+        # randomisation choice is on, so assert it survived.
+        for must in CONFIG_DEBUG_INFO_BTF CONFIG_DEBUG_INFO_BTF_MODULES; do
+            grep -q "^${must}=y$" .config || { err "${must} not enabled after olddefconfig — dev-util/pahole missing on the build host (rebuild the builder image) or struct layout randomisation is on (BTF depends on it being off); a BPF_PROG_TYPE_LSM program could not attach"; exit 1; }
         done
         # LUKS2/dm-crypt (hardened-k8s.config enables this unconditionally, for
         # BOTH the existing attached-disk data-partition use case and the
@@ -4667,28 +5243,80 @@ fi
 # The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
 # any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
 # HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# /srv + the portage-tmpdir.conf mask: systemd-tmpfiles-setup otherwise creates both
+# in "/" at every boot and is denied under enforcing (see the lib; #863 refute,
+# blocker 3: this used to ship on x86 only).
+slx_ship_bootpath_files "${SYSROOT}" "${SHARED_SPECS}" \
+    || { err "could not ship the SELinux boot-path files (/srv, portage-tmpdir.conf mask)"; exit 1; }
+# Cross-built python extensions can carry the build host's x86_64 suffix, and the
+# target python then cannot import them: semanage died with "No module named
+# '_semanage'" on the #944 rpi5 image, so the root login mapping failed (see the lib).
+slx_fix_cross_python_ext "${SYSROOT}" aarch64 \
+    || { err "could not give the cross-built python extensions the target's suffix (semanage would not import on the node)"; exit 1; }
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────
+
+# ── NetworkManager: wait for the link before handing over `net` (cluster nodes) ──
+# Written HERE, after every emerge, so net-misc/networkmanager's own conf.d (which
+# ships INACTIVE_TIMEOUT=1) cannot overwrite it. With a 1s `nm-online` window a slow
+# boot (an emulated TCG node; a loaded or cold board) marks NetworkManager INACTIVE,
+# and the dispatcher hook that should flip it to started later did not (observed on
+# the 2026-11-04 QEMU rpi5 runs: nmcli `connected/full`, OpenRC still `inactive`
+# minutes later). Every `need net` service — containerd, kubelet, the host-firewall
+# reconcile, hugmesh-tor-reconcile — then silently never starts that boot. A cluster
+# node is useless without its network, so it waits for it; a client desktop keeps
+# the stock 1s (an offline laptop must not stall its boot).
+if ! ${ROLE_CLIENT}; then
+    mkdir -p "${SYSROOT}/etc/conf.d"
+    printf '%s\n' \
+        '# Written by the HugMesh builder (cluster-node roles): wait up to 60s for a' \
+        '# connection before marking NetworkManager started, so every `need net` service' \
+        '# (containerd, kubelet, the host firewall, tor) starts on a slow boot too.' \
+        'INACTIVE_TIMEOUT=60' > "${SYSROOT}/etc/conf.d/NetworkManager"
+    info "NetworkManager: INACTIVE_TIMEOUT=60 (cluster node — need-net services wait for the link)"
+    # No connectivity check on a cluster node. NetworkManager's default probe
+    # fetches a fixed public URL (nmcheck.gnome.org) every few minutes, on every
+    # node, forever: an unsolicited phone-home from a self-hosted mesh, and DNS
+    # noise on an offline or egress-filtered LAN. A server has no captive portal
+    # to detect. 90- so it sorts after the package's own conf.d files.
+    mkdir -p "${SYSROOT}/etc/NetworkManager/conf.d"
+    printf '%s\n' \
+        '# Written by the HugMesh builder (cluster-node roles): no connectivity probe' \
+        '# to a public URL. Delete this file to restore the package default.' \
+        '[connectivity]' \
+        'enabled=false' > "${SYSROOT}/etc/NetworkManager/conf.d/90-hugmesh-no-connectivity-check.conf"
+    info "NetworkManager: connectivity check OFF (cluster node — no public probe URL)"
+fi
 
 banner "Packaging stage4 tarball"
 
 STAGE4_TARBALL="${WORK_DIR}/${BRAND}-${BOARD}-arm64-${ROLE}-${ENV}-${BUILD_TS}.stage4.tar.xz"
 
-# Force root ownership in the archive (--owner/--group=0): a non-root build owns
-# the sysroot as the build user, but the installed system must be root-owned.
+# Owners in the archive: the TARGET's own accounts are preserved (tor:tor
+# /var/lib/tor, portage, shadow, ...) and any uid/gid the target does not define
+# (a build user) is mapped to root; a build system that is not root-owned at its
+# top falls back to forcing everything to root:root. hmr_pack_owner_args in
+# scripts/_builder-resume-lib.sh has the measurement behind this — the old
+# unconditional owner-0 flatten shipped a root:root /var/lib/tor that tor
+# refuses, so tor never started on a tor-selected node.
+#
+# What the stage4 does NOT carry: ONE list, read by both pack commands below AND by
+# build_img's pre-flight, which must measure what the .img root will actually hold.
+# The pre-flight used to `du` the whole sysroot. Under --skip-clean that counted the
+# kernel build tree in usr/src, which is never packed: the 2026-11-11 pki.rpi5 build
+# measured 15450 MiB and aborted, while its stage4 held 2786 MiB (xz --list).
+# The patterns are relative to the sysroot ('./...'), so measure from inside it.
+STAGE4_PACK_EXCLUDES=(--exclude='./usr/src' --exclude='./var/cache' --exclude='./tmp/*')
+hmr_pack_owner_args "${SYSROOT}"
 tar -C "${SYSROOT}" \
     --xattrs-include='*.*' \
-    --numeric-owner --owner=0 --group=0 \
-    --exclude='./usr/src' \
-    --exclude='./var/cache' \
-    --exclude='./tmp/*' \
+    "${HMR_PACK_OWNER_ARGS[@]}" \
+    "${STAGE4_PACK_EXCLUDES[@]}" \
     -cJf "${STAGE4_TARBALL}" . 2>/dev/null || \
 tar -C "${SYSROOT}" \
-    --numeric-owner --owner=0 --group=0 \
-    --exclude='./usr/src' \
-    --exclude='./var/cache' \
-    --exclude='./tmp/*' \
+    "${HMR_PACK_OWNER_ARGS[@]}" \
+    "${STAGE4_PACK_EXCLUDES[@]}" \
     -cJf "${STAGE4_TARBALL}" .
 
 info "Stage4 tarball: ${STAGE4_TARBALL}"
@@ -4716,16 +5344,24 @@ build_img() {
     # 1MiB alignment gap + 512MiB FAT boot + ROOT_MiB ext4 root + 1MiB slack.
     img_size_mib=$(( 1 + 512 + ROOT_MiB + 1 ))
 
-    # Pre-flight (fail in seconds, not after a long extraction): does the finished
-    # payload fit the ROOT_MiB root partition? Converts the cryptic mid-tar "No space
-    # left on device" into an upfront, actionable error. Mirrors the x86 builder.
+    # Pre-flight (before any loop device or extraction): does the payload fit the
+    # ROOT_MiB root partition? The payload is what the stage4 CARRIES, measured with
+    # the pack's own exclude list (STAGE4_PACK_EXCLUDES) from inside the sysroot, so
+    # a kernel build tree kept by --skip-clean is not counted (it is never packed).
     local payload_mib cap_mib
-    payload_mib="$(du -sxBM "${SYSROOT}" 2>/dev/null | cut -f1 | tr -dc '0-9')"
+    payload_mib="$(cd "${SYSROOT}" && du -sxBM "${STAGE4_PACK_EXCLUDES[@]}" . 2>/dev/null | cut -f1 | tr -dc '0-9')"
     cap_mib=$(( ROOT_MiB * 93 / 100 ))   # ext4 metadata + 5% reserved ≈ 7% overhead
     if [ -n "${payload_mib}" ] && [ "${payload_mib}" -gt "${cap_mib}" ]; then
-        err "Payload ${payload_mib} MiB exceeds the ${ROOT_MiB} MiB root partition (usable ~${cap_mib} MiB)."
-        err "Re-run with a bigger root, e.g.  --img-size $(( (payload_mib * 115 / 100 / 1024 + 1) * 1024 ))"
-        exit 1
+        # AUTO-GROW (was a fatal error, after hours of emerge), as the x86 builder
+        # does: size the compact root to the payload + ~15% headroom, rounded up to
+        # a GiB. growroot still expands it to the medium on first boot, so a larger
+        # compact .img costs only flash time. An explicit --img-size is grown too.
+        # img_size_mib was computed above from the old ROOT_MiB, so recompute it.
+        local new_root=$(( (payload_mib * 115 / 100 / 1024 + 1) * 1024 ))
+        warn "Payload ${payload_mib} MiB exceeds the ${ROOT_MiB} MiB root (usable ~${cap_mib} MiB) — auto-growing the .img root to ${new_root} MiB (growroot still resizes on boot)."
+        ROOT_MiB="${new_root}"
+        cap_mib=$(( ROOT_MiB * 93 / 100 ))
+        img_size_mib=$(( 1 + 512 + ROOT_MiB + 1 ))
     fi
     info "Pre-flight: payload ${payload_mib:-?} MiB fits the ${ROOT_MiB} MiB root (usable ~${cap_mib} MiB)"
 
@@ -4884,6 +5520,10 @@ build_img() {
             -e "s#^/dev/mmcblk0p2#PARTUUID=${p2_uuid}#" \
             "${root_mnt}/etc/fstab"
     fi
+    # The SELinux rescue/trial files, derived AFTER every cmdline.txt/config.txt edit
+    # above (root=PARTUUID, the initramfs comment-out), so they boot this image's root.
+    rpi_selinux_boot_variants "${root_mnt}/boot" \
+        || { err "could not derive the SELinux boot files on the .img boot partition"; exit 1; }
 
     # ── Filesystem tarball ────────────────────────────────────────────
     # Capture the FULLY-MOUNTED tree (ext4 root with the FAT /boot mounted in
@@ -5056,6 +5696,7 @@ echo "  Role:             ${ROLE}$(${ROLE_CLIENT} || echo "   (cluster domain: $
 echo "  ENV:              ${ENV}   $([ "${ENV}" = test ] && echo '(LAN-first: cluster wildcard DNS; cloudflared/ACME pruned)' || echo '(PROD: public domain; Cloudflare/ACME; creds from keys USB)')"
 echo "  Brand:            ${BRAND} / \"${BRAND_TITLE}\" / ${ORG}${CONFIG_FILE:+   (profile: ${CONFIG_FILE})}"
 echo "  Hostname:         ${HOSTNAME}"
+selinux_summary_line arm64 "${SPECS_DIR}"
 echo "  Timezone:         ${TIMEZONE}"
 _console_desc="GPIO-header UART"
 case "${BOARD}" in

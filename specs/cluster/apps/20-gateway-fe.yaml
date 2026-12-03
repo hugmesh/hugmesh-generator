@@ -23,6 +23,15 @@ spec:
       values: |
         instance:
           name: hugmesh-fe-gateway
+        # THE IDENTITY PROVIDER this gateway validates tokens against (issue #530).
+        # The chart is served from git, so its values.yaml defaults are the SAME
+        # bytes on every mesh; these two lines are in this BAKED Application, which
+        # is what rewrite_idp_sysroot() (stage4 builders) can reach for --idp other
+        # than casdoor. They equal the chart defaults, so a casdoor mesh renders
+        # unchanged. Pinned by tests/scripts/test-eso-remoteref-brand.sh section (7).
+        casdoor:
+          issuerUri: https://id.hugmesh.net
+          jwksUri: http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks
         # This instance's OWN Cassandra role, scoped to hugmesh_gateway only,
         # created by manifests/cassandra-init (see that overlay for why a gateway
         # role needs CREATE/ALTER and not just SELECT). The password comes from
@@ -232,7 +241,7 @@ spec:
           # that /login/** never is.
           - id: remote-deeplink-to-host-shell
             uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/admin/**,/mod/**,/user/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/admin/**,/mod/**,/user/**,/games/**
             header: "Accept, .*text/html.*"
           - id: matrix-ui
             uri: http://hugmesh-matrix-ui.hugmesh-frontend.svc.cluster.local:80
@@ -303,6 +312,36 @@ spec:
           - id: character-forge-ui
             uri: http://hugmesh-character-forge-ui.hugmesh-frontend.svc.cluster.local:8080
             path: /character-forge/**
+            filters:
+              - StripPrefix=1
+          # Games member + games admin SCREENS (2026-10-28) — the kind twins of
+          # tests/stack/gateway-routes/fe/application-routes.yml `games-bff` +
+          # `games-ui`. The host shell mounts the `games` native-federation
+          # remote (hugmesh-games/games-ui, manifests/games-ui) at /games and
+          # /games/admin; the remote talks ONLY to the games BFF through
+          # /games/api/** (StripPrefix=1 -> /api/** on the BFF, the existing
+          # hugmesh-games Service in the hugmesh-games namespace, :8080).
+          # ORDER: games-bff (/games/api/**) BEFORE games-ui (/games/**) or the
+          # remote's nginx swallows every API call; both after the deep-link
+          # route above (its path list carries /games/**) so an HTML navigation
+          # boots the shell while remoteEntry.json/chunks/fetch() fall through
+          # here. Route-access rows (20-schema.sql): /games/api/admin/**
+          # ROLE_GAMES_ADMIN; /games/api/** and /games/** ROLE_GAMES|ROLE_ADMIN.
+          # OPTIONAL slug `games`: gate_optional_services REMOVES both
+          # routes when the slug is deselected (optional-services.yaml
+          # games.gatewayRouteIds).
+          #
+          # AUTH: this route forwards the SYSTEMS custody JWT. The cluster games BFF
+          # accepts it alongside games-realm tokens (manifests/games/deployment.yaml
+          # APP_TENANCY_ISSUERS); keep its role semantics in step with the rows above.
+          - id: games-bff
+            uri: http://hugmesh-games.hugmesh-games.svc.cluster.local:8080
+            path: /games/api/**
+            filters:
+              - StripPrefix=1
+          - id: games-ui
+            uri: http://hugmesh-games-ui.hugmesh-frontend.svc.cluster.local:8080
+            path: /games/**
             filters:
               - StripPrefix=1
           # API documentation micro-frontend remote (/api-docs/** -> hugmesh-api-docs).
@@ -644,8 +683,17 @@ spec:
           # hop presents the fe-gateway client cert. The vanity resolve is still a
           # PUBLIC read at the federation app layer (permitAll GET vanity/**) — mTLS
           # only authenticates the GATEWAY pod to federation, not the end user.
+          # PER BRAND DOMAIN (hugmesh-generator#582): `vanity: true` tells the chart
+          # that this is the route each entry of `vanityDomains` extends — for a
+          # brand domain `brandb.example` listed there the predicate becomes
+          # Host=*.hugmesh.net,*.brandb.example and the Ingress admits
+          # *.brandb.example beside the extraHosts entry above. The literal `host`
+          # stays the cluster domain's own (the builders' rebrand rewrites it with
+          # every other hugmesh.net). `vanityDomains` is never set in git and has no
+          # writer yet — see the chart's values.yaml.
           - id: vanity-subdomain
             host: "*.hugmesh.net"
+            vanity: true
             uri: https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080
             filters:
               - SetPath=/api/federation/vanity

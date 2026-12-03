@@ -33,6 +33,9 @@ from dataclasses import dataclass
 #: ``DEFAULT_STATE``), and the same env overrides its argparse honours, so what the
 #: Studio reads is what ``make view`` served.
 CATALOG_REL = os.path.join("scripts", "hugmesh-view.tsv")
+#: The generated per-domain rows (core/look_serving.py); read only with the shipped
+#: catalog, the script's GENERATED_CATALOG rule.
+GENERATED_REL = os.path.join("tests", "stack", ".looks", "view.tsv")
 STATE_REL = os.path.join("out", "hugmesh-view")
 CATALOG_ENV = "HUGMESH_VIEW_TSV"
 STATE_ENV = "HUGMESH_VIEW_STATE"
@@ -173,6 +176,32 @@ def load(generator_dir: str, env=None) -> list[ViewDoor]:
     return parse(text, env)
 
 
+def load_with_generated(generator_dir: str, env=None) -> list[ViewDoor]:
+    """:func:`load` plus the generated per-domain rows when the catalog is the shipped
+    one and the file exists — what ``make view`` serves (the script's
+    ``load_entries``). A row name in both is refused, never replaced."""
+    doors = load(generator_dir, env)
+    if (os.path.abspath(catalog_path(generator_dir, env))
+            != os.path.abspath(os.path.join(generator_dir, CATALOG_REL))):
+        return doors
+    path = os.path.join(generator_dir, GENERATED_REL)
+    if not os.path.isfile(path):
+        return doors
+    try:
+        with open(path, encoding="utf-8") as fh:
+            extra = parse(fh.read(), env)
+    except OSError as exc:
+        raise ViewDoorError(f"generated rows not readable: {path}: {exc}") from None
+    except ViewDoorError as exc:
+        raise ViewDoorError(f"{path}: {exc}") from None
+    names = [d.name for d in doors + extra]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise ViewDoorError(f"{path}: row name(s) already in the catalog: "
+                            f"{', '.join(dupes)}")
+    return doors + extra
+
+
 def live_session(generator_dir: str, env=None) -> dict:
     """The background session's record (``out/hugmesh-view/session.json``), or ``{}``
     when there is none or it is unreadable. PRESENCE IS NOT LIVENESS — a crashed
@@ -194,13 +223,28 @@ def _cmdline(pid: int) -> str:
         return ""
 
 
-def pid_alive(pid: int, marker: str = SESSION_MARKER) -> bool:
+def pid_alive(pid: int, marker: str = SESSION_MARKER, *, os_name: str | None = None,
+              alive_windows=None, cmdline_windows=None) -> bool:
     """Alive AND still the process that was recorded.
 
     ``os.kill(pid, 0)`` alone (the ``build_sessions._pid_alive`` shape) happily
-    confirms a REUSED pid; where /proc is readable the marker check closes that."""
+    confirms a REUSED pid; where /proc is readable the marker check closes that.
+
+    Never ``os.kill(pid, 0)`` on native Windows: signal 0 is CTRL_C_EVENT there, so it
+    sent Ctrl+C to the recorded pid's console group (found 2026-11-13 on Windows 11,
+    where it also called any live pid the view, reused or not). The process API is
+    asked instead, and the marker must be in the command line it reads: one that
+    cannot be read is not ours (a pid written in WSL's pid space names some unrelated
+    Windows process). ``os_name`` is ``os.name`` and the two probes are
+    core/pid_probe's, unless a test passes others."""
     if pid <= 0:
         return False
+    if (os.name if os_name is None else os_name) == "nt":
+        from . import pid_probe
+        if not (alive_windows or pid_probe.alive_windows)(pid):
+            return False
+        line = (cmdline_windows or pid_probe.cmdline_windows)(pid)
+        return line is not None and marker in line
     cmd = _cmdline(pid)
     if cmd:
         return marker in cmd

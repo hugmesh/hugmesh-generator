@@ -35,11 +35,11 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, asdict, MISSING
-from typing import Any
+from typing import Any, NamedTuple
 
 import sys
 
-from . import roles
+from . import json_files, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -129,9 +129,10 @@ MODE_DEFAULT_ROLE = {
 # built + the knobs), "launch" is the separate BUILD screen (continue the build / back
 # to the main menu), "progress" runs it. Nothing dispatches until Continue is pressed.
 #
-# Issue #50 (welcome flow): "welcome" is the three-card first screen (start building /
-# start a local mesh / review prior sessions) and "sessions" is the demoted old first
-# screen (Load/Save config + the Previous-builds manager). "sessions" sits IMMEDIATELY
+# Issue #50 (welcome flow): "welcome" is the two-card first screen (start building /
+# review prior sessions — DECISION 2(d) dropped the "start a local mesh" card the
+# screen used to carry) and "sessions" is the demoted old first screen (Load/Save
+# config + the Previous-builds manager). "sessions" sits IMMEDIATELY
 # after "welcome": only WelcomePage.nextId() ever routes INTO it (a plain Next flows
 # welcome -> mode), and its own positional next is "mode" — reviewing what you built
 # continues naturally into building. A fresh start shows "welcome" (first slug, and
@@ -165,14 +166,28 @@ MODE_DEFAULT_ROLE = {
 # NODE first-boot concern, so it is skipped statically by the two non-node modes
 # exactly like "idp"; it sits after "system" (host identity) and before the desktop-
 # only "home" page. The empty default emits NOTHING (offline/USB-only delivery).
+# "domain_ca_keys" (operator ask 2026-11-09: "another section step of the domain config
+# to add the private keys to the CA so everything is ready to go live in the sticks")
+# sits right after "domain_services", inside the domain configuration. It is mesh-only
+# (the KEYS sticks are a mesh's): standalone and cloud skip it statically. Its material
+# lives in memory (core/domain_ca_keys.py), never in the config, so an untouched step
+# changes no argv, no saved config and no session record.
+# "desktop" (operator ask 2026-11-11: "a step to configure each desktop, login, window
+# managers on board, compositers, per build being made, users, roles, installed apps and
+# if they're native or flatpak, video drivers ... It can also configure python") sits
+# after "home" (the primary login account) and before the review. It is in NO mode's
+# static skip set: a standalone desktop, a cloud client and a mesh's desktop rows all get
+# it, and it skips ITSELF (applies_to) on a build that produces no desktop. Its data is
+# ImageConfig.desktop_spec (core/desktop_spec.py), omitted from the saved JSON while
+# empty, so an untouched step changes no argv and no saved config.
 WIZARD_PAGE_SLUGS = ("welcome", "sessions",
                      "mode", "localmesh", "phone", "quest", "deploy",
                      "e2e", "qemu", "meshemu", "localcloud",
                      "idp", "role",
                      "worklist", "hardware", "branding", "network", "keyzip",
-                     "domains_choice", "domains", "domain_services",
+                     "domains_choice", "domains", "domain_services", "domain_ca_keys",
                      "users_choice", "users",
-                     "system", "vault", "home", "build", "launch", "progress")
+                     "system", "vault", "home", "desktop", "build", "launch", "progress")
 MODE_SKIPPED_PAGES = {
     # standalone/cloud build ONE image the old way (role/hardware/branding per image);
     # the mesh worklist is skipped there. mesh builds N images from a role x platform
@@ -188,7 +203,7 @@ MODE_SKIPPED_PAGES = {
     # tie is the point of the image), so offering it a "just the internal domain"
     # choice would be a knob with one legal answer.
     "standalone": ("idp", "worklist", "keyzip",
-                   "domains_choice", "domains", "domain_services",
+                   "domains_choice", "domains", "domain_services", "domain_ca_keys",
                    "users_choice", "users",
                    "vault"),                                  # single image, no admin/mesh plane
     # "domain_services" (#495) is NOT skipped in cloud: a cloud client image IS built
@@ -198,8 +213,10 @@ MODE_SKIPPED_PAGES = {
     # --vault-addr on a client role and the per-domain CA is recorded-only, so the
     # step would offer knobs a client build discards. The Domains step says where a
     # client's trust really comes from instead (CLIENT_CA_INHERITANCE_NOTE).
+    # "domain_ca_keys" is skipped in cloud too: a client image gets no KEYS folder
+    # from the Studio and takes trust from its stick's certs/ (CLIENT_CA_INHERITANCE_NOTE).
     "cloud": ("idp", "worklist", "domains_choice", "users_choice",
-              "vault"),                                       # single image, admin plane via key-zip
+              "vault", "domain_ca_keys"),                     # single image, admin plane via key-zip
     # mesh USED to skip "branding" outright; it no longer can: the page now also hosts
     # the WEB login theme (login_* — NON_ARGV_FIELDS), which themes the login-ui the
     # MESH serves to browsers. The DESKTOP-theme half shows in mesh too whenever the
@@ -293,14 +310,24 @@ ROLE_CHOICES = {
         # RPI5_ROLE_MAP; there is now one vocabulary (scripts/_roles-lib.sh) and
         # nothing to translate. Every old id still LOADS from a saved session — see
         # WorklistEntry.from_dict / BuildSession.from_dict.
-        ("pki", ("x86", "rpi5"), "PKI node — cluster certificate authority (x86 or Raspberry Pi 4/5)"),
-        ("backend", ("x86", "rpi5"), "Backend node (x86 or Raspberry Pi 4/5)"),
-        ("frontend", ("x86", "rpi5"), "Frontend node (x86 or Raspberry Pi 4/5)"),
+        # The Orange Pi 5 / 5 Plus builds pki/backend/frontend/omnibus and the 4 GB
+        # Orange Pi 4 LTS builds frontend only — both EXPERIMENTAL (no Orange Pi has
+        # booted an image from this repo; hardware validation pending). Installer
+        # flavor only. scripts/_roles-lib.sh HUGMESH_ROLES_ORANGEPI5/_ORANGEPI4LTS.
+        ("pki", ("x86", "rpi5", "orangepi5"),
+         "PKI node — cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 — EXPERIMENTAL)"),
+        ("backend", ("x86", "rpi5", "orangepi5"),
+         "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 — EXPERIMENTAL)"),
+        ("frontend", ("x86", "rpi5", "orangepi5", "orangepi4-lts"),
+         "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS — EXPERIMENTAL)"),
         ("backend-gpu", ("x86", "jetson"),
          "Backend + GPU node — a backend worker with a GPU, no inference service "
          "(x86, or Jetson Orin — EXPERIMENTAL)"),
-        ("omnibus", ("x86", "jetson"),
-         "Omnibus — every cluster role on one node (x86, or Jetson Orin — EXPERIMENTAL)"),
+        # omnibus on a Raspberry Pi 5 or Orange Pi 5 needs the board's RAM (16 GB+;
+        # ImageConfig.ram_gb -> --ram-gb): one image serves every RAM size it is sold in.
+        ("omnibus", ("x86", "jetson", "rpi5", "orangepi5"),
+         "Omnibus — every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 "
+         "with 16 GB+ RAM; Jetson Orin / Orange Pi — EXPERIMENTAL)"),
         # Person-device desktops attachable to the mesh (operator ask 2026-08-14):
         # checking one on the WorklistPage asks for the person's user + role via a
         # popup; the account is provisioned on the internal Tailscale root
@@ -437,19 +464,20 @@ ORANGEPI4LTS_FLAVORS = ("live", "installer", "both")
 # specs-*/ work; would need the jetson/opi5 EXPERIMENTAL-label + fail-loud-preflight
 # convention; the orchestrator deliberately did NOT author new builders it cannot
 # validate on silicon, per the honesty rule):
-#   OPi 4 (RK3399)        — mature mainline u-boot/kernel/DTB/TF-A/panfrost, but the
-#                           only Rockchip recipe here (RK3588) is NOT directly reusable
-#                           (different rkbin DDR blob, TF-A platform, Mali). Would be a
-#                           new platform `orangepi4` + build-orangepi4-stage4.sh.
-#   OPi 3 (Allwinner H6)  — mainline u-boot/kernel/DTB incl. display; closest sibling
-#                           is the H616 zero2 flow but needs new specs-orangepi3/.
+#   OPi 4 (RK3399)        — the 4 LTS revision has its own platform since (orangepi4-lts,
+#                           build-orangepi4-lts-stage4.sh), booting this board's own
+#                           mainline rk3399-orangepi DTB + orangepi-rk3399_defconfig;
+#                           promoting the plain OPi 4 is a validation task, not a builder.
+#                           Other RK3399 boards (Rock Pi 4, NanoPi M4) each need their own
+#                           defconfig + DTB pair: that builder accepts one board only.
+#   OPi 3 (Allwinner H6)  — the 3 LTS revision has its own platform (orangepi3-lts);
+#                           the plain OPi 3 is likewise a validation task.
 #   OPi 4 Pro             — UNCONFIRMED SKU; folds into OPi 4 only IF proven RK3399.
 #
 # NOT ADDED — INFEASIBLE (no internally-consistent, --print-plan-clean recipe to even
 # gate; fails at recipe-authoring, so a preflight-gated EXPERIMENTAL would be dishonest):
 #   RPi 2 (BCM2836)          — 32-bit ARMv7; the whole rpi5 toolchain is aarch64-only.
 #   OPi 2 (Allwinner H3)     — 32-bit ARMv7; same aarch64-only blocker.
-#   RPi 6                    — does not exist (latest shipping Pi is the Pi 5, Jan-2026).
 #   OPi 6 / 6 Plus (CIX Sky1)— 2025 SoC, vendor-BSP/out-of-tree; no trustworthy mainline
 #                              u-boot/kernel/DTB to build a recipe against.
 
@@ -531,7 +559,39 @@ INFRA_SERVICES_CHOICES = ("tor", "egress-vpn", "workloadConsole", "anubis")
 OPTIONAL_SERVICES_BY_PLATFORM = {
     "x86": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
     "rpi5": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
+    # Orange Pi NODE roles (EXPERIMENTAL): the user-level set plus the two cluster-plane
+    # infra slugs. NOT tor / egress-vpn: those are host daemons the Orange Pi node image
+    # does not carry, and its builder refuses them (scripts/_node-role-lib.sh
+    # NODE_ROLE_UNSUPPORTED_HOST_SLUGS) rather than bake the cluster app alone.
+    "orangepi5": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
+    "orangepi4-lts": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
 }
+
+# The CLOSED SET of service names. OPTIONAL_SERVICES_CHOICES above is what the wizard
+# OFFERS; these are what the builders and the registry (specs/cluster/optional-services.yaml)
+# KNOW, which is the set a hand-written config's service list is checked against
+# (core/config_check.py). A name outside REGISTRY_SERVICES is not a service anywhere: the
+# x86 builder's validate_optional_services dies on it after dispatch and the rpi5 builder
+# (which has no validator) bakes nothing, so a typo ("akoma") built an image with no
+# Akkoma and said nothing. Mirrored from the x86 builder's three lines, which
+# tests/stack/test-optional-services-exclude.sh holds equal to the registry;
+# tests/test_config_check.py holds THESE equal to the builder's, so none can go stale.
+#   REGISTRY_SERVICES             every `slug:` in the registry
+#   BUILDER_SELECTABLE_SERVICES   the subset whose `buildGate:` lists a builder, i.e. the
+#                                 ones --optional-services/--exclude-services can bake
+#                                 (the rest are runtime-only or gate: none)
+#   BUILDER_DESELECTABLE_SERVICES the subset with a real `-<slug>` / `no-<slug>` spelling
+REGISTRY_SERVICES = (
+    "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
+    "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
+    "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
+    "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
+    "observability", "service-catalog-builder", "optional-services-operator")
+BUILDER_SELECTABLE_SERVICES = (
+    "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
+    "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",
+    "tor", "workloadConsole", "headwind", "attestation-server", "anubis")
+BUILDER_DESELECTABLE_SERVICES = ("anubis",)
 
 # --optional-services sentinels (mirror build-menu.sh's OPT_SERVICES + the builders):
 #   optional_services == []            -> emit nothing (builder default akkoma tuwunel phpbb)
@@ -571,6 +631,125 @@ BUILTIN_DEFAULT_SERVICES = ("akkoma", "tuwunel", "phpbb")
 USER_LEVEL_SERVICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "tube",
                        "character-studio", "character-forge")
 
+# The anubis (public proof-of-work gate) row is a TRI-STATE, not a tick (issue #384):
+#   ""    -> the build's own ENV policy decides (prod on, test off); emits nothing
+#   "on"  -> force ON  — the `anubis` slug in --optional-services
+#   "off" -> force OFF — the `-anubis` token in --optional-services (NEVER
+#            --exclude-services: both builders refuse that spelling for it, because
+#            subtraction cannot beat the ENV default)
+ANUBIS_SLUG = "anubis"
+ANUBIS_OFF_TOKEN = "-anubis"
+ANUBIS_CHOICES = ("", "on", "off")
+# The words BOTH faces show for those three values (the GUI combo's items, the TUI's
+# state column), kept beside the values so the two cannot spell them differently.
+ANUBIS_LABELS = {"": "Default", "on": "Force on", "off": "Force off"}
+
+
+def anubis_locked(optional_services) -> bool:
+    """Is the anubis choice locked at Default by a whole-set selection?
+
+    ``--optional-services ""`` (no services at all) and ``--all-services`` each REPLACE
+    the slug list the choice rides in, so on both faces the row is decided by the preset
+    and reads Default until the operator goes back to picking services one by one."""
+    svcs = [str(s) for s in (optional_services or [])]
+    return SERVICES_NONE in svcs or SERVICES_ALL in svcs
+
+
+def anubis_shown(cfg) -> str:
+    """The value ("", "on" or "off") a face should SHOW for ``cfg``: the field itself,
+    else what a pre-tri-state picker spelling already says (the ``anubis`` slug is Force
+    on, ``-anubis`` / ``no-anubis`` is Force off). ``_services_args`` lets the field beat
+    a contradicting spelling, so the field is read first."""
+    mode = ImageConfig._anubis_mode(getattr(cfg, "anubis", ""))
+    if mode:
+        return mode
+    svcs = [str(x) for x in (getattr(cfg, "optional_services", None) or [])]
+    if ANUBIS_OFF_TOKEN in svcs or "no-anubis" in svcs:
+        return "off"
+    return "on" if ANUBIS_SLUG in svcs else ""
+
+
+def client_class_role(role: str, platform: str) -> bool:
+    """True when ``role`` builds a CLIENT-class (desktop) image on ``platform`` — the
+    class whose builder accepts ``--optional-services`` but bakes no cluster GitOps tree
+    (build-x86 skips the specs/cluster copy for ROLE_CLIENT; build-rpi5's plan echoes
+    'n/a (role=desktop; no cluster GitOps tree baked)').
+
+    * x86 — every role NOT in X86_NODE_ROLES (laptop/chromebook/desktop and all the
+      standalone-* desktops);
+    * rpi5 — ONLY builder ``--role desktop`` (Studio id rpi5-desktop, RPI5_ROLE_MAP);
+      generic/pki/backend/frontend are cluster-node class, and standalone 'generic'
+      DOES bake the tree (G16), so it must NOT count as client.
+
+    Qt-free so the GUI Network page and the TUI Network step share ONE answer."""
+    p = platform or "x86"
+    if p == "rpi5":
+        return RPI5_ROLE_MAP.get(role, role) == "desktop"
+    if p == "x86":
+        return role not in X86_NODE_ROLES
+    return False
+
+
+def services_catalog(cfg) -> tuple:
+    """The optional-service slugs THIS image's builder accepts: the platform catalogue
+    (OPTIONAL_SERVICES_BY_PLATFORM), except an Orange Pi DESKTOP row, whose builder bakes
+    no cluster tree and refuses --optional-services (only its NODE roles take them)."""
+    plat = getattr(cfg, "platform", "") or "x86"
+    if plat in _OPI_NODE_PLATFORMS and getattr(cfg, "role", "") not in _ORANGEPI_NODE_ROLE_IDS:
+        return ()
+    return tuple(OPTIONAL_SERVICES_BY_PLATFORM.get(plat, ()))
+
+
+def services_picker_hidden(cfg) -> bool:
+    """True when the Network page hides the whole cluster-services picker — and with it
+    the anubis row — for ``cfg``: an unaffiliated image (no HugMesh plane at all) or a
+    standalone CLIENT-class desktop (no cluster tree is baked, so a selection would be
+    accepted and ignored). Standalone rpi5 'generic' is cluster-node class and is NOT
+    hidden: its builder bakes the tree, so the row applies there on both faces."""
+    platform = getattr(cfg, "platform", "") or "x86"
+    return bool(
+        getattr(cfg, "role", "") == UNAFFILIATED_ROLE
+        or getattr(cfg, "unaffiliated", False)
+        or (getattr(cfg, "mode", "") == "standalone"
+            and platform in PLATFORM_FIELD_SUPPORT.get("optional_services", (platform,))
+            and client_class_role(getattr(cfg, "role", ""), platform)))
+
+
+def with_service_slug(services, slug: str) -> list[str]:
+    """``services`` (an ImageConfig.optional_services value) with ``slug`` ADDED —
+    additively, the way a per-node infra toggle means it.
+
+    ``--optional-services`` is an ALLOW-LIST that REPLACES the builder's own default
+    (the builders' OPTIONAL_SERVICES default line), so a bare append is
+    only right when the list already names services. The three other shapes each
+    used to lose something without a word:
+
+    * ``[]`` (emit nothing, the builder default applies) -> ``["tor"]`` emitted
+      ``--optional-services tor`` and silently DROPPED akkoma/tuwunel/phpbb from the
+      node. It becomes the builder default plus the slug.
+    * ``[SERVICES_NONE]`` (the explicit "no optional services") -> ``["none", "tor"]``
+      emitted the literal slug ``none``. It becomes just the slug.
+    * ``[SERVICES_ALL, ...]`` -> ``--all-services`` expands to the USER-LEVEL set only,
+      which by construction excludes every infra slug, so the slug was dropped. It
+      becomes the user-level set spelled out, plus whatever else was listed, plus the
+      slug (both builders' own all-expansion keeps nothing beyond the user-level set).
+    """
+    svcs = [str(s) for s in (services or [])]
+    if slug in svcs:
+        return svcs
+    if svcs == [SERVICES_NONE]:
+        base: list[str] = []
+    elif SERVICES_ALL in svcs:
+        base = list(USER_LEVEL_SERVICES) + [
+            s for s in svcs if s not in (SERVICES_ALL, SERVICES_NONE)
+            and s not in USER_LEVEL_SERVICES]
+    elif not svcs:
+        base = list(BUILTIN_DEFAULT_SERVICES)
+    else:
+        base = svcs
+    return [*base, slug]
+
+
 # One line per service saying what ENABLING it does — the operator's "redo entire
 # services section" was in large part "these are eight slugs and I cannot tell what any
 # of them is". Keyed by the slug the builders parse, so the label and the emitted token
@@ -608,8 +787,9 @@ SERVICE_DESCRIPTIONS: dict[str, str] = {
     # (ImageConfig().env == "test"). Saying it "stays off on a test build" would be
     # false for the one action this row exists to perform.
     "anubis": "Anti-scraper proof-of-work gate in front of the public web routes. "
-              "Ticking it installs it on any build; left alone a prod build turns "
-              "it on by itself anyway and only a test build leaves it off.",
+              "Force on installs it on any build; Default leaves it to the build "
+              "(a prod build turns it on by itself, a test build leaves it off); "
+              "Force off keeps it out of a prod build.",
 }
 
 # Presentation grouping for the services surface: (group title, (slug, ...)). Ordered —
@@ -710,6 +890,37 @@ X86_NODE_ROLES = ("pki", "backend", "frontend", "backend-gpu", "omnibus", "edge-
 # bake_host_firewall(); rpi5:1000). Only x86 + rpi5 parse it.
 RELEASE_STATE_CHOICES = ("internal", "public")
 
+# "Go live when ready" (hugmesh-generator#1201): the hugmesh-go-live providers a domain
+# may be taken public through, unattended, once the mesh is healthy — the go-live
+# registry's ids (specs/usr/lib/hugmesh/go-live-providers.sh) WITHOUT tor-onion, which
+# the driver refuses to commit. tests/scripts/test-domain-golive-flag.sh pins this tuple
+# against scripts/_domain-golive-lib.sh and the registry. OPERATOR DECISION
+# (2026-11-25): choosing one at build time IS consent for that domain's unattended
+# go-live. Only x86 + rpi5 node images parse --domain-go-live.
+GO_LIVE_AT_READY_PROVIDERS = ("cloudflare-tunnel", "byo-domain", "duckdns",
+                              "tailscale-funnel", "router-portforward")
+#: Providers that need an API key / token, and what the Studio's masked field asks for.
+#: The value never enters a config, a manifest or an image: it is written onto the
+#: KEYS stick of each role that can be the public edge (core/golive_tokens.py).
+GO_LIVE_TOKEN_PROMPTS = {
+    "cloudflare-tunnel": "Cloudflare Tunnel token",
+    "duckdns": "DuckDNS or Cloudflare DDNS API token",
+}
+
+
+def go_live_problem(value: Any) -> str:
+    """'' when ``value`` is a valid ``go_live`` setting ("" = off, or a provider id),
+    else the sentence a loader raises."""
+    if value in ("", None):
+        return ""
+    if value == "tor-onion":
+        return ("go_live cannot be tor-onion: a Tor address needs no public flip "
+                "(use the domain's Tor front door)")
+    if value not in GO_LIVE_AT_READY_PROVIDERS:
+        return (f"go_live must be empty (off) or one of "
+                f"{'|'.join(GO_LIVE_AT_READY_PROVIDERS)}, got {value!r}")
+    return ""
+
 # Mesh-node identity provider (I6). Casdoor is the NATIVE DEFAULT: with idp left at
 # "casdoor" every argv, sysroot byte and test outcome is IDENTICAL to today (the #1
 # invariant). External mode is a CONFIG AXIS the two mesh-node builders
@@ -732,6 +943,27 @@ IDP_JWKS_SUFFIX = {
     "entra": "/discovery/v2.0/keys",
     "aws": "/.well-known/jwks.json",
     "oidc": "/.well-known/jwks",
+}
+
+# The placeholder hints every provider screen shows in its issuer / client-id / JWKS
+# line edits (the providers' real endpoint shapes). ONE table: the node wizard's IdP
+# page, the provider wizard and the local mesh's bootstrap tab all read it, so a
+# provider's hint cannot read differently on two screens. The JWKS hints are built from
+# IDP_JWKS_SUFFIX, so a hint cannot promise a path the derivation does not use.
+IDP_ISSUER_HINTS = {
+    "entra": "https://login.microsoftonline.com/<tenant-id>/v2.0",
+    "aws": "https://cognito-idp.<region>.amazonaws.com/<user-pool-id>",
+    "oidc": "https://id.example.org (the token `iss` value, exactly)",
+}
+IDP_CLIENT_HINTS = {
+    "entra": "the app registration's Application (client) ID",
+    "aws": "the Cognito app client id",
+    "oidc": "the OIDC client id registered for this mesh",
+}
+IDP_JWKS_HINTS = {
+    "entra": f"empty = <issuer>{IDP_JWKS_SUFFIX['entra']}",
+    "aws": f"empty = <issuer>{IDP_JWKS_SUFFIX['aws']}",
+    "oidc": f"empty = <issuer>{IDP_JWKS_SUFFIX['oidc']} (override if your provider differs)",
 }
 
 
@@ -798,9 +1030,20 @@ MANAGED_SERVICE_TIER3_BLOCKER = {
                  "re-architecture keeping <app>-mtls names; USB CA-custody has no managed analog",
 }
 
-# --kernel-flavor (jetson only): mainline (default) | l4t. The l4t BUILD is a stub that
-# hard-errors today, but the plan/matrix/--print-plan accept the axis (G36).
-KERNEL_FLAVOR_CHOICES = ("mainline", "l4t")
+# --kernel-flavor (jetson only). OFFERED: mainline (the builder default). REFUSED: l4t.
+# build-jetson-stage4.sh exits 1 on --kernel-flavor l4t by design: NVIDIA's L4T/BSP
+# kernel and CUDA userspace are EULA-gated downloads the builder does not fetch, and
+# their flash is an out-of-band tegraflash. An option that always exits non-zero is
+# not an option, so no channel offers it: the GUI shows it greyed with this reason and
+# the text menu lists it with the same reason but never selects it. The builder and
+# --print-plan still parse the axis (G36), so a plan-only check keeps working.
+KERNEL_FLAVOR_CHOICES = ("mainline",)
+KERNEL_FLAVOR_REFUSED = {
+    "l4t": ("not offered: the builder exits non-zero on it by design. NVIDIA's L4T "
+            "kernel and CUDA userspace are EULA-gated downloads it does not fetch; flash "
+            "them out of band (specs-jetson/installer/TEGRAFLASH.md). mainline builds, "
+            "without CUDA."),
+}
 
 # --secure-boot tri-state (x86 only; builder default is ON with a throwaway org key):
 #   "" -> leave the builder default   "on" -> --secure-boot   "off" -> --no-secure-boot (G5)
@@ -808,9 +1051,13 @@ SECURE_BOOT_CHOICES = ("", "on", "off")
 
 # Plaintext secrets that are NEVER persisted to a saved JSON config — they exist only
 # for the live command line (the builder hashes them at build time). user_password /
-# root_password are the x86 node FALLBACK credentials (G27); local_pass / luks_pass the
-# standalone/FDE ones.
-SECRET_FIELDS = ("local_pass", "luks_pass", "user_password", "root_password")
+# root_password are the legacy x86 node FALLBACK credentials (G27), which the builders
+# now ignore; local_pass / luks_pass the standalone/FDE ones.
+SECRET_FIELDS = ("local_pass", "luks_pass", "user_password", "root_password",
+                 # the Desktop step's extra local accounts' first-login passwords
+                 # (NAME:PASSWORD lines; core/desktop_spec.py) — staged to a 0600 file
+                 # at dispatch (--extra-local-pass-file), never argv, never saved.
+                 "extra_local_passes")
 
 
 # Mesh secrets store (issue #224): the HashiCorp Vault a cluster NODE seeds its
@@ -919,17 +1166,33 @@ CA_CERT_MAX_BYTES = 1 << 20             # 1 MiB: a CA bundle is kilobytes; refus
 #:   to a client build is discarded by the builder;
 #: * the per-domain Base CA is recorded-only everywhere (no builder parses a CA flag).
 #:
-#: What really decides a client's trust is keys-provision's bulk import
+#: What really decides a client's trust is keys-provision's certificate import
 #: (specs/etc/keys-provision/provision.sh: every KEYS/certs/*.crt and *.pem copied to
-#: /usr/local/share/ca-certificates, then update-ca-certificates) — mesh-wide, from the
-#: stick, never per domain. studio/tests/test_client_ca_inheritance.py pins all three
-#: facts against the scripts, so this sentence goes red the day one of them changes.
+#: /usr/local/share/ca-certificates, then update-ca-certificates) — mesh-wide, from
+#: the stick, never per domain. THE ENGINE'S SIDE OF THIS SENTENCE IS ISSUE #588: as
+#: merged in #645 the import was the tail of provision_files(), below that function's
+#: `jqe '.files' || return 0`, so a client stick (KEYS profile `host`, whose manifest
+#: has no `files` key) imported nothing and the note promised an import that did not
+#: run. The engine fix — the import as its own step, provision_certs, called from
+#: main() for every manifest, with executing pins (studio/tests/
+#: test_keys_provision_certs.py) and the container and client-image proofs — lands in
+#: the same change as this wording: the note is true of the engine only WITH that
+#: change, so the two must not be separated. gen-provision-keys.sh does not mint the CA
+#: for a client: given the CA certificate (--ca-cert, which the Domain CA keys step
+#: passes for every mesh node stick) it writes certs/cluster-ca.crt, and otherwise it
+#: tells the operator to copy it from the pki node, which is why the note says "the
+#: certificates you put there".
+#: studio/tests/test_client_ca_inheritance.py pins the text facts against the
+#: scripts, so this sentence goes red the day one of them changes.
 CLIENT_CA_INHERITANCE_NOTE = (
     "Certificate authorities on a Mesh desktop client: the image carries none of its "
     "own, so there is no per-domain CA to pick here and the Secrets store step is "
-    "skipped. At first boot keys-provision imports every certificate in the KEYS "
-    "stick's certs/ folder (*.crt and *.pem — the mesh's cluster-ca.crt among them) "
-    "into the system trust store, so this client trusts exactly the certificate "
+    "skipped. At first boot keys-provision imports every certificate you put in the "
+    "KEYS stick's certs/ folder (*.crt and *.pem — the mesh's cluster-ca.crt, which "
+    "gen-provision-keys.sh writes there when it is given the CA certificate (the "
+    "mesh's Domain CA keys step gives it to every node stick) and otherwise "
+    "gen-provision-keys.sh tells you to copy there from the pki node, and any other "
+    "CA) into the system trust store, so this client trusts exactly the certificate "
     "authorities on the stick you provision it with, for every domain it is tied to. "
     "(A Vault address would be ignored too: the builder drops --vault-addr on a "
     "client role — Vault/ESO seeding is a cluster-node first-boot step.)")
@@ -973,7 +1236,7 @@ def _der_parse_error(der: bytes) -> str:
     return ""
 
 
-def ca_cert_error(path: str) -> str:
+def ca_cert_error(path: str, osname: str | None = None) -> str:
     """The ONE fail-closed rule for ONE base CA certificate file: "" when the file is
     a PEM certificate, else a LAY-USER sentence naming what is wrong.
 
@@ -987,9 +1250,18 @@ def ca_cert_error(path: str) -> str:
     importable (see :func:`_der_parse_error`). Without that optional wheel a
     well-framed non-certificate is accepted, and the row then reads "could not read
     its fields" instead — honest, but weaker. It is never a TRUST decision either
-    way: nothing here copies the PEM into an image."""
+    way: nothing here copies the PEM into an image.
+
+    ``osname`` is ``os.name`` unless a test passes another."""
     if not path:
         return "no certificate file given"
+    if (osname or os.name) == "nt" and '"' in path:
+        # Explorer's "Copy as path" wraps the path in quotes. A Windows file name
+        # cannot hold one, so the sentence below ("moved, or a directory") was untrue
+        # for a file that is right there; name the quotes instead.
+        return (f"{os.path.basename(path.replace(chr(34), '')) or path}: the path has "
+                "quote marks around it (as Explorer's Copy as path adds); a Windows "
+                "path cannot contain them, so give it without the quotes")
     if not os.path.isfile(path):
         return (f"{os.path.basename(path) or path}: not a readable file "
                 "(moved, or a directory)")
@@ -1021,12 +1293,14 @@ def ca_cert_error(path: str) -> str:
             "(a DER/.der or PKCS#12 file needs converting to PEM first)")
 
 
-def describe_ca_cert(path: str) -> str:
+def describe_ca_cert(path: str, *, osname: str | None = None,
+                     frozen: bool | None = None) -> str:
     """A one-line 'subject · expires YYYY-MM-DD' for a PEM the caller already checked
     with :func:`ca_cert_error`, or a short honest stand-in when it cannot be read.
 
     python-cryptography is OPTIONAL (not in studio/requirements.txt): without it the
-    PEM is still structurally verified and the line says so instead of guessing."""
+    PEM is still structurally verified and the line says so instead of guessing.
+    ``osname``/``frozen`` are ``os.name``/``sys.frozen`` unless a test passes others."""
     try:
         with open(path, "rb") as fh:
             blocks = _pem_der_blocks(fh.read(CA_CERT_MAX_BYTES + 1)
@@ -1039,6 +1313,15 @@ def describe_ca_cert(path: str) -> str:
     try:
         from cryptography import x509                      # optional, see docstring
     except ImportError:
+        if frozen is None:
+            frozen = bool(getattr(sys, "frozen", False))
+        if frozen and (osname or os.name) == "nt":
+            # The MSI is a PyInstaller freeze without cryptography, and a frozen exe
+            # never imports from a Python the user could pip-install into, so
+            # "install python-cryptography" was advice nobody could follow there.
+            return f"PEM certificate, {len(blocks[0])} bytes DER{extra} " \
+                   "(this Windows build of the Studio does not include " \
+                   "python-cryptography, so it cannot show subject and expiry)"
         return f"PEM certificate, {len(blocks[0])} bytes DER{extra} " \
                "(install python-cryptography to show subject and expiry)"
     try:
@@ -1130,6 +1413,15 @@ _IMAGE_ONLY_PLATFORMS = ("frite", "jetson", "orangepi5", "orangepizero2", "orang
                          "orangepizero3", "orangepi3-lts", "orangepi4-lts")
 _X86 = ("x86",)
 _X86_RPI5 = ("x86", "rpi5")
+# The Orange Pi boards with cluster NODE roles (EXPERIMENTAL): their builders parse the
+# mesh's cluster choices (release state, games domain, optional services, IdP, Vault)
+# for a NODE role only and refuse them on the desktop, so those fields are in scope
+# there for the node class only (_OPI_NODE_CLASS_FIELDS below).
+_OPI_NODE_PLATFORMS = ("orangepi5", "orangepi4-lts")
+_X86_RPI5_OPI = _X86_RPI5 + _OPI_NODE_PLATFORMS
+# The builders that bake a DESKTOP/laptop image (x86 client + standalone roles, and the ARM
+# desktop boards): they parse --linux-firmware/--no-linux-firmware and --extra-drivers.
+_DESKTOP_HW_PLATFORMS = ("x86", "rpi5", "frite", "jetson", "orangepi5", "orangepi4-lts")
 
 # The builders whose MEDIA is chosen by --flavor (live | installer | both; default
 # "both") instead of by per-artifact ISO flags. Named once here because TWO separate
@@ -1157,7 +1449,7 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # host identity (-H/-T/-u) — all builders.
     "hostname": _ALL_PLATFORMS, "timezone": _ALL_PLATFORMS, "user": _ALL_PLATFORMS,
     # cluster / mesh identity.
-    "cluster_domain": _ALL_PLATFORMS, "games_domain": _X86_RPI5, "release_state": _X86_RPI5,
+    "cluster_domain": _ALL_PLATFORMS, "games_domain": _X86_RPI5_OPI, "release_state": _X86_RPI5_OPI,
     "person_role": _X86, "domains": _X86,
     # Tailscale root domain — every builder parses --superdomain (WS-SUPER-B bake);
     # emitted ONLY in mesh mode (see _superdomain_args), so it is EXCLUDED from the
@@ -1166,6 +1458,7 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     "superdomain": _ALL_PLATFORMS,
     # local account (compose without --standalone on ARM too, G28).
     "local_user": _ALL_PLATFORMS, "local_pass": _ALL_PLATFORMS,
+    "local_admin": _ALL_PLATFORMS,
     # node fallback creds (x86 only; rpi5's are deprecated no-ops).
     "user_password": _X86, "root_password": _X86,
     # standalone / capable / unaffiliated.
@@ -1174,9 +1467,18 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     "tailscale": _ALL_PLATFORMS, "sso": _X86,
     "headscale_version": _ALL_PLATFORMS, "tailscale_version": _ALL_PLATFORMS,
     "skip_tailscale": _ALL_PLATFORMS,
+    # headscale DERP: the public Tailscale map is an OPT-IN next to the embedded relay
+    # (every builder parses --headscale-public-derp; docs/HEADSCALE-DERP.md).
+    "headscale_public_derp": _ALL_PLATFORMS,
+    # Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): only the x86 and
+    # rpi5 builders can bake Tor; every other builder parses the flag and refuses a Tor
+    # transport, so the Studio never emits it there.
+    "mesh_control_transport": _X86_RPI5,
     # hardware.
     "gpu_driver": _X86, "nvidia_cuda": _X86, "kernel_builtin": _X86,
     "enable_wifi": _ALL_PLATFORMS, "enable_bluetooth": _ALL_PLATFORMS,
+    # desktop firmware + "Additional drivers" (scripts/_extra-drivers-lib.sh).
+    "linux_firmware": _DESKTOP_HW_PLATFORMS, "extra_drivers": _DESKTOP_HW_PLATFORMS,
     # branding assets (x86 only).
     "theme": _X86, "branding_dir": _X86, "wallpaper": _X86, "grub_background": _X86,
     "grub_theme": _X86, "login_background": _X86, "brand_logo": _X86, "accent_color": _X86,
@@ -1193,18 +1495,19 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     "edge_ai_tts": _X86_RPI5,
     # mesh-node identity provider (I6) — the two node builders only. Casdoor
     # default emits nothing; the probe uses an external combo (multi-key entry).
-    "idp": _X86_RPI5, "idp_issuer": _X86_RPI5, "idp_client_id": _X86_RPI5,
-    "idp_jwks": _X86_RPI5,
+    "idp": _X86_RPI5_OPI, "idp_issuer": _X86_RPI5_OPI, "idp_client_id": _X86_RPI5_OPI,
+    "idp_jwks": _X86_RPI5_OPI,
     # mesh secrets store (#224) — the two node builders bake /etc/hugmesh/vault.conf;
     # the empty address emits nothing (byte-identity), so the probe supplies one.
     # vault_external_addr (#335) rides the same two builders and the same rule.
     # base_ca_certs / domain_ca are ABSENT on purpose: they emit no flag anywhere, so
     # a capability-table entry would claim a builder surface that does not exist.
-    "vault_addr": _X86_RPI5, "vault_external_addr": _X86_RPI5,
+    "vault_addr": _X86_RPI5_OPI, "vault_external_addr": _X86_RPI5_OPI,
     # tor / character-studio / character-forge / services.
     "tor_onion_service": _X86, "character_studio": _X86_RPI5,
     "character_forge": _X86_RPI5,
-    "optional_services": _X86_RPI5, "exclude_services": _X86_RPI5, "enable_games": _X86_RPI5,
+    "optional_services": _X86_RPI5_OPI, "exclude_services": _X86_RPI5_OPI,
+    "enable_games": _X86_RPI5_OPI, "anubis": _X86_RPI5_OPI,
     # managed backing services (I8/M2) — the two node builders parse --managed-service;
     # a mesh-node cluster concern, so scoped to the only builders that bake a cluster tree.
     "managed_services": _X86_RPI5,
@@ -1235,10 +1538,15 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     "uboot_url": _UBOOT_PLATFORMS, "uboot_defconfig": _UBOOT_PLATFORMS, "skip_uboot": _UBOOT_PLATFORMS,
     # build plumbing.
     "skip_kernel": _ALL_PLATFORMS, "skip_clean": _ALL_PLATFORMS, "build_subdir": _ALL_PLATFORMS,
-    "seed_url": _ALL_PLATFORMS, "version": _ALL_PLATFORMS, "release_tag": _X86,
+    "seed_url": _ALL_PLATFORMS, "version": _ALL_PLATFORMS, "release_tag": _X86_RPI5_OPI,
     "distdir": _X86, "extra_packages": _ARM_PLATFORMS,
     # user package deltas — parsed identically by all six builders (WS-BUILDER flip).
     "packages_add": _ALL_PLATFORMS, "packages_drop": _ALL_PLATFORMS,
+    # the Desktop step (core/desktop_spec.py -> scripts/_desktop-config-lib.sh): parsed by
+    # the six DESKTOP-producing builders; desktop class only (FIELD_SCOPE below).
+    # extra_local_passes is ABSENT on purpose (like domain_ca): it is a secret that only
+    # ever reaches a builder as a 0600 FILE staged at dispatch, never as a field's flag.
+    "desktop_spec": ("x86", "rpi5", "jetson", "frite", "orangepi5", "orangepi4-lts"),
 }
 
 # Fields delivered OUT-OF-BAND — never a builder CLI flag on any platform, so absent
@@ -1284,12 +1592,23 @@ NON_ARGV_FIELDS = ("headscale_url", "pentest", "hw_profile",
                    "login_footer_hidden", "login_footer_size", "login_footer_bg",
                    "login_footer_text",
                    "login_bg_effect",
+                   # #654: the superbrand's shape/decoration ride the same channel,
+                   # and the brand record is a Studio-side path until the builders
+                   # parse --brand-record (see ImageConfig.brand_record).
+                   "login_style", "login_decor", "brand_record",
                    "additional_domains", "configure_users", "qemu_device_tests",
                    # #495: which domains have been through their Services page. Pure
                    # wizard-flow bookkeeping for the build/mesh-start gate — saved with
                    # the config so re-opening one you already configured does not
                    # refuse, and emitted nowhere.
-                   "domain_services_reviewed")
+                   "domain_services_reviewed",
+                   # The pki node's LAN address + the operator's "it is fixed"
+                   # confirmation (core/pki_lan.py): the KEYS channel
+                   # (gen-provision-keys.sh --pki-ip), never a builder argv.
+                   "pki_lan_ip", "pki_lan_ip_fixed",
+                   # mesh control over Tor: the consent to mint the control onion key
+                   # here (KEYS channel: gen-provision-keys.sh --mesh-control-onion-mint).
+                   "mesh_control_onion_mint")
 
 
 # ── role-class capability layer (Qt-free; BESIDE PLATFORM_FIELD_SUPPORT, NEVER inside
@@ -1312,6 +1631,16 @@ _STANDALONE_DESKTOP_ROLES = ("standalone-thin", "standalone-thick", UNAFFILIATED
 # rpi5-desktop / jetson-desktop are the two COMPOSITE ids (a platform mangled into
 # the role string) that survive this change; see RPI5_ROLE_MAP above.
 _ARM_DESKTOP_ROLES = ("rpi5-desktop", "jetson-desktop", "frite", "orangepi5", "orangepi4-lts")
+# The Studio role ids that are cluster NODE roles on the Orange Pi node-axis boards
+# (orangepi5: pki/backend/frontend/omnibus; orangepi4-lts: frontend). Their desktop
+# keeps the board id as its role id ("orangepi5"/"orangepi4-lts"), unchanged.
+_ORANGEPI_NODE_ROLE_IDS = ("pki", "backend", "frontend", "omnibus")
+# The cluster-choice fields an Orange Pi NODE role emits (_orangepi_node_cluster_args)
+# and its DESKTOP does not: node-class only on _OPI_NODE_PLATFORMS (FIELD_SCOPE).
+_OPI_NODE_CLASS_FIELDS = ("games_domain", "release_state", "idp", "idp_issuer",
+                          "idp_client_id", "idp_jwks", "vault_addr", "vault_external_addr",
+                          "optional_services", "exclude_services", "enable_games", "anubis",
+                          "release_tag")
 DESKTOP_ROLES = X86_CLIENT_ROLES + _STANDALONE_DESKTOP_ROLES + _ARM_DESKTOP_ROLES
 # Cluster-node / headless-appliance family (root-encrypted infra). X86_NODE_ROLES already
 # covers pki/backend/frontend/backend-gpu/omnibus/edge-ai (x86 AND rpi5 share
@@ -1506,7 +1835,10 @@ _BD_BUNDLE_SOURCE = BuilderDefault(
 # Studio must not invent one. test_field_scope.py derives this set from the builder scripts
 # and asserts equality, so a builder that grows or loses a role-class concept fails here
 # rather than letting the tuple go stale into a fiction.
-_STANDALONE_CLASS_GATED_PLATFORMS = ("x86", "rpi5")
+# The two Orange Pi node-axis builders joined on 2026-10-21: their node roles refuse
+# --standalone (a cluster node joins the mesh) while their desktop composes it, exactly
+# the rpi5 split, and they now carry ROLE_CLIENT for it.
+_STANDALONE_CLASS_GATED_PLATFORMS = ("x86", "rpi5", "orangepi5", "orangepi4-lts")
 
 # The CLUSTER-IDENTITY trio — the three fields NetworkPage's "Identity & domain"
 # collapsible collects (network.py:494/:499/:504: "Public apex domain", "Games domain",
@@ -1541,10 +1873,22 @@ _CLUSTER_PLANE_MODE_GATED_PLATFORMS = ("x86",)
 # deliberately undeclared: a scope nothing reads would be policy with no effect. They land
 # with their enforcement, not before.
 _FIELD_SCOPE_OVERRIDES: dict[str, FieldScope] = {
+    # The mesh's cluster choices on the Orange Pi node boards: a NODE role bakes them,
+    # the Orange Pi DESKTOP bakes no cluster tree and its builder refuses the flags. The
+    # class rule applies on those two builders only (x86/rpi5 keep their own rules).
+    **{f: FieldScope(platforms=_FIELD_PLATFORMS[f], classes=("node",),
+                     class_platforms=_OPI_NODE_PLATFORMS)
+       for f in _OPI_NODE_CLASS_FIELDS},
     **{f: FieldScope(platforms=_FIELD_PLATFORMS[f], classes=("desktop",))
        for f in THEME_FIELDS},
     **{f: FieldScope(platforms=_FIELD_PLATFORMS[f], classes=("desktop",))
        for f in HOME_DESKTOP_FIELDS},
+    # the Desktop step: a node role builds no desktop, and its builder refuses the flags
+    # (frite has no role class: its builder decides by --desktop light|none, which
+    # core/desktop_spec.applies() mirrors, so the class rule stays off that builder)
+    "desktop_spec": FieldScope(platforms=_FIELD_PLATFORMS["desktop_spec"], classes=("desktop",),
+                               class_platforms=("x86", "rpi5", "jetson", "orangepi5",
+                                                "orangepi4-lts")),
     # --standalone means "no mesh/SSO, local user logs in with a build-time password". It is
     # a DESKTOP posture: a NODE has no local desktop session to log into. The x86 builder
     # still PARSES it on a node role, which is
@@ -1618,8 +1962,13 @@ _FIELD_SCOPE_OVERRIDES: dict[str, FieldScope] = {
     # CLIENT alike (_x86_args:3582-3584 emits it outside the `role not in X86_NODE_ROLES`
     # gate that --person-role/--domains sit behind), so a class rule here would be an
     # invented constraint of exactly the kind FieldScope's docstring warns about.
+    # ...EXCEPT on the Orange Pi node boards, where --games-domain / --release-state are
+    # parsed for a NODE role only (the Orange Pi desktop refuses them): there the class
+    # rule is real, so it rides class_platforms exactly like _OPI_NODE_CLASS_FIELDS above.
     **{f: FieldScope(platforms=_FIELD_PLATFORMS[f], modes=_CLUSTER_PLANE_MODES,
-                     mode_platforms=_CLUSTER_PLANE_MODE_GATED_PLATFORMS)
+                     mode_platforms=_CLUSTER_PLANE_MODE_GATED_PLATFORMS,
+                     **({"classes": ("node",), "class_platforms": _OPI_NODE_PLATFORMS}
+                        if f in _OPI_NODE_CLASS_FIELDS else {}))
        for f in _CLUSTER_IDENTITY_FIELDS},
 }
 
@@ -1650,8 +1999,24 @@ def rpi_boards_for_role(role: str) -> tuple[str, ...]:
     role (pki/be/fe, generic) may target rpi5/rpi4 ONLY — rpi3's 1GB RAM cannot host the
     hardened SELinux/containerd/kubelet stack, and build-rpi5-stage4.sh hard-errors that
     combo. Keeping rpi3 out of the node picker mirrors the builder's own contract so a
-    Studio/menu selection can never dead-end in that hard-error (honesty rule)."""
-    return RPI_BOARDS if image_class("", role) == "desktop" else RPI_NODE_BOARDS
+    Studio/menu selection can never dead-end in that hard-error (honesty rule). A node
+    role whose RAM floor a board is never sold with is kept off that board too: omnibus
+    (16 GB) is offered on rpi5 only, because a Pi 4 has 8 GB at most and the builder
+    refuses it (roles.board_fits_role)."""
+    if image_class("", role) == "desktop":
+        return RPI_BOARDS
+    return tuple(b for b in RPI_NODE_BOARDS if roles.board_fits_role(role, b))
+
+
+def orangepi_flavors_for_role(platform: str, role: str) -> tuple[str, ...]:
+    """The --flavor choices to OFFER for an Orange Pi node-axis board (orangepi5 /
+    orangepi4-lts) and ``role``. A cluster NODE role is INSTALLER-only: the live flavor
+    runs from RAM with no persistence, and build-orangepi5-stage4.sh /
+    build-orangepi4-lts-stage4.sh refuse ``--flavor live|both`` for a node. The
+    desktop keeps every flavor. Same honesty rule as rpi_boards_for_role: a picker
+    never offers a combination the builder hard-errors."""
+    flavors = {"orangepi5": ORANGEPI5_FLAVORS, "orangepi4-lts": ORANGEPI4LTS_FLAVORS}[platform]
+    return ("installer",) if role in _ORANGEPI_NODE_ROLE_IDS else flavors
 
 
 def x86_desktop_axis(role: str) -> tuple[str, ...]:
@@ -1860,6 +2225,57 @@ def local_login_applies(cfg: "ImageConfig") -> bool:
     collects the secret only while the surface applies."""
     return (image_class(cfg.mode, cfg.role) == "desktop"
             or field_in_scope("standalone", cfg))
+
+
+def standalone_login_required(cfg) -> bool:
+    """Is the build-time local password the ONLY way into this image?
+
+    True where the builder sets ``STANDALONE=true`` on a DESKTOP: the x86 standalone-*
+    roles (their builder arm presets it, ``role_presets_standalone``) and a
+    desktop-class image carrying the composable ``--standalone`` flag. That image has
+    no KEYS stick, no SSO and a LOCKED root, and its first boot (specs/etc/local.d/
+    01-firstboot.start.tmpl, local-account block — which applies the hash on EVERY
+    image, standalone or not) creates ``--local-user`` with the hash of
+    ``--local-pass``. Only REQUIRED here: with no password a standalone image mints a
+    random one-time password and
+    prints it to /dev/console — behind the graphical greeter, where nobody reads it —
+    so the image cannot be logged in to.
+
+    NOT the headless ``--standalone`` appliances (orangepizero2/-2w/-zero3/-3-lts):
+    their console IS the login surface (serial), so the one-time password printed
+    there is a usable first login and they keep building without one.
+
+    Tolerant ``getattr``: pages hand this ImageConfigs and worklist rows alike."""
+    role = getattr(cfg, "role", "") or ""
+    if role_presets_standalone(role):
+        return True
+    return (bool(getattr(cfg, "standalone", False))
+            and image_class(getattr(cfg, "mode", "") or "", role) == "desktop")
+
+
+def standalone_login_problem(cfg) -> str:
+    """Why this config must not be BUILT as it stands, or "" when it may.
+
+    The blocking half of ``standalone_login_required``: a standalone image with no
+    local user or no local password would boot to a greeter nobody can pass (the
+    2026-10-30 standalone-thick x86 session, whose password was lost on top of this,
+    is the operator report this guards). Rendered by HomePage inline and returned by
+    BuildDriver.preflight(), which is what the Review page's Continue button and
+    ProgressPage's dispatch both refuse on — so a config loaded from disk, whose
+    ``local_pass`` was blanked when it was saved (SECRET_FIELDS), is refused too."""
+    if not standalone_login_required(cfg):
+        return ""
+    if not (getattr(cfg, "local_user", "") or "").strip():
+        return ("This standalone image has no login account: set Local User on the "
+                "'Home Folder, Encryption, and Login' step. Root is locked and there is no KEYS stick "
+                "or SSO, so that account is the only way in.")
+    if not getattr(cfg, "local_pass", ""):
+        return ("Set the Login Password on the 'Home Folder, Encryption, and Login' step: it is the "
+                "password you log in with on this standalone image. It is not saved "
+                "with the config, so a reloaded config needs it typed again. Root is "
+                "locked and there is no KEYS stick or SSO, so without it nobody can "
+                "log in.")
+    return ""
 
 
 def external_media_applies(cfg: "ImageConfig") -> bool:
@@ -2107,8 +2523,8 @@ _BUILDER_DEFAULT_USER = {
 def default_local_user() -> str:
     """The Studio default for ``local_user``: the INVOKING user, per call.
 
-    Was the literal ``"magus"`` — the original operator's account baked into every
-    default x86 argv (``--local-user magus``) on any machine the Studio ran on.
+    Was a literal account name — the original operator's own, baked into every
+    default x86 argv (``--local-user <that name>``) on any machine the Studio ran on.
     ``getpass.getuser()`` honours LOGNAME/USER before falling back to the uid's
     passwd entry; the except arm covers the (bare-container) case where neither
     exists. Every predicate that asks "was the account name customized off the
@@ -2118,11 +2534,23 @@ def default_local_user() -> str:
     NOT consulted on the worker spec channel in practice: ``to_dict``/``save`` pin
     every field via ``asdict``, so a materialized IMAGE_SPEC_JSON always carries
     ``local_user`` explicitly and ``from_dict`` assigns it verbatim.
+
+    FOLDED INTO A LOGIN NAME. The account name is the host's, the value is the
+    IMAGE's login, and validate_username() holds it to ``[a-z_][a-z0-9_-]{0,31}``.
+    Windows account names are routinely capitalised or contain spaces ("Alex",
+    "Jane Doe"), so the unfolded default failed that allowlist on every real Windows
+    machine: ``--print-specs`` and every build command exited 2 before doing anything
+    (measured on Windows 11 with the 0.3.0-beta.1 MSI; the CI runner's account,
+    ``runneradmin``, happens to be legal, which is why the release job never saw it).
+    A name that is already legal comes back unchanged.
     """
     try:
-        return getpass.getuser()
+        name = getpass.getuser()
     except Exception:
         return "user"
+    login = re.sub(r"[^a-z0-9_-]", "", name.strip().lower())
+    login = re.sub(r"^[^a-z_]+", "", login)[:32]
+    return login or "user"
 
 
 def derive_hostname(cfg: "ImageConfig") -> str:
@@ -2730,6 +3158,17 @@ def strip_platform_unsupported(cfg: "ImageConfig") -> list[str]:
             continue
         if _reset_field(cfg, fld):
             cleared.append(fld)
+    # An INFRA slug this platform's builder cannot bake (tor / egress-vpn on an Orange Pi
+    # node: host daemons that image does not carry, and its builder refuses them) is
+    # dropped from a mesh-wide selection that reached this row, exactly like the
+    # worklist's per-node infra fold drops a slug the platform cannot express.
+    catalog = OPTIONAL_SERVICES_BY_PLATFORM.get(plat)
+    if catalog is not None and cfg.optional_services:
+        kept = [s for s in cfg.optional_services
+                if not (s in INFRA_SERVICES_CHOICES and s not in catalog)]
+        if kept != list(cfg.optional_services):
+            cfg.optional_services = kept
+            cleared.append("optional_services")
     return cleared
 
 
@@ -2747,11 +3186,55 @@ DOMAIN_IDP_SUPERDOMAIN = "superdomain"
 DOMAIN_IDP_OWN = "own"
 DOMAIN_IDP_CHOICES = (DOMAIN_IDP_SUPERDOMAIN, DOMAIN_IDP_OWN)
 
+# A GitHub organisation SLUG (the per-domain ``Domain.github_org`` field, read by the
+# Go-Live "Export to GitHub org" step): letters, digits and single hyphens, no leading
+# or trailing hyphen, at most 39 characters — GitHub's own login rule. The slug is the
+# ONLY thing ever stored: the export signs in with the person's own ``gh`` login at
+# run time (a pointer, never a token copy).
+GITHUB_ORG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+
+
+def github_org_problem(slug) -> str:
+    """Why ``slug`` cannot be a GitHub organisation; "" when it can. Empty is fine:
+    no org is the default, and every config written before the field existed
+    carries exactly that."""
+    if slug is None:
+        return ""
+    if not isinstance(slug, str):
+        return f"GitHub org must be text, got {slug!r}"
+    s = slug.strip()
+    if not s:
+        return ""
+    if len(s) > 39:
+        return f"GitHub org {s!r} is longer than 39 characters"
+    if not GITHUB_ORG_RE.match(s):
+        return (f"not a GitHub org slug: {s!r} (letters, digits and single hyphens, "
+                "no leading or trailing hyphen)")
+    return ""
+
+
+#: The default brand id of a public name (hugmesh-generator#654, D4): the DNS name with
+#: every run of non-[a-z0-9] turned into one dash ("acme.example" -> "acme-example") —
+#: the rule own_casdoor.slug has always used for the tenant key, the Tor key folder and
+#: the compose service names, so a record without stored ids keeps the ids its running
+#: mesh already uses.
+_BRAND_ID_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def default_brand_id(name: str) -> str:
+    return _BRAND_ID_SLUG_RE.sub("-", (name or "").strip().lower()).strip("-")
+
 
 @dataclass
 class Domain:
     name: str = ""
     title: str = ""
+    # The brand's one id (#654, D4): the text the registry's nsPrefix, an own-sign-in
+    # brand's tenant key, the Tor key-folder name, the certificate list's brand column
+    # and the Vault path segment all share. "" (every pre-#654 row) = the default
+    # derived from ``name`` (default_brand_id), which is what every consumer derived
+    # for itself before; brand_model.brand_id reads it. OMIT-WHEN-EMPTY when saved.
+    id: str = ""
     # Worklist entry-id refs this domain attaches to (f"{role}.{platform}"); empty =
     # attach to every eligible image. Legacy `games: bool` was DROPPED — from_dict
     # migrates a truthy games into optional_services += ["games"] (games never reached
@@ -2765,6 +3248,578 @@ class Domain:
     # saved config/manifest == superdomain (_domain_from_dict normalizes), and
     # both manifest emitters OMIT the default so pre-#47 bytes never change.
     idp: str = DOMAIN_IDP_SUPERDOMAIN
+    # Does this domain get its OWN Tor v3 onion (hugmesh-generator#582, operator
+    # decision 68 = A on #347)? ``tor`` is the ONE infra slug that became per-domain:
+    # a Tor domain is its own HiddenService stanza fronting the SAME gateway, and the
+    # gateway tells the domains apart by the onion Host (hugmesh-gateway#38's host
+    # map). It needs Tor on the node / mesh (the node-plane ``tor`` selection) to do
+    # anything — see core/domain_services.tor_front_door_state. Manifest emission is
+    # OMIT-WHEN-FALSE, like ``idp``, so every pre-#582 manifest keeps its bytes. A
+    # legacy ``"tor"`` in ``optional_services`` (the pre-#227 freeform cell, a slot no
+    # builder ever read) MOVES here at load — the ``games`` precedent.
+    tor: bool = False
+    # The brand record (hugmesh-generator#654, D5/D7/D10). Three keys that every copy
+    # site carries by the FIELD LIST (``DOMAIN_FIELDS``), never by a literal key list,
+    # so a field added here reaches the manifest, the local mesh, the saved mesh and
+    # the fleet without a change at any of them. All three are OMIT-WHEN-EMPTY in
+    # every saved shape, so a row that uses none keeps its pre-#654 bytes.
+    #
+    # ``look``: ONLY the look fields this brand changes (brand_model.LOOK_KEYS); the
+    # superbrand's default supplies the rest (brand_model.effective_look).
+    look: dict[str, Any] = field(default_factory=dict)
+    # ``ways``: how this brand is reached, written through ONE function
+    # (brand_model.set_ways): {"internal_name": str, "public": {"provider", "inputs",
+    # "token_file"}}. The Tor way is the ``tor`` field above — one field, one writer.
+    ways: dict[str, Any] = field(default_factory=dict)
+    # ``issuer_port``: the published host port of an own-sign-in brand's Casdoor,
+    # STORED here and never recomputed from the row's position (D4): removing or
+    # reordering a brand must not move another brand's issuer. 0 = not allocated
+    # (a brand that signs in through the superbrand, or a pre-#654 row).
+    issuer_port: int = 0
+    # The GitHub organisation this domain's repositories are EXPORTED to by the
+    # Go-Live "Export to GitHub org" step (core/org_export.py): an org SLUG
+    # (``GITHUB_ORG_RE``), never a token. "" — the default, and every config from
+    # before the field existed — means the step does not apply to this domain at
+    # all. OMIT-WHEN-EMPTY on every saved shape, like ``tor``, so an untouched
+    # config, record and manifest keep their bytes.
+    github_org: str = ""
+    # This domain's OWN identity-provider settings (2026-10-21, per-domain sign-in):
+    # {"provider", "issuer", "client_id", "jwks"} — the same four values the mesh-wide
+    # provider carries (ImageConfig.idp / idp_issuer / idp_client_id / idp_jwks), and
+    # validated by the same rules (``signin_problems``). EMPTY — the default and every
+    # row written before the field existed — INHERITS: a ``superdomain`` row signs in
+    # through the mesh's central provider, whatever that is, and an ``own`` row runs
+    # its own Casdoor exactly as before. Only an ``own`` row may carry settings, and
+    # only an external provider (entra/aws/oidc) needs them: that brand then trusts its
+    # own external issuer — one more ``<issuer>=<brand id>`` pair in the gateways'
+    # tenancy registry (hugmesh-gateway DomainRegistry: one issuer, one brand) — and
+    # no Casdoor is stood up for it. Written through ONE function,
+    # ``set_domain_signin``; read through ``effective_signin``. OMIT-WHEN-EMPTY.
+    idp_settings: dict[str, Any] = field(default_factory=dict)
+    # Which ways of signing in this domain OFFERS its people (hugmesh-generator#1107,
+    # operator decision 2026-11-13): a subset of SIGNIN_METHODS, in that order. EMPTY —
+    # the default and every row written before the field existed — is password only
+    # (DEFAULT_SIGNIN_METHODS), today's behaviour; no row inherits another's. Only a
+    # domain that signs in through Casdoor (the mesh's or its own) carries any: an
+    # external provider decides its own ways. Written through ONE function,
+    # ``set_domain_signin_methods``; read through ``effective_signin_methods``.
+    # OMIT-WHEN-EMPTY, so every earlier row keeps its bytes.
+    signin_methods: list[str] = field(default_factory=list)
+    # "Go live when ready" (hugmesh-generator#1201): the go-live provider this domain is
+    # taken public through, UNATTENDED, once the mesh's node has booted and its pods are
+    # ready (/usr/sbin/hugmesh-go-live-at-ready on the public-edge node). "" = off, the
+    # default: the domain goes live only when a person runs go-live. One of
+    # GO_LIVE_AT_READY_PROVIDERS otherwise. Choosing it at build time IS the consent
+    # (operator decision 2026-11-25). A provider's API key is NOT stored here — it lives
+    # only in memory (core/golive_tokens.py) until it is written onto the KEYS sticks.
+    # OMIT-WHEN-EMPTY, so every earlier row keeps its bytes.
+    go_live: str = ""
+
+
+#: Every field a brand row carries, in declaration order — THE key list every copy
+#: site reads. A site that spells its own list is the defect brand_model.COPY_SITES
+#: and the mutation battery exist to catch.
+DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
+
+#: Row keys left out of every SAVED shape when they are empty/false/zero, so a row
+#: that does not use them is written exactly as before the field existed.
+DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
+                                           "github_org", "idp_settings",
+                                           "signin_methods", "go_live")
+
+
+# ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
+#: The keys ``Domain.idp_settings`` may hold, in display order.
+DOMAIN_IDP_SETTINGS_KEYS: tuple[str, ...] = ("provider", "issuer", "client_id", "jwks")
+
+#: Where a domain's effective sign-in comes from (``DomainSignIn.source``).
+SIGNIN_FROM_MESH = "mesh"                # superdomain row: the mesh's central provider
+SIGNIN_OWN_CASDOOR = "own-casdoor"       # own row, no settings: its own Casdoor
+SIGNIN_OWN_EXTERNAL = "own-external"     # own row with an external provider
+
+SIGNIN_SOURCE_WORDS = {
+    SIGNIN_FROM_MESH: "inherited from the mesh's sign-in",
+    SIGNIN_OWN_CASDOOR: "this domain's own Casdoor",
+    SIGNIN_OWN_EXTERNAL: "this domain's own external provider",
+}
+
+#: What the image route's Domains step says about an 'Own' sign-in, in the window and
+#: the text screen alike: ImageConfig.to_cli_args passes no per-domain sign-in to any
+#: builder, the row rides the mesh manifest only, and the casdoor-domains element writer
+#: that would read it is not built (docs/DOMAIN-IDP.md). The domain's Identity tab says
+#: the same in full (tui/brand_step.SIGNIN_NOT_APPLIED).
+OWN_SIGNIN_NOT_APPLIED_ON_IMAGE = (
+    "Not applied by a built image yet: an Own choice is kept with this configuration "
+    "and the domain signs in through the mesh until the cluster side is built "
+    "(docs/DOMAIN-IDP.md).")
+
+
+# ── per-domain sign-in METHODS (hugmesh-generator#1107) ─────────────────────────────
+#: The ways a domain can offer its people to sign in, in canonical (display) order.
+SIGNIN_METHODS: tuple[str, ...] = ("password", "google", "discord")
+#: What a row with no list offers: password only (every row before #1107).
+DEFAULT_SIGNIN_METHODS: tuple[str, ...] = ("password",)
+SIGNIN_METHOD_LABELS = {"password": "Password", "google": "Google", "discord": "Discord"}
+#: What every screen says beside the methods until the cluster side reads them.
+SIGNIN_METHODS_NOT_APPLIED = (
+    "Kept with this configuration, not applied yet: sign-in still offers a password "
+    "only, until the login page and user-bff read this list "
+    "(hugmesh-generator#1107).")
+#: Why a domain with an external provider offers no choice of methods.
+SIGNIN_METHODS_EXTERNAL = ("this domain signs in through an external provider, which "
+                           "decides its own ways to sign in")
+
+
+def signin_methods_problem(methods) -> str:
+    """Why ``methods`` is not a usable list of sign-in methods ("" when it is). None
+    and [] are the default (password only); anything else must be a list of
+    SIGNIN_METHODS names, each at most once."""
+    if methods is None:
+        return ""
+    if not isinstance(methods, (list, tuple)):
+        return f"signin_methods must be a list, got {methods!r}"
+    seen: set[str] = set()
+    for m in methods:
+        if not isinstance(m, str) or m not in SIGNIN_METHODS:
+            return (f"signin_methods: unknown sign-in method {m!r} (known: "
+                    f"{', '.join(SIGNIN_METHODS)})")
+        if m in seen:
+            return f"signin_methods: {m!r} is listed twice"
+        seen.add(m)
+    return ""
+
+
+def clean_signin_methods(methods) -> list[str]:
+    """The STORED form of a valid list: canonical order, and [] for the default (so a
+    row that says password only keeps its pre-#1107 bytes)."""
+    chosen = [m for m in SIGNIN_METHODS if m in set(methods or ())]
+    return [] if tuple(chosen) == DEFAULT_SIGNIN_METHODS else chosen
+
+
+def effective_signin_methods(methods) -> list[str]:
+    """What a stored list MEANS: [] (or None) is the default, password only."""
+    chosen = [m for m in SIGNIN_METHODS if m in set(methods or ())]
+    return chosen or list(DEFAULT_SIGNIN_METHODS)
+
+
+def set_domain_signin_methods(row, methods, mesh=None) -> list[str]:
+    """THE ONE WRITER of a domain's sign-in methods, for every screen. Refuses an
+    unknown method, an empty choice (a domain nobody can sign in to) and a domain
+    whose sign-in is an external provider; nothing is written when there is a
+    problem. Accepts a Domain or a recorded row dict."""
+    methods = list(methods or ())
+    problem = signin_methods_problem(methods)
+    if problem:
+        return [problem]
+    if not methods:
+        return ["choose at least one way to sign in; a domain with none could not be "
+                "signed in to"]
+    name = (_row_get(row, "name", "") or "").strip()
+    if effective_signin(row, mesh).provider != "casdoor":
+        return [f"domain {name}: {SIGNIN_METHODS_EXTERNAL}" if name
+                else SIGNIN_METHODS_EXTERNAL]
+    clean = clean_signin_methods(methods)
+    if isinstance(row, dict):
+        if clean:
+            row["signin_methods"] = clean
+        else:
+            row.pop("signin_methods", None)
+    else:
+        row.signin_methods = clean
+    return []
+
+
+class DomainSignIn(NamedTuple):
+    """A domain's EFFECTIVE sign-in (``effective_signin``). ``issuer`` is "" when the
+    path that starts the mesh derives it (the central Casdoor, or the domain's own
+    Casdoor: core/own_casdoor.issuer_for on the Docker mesh, https://id.<domain> on a
+    cluster); ``jwks`` is the effective JWKS (explicit, else the per-provider
+    derivation ``idp_effective_jwks``)."""
+    where: str          # DOMAIN_IDP_SUPERDOMAIN | DOMAIN_IDP_OWN
+    provider: str       # IDP_CHOICES
+    issuer: str
+    client_id: str
+    jwks: str
+    source: str         # SIGNIN_FROM_MESH | SIGNIN_OWN_CASDOOR | SIGNIN_OWN_EXTERNAL
+
+
+def signin_problems(provider: str, issuer: str = "", client_id: str = "",
+                    jwks: str = "", where: str = "") -> list[str]:
+    """Why one provider block cannot be used ([] when it can) — the mesh-wide rules of
+    ``ImageConfig.validate_identity`` (the same regexes, the same combinations), for a
+    domain's own block: Casdoor carries no external values at all; an external
+    provider needs an https:// issuer and a client id, and a JWKS override must be
+    https:// too. ``where`` prefixes each sentence ("domain shop.example: ")."""
+    p = f"{where}: " if where else ""
+    prov = (provider or "").strip() or "casdoor"
+    issuer, client_id, jwks = ((issuer or "").strip(), (client_id or "").strip(),
+                               (jwks or "").strip())
+    if prov not in IDP_CHOICES:
+        return [f"{p}unknown identity provider {provider!r} (known: "
+                f"{', '.join(IDP_CHOICES)})"]
+    out: list[str] = []
+    if prov == "casdoor":
+        for label, v in (("sign-in address", issuer), ("client id", client_id),
+                         ("key address (JWKS)", jwks)):
+            if v:
+                out.append(f"{p}a {label} is set but the provider is Casdoor, which "
+                           "derives its own; clear it or pick an external provider")
+        return out
+    if not issuer or not _IDP_URL_RE.fullmatch(issuer):
+        out.append(f"{p}{IDP_LABELS.get(prov, prov)} needs an https:// sign-in address "
+                   f"(got {issuer!r}); it is what every sign-in is checked against "
+                   "and must be TLS")
+    if not client_id or not _IDP_CLIENT_ID_RE.fullmatch(client_id):
+        out.append(f"{p}{IDP_LABELS.get(prov, prov)} needs a client id (got "
+                   f"{client_id!r}; letters, digits and . _ : / -, at most 128)")
+    if jwks and not _IDP_URL_RE.fullmatch(jwks):
+        out.append(f"{p}the key address (JWKS) must be an https:// URL (got {jwks!r}); "
+                   "leave it empty to derive the provider's default")
+    return out
+
+
+def idp_settings_shape_problem(settings) -> str:
+    """Why ``settings`` is not a ``Domain.idp_settings`` SHAPE ("" when it is): an
+    object of text values under the four known keys, with a known provider. What the
+    strict loader refuses at load (``ImageConfig._domain_from_dict``); the values
+    themselves are checked by :func:`domain_signin_problems`."""
+    if settings is None:
+        return ""
+    if not isinstance(settings, dict):
+        return f"idp_settings must be an object, got {settings!r}"
+    for k, v in settings.items():
+        if k not in DOMAIN_IDP_SETTINGS_KEYS:
+            return (f"idp_settings has an unknown key {k!r} (known: "
+                    f"{', '.join(DOMAIN_IDP_SETTINGS_KEYS)})")
+        if v is not None and not isinstance(v, str):
+            return f"idp_settings.{k} must be text, got {v!r}"
+    prov = str(settings.get("provider") or "").strip()
+    if prov and prov not in IDP_CHOICES:
+        return (f"idp_settings.provider must be one of {'|'.join(IDP_CHOICES)}, "
+                f"got {prov!r}")
+    return ""
+
+
+def clean_idp_settings(settings) -> dict[str, str]:
+    """The STORED form of a settings block: stripped text, empty values dropped, and
+    a block that says only "casdoor" (the own-Casdoor default) is empty — so a row
+    whose screen merely showed the provider picker keeps its old bytes."""
+    if not isinstance(settings, dict):
+        return {}
+    out = {k: str(settings.get(k) or "").strip() for k in DOMAIN_IDP_SETTINGS_KEYS}
+    out = {k: v for k, v in out.items() if v}
+    if out.get("provider", "casdoor") == "casdoor" and set(out) <= {"provider"}:
+        return {}
+    return out
+
+
+def _row_get(row, key, default=None):
+    if isinstance(row, dict):
+        return row.get(key, default)
+    return getattr(row, key, default)
+
+
+def runs_own_casdoor(row) -> bool:
+    """Whether this domain stands up ITS OWN Casdoor: sign-in ``own`` with no external
+    provider. What every own-Casdoor consumer (the compose overlay, its port sequence,
+    ``ImageConfig.own_idp_domains``) asks instead of ``idp == "own"`` alone, so a
+    domain with its own EXTERNAL provider never gets a Casdoor nobody uses. Accepts a
+    Domain or a recorded row dict."""
+    if (_row_get(row, "idp", "") or "") != DOMAIN_IDP_OWN:
+        return False
+    settings = _row_get(row, "idp_settings") or {}
+    prov = (str(settings.get("provider") or "").strip()
+            if isinstance(settings, dict) else "")
+    return prov in ("", "casdoor")
+
+
+def has_external_signin(row) -> bool:
+    """Whether this domain trusts its OWN external issuer (sign-in ``own`` with an
+    entra/aws/oidc provider)."""
+    return ((_row_get(row, "idp", "") or "") == DOMAIN_IDP_OWN
+            and not runs_own_casdoor(row))
+
+
+def effective_signin(row, mesh=None) -> DomainSignIn:
+    """THE resolver of a domain's sign-in, like ``brand_model.effective_look`` is of
+    its look: a ``superdomain`` row inherits the MESH's provider (``mesh`` is any
+    object with ``idp``/``idp_issuer``/``idp_client_id``/``idp_jwks`` — an ImageConfig
+    or a LocalMeshBootstrapConfig; None = the built-in Casdoor); an ``own`` row with
+    no settings is its own Casdoor; an ``own`` row with an external provider is that
+    provider. An ``own`` row never inherits an external MESH provider: two brands on
+    one issuer cannot be told apart (the gateways' DomainRegistry maps one issuer to
+    one brand), so "its own" always means a different issuer."""
+    where = (_row_get(row, "idp", "") or DOMAIN_IDP_SUPERDOMAIN)
+    if where != DOMAIN_IDP_OWN:
+        prov = (getattr(mesh, "idp", "") or "casdoor") if mesh is not None else "casdoor"
+        if prov == "casdoor":
+            return DomainSignIn(DOMAIN_IDP_SUPERDOMAIN, "casdoor", "", "", "",
+                                SIGNIN_FROM_MESH)
+        iss = (getattr(mesh, "idp_issuer", "") or "").strip()
+        jw = (getattr(mesh, "idp_jwks", "") or "").strip()
+        return DomainSignIn(DOMAIN_IDP_SUPERDOMAIN, prov, iss,
+                            (getattr(mesh, "idp_client_id", "") or "").strip(),
+                            idp_effective_jwks(prov, iss, jw), SIGNIN_FROM_MESH)
+    s = clean_idp_settings(_row_get(row, "idp_settings") or {})
+    prov = s.get("provider", "casdoor")
+    if prov == "casdoor":
+        return DomainSignIn(DOMAIN_IDP_OWN, "casdoor", "", "", "", SIGNIN_OWN_CASDOOR)
+    iss = s.get("issuer", "")
+    return DomainSignIn(DOMAIN_IDP_OWN, prov, iss, s.get("client_id", ""),
+                        idp_effective_jwks(prov, iss, s.get("jwks", "")),
+                        SIGNIN_OWN_EXTERNAL)
+
+
+def domain_signin_problems(row, mesh=None, others=()) -> list[str]:
+    """Why a domain's sign-in cannot be used ([] when it can): its settings block's
+    shape and values (:func:`signin_problems`), settings on a ``superdomain`` row
+    (they would never be read — the row inherits the mesh's), and an external issuer
+    that is the mesh's own or another domain's (``others``: the other rows), because
+    one issuer can only ever be one brand."""
+    name = (_row_get(row, "name", "") or "").strip()
+    where = f"domain {name}" if name else "domain"
+    settings = _row_get(row, "idp_settings") or {}
+    shape = idp_settings_shape_problem(settings)
+    if shape:
+        return [f"{where}: {shape}"]
+    s = clean_idp_settings(settings)
+    idp = _row_get(row, "idp", "") or DOMAIN_IDP_SUPERDOMAIN
+    if idp != DOMAIN_IDP_OWN:
+        return ([f"{where}: it signs in through the mesh, so its own identity-provider "
+                 "settings would never be read; choose sign-in ‘own’ or clear them"]
+                if s else [])
+    out = signin_problems(s.get("provider", ""), s.get("issuer", ""),
+                          s.get("client_id", ""), s.get("jwks", ""), where)
+    if out or not has_external_signin(row):
+        return out
+    iss = s.get("issuer", "").rstrip("/")
+    mesh_iss = ((getattr(mesh, "idp_issuer", "") or "").strip().rstrip("/")
+                if mesh is not None and (getattr(mesh, "idp", "") or "casdoor") != "casdoor"
+                else "")
+    if iss and iss == mesh_iss:
+        out.append(f"{where}: its sign-in address is the mesh's own; a domain with its "
+                   "own sign-in needs an address of its own (one address can only be "
+                   "one brand), or choose sign-in ‘superdomain’")
+    for o in others or ():
+        if o is row:
+            continue
+        oname = (_row_get(o, "name", "") or "").strip()
+        if oname == name or not has_external_signin(o):
+            continue
+        oset = _row_get(o, "idp_settings") or {}
+        oiss = str(oset.get("issuer") or "").strip() if isinstance(oset, dict) else ""
+        if oiss.rstrip("/") == iss:
+            out.append(f"{where}: {oname} already uses the sign-in address {iss}; one "
+                       "address can only be one brand")
+    return out
+
+
+def set_domain_signin(row, idp: str, *, provider: str = "", issuer: str = "",
+                      client_id: str = "", jwks: str = "", mesh=None,
+                      others=()) -> list[str]:
+    """THE ONE WRITER of a domain's sign-in (``idp`` + ``idp_settings``), for every
+    screen: ``idp`` is DOMAIN_IDP_CHOICES; ``provider`` "" or "casdoor" on an ``own``
+    row means its own Casdoor (settings cleared), an external provider stores the
+    block. A ``superdomain`` row's settings are always cleared (it inherits the
+    mesh's). ``others`` are the other rows (an issuer clash is refused). Returns the
+    problems ([] = written); nothing is written when there is one. ``issuer_port`` (an
+    own Casdoor's stored port) is cleared when the row stops running its own Casdoor,
+    so a port is never held by a brand that has none. Accepts a Domain or a recorded
+    row dict."""
+    idp = (idp or "").strip() or DOMAIN_IDP_SUPERDOMAIN
+    if idp not in DOMAIN_IDP_CHOICES:
+        return [f"sign-in must be one of {'|'.join(DOMAIN_IDP_CHOICES)}, got {idp!r}"]
+    block = ({} if idp != DOMAIN_IDP_OWN else clean_idp_settings(
+        {"provider": provider, "issuer": issuer, "client_id": client_id, "jwks": jwks}))
+    probe = Domain(name=str(_row_get(row, "name", "") or ""), idp=idp,
+                   idp_settings=dict(block))
+    problems = domain_signin_problems(probe, mesh, [o for o in (others or ())
+                                                    if o is not row])
+    if problems:
+        return problems
+    # the sign-in methods are Casdoor's (#1107): an external provider decides its own
+    external = effective_signin(probe, mesh).provider != "casdoor"
+    if isinstance(row, dict):
+        row["idp"] = idp
+        if block:
+            row["idp_settings"] = dict(block)
+        else:
+            row.pop("idp_settings", None)
+        if not runs_own_casdoor(row):
+            row.pop("issuer_port", None)
+        if external:
+            row.pop("signin_methods", None)
+    else:
+        row.idp = idp
+        row.idp_settings = dict(block)
+        if not runs_own_casdoor(row):
+            row.issuer_port = 0
+        if external:
+            row.signin_methods = []
+    return []
+
+
+def domain_rows_to_dict(domains) -> list[dict[str, Any]]:
+    """The SAVED shape of a list of domain rows (a config file, a session record, the
+    brand record): every field, except the ``DOMAIN_OMIT_WHEN_EMPTY`` ones when they
+    say nothing (``tor`` false since #582; ``look``/``ways`` empty and ``issuer_port``
+    0 since #654; ``github_org`` empty). A row that uses none of them is written exactly as it was before
+    they existed; loading treats an absent key as the empty default. A row that is
+    already a plain dict is passed through the same filter."""
+    out: list[dict[str, Any]] = []
+    for d in domains or []:
+        row = dict(d) if isinstance(d, dict) else asdict(d)
+        for k in DOMAIN_OMIT_WHEN_EMPTY:
+            v = row.get(k)
+            # an org of only spaces says nothing either (the export step strips it)
+            if not (v.strip() if isinstance(v, str) and k == "github_org" else v):
+                row.pop(k, None)
+        out.append(row)
+    return out
+
+
+def domain_from_record_row(rec: dict[str, Any]) -> Domain:
+    """A Domain from a RECORDED row (a saved mesh's ``domains`` entry), carrying every
+    field by the field list and coercing each to its declared shape WITHOUT raising —
+    the local-mesh route keeps a junk sign-in as the text it found and names it later
+    (``local_mesh_domains._import_problem``), where ``ImageConfig._domain_from_dict``
+    fails loudly for a saved config. One lenient loader, so no route spells its own
+    key list (#654)."""
+    kw: dict[str, Any] = {}
+    for k in DOMAIN_FIELDS:
+        if k not in rec:
+            continue
+        v = rec.get(k)
+        f = Domain.__dataclass_fields__[k]
+        if k == "tor":
+            kw[k] = v is True
+        elif k == "issuer_port":
+            kw[k] = v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+        elif f.type in ("dict[str, Any]",):
+            kw[k] = dict(v) if isinstance(v, dict) else {}
+        elif f.type in ("list[str]",):
+            kw[k] = [str(s) for s in v] if isinstance(v, (list, tuple)) else []
+        elif f.type == "bool":
+            kw[k] = bool(v)
+        else:
+            kw[k] = "" if v is None else str(v)
+    # an empty sign-in is the default, as every reader before #654 took it
+    if not kw.get("idp"):
+        kw.pop("idp", None)
+    return Domain(**kw)
+
+
+def manifest_domain_rows(domains) -> list[dict[str, Any]]:
+    """The MANIFEST shape of the domain rows — what BOTH mesh manifest emitters write
+    (``ImageConfig.mesh_manifest`` and ``WorklistDriver.manifest_v2``), so the two
+    cannot disagree: the saved shape above, with ``idp`` left out when it is the
+    superdomain default (#47: absent == superdomain for every consumer)."""
+    out: list[dict[str, Any]] = []
+    for row in domain_rows_to_dict(domains):
+        if row.get("idp", DOMAIN_IDP_SUPERDOMAIN) == DOMAIN_IDP_SUPERDOMAIN:
+            row.pop("idp", None)
+        out.append(row)
+    return out
+
+
+def brand_header_fields(brand: str, brand_title: str, org: str, cluster_domain: str,
+                        superdomain: str, login_style: str = "",
+                        login_decor: str = "") -> dict[str, Any]:
+    """The manifest HEADER both emitters write, as a projection of the record's
+    superbrand block (#654, D5): the superbrand's id is the manifest's ``brand``, its
+    internal root name the manifest's ``superdomain``. ``login_style``/``login_decor``
+    (the superbrand's shape and menu decoration) are OMIT-WHEN-EMPTY so a pre-#654
+    manifest keeps its bytes."""
+    out: dict[str, Any] = {
+        "brand": brand, "brand_title": brand_title, "org": org,
+        "cluster_domain": cluster_domain, "superdomain": superdomain,
+    }
+    if login_style:
+        out["login_style"] = login_style
+    if login_decor:
+        out["login_decor"] = login_decor
+    return out
+
+
+# ── a person's other sign-in handles (hugmesh-generator#1107) ─────────────────────────
+#: The providers a user can be invited through, in display order.
+SIGNIN_HANDLE_PROVIDERS: tuple[str, ...] = ("google", "discord")
+SIGNIN_HANDLE_LABELS = {"google": "Google account", "discord": "Discord username"}
+_HANDLE_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+# Discord's current usernames: 2-32 characters, lowercase letters, digits, "_" and
+# ".", never two dots in a row.
+_HANDLE_DISCORD_RE = re.compile(r"[a-z0-9_.]{2,32}")
+#: What the Users screens say beside the handles until provisioning reads them.
+SIGNIN_HANDLES_NOT_APPLIED = (
+    "Google and Discord handles are kept with this configuration, not applied yet: "
+    "they become invites when provisioning seeds them and the Google/Discord sign-in "
+    "lands (hugmesh-generator#1107).")
+
+
+def clean_signin_handle(provider: str, value) -> str:
+    """The stored form of one handle: trimmed; an email or a Discord name lowercased
+    (both compare case-insensitively where they are checked)."""
+    return str(value or "").strip().lower()
+
+
+def signin_handle_problem(provider: str, value) -> str:
+    """Why ``value`` is not a usable handle for ``provider`` ("" when it is, or when
+    it is empty: no handle)."""
+    if provider not in SIGNIN_HANDLE_PROVIDERS:
+        return (f"unknown sign-in provider {provider!r} (known: "
+                f"{', '.join(SIGNIN_HANDLE_PROVIDERS)})")
+    if value is not None and not isinstance(value, str):
+        return f"the {SIGNIN_HANDLE_LABELS[provider]} must be text, got {value!r}"
+    v = clean_signin_handle(provider, value)
+    if not v:
+        return ""
+    if provider == "google":
+        if not _HANDLE_EMAIL_RE.fullmatch(v) or len(v) > 254:
+            return f"the Google account must be an email address, got {v!r}"
+    elif not _HANDLE_DISCORD_RE.fullmatch(v) or ".." in v:
+        return (f"the Discord username must be 2-32 lowercase letters, digits, '_' or "
+                f"'.' with no two dots in a row, got {v!r}")
+    return ""
+
+
+def signin_handles_problem(handles) -> str:
+    """Why a whole ``User.signin_handles`` value is unusable ("" when it is): None or
+    {} is none; otherwise a mapping of known providers to valid handles."""
+    if handles is None:
+        return ""
+    if not isinstance(handles, dict):
+        return f"signin_handles must be an object, got {handles!r}"
+    for prov, v in handles.items():
+        problem = signin_handle_problem(prov, v)
+        if problem:
+            return problem
+    return ""
+
+
+def clean_signin_handles(handles) -> dict[str, str]:
+    """The stored form: known providers in display order, empty handles dropped."""
+    h = handles if isinstance(handles, dict) else {}
+    out = {p: clean_signin_handle(p, h.get(p)) for p in SIGNIN_HANDLE_PROVIDERS}
+    return {p: v for p, v in out.items() if v}
+
+
+#: ``User.registration`` values that name a provider, and the handle each needs.
+_REGISTRATION_HANDLE = {"gmail": "google", "discord": "discord"}
+
+
+def user_signin_handle_warnings(user) -> list[str]:
+    """Advice (never a refusal) about one user's handles: a first-login registration
+    through a provider with no handle recorded for it."""
+    reg = (getattr(user, "registration", "") or "").strip()
+    prov = _REGISTRATION_HANDLE.get(reg)
+    if not prov:
+        return []
+    if (getattr(user, "signin_handles", None) or {}).get(prov):
+        return []
+    name = (getattr(user, "username", "") or "").strip() or "a user"
+    return [f"{name} registers with {reg} at first login, but no "
+            f"{SIGNIN_HANDLE_LABELS[prov]} is recorded for them, so there is nothing "
+            "to invite"]
 
 
 @dataclass
@@ -2786,6 +3841,13 @@ class User:
     # secret is ever stored on the User (so it is safe to serialize/save like the other
     # User fields — nothing to blank).
     registration: str = ""
+    # The person's OTHER sign-in handles (hugmesh-generator#1107, operator request
+    # 2026-11-13): {"google": <email>, "discord": <username>}, each optional. Each
+    # becomes an invite in its provider's allowlist at provisioning; the account is
+    # then linked by the provider's immutable id at first sign-in, never by the
+    # handle. OMIT-WHEN-EMPTY in to_dict (both manifests and the saved config), so
+    # every earlier row keeps its bytes. Never a secret.
+    signin_handles: dict[str, str] = field(default_factory=dict)
     # ALL the roles this account holds (issue #228 — "should a person be assignable to
     # multiple roles"): the union of ``roles`` and ``role`` as constructed, normalized by
     # normalize_user_roles (deduped, precedence order, ``user`` floor). Serialized by
@@ -2813,7 +3875,19 @@ class User:
         d = asdict(self)
         if self.roles == [self.role]:
             del d["roles"]
+        if not d.get("signin_handles"):
+            d.pop("signin_handles", None)
         return d
+
+
+#: Keys ``from_dict`` still ACCEPTS though no field carries them, because it MIGRATES the
+#: spelling onto one that does (the config's ``qemu_e2e`` -> ``qemu_device_tests``, a
+#: domain row's legacy ``games`` -> ``optional_services``). Every other key it is handed
+#: and has no field for is DROPPED without a word, which is what core/config_check.py
+#: reports. Add a spelling here when ``from_dict``/``_domain_from_dict`` learns to
+#: migrate one, or ``--check`` will call a config that loads fine malformed.
+MIGRATED_CONFIG_KEYS = frozenset({"qemu_e2e"})
+MIGRATED_DOMAIN_KEYS = frozenset({"games"})
 
 
 @dataclass
@@ -2824,6 +3898,10 @@ class ImageConfig:
     platform: str = "x86"              # x86 | rpi5 | frite | jetson -> BUILDER_SCRIPTS
     board: str = ""                    # frite: FRITE_BOARDS | jetson: JETSON_BOARDS | rpi5: RPI_BOARDS
     flavor: str = ""                   # frite: live | installer | both
+    # GB of RAM on the Raspberry Pi / Orange Pi board a cluster NODE image is for
+    # (--ram-gb). "" = not stated. REQUIRED for omnibus (16 GB+); for backend the
+    # builder refuses a value below 8, for pki/frontend below 4. x86/jetson do not take it.
+    ram_gb: str = ""
     env: str = "test"
     brand: str = "hugmesh"
     brand_title: str = "HugMesh Systems"
@@ -2847,7 +3925,7 @@ class ImageConfig:
     superdomain: str = ""            # Tailscale root domain all mesh nodes join; "" = derived <brand>.internal. Emitted as --superdomain for MESH builds (WS-SUPER-B: baked to <etc>/superdomain + headscale MagicDNS); permanently internal, never go-live-flipped (I7)
     games_domain: str = ""             # --games-domain (games.<domain> host + OIDC issuer; x86+rpi5)
     release_state: str = ""            # --release-state internal|public (x86+rpi5; "" = builder default)
-    release_tag: str = ""              # --release-tag image stamp (x86)
+    release_tag: str = ""              # --release-tag: the tag ENV=prod pins first-party :dev images to (x86 + rpi5 + Orange Pi node roles; "" = builder default, the UTC build date)
     version: str = ""                  # -v/--version image stamp (all)
     person_role: str = ""              # --person-role user|mod|admin|superadmin (x86 CLIENT roles; "" = derive)
     hostname: str = ""                 # -H/--hostname baked host identity (all)
@@ -2855,8 +3933,9 @@ class ImageConfig:
     user: str = ""                     # -u/--user baked default account name (all; distinct from --local-user)
     local_user: str = field(default_factory=default_local_user)  # the INVOKING user, not a baked operator name
     local_pass: str = ""               # --local-pass (SECRET — never saved; live cmd only)
-    user_password: str = ""            # --user-password node FALLBACK cred (SECRET; x86)
-    root_password: str = ""            # --root-password node FALLBACK cred (SECRET; x86)
+    local_admin: bool = False          # --local-admin: the local account is an administrator (sudo) on ANY image; off = not
+    user_password: str = ""            # --user-password (SECRET; x86; the builder ignores it)
+    root_password: str = ""            # --root-password (SECRET; x86; the builder ignores it)
     standalone: bool = False           # --standalone (arm64 only; x86 gets it via role name)
     capable: bool = False              # --capable (most-capable Plasma payload, 50GiB root; x86, composable)
     unaffiliated: bool = False         # --unaffiliated as a COMPOSABLE flag (x86; role standalone-unaffiliated presets it)
@@ -2873,9 +3952,23 @@ class ImageConfig:
     tailscale: bool | str = ""         # --with-tailscale / --no-tailscale ('' | True/'on' | False/'off')
     sso: bool | str = ""               # --with-sso / --no-sso ('' | True/'on' | False/'off')
     headscale_url: str = ""            # brand mesh control-server URL — NOT a builder flag; env passthrough in build_driver (G2)
+    # The pki node's LAN address (core/pki_lan.py). A worker dials it before go-live,
+    # so a mesh REQUIRES it, with a static IP or a DHCP reservation behind it
+    # (pki_lan_ip_fixed). KEYS channel only: gen-provision-keys.sh --pki-ip stamps it
+    # on every stick — NOT a builder flag, no image byte changes.
+    pki_lan_ip: str = ""
+    pki_lan_ip_fixed: bool = False
     headscale_version: str = ""        # --headscale-version pin (all)
     tailscale_version: str = ""        # --tailscale-version pin (all)
     skip_tailscale: bool = False       # --skip-tailscale: headscale-only posture, distinct from --skip-mesh (all)
+    headscale_public_derp: bool = False  # --headscale-public-derp: ALSO list Tailscale's public DERP map (default: embedded relay only, offline-first) (all)
+    # How nodes reach the control plane on first boot (core/mesh_control.py): "" / "lan"
+    # (the default, emits nothing) | "lan+onion" | "onion" -> --mesh-control-transport
+    # (x86 + rpi5) AND the KEYS sticks' .mesh.control_* (gen-provision-keys.sh).
+    mesh_control_transport: str = ""
+    # The operator's consent to create the control onion key on THIS computer (it goes
+    # onto the pki stick only) — KEYS channel, never argv. Required for a Tor transport.
+    mesh_control_onion_mint: bool = False
     # ── mesh-node identity provider (I6; x86 + rpi5 node builders) ──
     # "casdoor" (the NATIVE DEFAULT) emits NOTHING — argv/sysroot byte-identity is
     # the hard invariant. External providers emit --idp/--idp-issuer/--idp-client-id
@@ -2929,13 +4022,30 @@ class ImageConfig:
     # pre-existing manifest byte-identical. Mesh mode only; cloud prefills its
     # cluster domain as a real row 0 and standalone has no domains.
     cluster_domain_services: list[str] = field(default_factory=list)
+    # The GitHub org the MESH'S OWN domain exports to (``Domain.github_org`` for the
+    # implicit own domain — the ``cluster_domain_services`` precedent: a separate
+    # field, not a ``domains`` row, so the ASK-8 guard holds). "" = the own domain
+    # takes no part in the Go-Live export step; OMIT-WHEN-EMPTY in to_dict and the
+    # manifest, so every pre-existing config and manifest keeps its bytes.
+    cluster_domain_github_org: str = ""
+    # The ways the MESH'S OWN domain offers to sign in (``Domain.signin_methods`` for
+    # the implicit own domain, hugmesh-generator#1107 — the github_org precedent: a
+    # separate field, not a ``domains`` row). [] = password only; OMIT-WHEN-EMPTY in
+    # to_dict and both manifests, so every pre-existing config keeps its bytes.
+    cluster_domain_signin_methods: list[str] = field(default_factory=list)
+    # "Go live when ready" for the MESH'S OWN domain (``Domain.go_live`` for the implicit
+    # own domain, hugmesh-generator#1201 — the github_org precedent). "" = off;
+    # OMIT-WHEN-EMPTY in to_dict and both manifests.
+    cluster_domain_go_live: str = ""
     # ── hardware ──
-    gpu_driver: str = "auto"           # auto|nvidia|amd-free|amd-pro|intel|none
+    gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
     hw_profile: str = ""               # a hwprofiles/<id> preset — GUI-ONLY (sets gpu/wifi/bt presets; NEVER emits; G41)
     kernel_builtin: bool = False       # --kernel-builtin
     enable_wifi: bool = False          # --enable-wifi
     enable_bluetooth: bool = False     # --enable-bluetooth
+    linux_firmware: bool = True        # --linux-firmware (default) / --no-linux-firmware: sys-kernel/linux-firmware on DESKTOP roles
+    extra_drivers: str = ""            # --extra-drivers a,b,c: "Additional drivers" ids (core/extra_drivers.py)
     # ── ARM kernel / board overrides (per-platform; "" = builder default) ──
     cpu: str = ""                      # -c/--cpu (all ARM)
     defconfig: str = ""                # -d/--defconfig (all ARM)
@@ -2993,12 +4103,22 @@ class ImageConfig:
     login_footer_size: str = ""
     login_footer_bg: str = ""
     login_footer_text: str = ""
-    # Background effect — the generator-side persistence anchor for host-shell
-    # PR #20's deferred vanta catalog. "gradient" (the shipped theme-driven moving
-    # gradient) is the default and emits no token; "none" flattens the backdrop;
-    # "vanta-<effect>" (theme.VANTA_EFFECTS) is persisted but not yet selectable in
-    # the UI — the effect loader ships only in hugmesh-login-ui today.
+    # Background effect. "gradient" (the shipped theme-driven moving gradient) is the
+    # default and emits no token; "none" flattens the backdrop; "vanta-<effect>"
+    # (theme.VANTA_EFFECTS) is an animated WebGL effect the host shell and login-ui
+    # both render.
     login_bg_effect: str = "gradient"  # theme.BG_EFFECTS
+    # ── the superbrand's shape and menu decoration (#654, D5/D6) — the two look
+    # axes the Themes editor had no field for. The same NON-argv plane as the
+    # login_* fields; they reach the mesh through the brand record and the manifest
+    # header (OMIT-WHEN-EMPTY), never a builder flag. "" = the shipped page.
+    login_style: str = ""              # theme.STYLE_VARIANTS id
+    login_decor: str = ""              # theme.DECOR_VARIANTS id
+    # ── the brand record this image is built from (#654, D5): a PATH the Studio
+    # resolves names and flags from. NON-argv UNTIL the image builders parse
+    # --brand-record (the builders-brand-record lane); test_brand_record_copy_sites
+    # pins that the flag is emitted exactly when a builder parses it.
+    brand_record: str = ""
     # ── egress VPN ──
     egress_vpn: str = ""               # --egress-vpn FILE
     egress_vpn_locked: bool = False
@@ -3030,6 +4150,10 @@ class ImageConfig:
     # ── cluster optional services + games (node-scoped) ──
     optional_services: list[str] = field(default_factory=list)  # --optional-services slugs (+ none/all sentinels)
     exclude_services: list[str] = field(default_factory=list)   # --exclude-services subtractive list (applied last)
+    # Tri-state for the public PoW gate, "" / "on" / "off" (ANUBIS_CHOICES, issue #384).
+    # "" = the build's ENV policy (prod on / test off); "on"/"off" force it, and are
+    # folded into --optional-services by _services_args (never --exclude-services).
+    anubis: str = ""
     enable_games: bool = False         # --enable-games (Game Studio + games.<domain>)
     # ── managed backing services (I8/M2; x86 + rpi5 node builders) ──
     # Map backing-service id -> operator-supplied HOSTED endpoint. The EMPTY default
@@ -3143,6 +4267,13 @@ class ImageConfig:
     # extra_packages (no merging).
     packages_add: str = ""             # atoms to add on top of the default set
     packages_drop: str = ""            # default-set atoms to remove (honoring the mandatory floor)
+    # The Desktop step (core/desktop_spec.py DesktopSpec.to_dict): extra sessions, default
+    # session, VIDEO_CARDS override, extra accounts, apps (native/flatpak), Python targets,
+    # the portage overlay + its history. OMITTED from the saved JSON while empty.
+    desktop_spec: dict = field(default_factory=dict)
+    # SECRET (SECRET_FIELDS): the extra accounts' first-login passwords, NAME:PASSWORD
+    # lines, typed at build time and never saved; staged to a 0600 file at dispatch.
+    extra_local_passes: str = ""
     # PENTEST=1 OWASP pen-test toggle — NOT a per-builder flag; a FLEET/env knob the
     # build_driver/fleet channel forwards (build-all-roles.sh / Makefile), never argv (G40).
     pentest: bool = False
@@ -3174,9 +4305,29 @@ class ImageConfig:
         # users: the User wire shape (issue #228 — `roles` OMIT-WHEN-SINGLE), not the
         # raw asdict, so a one-role account keeps its pre-#228 bytes.
         d["users"] = [u.to_dict() if isinstance(u, User) else u for u in self.users]
+        # domains: per-domain ``tor`` (#582) is OMIT-WHEN-FALSE here too, so a saved
+        # config or session record with no Tor domain keeps its pre-#582 bytes.
+        d["domains"] = domain_rows_to_dict(self.domains)
+        # the own domain's GitHub org is OMIT-WHEN-EMPTY (its domains[] twin is), so
+        # a config that never met the field keeps its bytes
+        if not (d.get("cluster_domain_github_org") or "").strip():
+            d.pop("cluster_domain_github_org", None)
+        # the own domain's sign-in methods: OMIT-WHEN-EMPTY (the default), like its
+        # domains[] twin
+        if not d.get("cluster_domain_signin_methods"):
+            d.pop("cluster_domain_signin_methods", None)
+        if not d.get("cluster_domain_go_live"):
+            d.pop("cluster_domain_go_live", None)
+        # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
+        # secret twin never appears unless a caller asked for secrets AND one was typed
+        if not d.get("desktop_spec"):
+            d.pop("desktop_spec", None)
+        if not include_secrets or not d.get("extra_local_passes"):
+            d.pop("extra_local_passes", None)
         if not include_secrets:
             for k in SECRET_FIELDS:
-                d[k] = ""
+                if k in d:
+                    d[k] = ""
         return d
 
     @staticmethod
@@ -3200,6 +4351,80 @@ class ImageConfig:
                 f"domain {kw.get('name', '')!r}: idp must be one of "
                 f"{'|'.join(DOMAIN_IDP_CHOICES)}, got {v!r}")
         kw["idp"] = v
+        # per-domain Tor front door (#582). A real bool, or the two hand-written
+        # spellings; junk fails loudly at load (the idp rule), never coerced.
+        t = kw.get("tor", False)
+        if isinstance(t, str) and t.strip().lower() in ("true", "false", ""):
+            t = t.strip().lower() == "true"
+        if t is None:
+            t = False
+        if not isinstance(t, bool):
+            raise ValueError(
+                f"domain {kw.get('name', '')!r}: tor must be true or false, got {t!r}")
+        # MIGRATION: a legacy per-domain ``tor`` slug (pre-#227 freeform cell, kept as
+        # a carried-over slug since) did nothing — the manifest carried it and no
+        # builder read it (#580 addendum). Decision 68 made per-domain Tor a real
+        # mechanism, so the intent moves onto the field that drives it, and the slug
+        # leaves the allow-list rather than rendering a second, dead "tor" row.
+        svcs = kw.get("optional_services")
+        if isinstance(svcs, (list, tuple)) and "tor" in svcs:
+            t = True
+            kw["optional_services"] = [x for x in svcs if x != "tor"]
+        kw["tor"] = t
+        # "Go live when ready" (#1201): absent/null = off; junk fails loudly at load.
+        gl = kw.get("go_live") or ""
+        problem = go_live_problem(gl)
+        if problem:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {problem}")
+        kw["go_live"] = gl
+        # The brand record's keys (#654): absent/null — every pre-#654 row — is the
+        # empty default; a wrong SHAPE fails loudly at load like idp and tor do, never
+        # a dict field holding a string.
+        bid = kw.get("id")
+        kw["id"] = "" if bid is None else str(bid).strip()
+        for k in ("look", "ways"):
+            v = kw.get(k)
+            if v is None:
+                kw[k] = {}
+            elif not isinstance(v, dict):
+                raise ValueError(
+                    f"domain {kw.get('name', '')!r}: {k} must be an object, got {v!r}")
+        port = kw.get("issuer_port", 0)
+        if port is None or port == "":
+            port = 0
+        if isinstance(port, str) and port.strip().isdigit():
+            port = int(port.strip())
+        if isinstance(port, bool) or not isinstance(port, int) or port < 0 or port > 65535:
+            raise ValueError(
+                f"domain {kw.get('name', '')!r}: issuer_port must be a port number, "
+                f"got {port!r}")
+        kw["issuer_port"] = port
+        # per-domain GitHub org (the Go-Live export step): absent / null / "" is "no
+        # org" — every pre-existing config; anything else must be an org slug, and
+        # junk fails loudly at load like idp and tor do, never silently kept as a
+        # name the export would then try to create a repository under.
+        org = kw.get("github_org")
+        org = "" if org is None else org
+        problem = github_org_problem(org)
+        if problem:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {problem}")
+        kw["github_org"] = org.strip()
+        # per-domain identity-provider settings (2026-10-21): absent/null — every
+        # earlier row — is the empty (inherit) default; a wrong SHAPE or an unknown
+        # provider fails loudly at load like idp does; the values (issuer, client id)
+        # are checked by validate_identity, through domain_signin_problems.
+        st = kw.get("idp_settings")
+        problem = idp_settings_shape_problem(st)
+        if problem:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {problem}")
+        kw["idp_settings"] = clean_idp_settings(st or {})
+        # per-domain sign-in methods (#1107): absent/null/[] is password only; junk
+        # fails loudly at load like idp does, never silently narrowed or widened.
+        sm = kw.get("signin_methods")
+        problem = signin_methods_problem(sm)
+        if problem:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {problem}")
+        kw["signin_methods"] = clean_signin_methods(sm or [])
         return Domain(**kw)
 
     @staticmethod
@@ -3217,6 +4442,13 @@ class ImageConfig:
             kw.pop("roles", None)
         if not isinstance(kw.get("role", ""), str):
             kw.pop("role")
+        # the other sign-in handles (#1107): absent/null is none; junk fails loudly at
+        # load, never kept as an invite nobody could redeem
+        h = kw.get("signin_handles")
+        problem = signin_handles_problem(h)
+        if problem:
+            raise ValueError(f"user {kw.get('username', '')!r}: {problem}")
+        kw["signin_handles"] = clean_signin_handles(h or {})
         return User(**kw)
 
     @classmethod
@@ -3245,6 +4477,11 @@ class ImageConfig:
             if k in d:
                 v = cls._tri_explicit(d[k], k)
                 d[k] = "" if v is None else v
+        # anubis tri-state (#384): the three spellings plus the bool a checkbox-era
+        # hand-written config would use; junk fails closed AT LOAD, because a typo that
+        # silently meant "default" would ship a public PoW gate the operator said to turn off.
+        if "anubis" in d:
+            d["anubis"] = cls._anubis_mode(d["anubis"])
         # base CA certificates (#335): tolerate `null` / a hand-edited scalar the same
         # way "domains": null is tolerated above — treat it as ABSENT (the native
         # empty default) rather than constructing a config whose list field holds a
@@ -3255,6 +4492,12 @@ class ImageConfig:
                 d.pop(_k)
         if "domain_ca" in d and not isinstance(d["domain_ca"], dict):
             d.pop("domain_ca")
+        # the Desktop step's spec: a hand-edited non-object is treated as ABSENT, and an
+        # object is normalised through the model (unknown keys dropped)
+        if "desktop_spec" in d:
+            from .desktop_spec import DesktopSpec
+            d["desktop_spec"] = (DesktopSpec.from_dict(d["desktop_spec"]).to_dict()
+                                 if isinstance(d["desktop_spec"], dict) else {})
         # #495: tolerate `null` / a hand-edited scalar exactly as "domains": null is
         # tolerated — treat it as ABSENT (the native empty list), which is the
         # fail-CLOSED reading: every domain then counts as unconfigured and the gate
@@ -3273,6 +4516,30 @@ class ImageConfig:
                 d["cluster_domain_services"] = [x for x in v if isinstance(x, str)]
             else:
                 d.pop("cluster_domain_services")
+        # The own domain's GitHub org: the per-domain rule (_domain_from_dict) —
+        # absent / null is "", junk fails loudly rather than naming an org to export to.
+        if "cluster_domain_github_org" in d:
+            v = d["cluster_domain_github_org"]
+            v = "" if v is None else v
+            problem = github_org_problem(v)
+            if problem:
+                raise ValueError(f"cluster_domain_github_org: {problem}")
+            d["cluster_domain_github_org"] = v.strip()
+        # The own domain's sign-in methods (#1107): the per-domain rule — absent/null is
+        # the default, junk fails loudly at load.
+        if "cluster_domain_signin_methods" in d:
+            v = d["cluster_domain_signin_methods"]
+            problem = signin_methods_problem(v)
+            if problem:
+                raise ValueError(f"cluster_domain_{problem}")
+            d["cluster_domain_signin_methods"] = clean_signin_methods(v or [])
+        # The own domain's "go live when ready" (#1201): absent/null = off; junk fails.
+        if "cluster_domain_go_live" in d:
+            v = d["cluster_domain_go_live"] or ""
+            problem = go_live_problem(v)
+            if problem:
+                raise ValueError(f"cluster_domain_{problem}")
+            d["cluster_domain_go_live"] = v
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -3302,8 +4569,7 @@ class ImageConfig:
 
     @classmethod
     def load(cls, path: str) -> "ImageConfig":
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+        data = json_files.load(path)      # Notepad/PowerShell saves (BOM, UTF-16) too
         # A worklist envelope carries an explicit `schema` discriminator; from_dict would
         # silently DEGRADE it to a default config (it drops unknown top-level keys). Fail
         # loudly so callers route it through the envelope loader instead.
@@ -3345,6 +4611,15 @@ class ImageConfig:
             family = os.path.splitext(os.path.basename(self.login_font_file))[0] \
                 .replace("-", " ").replace("_", " ")
         primary, secondary = self.login_primary_color, self.login_secondary_color
+        # The superbrand's shape/decoration (#654): an unknown id fails loudly here,
+        # like an unknown preset below — theme.style_tokens would otherwise fall back
+        # to the shipped style and the Studio preview would lie about the mesh.
+        for _fld, _table in (("login_style", _theme.STYLE_VARIANTS),
+                             ("login_decor", _theme.DECOR_VARIANTS)):
+            _v = getattr(self, _fld)
+            if _v and _v not in _table:
+                raise ValueError(f"unknown {_fld}: {_v!r} (one of "
+                                 f"{', '.join(sorted(_table))})")
         delta = ""
         if self.login_theme_preset:
             # A preset supplies the colours and its delta block; the shared
@@ -3359,9 +4634,14 @@ class ImageConfig:
             primary, secondary = preset.primary, preset.secondary
             delta = _presets.delta_css(
                 self.login_theme_preset, self.login_theme_mode or "dark")
+        # A preset may carry its own face; the operator's explicit font still wins.
+        font_choice = self.login_font
+        if self.login_theme_preset and not self.login_font:
+            from . import theme_presets as _presets
+            font_choice = _presets.preset_font(self.login_theme_preset)
         css = _theme.compose_login_css(
             primary, secondary,
-            font_preset=self.login_font, font_family=family, font_bytes=font_bytes)
+            font_preset=font_choice, font_family=family, font_bytes=font_bytes)
         if delta:
             # Later :root:root block wins at equal specificity — the delta lands
             # after the base tokens without touching the shared composer.
@@ -3491,9 +4771,30 @@ class ImageConfig:
         # (core.validate accepts .internal). Feeds the manifest + the KEYS channel.
         if self.superdomain:
             validate_domain_name(self.superdomain)
+        # The pki LAN address reaches a KEYS stick (provision.json) — shape-checked
+        # here so no face can save one gen-provision-keys.sh would refuse. Whether a
+        # mesh HAS one is pki_lan.problem's business (the build/keys gates), not this
+        # structural check: a saved config without it still loads.
+        if self.mesh_control_transport not in ("", "lan", "lan+onion", "onion"):
+            raise IdentityValidationError(
+                f"mesh_control_transport must be lan, lan+onion or onion, not "
+                f"{self.mesh_control_transport!r}")
+        if self.pki_lan_ip:
+            from . import pki_lan   # local import: config stays lean
+            err = pki_lan.ip_error(self.pki_lan_ip)
+            if err:
+                raise IdentityValidationError(f"{pki_lan.LABEL_IP}: {err}")
         for d in self.domains:
             if getattr(d, "name", ""):
                 validate_domain_name(d.name)
+        # ── per-domain sign-in (2026-10-21): each own row's provider block follows the
+        # mesh-wide rules below (signin_problems), a superdomain row carries none, and
+        # no two brands share one issuer. Every pre-existing config has no block and
+        # passes untouched.
+        for d in self.domains:
+            problems = domain_signin_problems(d, self, self.domains)
+            if problems:
+                raise IdentityValidationError(problems[0])
         # ── mesh-node identity provider (I6) — fail-closed at the earliest boundary.
         # The values flow into a root-baked idp.conf AND the builders' issuer/JWKS
         # sed rewrite, so both the combination rules and the charset are enforced
@@ -3571,7 +4872,7 @@ class ImageConfig:
         if self.hostname:
             validate_domain_name(self.hostname)   # a hostname is a DNS label/name
         if self.user:
-            validate_username(self.user)
+            validate_username(self.user, "user")   # not "local_user": a different field
         if self.timezone and not _TIMEZONE_RE.fullmatch(self.timezone):
             raise IdentityValidationError(
                 f"invalid timezone: {self.timezone!r} — rejected by the identity allowlist")
@@ -3588,6 +4889,12 @@ class ImageConfig:
         # --packages-drop later). Fail closed on any shell/sed-meaningful character.
         validate_package_atoms(self.packages_add)
         validate_package_atoms(self.packages_drop)
+        # The Desktop step's spec rides argv as single words the builders `read -ra` /
+        # split on ';' — refuse any value outside its grammar here, the same boundary.
+        from .desktop_spec import grammar_errors
+        bad = grammar_errors(self)
+        if bad:
+            raise ValueError(f"desktop step: {bad[0]}")
 
     # ---- the canonical flag translation ------------------------------------
     @property
@@ -3707,6 +5014,38 @@ class ImageConfig:
             a += ["--org", self.org]
         return a
 
+    def go_live_domains(self) -> list[tuple[str, str]]:
+        """``[(domain, provider), ...]`` set to "Go live when ready" (#1201): the mesh's
+        own domain first (``cluster_domain_go_live``), then each ``domains`` row with a
+        ``go_live``, in order, each name once. Independent of platform and role — the
+        args and the KEYS token writer both start from it."""
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        if self.cluster_domain_go_live and self.cluster_domain:
+            out.append((self.cluster_domain, self.cluster_domain_go_live))
+            seen.add(self.cluster_domain)
+        for d in self.domains or []:
+            name = getattr(d, "name", "") or ""
+            prov = getattr(d, "go_live", "") or ""
+            if name and prov and name not in seen:
+                out.append((name, prov))
+                seen.add(name)
+        return out
+
+    def _domain_go_live_args(self) -> list[str]:
+        """``--domain-go-live <domain>=<provider>`` per "Go live when ready" domain, for
+        the two builders that bake the go-live set (x86, rpi5) and only on a NODE role:
+        a client image has no cluster to take public and its builder refuses the flag
+        (scripts/_domain-golive-lib.sh). Nothing when no domain opted in, so every
+        existing command line keeps its bytes."""
+        plat = self.platform or "x86"
+        if plat not in ("x86", "rpi5") or client_class_role(self.role, plat):
+            return []
+        a: list[str] = []
+        for name, prov in self.go_live_domains():
+            a += ["--domain-go-live", f"{name}={prov}"]
+        return a
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -3721,8 +5060,8 @@ class ImageConfig:
 
     def _mesh_version_args(self) -> list[str]:
         """--headscale-version / --tailscale-version pins + --skip-tailscale (a
-        headscale-only posture, distinct from --skip-mesh) — every builder parses all
-        three."""
+        headscale-only posture, distinct from --skip-mesh) + --headscale-public-derp
+        (the public Tailscale DERP map opt-in) — every builder parses all four."""
         a: list[str] = []
         if self.headscale_version:
             a += ["--headscale-version", self.headscale_version]
@@ -3730,6 +5069,14 @@ class ImageConfig:
             a += ["--tailscale-version", self.tailscale_version]
         if self.skip_tailscale:
             a += ["--skip-tailscale"]
+        if self.headscale_public_derp:
+            a += ["--headscale-public-derp"]
+        # x86 + rpi5 only: the other builders refuse a Tor transport (they cannot bake Tor).
+        # Mesh only: the Network page hides the choice outside mesh mode, so a value left
+        # from an earlier mesh walk must not bake Tor into a cloud or standalone image.
+        if (self.mode == "mesh" and self.mesh_control_transport not in ("", "lan")
+                and (self.platform or "x86") in _X86_RPI5):
+            a += ["--mesh-control-transport", self.mesh_control_transport]
         return a
 
     def _plumbing_args(self) -> list[str]:
@@ -3775,22 +5122,61 @@ class ImageConfig:
         lvl = clamp_compress_level(self.compress_level)
         return [] if lvl == COMPRESS_LEVEL_DEFAULT else ["--compress-level", str(lvl)]
 
+    @staticmethod
+    def _anubis_mode(value) -> str:
+        """Normalize the anubis tri-state to "", "on" or "off". Accepts the bools a
+        hand-written config may carry (True -> "on", False/None -> ""); anything else
+        is rejected fail-closed rather than read as "default"."""
+        if value is True:
+            return "on"
+        if value is False or value is None:
+            return ""
+        v = str(value).strip().lower()
+        if v in ANUBIS_CHOICES:
+            return v
+        raise ValueError(f"anubis must be one of '', 'on', 'off' (got {value!r})")
+
     def _services_args(self) -> list[str]:
         """--optional-services allow-list (with the explicit-none / --all-services
         sentinels, G13/G14) + the subtractive --exclude-services list. Shared by x86 +
-        rpi5, the only builders that parse them."""
+        rpi5, the only builders that parse them.
+
+        The anubis tri-state (``self.anubis``, #384) is folded in here, because it has
+        no flag of its own: "on" adds the slug, "off" adds the ``-anubis`` token, "" adds
+        nothing (so an untouched config emits the argv it always did). A force-off beside
+        an EMPTY list relies on the builders' rule that a list of only deselect tokens
+        keeps the built-in default; beside the EXPLICIT-none sentinel it cannot, so the
+        default slugs are subtracted with --exclude-services instead."""
         a: list[str] = []
         svcs = list(self.optional_services or [])
+        excl = list(self.exclude_services or [])
+        mode = self._anubis_mode(self.anubis)
+        if mode == "on":
+            svcs = [s for s in svcs if s not in (ANUBIS_OFF_TOKEN, "no-anubis")]
+            if SERVICES_ALL in svcs:
+                # the builders' `all` expansion keeps deselect tokens but DROPS a
+                # positive slug, so spell the set out (with_service_slug does).
+                svcs = [s for s in svcs if s != ANUBIS_SLUG]
+            svcs = with_service_slug(svcs, ANUBIS_SLUG)
+        elif mode == "off":
+            svcs = [s for s in svcs if s != ANUBIS_SLUG]
+            if svcs == [SERVICES_NONE]:
+                # none + veto: a lone veto would give the defaults back, so say "none"
+                # the other way — keep the veto and subtract the default slugs.
+                svcs = [ANUBIS_OFF_TOKEN]
+                excl += [s for s in BUILTIN_DEFAULT_SERVICES if s not in excl]
+            elif not any(s in (ANUBIS_OFF_TOKEN, "no-anubis") for s in svcs):
+                svcs.append(ANUBIS_OFF_TOKEN)
         if svcs == [SERVICES_NONE]:
             a += ["--optional-services", ""]           # EXPLICIT none (suppress the builder default)
-        elif svcs == [SERVICES_ALL] or SERVICES_ALL in svcs:
+        elif SERVICES_ALL in svcs and mode != "off":
             a += ["--all-services"]                    # full user-level set
         elif svcs:
             # SPACE-separated: the builders word-split OPTIONAL_SERVICES on IFS
             # whitespace (it stays ONE argv element — shlex.quote on print).
             a += ["--optional-services", " ".join(svcs)]
-        if self.exclude_services:
-            a += ["--exclude-services", " ".join(self.exclude_services)]
+        if excl:
+            a += ["--exclude-services", " ".join(excl)]
         return a
 
     def _managed_services_args(self) -> list[str]:
@@ -3904,11 +5290,16 @@ class ImageConfig:
         every legacy flat config stays byte-identical (invariant I1). Atom-charset
         validation lives in validate_identity (validate_package_atoms), not here —
         emission stays a faithful field->argv translation."""
+        from . import desktop_spec as _ds
         a: list[str] = []
-        if self.packages_add:
-            a += ["--packages-add", self.packages_add]
+        # the Desktop step's NATIVE apps ride the same flag, folded in ONCE (last-wins)
+        add = _ds.effective_packages_add(self)
+        if add:
+            a += ["--packages-add", add]
         if self.packages_drop:
             a += ["--packages-drop", self.packages_drop]
+        # the Desktop step's own flags (empty unless this image produces a desktop)
+        a += _ds.cli_args(self)
         return a
 
     def _superdomain_args(self) -> list[str]:
@@ -3946,9 +5337,12 @@ class ImageConfig:
         # plane (see _superdomain_args). Empty for cloud/standalone, so every existing
         # ARM cloud/standalone golden stays byte-identical.
         a += self._superdomain_args()
-        # The arm builders have no --with/--no-tailscale pair; mesh is on unless
-        # skipped. A never-set field resolves to the MODE default (cloud/mesh ON,
-        # standalone OFF) so a mesh config that omits the key keeps its mesh.
+        # The arm builders have no --no-tailscale; mesh is on unless skipped.
+        # (They take --with-tailscale, which keeps the tailnet on a --standalone
+        # desktop; it is not emitted here yet, so a Studio standalone ARM build
+        # keeps the no-tailnet default. See docs/DESKTOP-LOGIN-SSO.md.) A never-set
+        # field resolves to the MODE default (cloud/mesh ON, standalone OFF) so a
+        # mesh config that omits the key keeps its mesh.
         if not self.tailscale_enabled():
             a += ["--skip-mesh"]
         a += self._mesh_version_args()
@@ -3964,10 +5358,19 @@ class ImageConfig:
             a += ["--local-user", self.local_user]
             if self.local_pass:
                 a += ["--local-pass", self.local_pass]
+                if self.local_admin:
+                    a += ["--local-admin"]
         if self.enable_wifi:
             a += ["--enable-wifi"]
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
+        # Desktop firmware + additional drivers (non-default only; see the x86 emitter).
+        if self.platform in _DESKTOP_HW_PLATFORMS:
+            if not self.linux_firmware:
+                a += ["--no-linux-firmware"]
+            if self.extra_drivers.strip():
+                a += ["--extra-drivers", ",".join(
+                    i for i in re.split(r"[,\s;]+", self.extra_drivers.strip()) if i)]
         if self.root_login and self.root_login != "no":
             a += ["--permit-root-login", self.root_login]
         a += self._arm_kernel_args()
@@ -3986,9 +5389,12 @@ class ImageConfig:
         return a
 
     def _encrypt_root_args(self) -> list[str]:
-        """--encrypt-root / --luks-pass — landed on x86/Frite/RPi5/Jetson (all
-        four platforms as of Phase 2c); kept as its own opt-in helper (called
-        from each builder method) rather than folded into _arm_common_args()."""
+        """--encrypt-root / --luks-pass — every builder EXCEPT Jetson takes them. The
+        Jetson builder refuses --encrypt-root (its single boot+root partition is read
+        by the Orin firmware before Linux runs, so a LUKS2 root cannot boot), and
+        _check_jetson_conflicts raises before this emits it. Kept as its own opt-in
+        helper (called from each builder method) rather than folded into
+        _arm_common_args()."""
         a: list[str] = []
         if self.encrypt_root:
             a += ["--encrypt-root"]
@@ -3996,6 +5402,14 @@ class ImageConfig:
             # plaintext ONLY on the live command line — never persisted (SECRET_FIELDS)
             a += ["--luks-pass", self.luks_pass]
         return a
+
+    def _ram_gb_args(self) -> list[str]:
+        """--ram-gb N for a Pi / Orange Pi NODE role, when the RAM was stated. A desktop
+        or the Pi's generic server has no RAM floor, so nothing is emitted for them."""
+        ram = str(self.ram_gb or "").strip()
+        if not ram or image_class(self.mode, self.role) == "desktop" or self.role == "generic":
+            return []
+        return ["--ram-gb", ram]
 
     def _rpi5_args(self) -> list[str]:
         """build-rpi5-stage4.sh — arm64: pki | backend | frontend (cluster nodes)
@@ -4012,6 +5426,7 @@ class ImageConfig:
         a = ["--role", roles.builder_role(self.role, "rpi5")]
         if self.board:                 # rpi5 | rpi4 | rpi3 ("" = builder default: rpi5)
             a += ["--board", self.board]
+        a += self._ram_gb_args()
         # rpi5-only kernel/board overrides (x86 & the other ARM builders lack these).
         if self.dtb_prefix:
             a += ["--dtb-prefix", self.dtb_prefix]
@@ -4025,6 +5440,11 @@ class ImageConfig:
         # the optional-services checklist) — the other ARM builders bake no cluster tree.
         if self.release_state:
             a += ["--release-state", self.release_state]
+        a += self._domain_go_live_args()      # #1201, node roles only
+        # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
+        # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
+        if self.release_tag:
+            a += ["--release-tag", self.release_tag]
         if self.games_domain:
             a += ["--games-domain", self.games_domain]
         a += self._services_args()
@@ -4092,6 +5512,21 @@ class ImageConfig:
         shape exactly (this platform has ONE role — a client desktop — like
         Frite), minus Frite's --desktop light|none toggle (this platform has
         no headless variant to gate — see specs-orangepi5/README.md)."""
+        if self.role in _ORANGEPI_NODE_ROLE_IDS:
+            # Cluster NODE role (EXPERIMENTAL): --role + the board's RAM, installer
+            # flavor only (the builder refuses live/both for a node).
+            a = ["--board", self.board or "orange-pi-5-plus", "--flavor", "installer",
+                 "--role", roles.builder_role(self.role, "orangepi5")]
+            a += self._ram_gb_args()
+            if self.dtb:
+                a += ["--dtb", self.dtb]
+            a += self._uboot_args()
+            a += self._arm_common_args()
+            a += self._encrypt_root_args()
+            if self.image_only:
+                a += ["--image-only"]
+            a += self._orangepi_node_cluster_args()
+            return a
         a: list[str] = ["--board", self.board or "orange-pi-5-plus", "--flavor", self.flavor or "both"]
         if self.dtb:
             a += ["--dtb", self.dtb]
@@ -4158,6 +5593,27 @@ class ImageConfig:
             a += ["--image-only"]
         return a
 
+    def _orangepi_node_cluster_args(self) -> list[str]:
+        """The mesh's cluster choices on an Orange Pi NODE role (EXPERIMENTAL): the
+        same release-state / games-domain / optional-services / IdP / Vault surface
+        _rpi5_args emits, so a mesh mixing Pi and Orange Pi nodes bakes ONE set of
+        choices. Every default emits nothing. Never called for the Orange Pi desktop
+        (its builder refuses these flags: no cluster tree is baked there)."""
+        a: list[str] = []
+        if self.release_state:
+            a += ["--release-state", self.release_state]
+        # the ENV=prod image-pin tag (scripts/_prod-gate-lib.sh), as _rpi5_args emits it
+        if self.release_tag:
+            a += ["--release-tag", self.release_tag]
+        if self.games_domain:
+            a += ["--games-domain", self.games_domain]
+        a += self._services_args()
+        if self.enable_games:
+            a += ["--enable-games"]
+        a += self._idp_args()
+        a += self._vault_args()
+        return a
+
     def _orangepi4lts_args(self) -> list[str]:
         """build-orangepi4-lts-stage4.sh — arm64 LIGHT-DESKTOP CLIENT: flavor
         only, no --role and no --board. EXPERIMENTAL (hardware validation
@@ -4174,7 +5630,22 @@ class ImageConfig:
           * SINGLE-BOARD, like the appliances: mainline ships exactly one
             Orange Pi RK3399 DTB and one U-Boot defconfig for the whole
             4/4B/4 LTS family, so a --board axis would be a fake axis.
-        See specs-orangepi4-lts/README.md."""
+        See specs-orangepi4-lts/README.md.
+
+        The ``frontend`` role is its one cluster NODE role (EXPERIMENTAL; 4 GB RAM,
+        16 GB eMMC): --role frontend, installer flavor only."""
+        if self.role in _ORANGEPI_NODE_ROLE_IDS:
+            a = ["--flavor", "installer", "--role", roles.builder_role(self.role, "orangepi4-lts")]
+            a += self._ram_gb_args()
+            if self.dtb:
+                a += ["--dtb", self.dtb]
+            a += self._uboot_args()
+            a += self._arm_common_args()
+            a += self._encrypt_root_args()
+            if self.image_only:
+                a += ["--image-only"]
+            a += self._orangepi_node_cluster_args()
+            return a
         a: list[str] = ["--flavor", self.flavor or "both"]
         if self.dtb:
             a += ["--dtb", self.dtb]
@@ -4340,8 +5811,12 @@ class ImageConfig:
         a: list[str] = ["--role", roles.builder_role(self.role, "x86"),
                         "--env", self.env, "--local-user", self.local_user]
         if self.local_pass:
-            # plaintext ONLY on the live command line — never persisted (SECRET_FIELDS)
+            # plaintext ONLY on the live command line — never persisted (SECRET_FIELDS).
+            # A Studio/TUI DISPATCH moves it to a 0600 file (--local-pass-file); see
+            # build_driver._swap_local_pass.
             a += ["--local-pass", self.local_pass]
+            if self.local_admin:
+                a += ["--local-admin"]
         a += self._identity_args()
         if not unaffiliated:
             a += self._brand_args()
@@ -4385,6 +5860,7 @@ class ImageConfig:
                 a += ["--games-domain", self.games_domain]
             if self.release_state:
                 a += ["--release-state", self.release_state]
+            a += self._domain_go_live_args()  # #1201, node roles only
             if self.role not in X86_NODE_ROLES:
                 domnames = [d.name for d in self.domains if getattr(d, "name", "")]
                 if domnames:
@@ -4444,6 +5920,14 @@ class ImageConfig:
             a += ["--enable-wifi"]
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
+        # Desktop firmware + additional drivers. Only the NON-default is emitted (firmware is
+        # ON unless switched off), so every existing argv stays byte-identical.
+        if self.platform in _DESKTOP_HW_PLATFORMS:
+            if not self.linux_firmware:
+                a += ["--no-linux-firmware"]
+            if self.extra_drivers.strip():
+                a += ["--extra-drivers", ",".join(
+                    i for i in re.split(r"[,\s;]+", self.extra_drivers.strip()) if i)]
 
         # branding
         if self.theme:
@@ -4638,10 +6122,11 @@ class ImageConfig:
 
     def own_idp_domains(self) -> tuple[str, ...]:
         """Names of the domains that chose to HOST THEIR OWN Casdoor (Domain.idp ==
-        "own", issue #47), in Domains-table order — the order the compose lane's
+        "own" with no external provider — ``runs_own_casdoor``; issue #47), in
+        Domains-table order — the order the compose lane's
         port allocation (core/own_casdoor.py: 8001, 8002, …) is derived from, and
         the k8s/ArgoCD lane's input once it lands. Empty on every pre-#47 config."""
-        return tuple(d.name for d in self.domains if d.idp == DOMAIN_IDP_OWN)
+        return tuple(d.name for d in self.domains if runs_own_casdoor(d))
 
     # ---- superadmin mesh manifest -----------------------------------------
     def mesh_manifest(self) -> dict[str, Any]:
@@ -4658,12 +6143,16 @@ class ImageConfig:
         one backward-compatible reading for every consumer (old manifests provision
         identically; test_domain_idp_schema.py pins the exact golden bytes)."""
         return {
-            "brand": self.brand, "brand_title": self.brand_title, "org": self.org,
-            "cluster_domain": self.cluster_domain,
-            "superdomain": self.effective_superdomain(),
-            "domains": [{k: v for k, v in asdict(d).items()
-                         if not (k == "idp" and v == DOMAIN_IDP_SUPERDOMAIN)}
-                        for d in self.domains],
+            # The header is a projection of the record's superbrand block (#654, D5):
+            # the SAME function manifest_v2 calls, so the two emitters agree.
+            **brand_header_fields(self.brand, self.brand_title, self.org,
+                                  self.cluster_domain, self.effective_superdomain(),
+                                  self.login_style, self.login_decor),
+            # per-domain ``tor`` (#582), ``look``/``ways``/``issuer_port`` (#654) and
+            # ``github_org`` (the export step) are
+            # OMIT-WHEN-EMPTY the same way: a domain that uses none emits no key, so
+            # pre-#582 bytes never change. ONE row writer for both emitters.
+            "domains": manifest_domain_rows(self.domains),
             # per-user ``roles`` (issue #228) is OMIT-WHEN-SINGLE the same way (User.to_dict):
             # ``role`` stays the primary every consumer reads; a multi-role account adds
             # the full list beside it. test_user_multi_role.py pins both shapes.
@@ -4672,6 +6161,15 @@ class ImageConfig:
             # a manifest whose own domain takes the cluster-wide set keeps its bytes.
             **({"cluster_domain_services": list(self.cluster_domain_services)}
                if self.cluster_domain_services else {}),
+            # the own domain's export org (the Go-Live export step) — OMIT-WHEN-EMPTY
+            **({"cluster_domain_github_org": self.cluster_domain_github_org.strip()}
+               if (self.cluster_domain_github_org or "").strip() else {}),
+            # the own domain's sign-in methods (#1107) — OMIT-WHEN-EMPTY (password only)
+            **({"cluster_domain_signin_methods": list(self.cluster_domain_signin_methods)}
+               if self.cluster_domain_signin_methods else {}),
+            # the own domain's "go live when ready" provider (#1201): OMIT-WHEN-EMPTY.
+            **({"cluster_domain_go_live": self.cluster_domain_go_live}
+               if self.cluster_domain_go_live else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:

@@ -4,16 +4,36 @@
   python -m hugmesh_studio --tray        # tray only (mesh-node controller)
   python -m hugmesh_studio --stack-tray  # tray only (local dev-stack controller)
   python -m hugmesh_studio --go-live     # superadmin go-live wizard (hugmesh-go-live front-end)
+  python -m hugmesh_studio --go-live --go-live-target LABEL
+      # ...with that emulated device (e.g. rpi5/pki) preselected as the go-live target
   python -m hugmesh_studio --fleet       # fleet build dialog (scripts/build-all-roles.sh front-end)
   python -m hugmesh_studio --login-agent # headless: run the passwordless local-login loopback agent
+  python -m hugmesh_studio --check --config FILE [--backend native|docker] [--json]
+      # headless: the wizard Review step's gates over a saved config (core/config_check.py):
+      # dropped keys, unknown service names, the domain-services gate, the identity
+      # allowlist, the field scope rules, the root-size floor and this host's preflight.
+      # Exit 0 nothing blocks, 1 problems, 2 the file cannot be read (see --help)
   python -m hugmesh_studio --scan-hardware [--json]
       # headless: the wizard HardwarePage's probe (CPU/GPU/Wi-Fi/Bluetooth +
       # recommended build settings) as a terminal table, or --json for automation
+  python -m hugmesh_studio --list-devices [--mode standalone|cloud|mesh] [--json]
+      # headless: the device catalog, arch -> family -> device, labelled exactly as the
+      # wizard's device browser and the text UI label it (refused rows with the reason)
   python -m hugmesh_studio --list-sessions [--json]
   python -m hugmesh_studio --show-session ID [--json]
   python -m hugmesh_studio --session-artifacts ID [--json]
   python -m hugmesh_studio --delete-session ID --yes [--delete-artifacts]
       # headless: the wizard Sessions page's build-session history (core/build_sessions)
+  python -m hugmesh_studio --local-ai-status [--json]
+  python -m hugmesh_studio --local-ai-prompt "question"
+      # headless: what the local model is doing (the Studio window's Local AI bar, as text),
+      # and one question to it; both exit non-zero with a plain sentence when Ollama is down
+  python -m hugmesh_studio --qemu-windows check|rows|plan|start|stop|status [options]
+      # headless, Windows: boot ONE x86 device image under QEMU for Windows (WHPX);
+      # the options are core/qemu_windows.py's own (--session, --row, --img, --mem …)
+  python -m hugmesh_studio --go-live-target targets|probe|status|list|plan|commit|rollback [options]
+      # headless, every OS: go live from this host or a RUNNING emulated device (ssh only;
+      # the device's own hugmesh-go-live answers); options are core/golive_target.py's own
   python -m hugmesh_studio --generator-dir /path/to/hugmesh-generator
   python -m hugmesh_studio --remember-roles-for-passwordless-login
       # OPT-IN, default OFF: KeyZipPage imports also mirror human-loginable KEYS
@@ -25,16 +45,88 @@ import argparse
 import os
 import sys
 
-from .core import crashlog
+from .core import crashlog, entry, flatpak_host, no_console
 
 
 def _default_generator_dir() -> str:
-    # studio/ lives inside the generator repo; default to the repo root.
+    # studio/ lives inside the generator repo; a source run defaults to the repo root.
+    # The frozen exe has none, so see core/generator_dir for the rest of the order.
+    from .core import generator_dir
     here = os.path.dirname(os.path.abspath(__file__))
-    repo = os.path.abspath(os.path.join(here, "..", ".."))
-    if os.path.exists(os.path.join(repo, "build-x86-host-stage4.sh")):
-        return repo
-    return os.getcwd()
+    return generator_dir.resolve(os.path.abspath(os.path.join(here, "..", "..")))
+
+
+def _generator_dir(args) -> str:
+    """``--generator-dir``, resolved the FIRST time a path needs it (and kept on
+    ``args``). Never at parser construction: :func:`_default_generator_dir` can end in
+    ``managed_generator.ensure()``, which places the bundled 133 MB copy in an
+    installed Flatpak, and ``--help``, ``--print-specs`` or ``--mesh-token`` must not
+    write anything (#936 refute, round 2: both placed 3263 files)."""
+    if args.generator_dir is None:
+        args.generator_dir = _default_generator_dir()
+    return args.generator_dir
+
+
+def _asks_for_the_checkout(tray_only: bool, tray_available: bool) -> bool:
+    """Whether this launch shows the checkout chooser. A tray-only launch may be
+    unattended (an autostart entry) and a modal before its icon exists would block it,
+    so it keeps what resolve() found, but only when a tray will really appear: with
+    none, main() opens the wizard instead, and that window needs the checkout."""
+    return not tray_only or not tray_available
+
+
+def _choose_generator_dir(current: str, QtWidgets) -> str:  # noqa: N803
+    """Ask for the checkout when ``current`` is not one, and remember the answer. A
+    cancel keeps ``current``: the pages then say what is missing, as they always did.
+    Only a folder picked here is saved: a ``--generator-dir`` or source-tree value that
+    is already a checkout was not chosen in the GUI and must not become later launches'
+    default."""
+    from .core import generator_dir, managed_generator
+    picked_here = False
+    while not generator_dir.is_checkout(current):
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Information,
+                                    "Choose your hugmesh-generator folder",
+                                    generator_dir.not_a_checkout_message(current))
+        # An install that carries its own copy (the Flatpak) offers it first: the box
+        # only shows when placing it failed, and the message says why.
+        bundled = (box.addButton("Use the copy that came with this Studio",
+                                 QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                   if managed_generator.seed_dir() else None)
+        ok = box.addButton("Choose folder…", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if bundled is not None and box.clickedButton() is bundled:
+            placed = managed_generator.ensure()
+            if placed.path and generator_dir.is_checkout(placed.path):
+                current = placed.path       # resolve() finds it by itself: not saved
+            continue
+        if box.clickedButton() is not ok:       # exec()'s return differs by binding
+            return current
+        picked = QtWidgets.QFileDialog.getExistingDirectory(
+            None, "hugmesh-generator folder", os.path.expanduser("~"))
+        if not picked:
+            return current
+        current = os.path.abspath(picked)
+        picked_here = True
+    if picked_here:
+        try:
+            generator_dir.save(current)
+        # ValueError: a folder name that is not valid UTF-8 (a lone surrogate) cannot be
+        # written; RuntimeError: state_paths found no state dir.
+        except (OSError, RuntimeError, ValueError):
+            pass                               # remembered next time or not: never fatal
+    return current
+
+
+def _generator_dir_or_say(path: str) -> bool:
+    """--print-command(s): a command for a folder that is no checkout cannot run, so say
+    so on stderr (stdout is the argv channel) instead of printing one and exiting 0."""
+    from .core import generator_dir
+    if generator_dir.is_checkout(path):
+        return True
+    print(f"error: {generator_dir.not_a_checkout_message(path)} (pass --generator-dir)",
+          file=sys.stderr)
+    return False
 
 
 def _env_flag(name: str) -> bool:
@@ -45,6 +137,108 @@ def _env_flag(name: str) -> bool:
 REMEMBER_ROLES_ENV = "HUGMESH_REMEMBER_ROLES_FOR_PASSWORDLESS_LOGIN"
 
 
+def utf8_stdio(osname: str | None = None, streams=None) -> None:
+    """Make stdout/stderr UTF-8 on native Windows, as packaging/run_studio.py does for
+    the MSI. Under ``python -m hugmesh_studio`` (and studio/hugmesh-studio.bat) a
+    redirected stream is the ANSI code page (cp1252), so a path with "Ł" or "Иван" in
+    it raised UnicodeEncodeError, which --print-command's ``except ValueError`` then
+    reported as a bad config (exit 2) and --show-session as a traceback. Not gated on
+    isatty() for run_studio.py's reason (NUL is a character device); a console's own
+    writer is UTF-16 inside, so this changes nothing there. A no-op off Windows, and
+    on a stream without ``reconfigure`` (a test's StringIO, the windowed exe's None).
+    ``osname`` is ``os.name`` unless a test passes another."""
+    if (os.name if osname is None else osname) != "nt":
+        return
+    for stream in (sys.stdout, sys.stderr) if streams is None else streams:
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def print_backend(asked: str, default_backend: str, osname: str | None = None,
+                  sysplatform: str | None = None) -> str | None:
+    """The backend --print-command/--print-commands print for: None (the host's default)
+    unless ``asked`` names one. On a host that cannot build at all the command is still
+    printed, deterministically: the native one on Linux, but the DOCKER one on native
+    Windows, where a native build (sudo + bash) can never run (build_driver.preflight
+    refuses it) and "cannot build" only means Docker Desktop is stopped or answered
+    `docker info` slower than its timeout, so the printed command flipped between runs.
+    ``osname`` is ``os.name`` unless a test passes another."""
+    backend = None if asked == "auto" else asked
+    if backend is None and default_backend == "none":
+        # A Mac builds only through Docker too (a native build is a Gentoo chroot).
+        from .core import platform_info
+        backend = "docker" if platform_info.builds_in_docker_vm(osname, sysplatform) \
+            else "native"
+    return backend
+
+
+def _native_print_note(backend: str | None, osname: str | None = None,
+                       sysplatform: str | None = None) -> None:
+    """An explicit ``--backend native`` on native Windows or macOS still prints (it was
+    asked for), but stderr says why that command cannot run here; stdout stays argv
+    only."""
+    if backend != "native":
+        return
+    from .core import platform_info
+    if platform_info.host_kind(osname, sysplatform) == "windows":
+        print("note: a native build runs sudo and bash on a Gentoo host, which the "
+              "Windows build of the Studio cannot do. Use --backend docker (Docker "
+              "Desktop), or run the Studio inside WSL2.", file=sys.stderr)
+    elif platform_info.host_kind(osname, sysplatform) == "darwin":
+        print("note: " + platform_info.native_build_blocker("A native build", osname,
+                                                            sysplatform),
+              file=sys.stderr)
+
+
+def go_live_target_label(rest: list[str]) -> str:
+    """The device LABEL in ``--go-live --go-live-target …``: the value of a
+    ``--target LABEL`` in it (the CLI's own spelling), else its first word. "" when
+    there is none."""
+    rest = list(rest or [])
+    if "--target" in rest:
+        i = rest.index("--target")
+        return rest[i + 1].strip() if i + 1 < len(rest) else ""
+    for word in rest:
+        if word.startswith("--target="):
+            return word.split("=", 1)[1].strip()
+    return rest[0].strip() if rest and not rest[0].startswith("-") else ""
+
+
+def _drop_remember_roles_without_peer_check(args) -> None:
+    """Qt-free: a host with no peer-uid check never runs the login agent, so remembered
+    roles would be plaintext secrets nothing serves. Same reason as the GUI and TUI."""
+    if not args.remember_roles_for_passwordless_login:
+        return
+    from .core.local_login_agent import local_login_unavailable_reason
+    reason = local_login_unavailable_reason()
+    if reason:
+        print(f"--remember-roles-for-passwordless-login ignored: {reason}",
+              file=sys.stderr)
+        args.remember_roles_for_passwordless_login = False
+
+
+#: What the headless verbs return, for ``--help`` (and studio/README.md, which says the
+#: same). The verbs that hand the rest of the line to their own command return its status.
+EXIT_STATUS_HELP = """\
+exit status of the headless verbs:
+  0  done, or nothing is wrong
+  1  it ran and found a problem, or failed: --check found a problem that blocks a build;
+     --self-check failed; --local-ai-status / --local-ai-prompt could not reach Ollama;
+     --delete-session met a build still running; --e2e-evidence found its index and the
+     disk disagree; --login-agent could not bind its port
+  2  bad input: the --config file is missing, unreadable or not a JSON object; an unknown
+     session id; --delete-session without --yes; a --generator-dir that is no checkout;
+     an unknown option value
+  3  refused, with the reason on stderr: --login-agent on a host that cannot check which
+     user connects; --kernel-config* on an image whose kernel cannot be rebuilt;
+     --desktop-pretend when the build needs changes
+--mesh-token, --domain-ca, --org-export, --qemu-windows and --go-live-target hand the
+rest of the line to their own command and return its status.
+"""
+
+
 def main(argv=None) -> int:
     # FIRST thing, before argparse and long before any Qt import: a crash from here
     # on leaves a file behind. Under PyQt6 an unhandled exception in a slot calls
@@ -52,9 +246,33 @@ def main(argv=None) -> int:
     # nowhere to print — which is why the 2026-07-29 GUI crash had to be
     # reconstructed from build artifacts and file mtimes. See core/crashlog.py.
     crashlog.install()
-    ap = argparse.ArgumentParser(description="HugMesh Image Studio")
-    ap.add_argument("--generator-dir", default=_default_generator_dir(),
-                    help="path to the hugmesh-generator checkout")
+    # Second, before anything can spawn a process: the windowed Windows exe would
+    # otherwise flash a console window for every docker/kubectl/git probe.
+    no_console.install()
+    # The Flatpak's twin of that hook, also before anything spawns a process: docker,
+    # make, git, qemu and the generator's scripts live on the HOST, which the sandbox
+    # reaches only through flatpak-spawn --host (a no-op outside the Flatpak).
+    flatpak_host.install()
+    # And the Mac's: an app opened from Finder gets launchd's PATH (/usr/bin:/bin:...),
+    # which has no Homebrew, no Docker Desktop CLI and no colima, so every probe said
+    # "not installed". Puts them back, GNU tools first (a no-op off macOS). The text UI
+    # and the module command lines make the same call (core/entry.py).
+    entry.bootstrap()
+    # Third, before anything prints: a path outside cp1252 must not turn a redirected
+    # print into a traceback or a false "bad input" (a no-op off Windows).
+    utf8_stdio()
+    # Inside the Flatpak, the local assistant's state is the folder the HOST's
+    # scripts/local-ai.sh writes, not the sandbox's private XDG_STATE_HOME: every face
+    # (the panel, the text UI's status line, the --local-ai-* flags) reads it from here.
+    from .core import ollama_docker
+    ollama_docker.host_env_defaults(os.environ)
+    ap = argparse.ArgumentParser(description="HugMesh Image Studio", epilog=EXIT_STATUS_HELP,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    # default=None, resolved lazily by _generator_dir(args) on the paths that use it
+    ap.add_argument("--generator-dir", default=None,
+                    help="path to the hugmesh-generator checkout (default: this "
+                         "source tree, $HUGMESH_GENERATOR_DIR, the current folder, the "
+                         "folder chosen last time, or the copy this install carries)")
     ap.add_argument("--tray", action="store_true", help="run only the mesh-node tray controller")
     ap.add_argument("--stack-tray", action="store_true",
                     help="run only the local dev-stack (make stack-up) tray controller")
@@ -69,7 +287,10 @@ def main(argv=None) -> int:
                          "sessions page)")
     ap.add_argument("--login-agent", action="store_true",
                     help="headless: run the passwordless local-login loopback agent "
-                         "(binds 127.0.0.1:27621; serves the role-picker handoff to login-ui)")
+                         "(binds 127.0.0.1:27621; serves the role-picker handoff to login-ui). "
+                         "Refuses to start, exit 3, on a host that cannot check which local "
+                         "user connects (BSD, Solaris; macOS only with "
+                         "HUGMESH_LOCAL_LOGIN_MACOS=refuse)")
     ap.add_argument("--login-manifest",
                     help="path to the local-login roles manifest (default: "
                          "$HUGMESH_LOCAL_LOGIN_MANIFEST or "
@@ -97,10 +318,28 @@ def main(argv=None) -> int:
     ap.add_argument("--print-commands", action="store_true",
                     help="headless: print one build command per materialized image for a "
                          "worklist ENVELOPE (or a flat config = one command) and exit")
+    ap.add_argument("--self-check", action="store_true",
+                    help="headless: check that this install can run the generator's "
+                         "scripts (the generator tree, every path the Studio uses in it, "
+                         "and in the Flatpak the route to the host) and exit non-zero "
+                         "when it cannot; --json for automation")
     ap.add_argument("--print-specs", action="store_true",
                     help="headless: print each materialized image's flat ImageConfig JSON "
                          "(one per line, SECRET fields blanked) — the materialization bridge "
                          "the web IMAGE_SPEC_JSON / build-image.sh channel consumes")
+    ap.add_argument("--desktop-options", action="store_true",
+                    help="headless: print the Desktop step's catalog — environments, window "
+                         "managers/compositors, video cards, apps (native/Flatpak), Python "
+                         "targets — and its rules; --json for automation")
+    ap.add_argument("--desktop-pretend", metavar="CONFIG", default=None,
+                    help="headless: run the Desktop step's emerge --pretend check for CONFIG "
+                         "(x86 desktop images; the builder in its container, one at a time "
+                         "machine-wide) and print the result; --image N picks a worklist "
+                         "image, --json for automation, --apply-portage-fixes writes portage's "
+                         "own suggested package.use/accept_keywords lines back into CONFIG")
+    ap.add_argument("--apply-portage-fixes", action="store_true",
+                    help="with --desktop-pretend: record portage's suggested overlay lines "
+                         "in CONFIG (history source 'autounmask'); run it again to re-check")
     ap.add_argument("--image", type=int, default=None,
                     help="with --print-commands/--print-specs: print ONLY the image at this "
                          "0-based materialized index (default: every image)")
@@ -126,7 +365,18 @@ def main(argv=None) -> int:
                          "when stdin is a TTY: with stdin redirected (`</dev/null`, "
                          "`<file`, a `while read` loop) it does not prompt on the "
                          "controlling terminal and fails fast (exit 1).")
-    ap.add_argument("--config", help="config JSON (with --print-command/--print-commands/--print-specs)")
+    ap.add_argument("--config", help="config JSON (with --check/--print-command/"
+                                     "--print-commands/--print-specs)")
+    ap.add_argument("--check", action="store_true",
+                    help="headless: check the --config file the way the wizard's Review "
+                         "step does, without the GUI, and print every problem (blocks a "
+                         "build) and warning: keys the loader would drop, service names "
+                         "that are not services, the per-domain services gate, the "
+                         "identity allowlist, the field scope rules, the root image size "
+                         "floor, and the preflight of THIS host (Docker, builder image, "
+                         "disk, paths; --backend picks the backend). Exit 0 = nothing "
+                         "blocks, 1 = problems, 2 = the file cannot be read; --json for "
+                         "{ok, kind, images, problems, warnings}.")
     ap.add_argument("--backend", choices=["auto", "native", "docker"], default="auto",
                     help="build backend for --print-command (auto = host default)")
     ap.add_argument("--scan-hardware", action="store_true",
@@ -154,6 +404,25 @@ def main(argv=None) -> int:
                          "three-way guard as the GUI's delete affordance.")
     ap.add_argument("--yes", action="store_true",
                     help="with --delete-session: the required explicit confirmation.")
+    # ── kernel reconfiguration (core/kernel_reconfig.py; x86 images) ────────
+    ap.add_argument("--kernel-config", metavar="SESSION[:IMAGE]",
+                    help="open menuconfig for a built x86 image's kernel IN THIS TERMINAL "
+                         "(on a copy of the build's own .config), then print the change. "
+                         "IMAGE defaults to the session's first x86 image.")
+    ap.add_argument("--kernel-config-set", metavar="SESSION[:IMAGE]",
+                    help="a scripted kernel config edit: scripts/config with "
+                         "--kernel-config-args (e.g. \"--set-str LOCALVERSION -hmtest\")")
+    ap.add_argument("--kernel-config-args", metavar="ARGS", default="",
+                    help="with --kernel-config-set: the scripts/config arguments as ONE string, given with = "
+                         "(--kernel-config-args=\"--set-str LOCALVERSION -hmtest\")")
+    ap.add_argument("--kernel-config-diff", metavar="SESSION[:IMAGE]",
+                    help="print the pending kernel config change, symbol by symbol")
+    ap.add_argument("--kernel-config-apply", metavar="SESSION[:IMAGE]",
+                    help="rebuild the kernel + modules from the pending edit, re-sign the "
+                         "UKI with the key the build used and repackage the stage4, .img, "
+                         "fs.tar and ISOs (streams; refuses in one sentence when it cannot)")
+    ap.add_argument("--kernel-config-discard", metavar="SESSION[:IMAGE]",
+                    help="drop the pending kernel config edit")
     ap.add_argument("--delete-artifacts", action="store_true",
                     help="with --delete-session: ALSO remove the session's "
                          "<out>/sessions/<id>/ artifact tree (guarded by the same "
@@ -189,16 +458,136 @@ def main(argv=None) -> int:
                          "by environment and interface, with the index verified "
                          "against the disk BOTH ways. Accepts a run dir or a "
                          "report dir containing bdd-steps/.")
+    ap.add_argument("--local-ai-status", action="store_true",
+                    help="headless: what the local AI is doing - the Ollama server, the model "
+                         "loaded, the queue, the drafts and the Studio's running builds (the "
+                         "Studio window's Local AI bar as text). Exits 1 with the problem and "
+                         "its fix when Ollama is not installed, not answering or has no model. "
+                         "With --json: the same snapshot as JSON.")
+    ap.add_argument("--local-ai-prompt", metavar="TEXT", default=None,
+                    help="headless: ask the local model one question (loopback Ollama only) and "
+                         "print the answer; exits 1 with a plain sentence when Ollama is down.")
+    # ── the device catalog, from a terminal (Qt-free) ───────────────────────────
+    # The same rows, words and selection gate as the wizard's device browser and the
+    # text UI's arch -> family -> device browse (core/device_catalog.device_row).
+    ap.add_argument("--list-devices", action="store_true",
+                    help="headless: every device in the device catalog, arch -> family -> "
+                         "device, with its status, the builder axes it selects and the "
+                         "reason a refused row cannot be picked. Labelled for --mode "
+                         "(default standalone). --json for the stable row schema.")
+    ap.add_argument("--mode", choices=["standalone", "cloud", "mesh"], default="standalone",
+                    help="with --list-devices: which build path the rows are labelled for "
+                         "(a device with no image on that path is listed as refused).")
     ap.add_argument("--json", action="store_true",
-                    help="with --scan-hardware/--list-sessions/--show-session/"
-                         "--session-artifacts: machine-readable JSON on stdout.")
+                    help="with --check/--scan-hardware/--list-sessions/--show-session/"
+                         "--session-artifacts/--local-ai-status/--list-devices: "
+                         "machine-readable JSON on stdout.")
+    # ── the Go-Live "Export to GitHub org" step, from a terminal (Qt-free) ──────
+    # --org-export PLAN|APPLY with --domain/--org or --config, --rename-map, --out;
+    # APPLY refuses without --apply. The engine is core/org_export.py.
+    from .core.org_export import add_cli_arguments as _add_org_export_args
+    _add_org_export_args(ap)
+    # ── HugMesh tokens from a terminal (Qt-free) ────────────────────────────────
+    # Everything after --mesh-token goes to core/mesh_token.py's CLI unchanged, so the
+    # MSI's console twin can issue, show and trust tokens:
+    #   hugmesh-studio-cli --mesh-token issue --mesh west --domain example.org ...
+    ap.add_argument("--mesh-token", nargs=argparse.REMAINDER, metavar="ARGS", default=None,
+                    help="issue / show / trust / issuer: run the HugMesh token CLI with the "
+                         "rest of the command line (--mesh-token --help for its usage).")
+    # ── the Domain CA keys step, from a terminal (Qt-free) ──────────────────────
+    # Everything after --domain-ca goes to core/domain_ca_keys.py's CLI: the same
+    # imports, refusals and go-live checklist the GUI page and the TUI screen show.
+    ap.add_argument("--domain-ca", nargs=argparse.REMAINDER, metavar="ARGS", default=None,
+                    help="check a domain's CA certificate/key files and print the go-live "
+                         "checklist (--domain-ca --help for its usage).")
+    # ── QEMU for Windows (WHPX), from a terminal (Qt-free) ───────────────────────
+    # --qemu-windows ACTION [options]: the rest of the line goes to core/qemu_windows.py's
+    # own parser, so the MSI's console twin reaches the same start()/stop() as the GUI.
+    from .core.qemu_windows import add_cli_arguments as _add_qemu_windows_args
+    _add_qemu_windows_args(ap)
+    # ── Go-live against a target (this host or an emulated device), Qt-free ─────
+    # --go-live-target VERB [options]: the rest of the line goes to core/golive_target.py.
+    # After --go-live it is instead the device LABEL the wizard opens on
+    # (``--go-live --go-live-target rpi5/pki``) — see the dispatch below.
+    from .core.golive_target import add_cli_arguments as _add_golive_target_args
+    _add_golive_target_args(ap)
     args = ap.parse_args(argv)
+
+    _drop_remember_roles_without_peer_check(args)
+
+    if args.mesh_token is not None:
+        # Qt-free path: mesh_token imports core modules only, never a Qt binding.
+        from .core.mesh_token import main as _mesh_token_main
+        return _mesh_token_main(args.mesh_token)
+
+    if args.domain_ca is not None:
+        from .core.domain_ca_keys import cli_main as _domain_ca_main
+        return _domain_ca_main(args.domain_ca)
+
+    if args.org_export:
+        # Qt-free path: the same plan()/apply() the GUI step and the TUI step call,
+        # printed as the same text. Runs only git and gh (through the engine's one
+        # runner), never a Qt binding.
+        from .core.org_export import run_cli as _run_org_export
+        return _run_org_export(args, _generator_dir(args))
+
+    go_live_label = ""
+    if args.go_live_target is not None:
+        if args.go_live:
+            # `--go-live --go-live-target LABEL`: preselect, open the wizard below.
+            go_live_label = go_live_target_label(args.go_live_target)
+            if not go_live_label:
+                print("error: --go-live --go-live-target needs a device LABEL "
+                      "(e.g. rpi5/pki)", file=sys.stderr)
+                return 2
+        else:
+            # Qt-free path: golive_target runs only ssh (never bash, never a Qt
+            # binding), so it works from hugmesh-studio-cli.exe with no display.
+            from .core.golive_target import run_studio_cli as _run_golive_target
+            return _run_golive_target(args.go_live_target, _generator_dir(args))
+
+    if args.qemu_windows is not None:
+        # Qt-free path: runs only qemu-img / qemu-system-x86_64 (and taskkill), never a
+        # Qt binding, so it works from hugmesh-studio-cli.exe with no display.
+        from .core.qemu_windows import run_studio_cli as _run_qemu_windows
+        return _run_qemu_windows(args.qemu_windows, _generator_dir(args))
 
     if args.login_agent:
         # Qt-free path: the loopback login agent is stdlib-only and blocks in
         # serve_forever(), so it must never touch a Qt binding or a display.
         from .core.local_login_agent import run as run_login_agent
         return run_login_agent(manifest_path=args.login_manifest, allow_dev_origins=args.dev)
+
+    if args.self_check:
+        # Qt-free path, run by the release workflow inside the built Flatpak.
+        from .core import self_check
+        return self_check.run_cli(_generator_dir(args), as_json=args.json)
+
+    if args.desktop_options:
+        from .core import desktop_cli
+        return desktop_cli.options(as_json=args.json)
+
+    if args.desktop_pretend:
+        from .core import desktop_cli
+        if not _generator_dir_or_say(_generator_dir(args)):
+            return 2
+        return desktop_cli.pretend(args.desktop_pretend, generator_dir=_generator_dir(args),
+                                   image=args.image, as_json=args.json,
+                                   apply_fixes=args.apply_portage_fixes,
+                                   backend=None if args.backend == "auto" else args.backend)
+
+    if args.check:
+        # Qt-free path: the wizard's gates over a config nobody walked through the
+        # wizard (core/config_check.py). Exit 0 clean, 1 problems, 2 no readable config.
+        from .core import config_check
+        if not args.config:
+            print("error: --check needs --config FILE", file=sys.stderr)
+            return 2
+        if not _generator_dir_or_say(_generator_dir(args)):
+            return 2
+        return config_check.run_cli(
+            args.config, _generator_dir(args),
+            backend=None if args.backend == "auto" else args.backend, as_json=args.json)
 
     if args.print_command:
         # Qt-free path: core only — must work with no display and no Qt installed.
@@ -212,10 +601,12 @@ def main(argv=None) -> int:
         # graphical stays False (default): this is the headless single-build command
         # channel — its sudo prefix is a literal `sudo ` the callers strip (test_headless
         # removeprefix, build-matrix check.sh ${cmdline#sudo }), never `sudo -A`/pkexec.
-        driver = BuildDriver(args.generator_dir)
-        backend = None if args.backend == "auto" else args.backend
-        if backend is None and driver.host.default_backend == "none":
-            backend = "native"  # still print a deterministic command on a host that can't build
+        if not _generator_dir_or_say(_generator_dir(args)):
+            return 2
+        driver = BuildDriver(_generator_dir(args))
+        # still print a deterministic command on a host that can't build
+        backend = print_backend(args.backend, driver.host.default_backend)
+        _native_print_note(backend)
         try:
             # ImageConfig.load raises on a worklist envelope (explicit `schema` key) so
             # it can never silently degrade to a default config; the unaffiliated
@@ -251,10 +642,11 @@ def main(argv=None) -> int:
         from .core.build_driver import BuildDriver
         from .core.config import ImageConfig
         from .core.worklist import load_any, synthesize
-        driver = BuildDriver(args.generator_dir)
-        backend = None if args.backend == "auto" else args.backend
-        if backend is None and driver.host.default_backend == "none":
-            backend = "native"
+        if not _generator_dir_or_say(_generator_dir(args)):
+            return 2
+        driver = BuildDriver(_generator_dir(args))
+        backend = print_backend(args.backend, driver.host.default_backend)
+        _native_print_note(backend)
         try:
             if args.config:
                 base, wl = load_any(args.config)
@@ -313,6 +705,16 @@ def main(argv=None) -> int:
             # a FileNotFoundError/TypeError escape as a traceback + exit 1.
             print(f"error: {exc}", file=sys.stderr)
             return 2
+        return 0
+
+    if args.list_devices:
+        # Qt-free: reads core/device-catalog.json and never edits it.
+        from .core import device_catalog
+        if args.json:
+            import json
+            print(json.dumps(device_catalog.list_devices_json(args.mode), indent=2))
+        else:
+            print("\n".join(device_catalog.list_devices_lines(args.mode)))
         return 0
 
     if args.e2e_environments:
@@ -416,6 +818,56 @@ def main(argv=None) -> int:
               else hw_scan.format_table(s))
         return 0
 
+    if args.local_ai_status or args.local_ai_prompt is not None:
+        # Qt-free path: the same snapshot and the same loopback-only prompt the Studio
+        # window's Local AI bar and the terminal UI use (core/local_ai_status.py).
+        import json
+        from .core import local_ai_status as lai
+        if args.local_ai_status:
+            snap = lai.read_snapshot()
+            print(json.dumps(snap.to_dict(), sort_keys=True) if args.json
+                  else lai.format_status(snap))
+            if not snap.ok:
+                print(f"error: {snap.problem} {snap.fix} (see {snap.doc})", file=sys.stderr)
+                return 1
+            return 0
+        if not args.local_ai_prompt.strip():
+            # Same answer as ``local_ai_status prompt`` and the dock: an empty question is
+            # not sent. Exit 2 is "bad input", the code the other flags use for it.
+            print('usage: python -m hugmesh_studio --local-ai-prompt "question"',
+                  file=sys.stderr)
+            return 2
+        # sys.stdout is None in the WINDOWED exe (hugmesh-studio.exe, console=False):
+        # writing to it raised AttributeError on the first chunk. The console exe
+        # (hugmesh-studio-cli.exe) has one; without it the answer has nowhere to go.
+        if sys.stdout is None:
+            return 2
+        try:
+            lai.send_prompt(args.local_ai_prompt, warn=True,   # the delete-commands warning
+                            on_chunk=lambda c: (sys.stdout.write(c), sys.stdout.flush()))
+        except lai.LocalAIError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print()
+        return 0
+
+    kc = [(v, getattr(args, f"kernel_config_{v}" if v != "edit" else "kernel_config"))
+          for v in ("edit", "set", "diff", "apply", "discard")]
+    kc = [(v, a) for v, a in kc if a]
+    if kc:
+        # Qt-free: every decision lives in core/kernel_reconfig.py, shared with the GUI
+        # panel and the TUI.
+        from .core import kernel_reconfig
+        if len(kc) > 1:
+            print("error: give one --kernel-config* action at a time", file=sys.stderr)
+            return 2
+        gen = _generator_dir(args)
+        if not _generator_dir_or_say(gen):
+            return 2
+        verb, target = kc[0]
+        return kernel_reconfig.cli(verb, target, gen,
+                                   config_args=args.kernel_config_args)
+
     if args.list_sessions or args.show_session or args.session_artifacts \
             or args.delete_session:
         # Qt-free path: the build-session history (core/build_sessions.py — the same
@@ -465,8 +917,7 @@ def main(argv=None) -> int:
                   file=sys.stderr)
             return 2
         if not build_sessions.delete(s, remove_artifacts=args.delete_artifacts):
-            print(f"error: session {s.id} is a build in progress — not deleted",
-                  file=sys.stderr)
+            print(f"error: {build_sessions.not_deleted_reason(s)}", file=sys.stderr)
             return 1
         print(f"deleted session {s.id}"
               + (" (artifacts removed)" if args.delete_artifacts else " (record only)"))
@@ -486,6 +937,11 @@ def main(argv=None) -> int:
         return run_askpass(argv, allow_gui=bool(args.askpass_gui and not args.askpass_no_gui))
 
     # GUI
+    # First, before any window or build: remove the private key/password temp dirs a
+    # killed Studio left in TMPDIR (their owner lock is free). A live Studio's dirs
+    # hold their lock and are never touched.
+    from .core import secret_files as _secret_files
+    _secret_files.startup_sweep()
     from . import __version__, advanced_mode
     from .gui.qt import QtWidgets, BINDING  # noqa: N806
     from .gui.branding_icon import brand_icon
@@ -532,8 +988,15 @@ def main(argv=None) -> int:
             instance.send(instance.CMD_RESET)
         return 0
 
+    tray_only = args.tray or args.stack_tray
+    # After the handshake, so a second DEFAULT launch is never asked. --go-live/--fleet
+    # skip the handshake and still ask: their window runs the checkout's scripts and the
+    # operator is right there. See _asks_for_the_checkout for the tray-only case.
+    if _asks_for_the_checkout(tray_only,
+                              QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()):
+        args.generator_dir = _choose_generator_dir(_generator_dir(args), QtWidgets)
     shell = shell_mod.StudioShell(
-        args.generator_dir,
+        _generator_dir(args),
         remember_roles_for_passwordless_login=args.remember_roles_for_passwordless_login,
         login_manifest_path=args.login_manifest,
         server=server)
@@ -548,7 +1011,7 @@ def main(argv=None) -> int:
         nonlocal golive
         from .gui.pages.golive import GoLiveWizard
         if golive is None:
-            golive = GoLiveWizard(args.generator_dir)
+            golive = GoLiveWizard(_generator_dir(args), target=go_live_label or None)
         golive.show()
         golive.raise_()
 
@@ -556,7 +1019,7 @@ def main(argv=None) -> int:
         nonlocal fleet
         from .gui.pages.fleet import FleetDialog
         if fleet is None:
-            fleet = FleetDialog(args.generator_dir)
+            fleet = FleetDialog(_generator_dir(args))
         fleet.show()
         fleet.raise_()
 
@@ -569,7 +1032,6 @@ def main(argv=None) -> int:
     else:
         open_main = open_studio
 
-    tray_only = args.tray or args.stack_tray
     # --tray/--stack-tray each mean "only this one" in isolation; neither (default) or
     # both means "show everything relevant" — but ALWAYS as exactly ONE tray icon.
     # (The old code appended a MeshTray AND a StackTray on the default path, so the user

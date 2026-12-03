@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # _optional-services-lib.sh — the ONE implementation of the OPTIONAL-SERVICE
 # selection gate + its renderers, sourced by EVERY stage4 builder that bakes the
-# cluster GitOps tree (build-rpi5-stage4.sh, build-x86-host-stage4.sh).
+# cluster GitOps tree (build-rpi5-stage4.sh, build-x86-host-stage4.sh and, since
+# 2026-11-12, build-jetson-stage4.sh, which used to bake the tree ungated).
 #
 # WHY THIS FILE EXISTS (2026-08-26). Until this commit each builder carried its
 # OWN copy of gate_optional_services() and the ~13 _opt_* helpers. They were
@@ -139,14 +140,23 @@ gate_optional_services() {
                     '/api/forum/admin/**'
                 ;;
             games)
-                rm -f "${apps}/06-casdoor-games.yaml" "${apps}/50-games.yaml"
-                rm -rf "${tree}/manifests/games" "${tree}/manifests/casdoor-games"
-                _opt_drop_route     "${apps}/20-gateway-be.yaml" games
-                _opt_drop_extrahost "${apps}/20-gateway-be.yaml" games.
-                _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-be-gateway \
-                    '/games/api/admin/**' '/games/**'
+                rm -f "${apps}/06-casdoor-games.yaml" "${apps}/50-games.yaml" "${apps}/50a-games-ui.yaml"
+                rm -rf "${tree}/manifests/games" "${tree}/manifests/casdoor-games" "${tree}/manifests/games-portal"
+                # The portal + issuer hostnames in the tunnel config (3-line rules).
+                if [ -f "${tree}/manifests/cloudflared/configmap.yaml" ]; then
+                    sed -i -E '/^[[:space:]]*- hostname: (games\.hugmesh\.net|id\.hugmesh\.games)$/,+2d' \
+                        "${tree}/manifests/cloudflared/configmap.yaml"
+                fi
+                # ── the shell-mounted games SCREENS (2026-10-28) — degrade with games ──
+                # The `games` federation remote (manifests/games-ui) + the two fe-gateway
+                # path routes that reach it and the games BFF (games-bff /games/api/**,
+                # games-ui /games/**), and the fe route-access rows for both — pruned
+                # together, so a games-deselected build carries no route into the void
+                # and no grant for a path nothing serves.
+                rm -rf "${tree}/manifests/games-ui"
+                _opt_drop_route     "${apps}/20-gateway-fe.yaml" games-bff games-ui
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
-                    '/games/admin/**'
+                    '/games/admin/**' '/games/api/admin/**' '/games/api/**' '/games/**'
                 # ── GAMES APP-STORE (games-services control plane) — degrade with games ──
                 # The app-store rides the games slug (it needs the games namespace up), so
                 # deselecting games prunes the WHOLE control plane: the 13c instances
@@ -348,6 +358,12 @@ gate_optional_services() {
                 ;;
         esac
     done
+    # The ai.<domain> host on the be-gateway Ingress is shared by edge-ai,
+    # edge-ai-analysis and edge-ai-tts (tts schedules without edge-ai), so it goes
+    # only when all three are deselected.
+    if ! _opt_selected edge-ai && ! _opt_selected edge-ai-analysis && ! _opt_selected edge-ai-tts; then
+        _opt_drop_extrahost "${apps}/20-gateway-be.yaml" ai.
+    fi
     # Edge-AI model library: when edge-ai SURVIVED the selection, patch the
     # edge-ai-models ConfigMap from the --edge-ai-* flags (the model catalog /
     # preload / runtime knobs exposed to the mesh). Each read is ${VAR:-} so a
@@ -905,4 +921,37 @@ _opt_negative_tokens() {
         esac
     done
     printf '%s' "${out}"
+}
+
+# _OPT_BUILTIN_DEFAULT_SERVICES — the selection a build gets when NO --optional-services
+# is given. It MUST equal the literal both builders carry on their
+# `OPTIONAL_SERVICES="${OPTIONAL_SERVICES:-...}"` line (tests/stack/
+# test-optional-services-exclude.sh asserts that), because the function below
+# restores it.
+# akkoma was off this list from 2026-11-11 until its own-built image, ghcr.io/hugmesh/
+# hugmesh-akkoma, was published and pinned by digest (images/akkoma/README.md, "Pinning").
+_OPT_BUILTIN_DEFAULT_SERVICES="akkoma tuwunel phpbb"
+
+# _opt_negative_only_keeps_defaults — a list made ONLY of explicit-deselect tokens
+# ("-anubis", "no-anubis") keeps the built-in default selection.
+#
+# WHY (2026-10-15, operator decision B on hugmesh-generator#384/#444). --optional-services
+# REPLACES the built-in default, so `--optional-services "-anubis"` — which is all a
+# caller that never touched the service picker can say to force the public PoW shield
+# off — used to ship an image with NO akkoma/tuwunel/phpbb either: a list holding only a
+# negative token is not a selection, it is a veto, and the veto must not delete the
+# defaults as a side effect. Mutates OPTIONAL_SERVICES in place; a no-op for an empty
+# list (the EXPLICIT-none spelling stays none) and for any list that carries at least
+# one positive token (an allow-list, or the `all` sentinel, which the expansion handles).
+_opt_negative_only_keeps_defaults() {
+    local s
+    [ -n "${OPTIONAL_SERVICES//[[:space:]]/}" ] || return 0
+    for s in ${OPTIONAL_SERVICES}; do
+        case "${s}" in
+            -?*|no-?*) ;;
+            *) return 0 ;;
+        esac
+    done
+    OPTIONAL_SERVICES="${_OPT_BUILTIN_DEFAULT_SERVICES}$(_opt_negative_tokens)"
+    info "OPTIONAL_SERVICES: only deselect tokens given, kept the built-in default selection: ${OPTIONAL_SERVICES}"
 }

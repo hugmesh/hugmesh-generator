@@ -2,7 +2,7 @@
 
 Four Ollama models, built from one short, checked description of the mesh, plus three role
 files for a coding-agent harness. Commands and the full walk-through are in
-[`docs/LOCAL-AI-ASSISTANT.md`](../docs/LOCAL-AI-ASSISTANT.md) section 11; this page says what is
+[`docs/LOCAL-AI-ASSISTANT.md`](../docs/LOCAL-AI-ASSISTANT.md) section 13; this page says what is
 in the folder and what was measured.
 
 ```bash

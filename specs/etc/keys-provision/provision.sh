@@ -45,6 +45,13 @@ STATE_DIR="/var/lib/keys-provision"
 LOG="/var/log/keys-provision.log"
 DONE_MARKER="${STATE_DIR}/done"
 USERS_MARKER="${STATE_DIR}/users.created"
+# keys-users.created: written ONLY here, beside users.created, with "governed" or
+# "ungoverned". users.created is ALSO touched by 01-firstboot for its own local account,
+# so it cannot say "KEYS made the users"; 02-extra-local-users.start (the Studio's extra
+# accounts) runs after the KEYS media is unmounted and reads this one to grant an extra
+# administrator the way 01-firstboot grants --local-admin (sudoers.d on a KEYS image,
+# nothing on a governed one).
+KEYS_USERS_MARKER="${STATE_DIR}/keys-users.created"
 FIND_RETRIES="${KEYS_FIND_RETRIES:-15}"   # USB enumeration can be slow
 
 mkdir -p "${STATE_DIR}"
@@ -63,6 +70,19 @@ have() { command -v "$1" >/dev/null 2>&1; }
 #   3. the baked brand var HEADSCALE_URL (written to /etc/hugmesh/headscale-url
 #      at build time — env does not survive to first boot)
 #   4. DEFAULT: http://<primary-LAN-IPv4>:8080
+# This is the CONTROL node's own server_url. A WORKER resolves the control node
+# with resolve_control_endpoint below, which puts the pki LAN address AHEAD of
+# the baked HEADSCALE_URL until go-live; the two can therefore differ on a pki
+# baked with a public HEADSCALE_URL (only the DERP host and OIDC callback follow
+# server_url — registration and the netmap do not; docs/SECURITY.md).
+#   4. DEFAULT: https://<primary-LAN-IPv4>:8080
+# HTTPS by default (operator decision 2026-11-10, "Built-in relay on"): headscale's
+# embedded DERP relay rides the server_url listener and tailscale clients only ever
+# speak TLS to a DERP node, so a plain http:// default left peers with no direct
+# path without a relay. headscale itself terminates TLS on its listener with a
+# certificate from the mesh CA (provision_headscale_tls), and every node trusts that
+# CA through provision_certs. An explicit http:// override is still honoured, and
+# warned about. docs/HEADSCALE-DERP.md.
 # Because peers also get MagicDNS (.mesh.magic_dns_domain) + the control node's
 # stable hostname, a LAN-IP endpoint keeps working after a public domain is
 # later published: the MagicDNS control-plane name is stable across the
@@ -79,44 +99,422 @@ resolve_lan_ip() {
     esac
 }
 
-# Resolve the mesh control-server endpoint (full URL, e.g. http://1.2.3.4:8080).
+# ── Mesh control over Tor: a stable control name (OPT-IN, default lan) ─────────
+# docs/MESH-CONTROL-OVER-TOR.md. provision.json .mesh.control_transport (written by
+# gen-provision-keys.sh --mesh-control-transport; else the builder-baked
+# /etc/hugmesh/mesh-control-transport; else lan):
+#   lan        today's behaviour (the precedence above), nothing below runs;
+#   lan+onion  every node dials https://<control_name>:<control port> (7443), and
+#              /etc/hosts points that name at 127.77.0.1, where
+#              hugmesh-mesh-control-relay listens. On a worker it passes each
+#              connection to the pki's headscale on the LAN (<pki LAN address>:8080)
+#              while that answers, else to the pki's dedicated control onion through
+#              the local Tor client; on the pki it passes it to headscale itself
+#              (127.0.0.1:8080). If this node cannot do that (no tor, no socat, no
+#              valid name or onion) it falls back to lan, loudly;
+#   onion      the same, always through the onion — and FAIL CLOSED: a node that
+#              cannot run the Tor path dials nothing else (resolve_control_endpoint
+#              returns no endpoint and provision_tailscale does not run `tailscale up`;
+#              explicit .headscale.server_url / .mesh.endpoint / .tailscale.login_server
+#              overrides are the operator's and still win).
+# A PERMANENT fallback, not a handover: the name never changes, so no client ever
+# needs `tailscale up --login-server --force-reauth`, and the DERP host (which follows
+# server_url, host AND port) is the same name on every node. Before go-live the onion
+# needs the internet (Tor never shortcuts over the LAN); an offline LAN still needs
+# the LAN path.
+#
+# Why port 7443 and not headscale's own 8080: the relay must listen on the URL's port
+# at 127.77.0.1, and a listener on one address cannot coexist with a WILDCARD listener
+# on the same port. Workers carry wildcard :8080 listeners (lan-dns's CoreDNS health on
+# ENV=test backend nodes), so the dial port is a dedicated one, and headscale keeps
+# 8080 for the LAN, the firewall carve-out and `lan` (byte-identical).
+#
+# Why the default name is hs.<first label>-control.<rest>, NOT hs.<superdomain>:
+# headscale 0.23.0 refuses to START when its server_url CONTAINS dns.base_domain (the
+# MagicDNS domain, i.e. the superdomain) as a plain SUBSTRING — measured on the pinned
+# image: base hugmesh.internal with https://hs.hugmesh.internal:8080 -> FTL "server_url
+# cannot contain the base_domain"; base mesh.internal with the same URL -> FTL too
+# (substring, not a label suffix); hs.hugmesh-control.internal -> serving. A name that
+# overlaps is refused here and by gen-provision-keys.sh and the Studio.
+MESH_CONTROL_LOOPBACK="127.77.0.1"
+MESH_CONTROL_PORT_DEFAULT=7443
+MESH_CONTROL_SERVICE_PORT=8080   # headscale's own TLS listener on the pki (the KEYS listen_addr)
+MESH_CONTROL_TRANSPORT_BAKED="${MESH_CONTROL_TRANSPORT_BAKED:-/etc/hugmesh/mesh-control-transport}"
+
+# lan | lan+onion | onion — malformed values fall back to lan, loudly (stderr).
+resolve_mesh_control_transport() {
+    local t; t="$(jqm '.mesh.control_transport // ""')"
+    if [ -z "${t}" ] || [ "${t}" = "null" ]; then
+        t="$(tr -d '[:space:]' < "${MESH_CONTROL_TRANSPORT_BAKED}" 2>/dev/null)"
+    fi
+    case "${t}" in
+        ""|lan) echo lan ;;
+        lan+onion|onion) echo "${t}" ;;
+        *) warn "mesh control transport '${t}' is not lan, lan+onion or onion — using lan" >&2; echo lan ;;
+    esac
+}
+
+# mesh_control_default_name <MagicDNS base domain> — hs.<first label>-control.<rest>
+# (hugmesh.internal -> hs.hugmesh-control.internal): OUTSIDE the base domain. The same
+# derivation as gen-provision-keys.sh and studio core/mesh_control.py (parity-tested).
+mesh_control_default_name() {
+    local sd="${1,,}"
+    if [[ "${sd}" == *.* ]]; then echo "hs.${sd%%.*}-control.${sd#*.}"; else echo "hs.${sd}-control"; fi
+}
+
+# mesh_control_name_clash <name> <port> <base domain> — true when headscale 0.23.0
+# would refuse to start with server_url https://<name>:<port> and that base_domain:
+# it refuses when the URL CONTAINS the base domain as a substring (measured; see above).
+mesh_control_name_clash() {
+    [ -n "$3" ] && [[ "https://$1:$2" == *"$3"* ]]
+}
+
+# The control port (the URL's, the relay's and the onion's virtual port):
+# .mesh.control_port, default 7443. Never headscale's own 8080 (the pki's forward
+# 127.77.0.1:<port> -> 127.0.0.1:8080 would collide with headscale's wildcard bind).
+resolve_mesh_control_port() {
+    local p; p="$(jqm '.mesh.control_port // ""')"
+    { [ -z "${p}" ] || [ "${p}" = "null" ]; } && p="${MESH_CONTROL_PORT_DEFAULT}"
+    if [[ "${p}" =~ ^[0-9]{1,5}$ ]] && [ "$((10#${p}))" -ge 1 ] && [ "$((10#${p}))" -le 65535 ] \
+       && [ "$((10#${p}))" -ne "${MESH_CONTROL_SERVICE_PORT}" ]; then
+        echo "$((10#${p}))"
+    else
+        warn ".mesh.control_port '${p}' is not a port other than headscale's own ${MESH_CONTROL_SERVICE_PORT} — using ${MESH_CONTROL_PORT_DEFAULT}" >&2
+        echo "${MESH_CONTROL_PORT_DEFAULT}"
+    fi
+}
+
+# The stable control name (default: mesh_control_default_name of the MagicDNS base
+# domain): a dotted DNS name, never an .onion, and never one headscale would refuse
+# next to the MagicDNS base domain. Empty (with the reason on stderr) otherwise.
+resolve_mesh_control_name() {
+    local n dom; n="$(jqm '.mesh.control_name // ""')"
+    dom="$(resolve_magic_dns_domain)"
+    { [ -z "${n}" ] || [ "${n}" = "null" ]; } && n="$(mesh_control_default_name "${dom}")"
+    n="${n,,}"
+    if ! [[ "${n}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || [[ "${n}" == *.onion ]]; then
+        warn "mesh control name '${n}' is not a dotted DNS name — mesh control over Tor cannot run on this node" >&2
+        return 0
+    fi
+    if mesh_control_name_clash "${n}" "$(resolve_mesh_control_port 2>/dev/null)" "${dom}"; then
+        warn "mesh control name '${n}' contains the MagicDNS domain '${dom}', and headscale refuses to start with such a server_url — mesh control over Tor cannot run on this node (re-make the sticks with a control name outside ${dom})" >&2
+        return 0
+    fi
+    echo "${n}"
+}
+
+# The pki's control onion (56 base32 chars + .onion). Empty when absent or malformed.
+resolve_mesh_control_onion() {
+    local o; o="$(jqm '.mesh.control_onion // ""')"
+    { [ -z "${o}" ] || [ "${o}" = "null" ]; } && return 0
+    if [[ "${o}" =~ ^[a-z2-7]{56}\.onion$ ]]; then echo "${o}"
+    else warn ".mesh.control_onion is not a v3 onion hostname — ignored" >&2; fi
+}
+
+# A short, loggable form of an onion address: the first 8 characters only. The
+# address is not a secret, but every copy widens who can reach the control onion
+# (docs/MESH-CONTROL-OVER-TOR.md "Who can reach the control onion").
+mesh_control_onion_short() { printf '%s…' "${1:0:8}"; }
+
+# True when this node runs the control plane over the stable name: a Tor transport,
+# a valid name and onion, and the tools that carry it (tor, and socat for the
+# node-local relay — on the pki too, where it forwards the control port to
+# headscale). Anything missing: lan+onion falls back to lan, loudly; onion fails
+# CLOSED (mesh_control_blocked).
+mesh_control_active() {
+    local t; t="$(resolve_mesh_control_transport)"
+    [ "${t}" = lan ] && return 1
+    [ -n "$(resolve_mesh_control_name)" ] || return 1
+    local fallback="staying on lan"
+    [ "${t}" = onion ] && fallback="Tor only: this node dials NO other control path"
+    if [ -z "$(resolve_mesh_control_onion)" ]; then
+        warn "mesh control transport ${t} but no .mesh.control_onion on this stick — ${fallback}" >&2
+        return 1
+    fi
+    if ! have tor; then
+        warn "mesh control transport ${t} but tor is not installed (build with --mesh-control-transport ${t}) — ${fallback}" >&2
+        return 1
+    fi
+    if ! have socat; then
+        warn "mesh control transport ${t} but socat is not installed (the node-local relay needs it) — ${fallback}" >&2
+        return 1
+    fi
+    return 0
+}
+
+# True when the transport is `onion` (Tor only) but this node cannot run the Tor path:
+# the node must then dial NOTHING (fail closed), never the LAN, the baked URL or the
+# template's .nodes[] row.
+mesh_control_blocked() {
+    [ "$(resolve_mesh_control_transport 2>/dev/null)" = onion ] || return 1
+    mesh_control_active 2>/dev/null && return 1
+    return 0
+}
+
+mesh_control_url() { echo "https://$(resolve_mesh_control_name):$(resolve_mesh_control_port)"; }
+
+# Resolve the mesh control-server endpoint (full URL, e.g. https://1.2.3.4:8080).
 resolve_endpoint() {
     local ep=""
     ep="$(jqm '.headscale.server_url // ""')"
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then ep="$(jqm '.mesh.endpoint // ""')"; fi
+    # Mesh control over Tor (OPT-IN): the stable control name, ahead of the baked URL.
+    if { [ -z "${ep}" ] || [ "${ep}" = "null" ]; } && mesh_control_active; then ep="$(mesh_control_url)"; fi
+    if { [ -z "${ep}" ] || [ "${ep}" = "null" ]; } && mesh_control_blocked; then
+        warn "mesh control transport onion (Tor only) but this control node cannot publish the control onion (see above) — Tor-only workers cannot reach it; headscale's server_url falls back to the node's own address" >&2
+    fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
         [ -r /etc/hugmesh/headscale-url ] && ep="$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"
     fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
         local lan; lan="$(resolve_lan_ip)"
-        [ -n "${lan}" ] && ep="http://${lan}:8080"
+        [ -n "${lan}" ] && ep="https://${lan}:8080"
     fi
     [ "${ep}" = "null" ] && ep=""
     echo "${ep}"
 }
 
+# Is THIS node past go-live? The same predicate hugmesh-go-live and
+# hugmesh-firewall-reconcile use: /etc/hugmesh/release-state reads "public" OR the
+# /etc/hugmesh/go-live marker exists. An absent release-state file is internal.
+# This is the NODE's own posture, not the mesh's: release-state is baked only into
+# cluster-node images (bake_host_firewall — x86, rpi5 and the Orange Pi node roles;
+# no desktop, appliance or Jetson image has the file) and says "internal" unless
+# that image was built with --release-state public, and the marker reaches a node
+# only once it is on the tailnet. A node this calls "not public" may still be
+# joining a mesh that is live: control_endpoint_mesh_is_live below asks.
+# The paths are test seams only.
+node_is_public() {
+    local rs_file="${HUGMESH_RELEASE_STATE_FILE:-/etc/hugmesh/release-state}"
+    local marker="${HUGMESH_GO_LIVE_MARKER:-/etc/hugmesh/go-live}"
+    [ -e "${marker}" ] && return 0
+    [ -r "${rs_file}" ] && [ "$(tr -d '[:space:]' < "${rs_file}" 2>/dev/null)" = "public" ]
+}
+
+# ipv4_literal <value>: true for a dotted-quad IPv4 with every octet 0-255 and
+# nothing else (no port, no whitespace, no newline). Everything that reaches a
+# login URL or /etc/hosts from the manifest passes through a gate like this.
+ipv4_literal() {
+    local v="$1" o
+    [[ "${v}" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    local IFS=.
+    for o in ${v}; do [ "$((10#${o}))" -le 255 ] || return 1; done
+    return 0
+}
+
+# The pki node's LAN address as the OPERATOR confirmed it: provision.json
+# .mesh.pki_lan_ip, stamped by gen-provision-keys.sh --pki-ip (the Studio requires
+# it, with a static IP or a DHCP reservation behind it). Unlike .nodes[] — whose pki
+# row is the template's hand-entered example (10.0.0.10) unless someone edited it —
+# this key exists only when a real address was supplied. Empty when absent or not a
+# plain IPv4 literal (a malformed value is dropped, never interpolated).
+resolve_pki_lan_ip() {
+    local ip; ip="$(jqm '.mesh.pki_lan_ip // ""')"
+    { [ -z "${ip}" ] || [ "${ip}" = "null" ]; } && return 0
+    if ipv4_literal "${ip}"; then
+        echo "${ip}"
+    else
+        warn ".mesh.pki_lan_ip '${ip}' is not an IPv4 address — ignored" >&2
+    fi
+}
+
+# ── Is the MESH live? Ask the network ──────────────────────────────
+# node_is_public answers for this node from its own image, and a worker cannot
+# learn from its image that the mesh went live after the image was built. So a
+# worker provisioned AFTER go-live looked exactly like one provisioned before it,
+# dialled the pki LAN address, and from outside that LAN never joined. What every
+# image does have is the network: the mesh is live exactly when its baked control
+# URL answers as a control server. The functions below ask that, with curl (in the
+# stage3 every builder starts from, and requested by every platform's packages.list).
+
+# The capability version this node's tailscale client sends with its first request
+# to a control server (GET /key?v=<n>), so the question asked here is the one
+# `tailscale up` will ask. 109 (tailscale 1.78.1) when the client cannot say.
+# headscale answers /key with its Noise key for every v >= 39 (measured: 0.23.0).
+control_probe_capver() {
+    local v=""
+    have tailscale && v="$(tailscale version --json 2>/dev/null | jq -r '.cap // empty' 2>/dev/null)"
+    [[ "${v}" =~ ^[0-9]{1,6}$ ]] || v=109
+    echo "${v}"
+}
+
+# control_server_answers <base-url> <seconds> — does <base-url> answer the way a
+# control server answers a tailscale client's FIRST request? GET <base-url>/key?v=<n>
+# must return a JSON body whose .publicKey is a Noise machine key ("mkey:" + 64 hex).
+# https is verified against this node's trust store (never -k) and no redirect is
+# followed. Everything else is "no": no route, no DNS, no answer in <seconds>, a TLS
+# failure, an HTTP error, a captive portal's or a parked domain's page. The whole
+# request, name lookup included, is bounded twice (curl --max-time, and `timeout`
+# for a resolver that blocks inside libc); at most 64 KiB of answer is read.
+# rc 0 = answers. rc 1 = does not; CONTROL_PROBE_WHY then says why, for the log.
+control_server_answers() {
+    local url="${1%/}" to="$2" body rc
+    CONTROL_PROBE_WHY=""
+    case "${url}" in
+        http://*|https://*) ;;
+        *) CONTROL_PROBE_WHY="it is not an http(s) URL"; return 1 ;;
+    esac
+    local cmd=(curl -sS -f --max-time "${to}" --connect-timeout "${to}" --proto '=http,https'
+               --max-redirs 0 --max-filesize 65536 -H 'Accept: application/json'
+               "${url}/key?v=$(control_probe_capver)")
+    have timeout && cmd=(timeout -k 1 "$((to + 1))" "${cmd[@]}")
+    body="$("${cmd[@]}" 2>/dev/null | head -c 65536; exit "${PIPESTATUS[0]}")"; rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        case "${rc}" in
+            6)          CONTROL_PROBE_WHY="its name does not resolve" ;;
+            7)          CONTROL_PROBE_WHY="nothing accepts the connection" ;;
+            28|124|137) CONTROL_PROBE_WHY="no answer within ${to}s" ;;
+            22)         CONTROL_PROBE_WHY="it answers with an HTTP error" ;;
+            35|51|58|60|77|83|90|91) CONTROL_PROBE_WHY="its TLS certificate does not verify on this node" ;;
+            *)          CONTROL_PROBE_WHY="curl exit ${rc}" ;;
+        esac
+        return 1
+    fi
+    if printf '%s' "${body}" | jq -e '(.publicKey? // "") | type == "string" and test("^mkey:[0-9a-f]{64}$")' >/dev/null 2>&1; then
+        return 0
+    fi
+    CONTROL_PROBE_WHY="it answers, but not as a control server (no Noise key at /key)"
+    return 1
+}
+
+# How long control_endpoint_mesh_is_live keeps asking while NOTHING answers:
+# provision.json .mesh.control_probe_wait, "<n>" or "<n>s", 0-600 seconds; 45 when
+# absent or malformed. 0 = ask one round only.
+control_probe_wait_seconds() {
+    local w; w="$(jqm '.mesh.control_probe_wait // ""')"
+    w="${w%s}"
+    if [[ "${w}" =~ ^[0-9]{1,3}$ ]] && [ "${w}" -le 600 ]; then
+        echo "${w}"
+        return 0
+    fi
+    { [ -z "${w}" ] || [ "${w}" = "null" ]; } \
+        || warn ".mesh.control_probe_wait '${w}' is not 0-600 seconds — using 45" >&2
+    echo 45
+}
+
+# control_endpoint_mesh_is_live <pki-lan-url> — for a node that is NOT past go-live
+# itself and holds a confirmed pki LAN address (resolve_control_endpoint step 3).
+# rc 0: the baked HEADSCALE_URL answers as a control server, so the mesh is live and
+#       the caller dials the baked URL, exactly as a node past go-live does.
+# rc 1: keep the pki LAN address —
+#   * the pki answers on the LAN and the baked URL does not: before go-live;
+#   * neither answered within the wait: before go-live is the default (the public
+#     name does not exist yet and the pki may still be booting — tailscaled keeps
+#     dialling the address it is given);
+#   * nothing is baked, or it IS the LAN URL, or there is no curl: nothing to ask.
+# ORDER. The baked URL is asked first in every round and wins when both answer: it
+# is the name the pki itself advertises, the one that still works when this node
+# leaves the LAN, and — once the mesh is live — the pki LAN address is then never
+# contacted at all (a worker on some other LAN does not offer its pre-auth key to
+# whatever holds that RFC1918 address there).
+# WAITING. keys-provision does its work once and tailscaled keeps the login server
+# it is given, so one question asked before the uplink is up (a Wi-Fi profile this
+# same run just installed, a NIC still waiting for DHCP) would pin the wrong answer
+# for good. Both are therefore asked in rounds until one of them answers, for at
+# most control_probe_wait_seconds. The usual first boot pays one round: a name that
+# does not resolve fails at once, an unanswered one costs 4 s, then the pki answers.
+control_endpoint_mesh_is_live() {
+    local lan="${1%/}" baked="" budget round=0 deadline why_baked="" why_lan=""
+    [ -r /etc/hugmesh/headscale-url ] && baked="$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"
+    baked="${baked%/}"
+    { [ -n "${baked}" ] && [ "${baked}" != "null" ] && [ "${baked}" != "${lan}" ]; } || return 1
+    if ! have curl; then
+        warn "control endpoint: no curl on this image, so the baked HEADSCALE_URL cannot be asked whether the mesh is live — keeping the pki LAN address ${lan} (before go-live)" >&2
+        return 1
+    fi
+    budget="$(control_probe_wait_seconds)"
+    deadline=$((SECONDS + budget))
+    while :; do
+        round=$((round + 1))
+        if control_server_answers "${baked}" 4; then
+            log "control endpoint: correction — the baked HEADSCALE_URL ${baked} answers as the control server, so the mesh is live: dialling it, not the pki LAN address ${lan}" >&2
+            return 0
+        fi
+        why_baked="${CONTROL_PROBE_WHY}"
+        if control_server_answers "${lan}" 3; then
+            log "control endpoint: confirmed — the pki answers on the LAN (${lan}) and the baked HEADSCALE_URL ${baked} does not (${why_baked})" >&2
+            return 1
+        fi
+        why_lan="${CONTROL_PROBE_WHY}"
+        [ "${SECONDS}" -lt "${deadline}" ] || break
+        [ "${round}" -eq 1 ] && log "control endpoint: neither the baked HEADSCALE_URL ${baked} (${why_baked}) nor the pki LAN address ${lan} (${why_lan}) answers yet — asking again for up to ${budget}s (this node's uplink or the pki may still be coming up)" >&2
+        sleep 2
+    done
+    warn "control endpoint: neither the baked HEADSCALE_URL ${baked} (${why_baked}) nor the pki LAN address ${lan} (${why_lan}) answered in ${round} round(s) over ${budget}s — keeping the pki LAN address (before go-live is the default; tailscaled keeps dialling it). If this mesh is ALREADY live and this node is not on the pki's LAN, it will not join until it is provisioned again with its uplink working (.provision-force on the KEYS stick) or the stick names the server (.mesh.endpoint)" >&2
+    return 1
+}
+
 # Control-node (pki) headscale endpoint as seen by a WORKER / additional CP.
 # A non-control node has no local headscale, so its mesh login_server must point
-# at the pki node, not at itself. Precedence: explicit override (server_url /
-# mesh.endpoint) else the baked brand HEADSCALE_URL else the pki node's LAN IP
-# from .nodes[] (the same inventory provision_hosts uses, so a pre-domain worker
-# still reaches the control server). Empty if none of these are known.
+# at the pki node, not at itself. Precedence (highest first):
+#   1. provision.json .headscale.server_url   (explicit override)
+#   2. provision.json .mesh.endpoint          (explicit override)
+#   3. BEFORE GO-LIVE (node_is_public false): the confirmed pki LAN address,
+#      http://<.mesh.pki_lan_ip>:8080. A worker's first boot happens before any
+#      public name exists, so the baked public HEADSCALE_URL cannot answer yet; the
+#      pki on the LAN can (the pki admits its headscale port from RFC1918 sources:
+#      hugmesh-coturn-firewall, /etc/hugmesh/headscale-lan-control).
+#   4. the baked brand HEADSCALE_URL (/etc/hugmesh/headscale-url)
+#   5. the pki row of .nodes[] (http://<ip>:8080) — the template example unless
+#      edited, so it stays BELOW the baked URL, as before.
+# After go-live step 3 is skipped and the baked URL wins again — for a node that is
+# past go-live itself (node_is_public), and for EVERY other node as soon as the
+# baked URL answers as a control server (control_endpoint_mesh_is_live): a worker
+# provisioned after go-live, on any image, on or off the pki's LAN, dials the baked
+# URL as it did before step 3 existed. Step 3 holds only while the baked URL does
+# not answer. Empty if none of these are known. Diagnostics go to stderr: stdout is
+# the value. May wait (control_probe_wait_seconds) while nothing answers at all.
 resolve_control_endpoint() {
     local ep=""
     ep="$(jqm '.headscale.server_url // ""')"
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then ep="$(jqm '.mesh.endpoint // ""')"; fi
+    # Mesh control over Tor (OPT-IN): the stable control name; the node-local relay
+    # behind it prefers the pki on the LAN itself (provision_mesh_control).
+    if { [ -z "${ep}" ] || [ "${ep}" = "null" ]; } && mesh_control_active; then
+        ep="$(mesh_control_url)"
+        log "control endpoint: mesh control over Tor — dialling the stable name ${ep} (node-local relay)" >&2
+    fi
+    # Tor only, and the Tor path cannot run here: FAIL CLOSED — no LAN address, no
+    # baked URL, no .nodes[] row. provision_tailscale then does not run `tailscale up`.
+    if { [ -z "${ep}" ] || [ "${ep}" = "null" ]; } && mesh_control_blocked; then
+        warn "control endpoint: mesh control transport onion (Tor only), but the Tor path cannot run on this node (see above) — NO control endpoint: this node dials nothing until the image carries tor + socat and the stick a valid control name and onion" >&2
+        echo ""
+        return 0
+    fi
+    if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
+        local lan_ip; lan_ip="$(resolve_pki_lan_ip)"
+        if [ -n "${lan_ip}" ]; then
+            if node_is_public; then
+                log "control endpoint: this node is past go-live — the pki LAN address ${lan_ip} yields to the baked HEADSCALE_URL" >&2
+            else
+                ep="http://${lan_ip}:8080"
+                log "control endpoint: before go-live — dialling the pki on the LAN (${ep}), not the baked HEADSCALE_URL" >&2
+                # That was this node's own posture. The MESH may have gone live since
+                # this image was built: when its baked URL answers, that URL (below).
+                if control_endpoint_mesh_is_live "${ep}"; then ep=""; fi
+            fi
+        fi
+    fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
         [ -r /etc/hugmesh/headscale-url ] && ep="$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"
     fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
-        local pki_ip n i
+        local pki_ip="" n i
         n="$(jqm '.nodes // [] | length')"
         for ((i = 0; i < n; i++)); do
             if [ "$(jqm ".nodes[$i].role")" = "pki" ]; then
                 pki_ip="$(jqm ".nodes[$i].ip")"; break
             fi
         done
-        [ -n "${pki_ip:-}" ] && [ "${pki_ip}" != "null" ] && ep="http://${pki_ip}:8080"
+        if [ -n "${pki_ip}" ] && [ "${pki_ip}" != "null" ]; then
+            if ipv4_literal "${pki_ip}"; then
+                ep="http://${pki_ip}:8080"
+            elif [[ "${pki_ip}" =~ ^[0-9A-Fa-f:]+$ && "${pki_ip}" == *:* ]]; then
+                ep="http://[${pki_ip}]:8080"
+            else
+                warn "the pki row of .nodes[] has ip '${pki_ip}', not an IP address — not used as the control endpoint" >&2
+            fi
+        fi
     fi
     [ "${ep}" = "null" ] && ep=""
     echo "${ep}"
@@ -269,6 +667,16 @@ desktop_governance_governed() {
     return 1
 }
 
+# mark_keys_users — record that KEYS provisioning created accounts (see KEYS_USERS_MARKER).
+mark_keys_users() {
+    touch "${USERS_MARKER}"
+    if desktop_governance_governed; then
+        echo governed > "${KEYS_USERS_MARKER}"
+    else
+        echo ungoverned > "${KEYS_USERS_MARKER}"
+    fi
+}
+
 provision_users() {
     local f="${BASE}/users.json"
     [ -f "${f}" ] || f="${MANIFEST}"          # users may live in provision.json
@@ -359,7 +767,7 @@ provision_users() {
                 log "Granted sudo to ${name} (nopasswd=${nopw})"
             fi
         fi
-        touch "${USERS_MARKER}"
+        mark_keys_users
     done
 
     # root account
@@ -378,8 +786,45 @@ provision_users() {
             printf 'root:%s\n' "${rhash}" | chpasswd -e && log "Set root password hash"
         fi
         install_root_keys "${f}"
-        touch "${USERS_MARKER}"
+        mark_keys_users
     fi
+}
+
+# ── BFF dial account (hugmesh-generator#367) ────────────────────────────────────
+# gen-provision-keys.sh stages the BFF dial PUBLIC key at ssh/<dial_user>.authorized_keys
+# (default dial user bff-dial; a non-default name is recorded in ssh/dial_user). Nothing
+# else creates that account, and install_authorized_keys returns silently for a user that
+# does not exist, so without this step sshd (PasswordAuthentication no) refuses the dial.
+# The account is created UNPRIVILEGED: no supplementary groups (so not wheel), no sudoers.d
+# entry, a '*' password field (no password can ever match; key login only). Which commands a dial user may run through sudo
+# is an operator decision that is NOT taken here, so this grants none.
+DIAL_USER_DEFAULT="bff-dial"
+provision_dial_user() {
+    local user="${DIAL_USER_DEFAULT}" marker="${BASE}/ssh/dial_user" named
+    if [ -f "${marker}" ]; then
+        named="$(tr -d ' \t\r\n' < "${marker}")"
+        [ -n "${named}" ] && user="${named}"
+    fi
+    if [ "${user}" = "root" ] || ! [[ "${user}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+        warn "dial user '${user}' is not a valid unprivileged account name — not creating it"
+        return 0
+    fi
+    [ -f "${BASE}/ssh/${user}.authorized_keys" ] || return 0   # dial not staged on this KEYS media
+
+    if id "${user}" >/dev/null 2>&1; then
+        if [ "$(id -u "${user}" 2>/dev/null)" = "0" ]; then
+            warn "dial user '${user}' has uid 0 — refusing to install the BFF dial key for it"
+            return 0
+        fi
+        log "Dial user ${user} already exists"
+    else
+        useradd -m -s /bin/bash -c "HugMesh BFF dial (no sudo)" "${user}" \
+            && log "Created dial user ${user}" \
+            || { warn "useradd ${user} failed"; return 0; }
+        usermod -p '*' "${user}" >/dev/null 2>&1 \
+            || warn "could not set a non-login password field for ${user}"
+    fi
+    install_authorized_keys "${user}" /dev/null 0
 }
 
 # ── superadmin DEVICE password (FD-04 / FD-06 superadmin client variant) ────────
@@ -442,6 +887,7 @@ install_authorized_keys() {
 
 install_root_keys() {
     local f="$1" tmp; tmp="$(mktemp)"
+    ROOT_KEYS_HANDLED=1
     jq -r '.root.ssh_authorized_keys // [] | .[]' "${f}" 2>/dev/null >> "${tmp}"
     [ -f "${BASE}/ssh/root.authorized_keys" ] && cat "${BASE}/ssh/root.authorized_keys" >> "${tmp}"
     if [ -s "${tmp}" ]; then
@@ -449,8 +895,82 @@ install_root_keys() {
         sort -u "${tmp}" > /root/.ssh/authorized_keys
         chmod 0700 /root/.ssh; chmod 0600 /root/.ssh/authorized_keys
         log "Installed root authorized key(s)"
+        root_keys_ssh_reachability_note
     fi
     rm -f "${tmp}"
+}
+
+# ── Break-glass root key without a users block ──────────────────────
+# gen-provision-keys.sh gives a WORKER stick no users.json, only
+# ssh/root.authorized_keys (its "break-glass SSH" key). install_root_keys used to
+# run only from provision_users, AFTER its "No users.json" / "No .users/.root"
+# early returns, so on exactly those sticks the key was never installed and the
+# documented break-glass path did not exist. Install it here when provision_users
+# did not already handle root's keys (a .root block wins: it may add keys of its
+# own, and calling install_root_keys again with no .root would drop them).
+provision_root_breakglass() {
+    [ "${ROOT_KEYS_HANDLED:-0}" = 1 ] && return 0
+    [ -s "${BASE}/ssh/root.authorized_keys" ] || return 0
+    log "No .root block — installing the break-glass ssh/root.authorized_keys for root"
+    install_root_keys /dev/null
+}
+
+# The key alone is not a way in: sshd must also permit root key logins AND read
+# root's authorized_keys file. Say so when it will not, instead of leaving an
+# unusable "break-glass" key in place silently.
+#
+# sshd_global_value <keyword>: the value sshd takes for <keyword> outside any
+# Match block. sshd keeps the FIRST value it reads, drop-ins first (sshd_config
+# Includes sshd_config.d/*.conf at its top), and accepts `Keyword value`,
+# `Keyword=value` and `Keyword = value` with the keyword in any case. A Match block
+# ends at the end of the file it is in (an Include restores the outer scope), so
+# each file is read only up to its first Match line: break-glass.conf's
+# loopback-only `AuthorizedKeysFile` must not count as the node-wide one.
+sshd_global_value() {
+    local kw f prog
+    kw="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    # ONE line on purpose: tests/scripts/eso_provider_refs.py tracks quotes per line,
+    # so the braces of a multi-line awk program read to it as an unclosed shell
+    # group that gates the rest of this file (test-eso-provider-refs.sh goes red).
+    prog='{ sub(/[ \t]*=[ \t]*/, " ") }; tolower($1) == "match" { exit }; tolower($1) == kw { v = $2; gsub(/"/, "", v); print tolower(v); found = 1; exit }; END { exit !found }'
+    for f in /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config; do
+        [ -r "${f}" ] || continue
+        awk -v kw="${kw}" "${prog}" "${f}" && return 0
+    done
+    return 0
+}
+
+# device_registry_owner_type: ADMIN on a registry-enforced (mesh-extension) node,
+# else SUPERADMIN — the one decision provision_device_registry acts on.
+device_registry_owner_type() {
+    local owner_type image_type
+    owner_type="$(jqm '.device_registry.owner_type // ""')"
+    image_type="$(jqm '.device_registry.image_type // ""')"
+    if [ -z "${owner_type}" ] || [ "${owner_type}" = "null" ]; then
+        case "${image_type}" in
+            mesh-extension) owner_type="ADMIN" ;;
+            *)              owner_type="SUPERADMIN" ;;   # primary/client/unknown
+        esac
+    fi
+    printf '%s\n' "${owner_type}"
+}
+
+root_keys_ssh_reachability_note() {
+    local v akf
+    v="$(sshd_global_value PermitRootLogin)"
+    akf="$(sshd_global_value AuthorizedKeysFile)"
+    if [ "${akf}" = none ]; then
+        warn "root has authorized key(s), but sshd has 'AuthorizedKeysFile none' (device-registry enforcement): /root/.ssh/authorized_keys is NOT consulted over SSH. Recovery is the console-only /etc/ssh/break-glass.keys, or a key the device registry licenses for this node."
+        return 0
+    fi
+    if ! ${STANDALONE_IMG:-false} && [ "$(device_registry_owner_type)" = ADMIN ]; then
+        warn "root has authorized key(s), but this is a registry-enforced (mesh-extension) node: on the first verified registry sync sshd switches to 'AuthorizedKeysFile none' and /root/.ssh/authorized_keys stops being consulted. Recovery is then the console-only /etc/ssh/break-glass.keys, or a key the device registry licenses for this node."
+        return 0
+    fi
+    case "${v:-prohibit-password}" in
+        no) warn "root has authorized key(s), but sshd has 'PermitRootLogin no': the key is NOT usable over SSH. Build with a root-login setting of prohibit-password to make it a break-glass login, or add a key-only admin user to the KEYS users.json." ;;
+        *) log "sshd PermitRootLogin=${v:-prohibit-password (sshd default)}: the root key is usable over SSH" ;;
+    esac
 }
 
 # ── SSH host keys supplied on KEYS ─────────────────────────────────
@@ -499,10 +1019,17 @@ provision_network() {
     mkdir -p "${nm_dir}"
 
     # Copy any *.nmconnection profiles verbatim
+    local _nm_ids=() _nm_f _nm_id
     if ls "${BASE}/network/"*.nmconnection >/dev/null 2>&1; then
         cp -f "${BASE}/network/"*.nmconnection "${nm_dir}/"
         chmod 0600 "${nm_dir}/"*.nmconnection
         log "Installed NetworkManager connection profile(s)"
+        for _nm_f in "${BASE}/network/"*.nmconnection; do
+            _nm_id="$(sed -n 's/^id=//p' "${_nm_f}" 2>/dev/null | head -1)"
+            # A profile that opts out of autoconnect is staged, not activated.
+            grep -qix 'autoconnect=false' "${_nm_f}" 2>/dev/null && continue
+            [ -n "${_nm_id}" ] && _nm_ids+=("${_nm_id}")
+        done
     fi
 
     # Convenience: synthesise a Wi-Fi profile from JSON
@@ -566,6 +1093,31 @@ EOF
         fi
         log "Configured Wi-Fi for SSID ${ssid}"
     fi
+    nm_apply_profiles "${_nm_ids[@]+"${_nm_ids[@]}"}"
+}
+
+# nm_apply_profiles [ID...] — make the profiles just written LIVE on this boot.
+# NetworkManager is already running by now (keys-provision `use net`), and it does
+# NOT watch keyfiles (NM 1.58 in the image): a profile copied above was invisible
+# until the next reboot. The headscale join and the kubeadm join run later in THIS
+# boot over exactly such a KEYS-supplied static profile (a mesh NIC on an L2 with no
+# DHCP), so a worker dialled a control server through a NIC with no address — and
+# `tailscale up` waited on it forever, before sshd. Reload, then bring each profile
+# up, bounded (an absent interface must not stall provisioning). Best-effort.
+nm_apply_profiles() {
+    have nmcli || return 0
+    nmcli general status >/dev/null 2>&1 || return 0
+    nmcli connection reload 2>/dev/null \
+        && log "NetworkManager reloaded its connection profiles" \
+        || { warn "nmcli connection reload failed — new profiles apply at next boot"; return 0; }
+    local _id
+    for _id in "$@"; do
+        if nmcli --wait 20 connection up id "${_id}" >/dev/null 2>&1; then
+            log "NetworkManager profile '${_id}' is up"
+        else
+            warn "NetworkManager profile '${_id}' did not come up within 20s (no such interface yet?) — left to autoconnect"
+        fi
+    done
 }
 
 # ── Arbitrary certificates / files ─────────────────────────────────
@@ -586,27 +1138,1030 @@ provision_files() {
         chmod "${mode}" "${dst}"; chown "${owner}" "${dst}" 2>/dev/null || true
         log "Installed ${dst} (mode ${mode}, owner ${owner})"
     done
+}
 
+# ── KEYS/certs -> the system trust store ───────────────────────────
+# Its OWN step, called from main() right after provision_files, for EVERY manifest —
+# standalone images included (a CA the operator put on the stick is meant to be
+# trusted; nothing about a trust anchor is mesh-specific), so it sits above the
+# `if ! ${STANDALONE_IMG}` block on purpose.
+# It used to be the tail of provision_files(), below that function's
+# `jqe '.files' || return 0` — so it only ever ran for a manifest that carried a
+# `files` list (the backend / control-plane examples). Every CLIENT manifest
+# (KEYS profile `host`: desktop, laptop, chromebook — keys-template/examples/
+# provision.host.json) and the frontend profile have no `files` key, and a desktop
+# provisioned from such a stick never trusted the mesh CA on it, while the Studio's
+# cloud Domains step (CLIENT_CA_INHERITANCE_NOTE) said it did. Now the stick's
+# certs/ folder is imported whether or not the manifest lists files — which is what
+# "the client trusts exactly the certificate authorities on the stick" means. For a
+# manifest WITH a files list nothing changes: the same copies, in the same order.
+# studio/tests/test_keys_provision_certs.py EXECUTES this against the host-profile
+# manifest and pins main()'s call order, so moving it back under a `.files` gate, or
+# dropping the call from main(), makes that file red; tests/boot/emulate-firstboot.sh
+# runs the unstubbed engine in a container and tests/qemu/verify-client.sh asserts it
+# on a real client image.
+provision_certs() {
     # Bulk: drop everything in KEYS/certs into the system trust anchors
     if ls "${BASE}/certs/"* >/dev/null 2>&1; then
-        mkdir -p /usr/local/share/ca-certificates /etc/ssl/keys
+        mkdir -p /usr/local/share/ca-certificates
         cp -f "${BASE}/certs/"*.crt /usr/local/share/ca-certificates/ 2>/dev/null || true
         cp -f "${BASE}/certs/"*.pem /usr/local/share/ca-certificates/ 2>/dev/null || true
-        cp -f "${BASE}/certs/"*.key /etc/ssl/keys/ 2>/dev/null && chmod 0600 /etc/ssl/keys/* || true
+        # Private keys (certs/*.key -> /etc/ssl/keys, 0600) are copied ONLY for a
+        # manifest that carries a `files` list — exactly the manifests that got them
+        # before this step existed (backend / control-plane). A client, frontend or
+        # standalone stick (no `files` list, or no provision.json) gets the trust
+        # anchors above and nothing else: a stick that carries certs/cluster-ca.key
+        # (the pki custody material) must not put the CA private key on a desktop just
+        # because the CA certificate is now imported there.
+        if jqe '.files'; then
+            mkdir -p /etc/ssl/keys
+            cp -f "${BASE}/certs/"*.key /etc/ssl/keys/ 2>/dev/null && chmod 0600 /etc/ssl/keys/* || true
+        fi
         have update-ca-certificates && update-ca-certificates 2>/dev/null || true
         log "Imported certificates from KEYS/certs"
     fi
 }
 
 # ── Headscale (self-hosted Tailscale control server) ───────────────
+# headscale_policy_unprivileged_ssh_sources <policy.hujson>
+# Prints, one per line, every Tailscale SSH source (an ssh rule's src entry) that is
+# not tag:superadmin. Exit 0 = the policy was read (empty output means every ssh rule
+# names tag:superadmin only); exit 1 = it could not be read, so nothing can be said.
+# WHY: Tailscale SSH (`tailscale up --ssh`, on by default) answers :22 itself, so the
+# device's sshd key checks are not on that path; whoever an ssh rule names as src gets
+# a session as the privileged user. tag:hugmesh and the role tags are self-applied by
+# every node that holds a pre-auth key, and autogroup:member, "*" and the "hugmesh"
+# user are every node too, so any of them as src gives every member a privileged
+# session as soon as anything opens :22 to members (measured on headscale 0.23.0 +
+# tailscale 1.78.1). tag:superadmin is owned by nobody and only
+# hugmesh-headscale-forcetags assigns it, so it is the one source allowed. (An
+# ownerless tag is not enough on its own: tag:mesh_<id> is ownerless too, and the
+# control node forces it on EVERY node.)
+# The policy is read the way headscale reads it: headscale's Go JSON decoder matches
+# member names case-insensitively ("SSH", "Src") and takes repeated members, so jq
+# streams the document and every member whose name folds to "ssh" (top level) or
+# "src" (in a rule) counts, every repeat included. A member name with a non-ASCII
+# character at either level (Go also folds some of those, e.g. U+017F to "s"), an
+# ssh member that is not a list of objects, or a src that is not a list of strings
+# makes the policy unreadable. Same line-comment strip as the owner check below.
+headscale_policy_unprivileged_ssh_sources() {
+    sed -e 's#//.*$##' "$1" 2>/dev/null | jq -ner --stream '
+        [inputs | select(length == 2)] as $leaves
+        | if ($leaves | length) == 0 then error("empty policy") else . end
+        | if any($leaves[]; (.[0] | length) == 0 or (.[0][0] | type) != "string") then error("not an object") else . end
+        | if any($leaves[]; .[0][0] | explode | any(. > 127)) then error("non-ASCII member name") else . end
+        | [$leaves[] | select((.[0][0] | ascii_downcase) == "ssh")] as $ssh
+        | if any($ssh[]; ((.[0] | length) == 1 and .[1] != [] and .[1] != null)
+                         or ((.[0] | length) > 1 and (.[0][1] | type) != "number")
+                         or ((.[0] | length) == 2 and .[1] != {})
+                         or ((.[0] | length) > 2 and (.[0][2] | type) != "string"))
+          then error("ssh is not a list of rules") else . end
+        | if any($ssh[]; (.[0] | length) > 2 and (.[0][2] | explode | any(. > 127))) then error("non-ASCII member name in an ssh rule") else . end
+        | [$ssh[] | select((.[0] | length) > 2 and (.[0][2] | ascii_downcase) == "src")] as $src
+        | if any($src[]; ((.[0] | length) == 3 and .[1] != [] and .[1] != null)
+                         or ((.[0] | length) == 4 and ((.[0][3] | type) != "number" or (.[1] | type) != "string"))
+                         or (.[0] | length) > 4)
+          then error("src is not a list of strings") else . end
+        | [$src[] | select((.[0] | length) == 4) | .[1] | select(. != "tag:superadmin")] | unique[]' 2>/dev/null
+    local rc=$?
+    # jq -e exits 4 when there was no output at all (a clean policy) — that is a read.
+    [ "${rc}" -eq 0 ] || [ "${rc}" -eq 4 ]
+}
+
+# headscale_policy_narrow_ssh_sources <policy.hujson>: rewrite the file in place with
+# every ssh source but tag:superadmin removed, under every spelling headscale reads
+# (see above), and every ssh rule left with no source dropped. Top-level members with
+# a non-ASCII name go too. The result must pass headscale_policy_unprivileged_ssh_sources
+# before it replaces the file (temp file + rename). Comments are lost. Returns 1, file
+# untouched, when the policy cannot be parsed or the result is not clean.
+headscale_policy_narrow_ssh_sources() {
+    local f="$1" tmp="$1.ssh-narrowed.$$" left=""
+    if sed -e 's#//.*$##' "${f}" 2>/dev/null | jq '
+            if type != "object" then error("not an object") else . end
+            | with_entries(select(.key | explode | all(. <= 127)))
+            | with_entries(
+                if (.key | ascii_downcase) == "ssh" then
+                    .value |= (if type == "array" then
+                        [ .[] | select(type == "object")
+                          | with_entries(select(.key | explode | all(. <= 127)))
+                          | with_entries(if (.key | ascii_downcase) == "src" then
+                                .value |= (if type == "array" then map(select(. == "tag:superadmin")) else [] end)
+                              else . end)
+                          | select(any(to_entries[]; (.key | ascii_downcase) == "src" and (.value | length) > 0)) ]
+                      else [] end)
+                else . end)' > "${tmp}" 2>/dev/null \
+       && left="$(headscale_policy_unprivileged_ssh_sources "${tmp}")" && [ -z "${left}" ] \
+       && mv -f "${tmp}" "${f}" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "${tmp}" 2>/dev/null
+    return 1
+}
+
+# headscale_guard_ssh_sources <policy.hujson> <policy.bootstrap.hujson>: the KEYS-stick
+# guard for Tailscale SSH sources. Runs before the security-tag owner check in
+# provision_headscale, on the policy headscale is about to load AND on the bootstrap
+# policy that check falls back on (a stick's *.hujson are copied over /etc/headscale,
+# so the "baked" bootstrap can be the stick's too):
+#   * a bootstrap that names any ssh source but tag:superadmin is narrowed in place,
+#     or set aside (renamed *.refused) when it cannot be, so nothing falls back on it;
+#   * a policy that does is NOT loaded as is: the (now clean) bootstrap is staged in
+#     its place, else the policy itself is narrowed;
+#   * a policy that cannot be read is replaced by a clean bootstrap when there is
+#     one. Otherwise it is left to the owner check below, which handles an unreadable
+#     policy the same way, and this returns 1.
+headscale_guard_ssh_sources() {
+    local policy="$1" boot="$2" found="" readable=1
+    if [ -f "${boot}" ]; then
+        found="$(headscale_policy_unprivileged_ssh_sources "${boot}")" || readable=0
+        if [ "${readable}" = 0 ] || [ -n "${found}" ]; then
+            if [ "${readable}" = 1 ] && headscale_policy_narrow_ssh_sources "${boot}"; then
+                warn "headscale: ${boot} granted Tailscale SSH to non-privileged source(s): $(printf '%s' "${found}" | tr '\n' ' ')— removed them (only tag:superadmin may be an ssh source)"
+            elif mv -f "${boot}" "${boot}.refused" 2>/dev/null; then
+                warn "headscale: ${boot} grants Tailscale SSH to a non-privileged source or cannot be read, and could not be narrowed — set aside as ${boot}.refused"
+            else
+                warn "headscale: ${boot} grants Tailscale SSH to a non-privileged source and could neither be narrowed nor set aside"
+            fi
+        fi
+    fi
+    [ -f "${policy}" ] || return 0
+    found="" readable=1
+    found="$(headscale_policy_unprivileged_ssh_sources "${policy}")" || readable=0
+    [ "${readable}" = 1 ] && [ -z "${found}" ] && return 0
+    if [ "${readable}" = 0 ]; then
+        warn "headscale: ${policy} could not be parsed to check its Tailscale SSH sources — not loading it as is"
+    else
+        warn "headscale: ${policy} grants Tailscale SSH to non-privileged source(s): $(printf '%s' "${found}" | tr '\n' ' ')— every node holding a pre-auth key could open a session as the privileged user; not loading it as is"
+    fi
+    local boot_found=""
+    if [ -f "${boot}" ] && boot_found="$(headscale_policy_unprivileged_ssh_sources "${boot}")" \
+       && [ -z "${boot_found}" ] && cp -f "${boot}" "${policy}"; then
+        warn "headscale: staged the baked BOOTSTRAP policy instead — fix the KEYS headscale/policy.hujson (ssh rules name tag:superadmin only)"
+        return 0
+    fi
+    if [ "${readable}" = 1 ] && headscale_policy_narrow_ssh_sources "${policy}"; then
+        warn "headscale: no clean bootstrap policy — removed the non-privileged ssh source(s) from ${policy} instead"
+        return 0
+    fi
+    warn "headscale: ${policy} — no clean bootstrap policy and its ssh sources could not be narrowed; the owner check decides what is loaded"
+    return 1
+}
+
+# headscale_policy_owned_security_tags <policy.hujson>
+# Prints, one per line, every SECURITY tag (tag:superadmin, tag:mesh_*, tag:dev_*,
+# tag:dom_*) that the policy gives ANY owner. Exit 0 = the policy was read (an empty
+# output means it is clean); exit 1 = it could not be parsed, so nothing can be said
+# about it. WHY: headscale 0.23 grants a node every advertised tag its own user owns
+# IN ADDITION to the tags the control node forces on it. Every pre-auth key is minted
+# for a user, so a security tag with an owner is one any key holder can claim for
+# themselves (tag:superadmin is the SSH source of the always-on superadmin rule).
+# Security tags take an EMPTY owner list and only hugmesh-headscale-forcetags assigns
+# them. The comment strip is the same line-comment strip the policy tooling uses.
+# The policy is read the way headscale reads it, not the way a plain jq query does.
+# headscale's Go JSON decoder matches a member name to its tagOwners field
+# case-insensitively, and MERGES a repeated tagOwners object into the first one, where
+# jq keeps only the last. Measured on headscale 0.23.0: owners placed under
+# "TagOwners", or in the first of two tagOwners members, granted a self-advertised
+# tag:superadmin while `.tagOwners` read clean. So jq streams the document: every
+# top-level member whose name folds to "tagowners" counts, every repeat counts, and a
+# top-level name with a non-ASCII character (Go also folds some of those, e.g. U+017F
+# to "s") or an empty document makes the policy unreadable.
+headscale_policy_owned_security_tags() {
+    sed -e 's#//.*$##' "$1" 2>/dev/null | jq -ner --stream '
+        [inputs | select(length == 2)] as $leaves
+        | if ($leaves | length) == 0 then error("empty policy") else . end
+        | if any($leaves[]; (.[0] | length) == 0 and (.[1] | type) != "object") then error("not an object") else . end
+        | if any($leaves[]; (.[0] | length) > 0 and (.[0][0] | type) != "string") then error("not an object") else . end
+        | if any($leaves[]; (.[0] | length) > 0 and (.[0][0] | explode | any(. > 127))) then error("non-ASCII member name") else . end
+        | [$leaves[] | select((.[0] | length) > 0 and (.[0][0] | ascii_downcase) == "tagowners")] as $to
+        | if any($to[]; ((.[0] | length) == 1 and .[1] != null and .[1] != {})
+                         or ((.[0] | length) > 1 and (.[0][1] | type) != "string"))
+          then error("tagOwners is not an object") else . end
+        | [$to[] | select((.[0] | length) > 1)
+             | select(.[0][1] | test("^tag:(superadmin$|mesh_|dev_|dom_)"))
+             | select((.[0] | length) > 2 or (.[1] != [] and .[1] != null))
+             | .[0][1]] | unique[]' 2>/dev/null
+    local rc=$?
+    # jq -e exits 4 when there was no output at all (a clean policy) — that is a read.
+    [ "${rc}" -eq 0 ] || [ "${rc}" -eq 4 ]
+}
+
+# ── LAN control port: the pki's headscale, reachable from the LAN ─────────
+# Before go-live a worker dials http://<pki LAN address>:8080 (resolve_control_
+# endpoint). On an ENV=prod x86/rpi5 image firewalld's default zone is `drop` and
+# only tailscale0/lo are trusted, so that dial died at the pki's firewall: the
+# worker cannot be on the tailnet before it has joined it. This writes the port
+# headscale listens on (listen_addr in its config, default 8080) to ONE marker;
+# hugmesh-coturn-firewall (boot + 60s cron, the node's firewalld reconciler) then
+# admits <port>/tcp from the RFC1918 ranges only — never from anywhere else. A
+# listen_addr bound to loopback writes no marker (nothing to admit).
+HEADSCALE_LAN_CONTROL_MARKER="${HEADSCALE_LAN_CONTROL_MARKER:-/etc/hugmesh/headscale-lan-control}"
+headscale_lan_control_marker() {
+    local cfg="$1" la port host
+    la="$(sed -n 's/^listen_addr:[[:space:]]*//p' "${cfg}" 2>/dev/null | head -1 | tr -d "\"' ")"
+    [ -n "${la}" ] || la="0.0.0.0:8080"
+    port="${la##*:}"; host="${la%:*}"
+    if ! [[ "${port}" =~ ^[0-9]{1,5}$ ]] || [ "${port}" -lt 1 ] || [ "${port}" -gt 65535 ]; then
+        warn "headscale listen_addr '${la}' has no usable port — no LAN control port admitted"
+        rm -f "${HEADSCALE_LAN_CONTROL_MARKER}" 2>/dev/null || true
+        return 0
+    fi
+    case "${host}" in
+        127.*|localhost|"[::1]"|::1)
+            log "headscale listens on loopback only (${la}) — no LAN control port admitted"
+            rm -f "${HEADSCALE_LAN_CONTROL_MARKER}" 2>/dev/null || true
+            return 0 ;;
+    esac
+    mkdir -p "$(dirname "${HEADSCALE_LAN_CONTROL_MARKER}")"
+    printf '%s\n' "${port}" > "${HEADSCALE_LAN_CONTROL_MARKER}"
+    log "headscale LAN control port ${port}/tcp -> ${HEADSCALE_LAN_CONTROL_MARKER} (admitted from RFC1918 sources by hugmesh-coturn-firewall)"
+}
+
+# ── headscale DERP relay: offline-first, public map opt-in ─────────────────────
+# Operator decision 2026-11-10 ("Built-in relay on"): the shipped configs turn
+# headscale's EMBEDDED DERP server on and ship NO public DERP map (urls: []), so the
+# mesh starts and relays with no internet, and headscale itself fetches nothing from
+# Tailscale. docs/HEADSCALE-DERP.md is the full write-up. Relaying also needs TLS on
+# the server_url listener; the next section (provision_headscale_tls) provides it.
+# This step owns the live config's top-level derp: block DECLARATIVELY: whichever
+# config is live (baked or KEYS-supplied), the block is rewritten on every run from
+# what the provisioning inputs say.
+#   1. Region name from the brand's cluster domain (region_code = its first label,
+#      region_name = "<domain> embedded relay"). region_id keeps the config's value
+#      when it is in the private 900-999 block (else 999), so it never collides with
+#      a public region id when the opt-in adds the public map.
+#   2. The embedded server is ON. A config that turns it off AND lists DERP relays of
+#      its own (derp.urls other than the public map, or derp.paths) runs its own
+#      relays, and that choice is kept. Every other "off" is migrated, which is what
+#      makes a KEYS stick written before 2026-11-10 (embedded off, only the public
+#      map) start offline instead of exiting "initial DERPMap is empty".
+#   3. The OPT-IN public map. resolve_headscale_public_derp: provision.json
+#      .headscale.public_derp (true/false) wins, else the baked
+#      /etc/hugmesh/headscale-public-derp marker (builder --headscale-public-derp /
+#      HEADSCALE_PUBLIC_DERP=true), else OFF. ON lists the public map after any URLs
+#      of the operator's own and turns derp auto-update on; OFF takes it out again,
+#      so switching the opt-in off really switches it off.
+#   A rewrite that changes more than the region name first keeps the file as it was
+#   in <config>.derp.bak (once: the first, operator-written version is the one worth
+#   keeping).
+#   4. Records the embedded STUN port in /etc/hugmesh/headscale-derp-stun for the node
+#      firewall (hugmesh-coturn-firewall admits exactly that UDP port; nothing else).
+HEADSCALE_PUBLIC_DERP_URL="https://controlplane.tailscale.com/derpmap/default"
+HEADSCALE_PUBLIC_DERP_MARKER="/etc/hugmesh/headscale-public-derp"
+HEADSCALE_DERP_STUN_MARKER="/etc/hugmesh/headscale-derp-stun"
+
+# true|false — is the public Tailscale DERP map opted in for this node?
+resolve_headscale_public_derp() {
+    local v
+    # NOT `// ""`: jq's alternative operator treats an explicit false as absent.
+    v="$(jqm 'if .headscale.public_derp == null then "" else (.headscale.public_derp | tostring) end')"
+    case "${v}" in
+        true|false) echo "${v}"; return 0 ;;
+    esac
+    if [ -r "${HEADSCALE_PUBLIC_DERP_MARKER}" ] \
+       && [ "$(tr -d '[:space:]' < "${HEADSCALE_PUBLIC_DERP_MARKER}" 2>/dev/null)" = "true" ]; then
+        echo true; return 0
+    fi
+    echo false
+}
+
+# Prints "<enabled> <stun_port>" read from the derp.server block of a headscale
+# config (enabled = true|false; port empty when unset/unparseable).
+headscale_derp_server_state() {
+    awk '
+        /^[^[:space:]#]/ { top = $0; sub(/:.*/, "", top); sub_ = "" }
+        top == "derp" && /^  [^[:space:]#]/ { sub_ = $1; sub(/:$/, "", sub_) }
+        top == "derp" && sub_ == "server" && /^    enabled:/ { en = $2 }
+        top == "derp" && sub_ == "server" && /^    stun_listen_addr:/ {
+            a = $2; gsub(/["\047]/, "", a); n = split(a, parts, ":"); port = parts[n]
+        }
+        END { printf "%s %s\n", (en == "true" ? "true" : "false"), port }
+    ' "$1" 2>/dev/null
+}
+
+# headscale_derp_render <config> <public-url> <opt-in true|false> <region_code> <region_name>
+# Rewrites the top-level derp: block in place (see the header). Prints one line per
+# semantic change ("note: ..."); exit 0 = written or already right, 1 = not rewritten.
+headscale_derp_render() {
+    python3 - "$@" <<'PY'
+import os, re, sys
+path, public, optin, code, name = sys.argv[1:6]
+optin = optin == "true"
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines(keepends=True)
+start = next((i for i, l in enumerate(lines) if re.match(r"^derp:\s*(#.*)?$", l)), None)
+end = len(lines)
+if start is not None:
+    end = next((j for j in range(start + 1, len(lines)) if re.match(r"^[^\s#]", lines[j])), len(lines))
+    # Blank lines and column-0 comments just above the next key belong to that key.
+    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].startswith("#")):
+        end -= 1
+body = lines[start + 1:end] if start is not None else []
+
+def scalar(v):
+    v = v.strip()
+    if v and v[0] in "\"'":
+        k = v.find(v[0], 1)
+        return v[1:k] if k > 0 else v[1:]
+    return re.sub(r"\s+#.*$", "", v).strip()
+
+def inline_list(v):
+    v = re.sub(r"\s+#.*$", "", v.strip())
+    if not (v.startswith("[") and v.endswith("]")):
+        return [scalar(v)] if v else []
+    return [(a or b or c).strip() for a, b, c in
+            re.findall(r"\"([^\"]*)\"|'([^']*)'|([^,\s][^,]*)", v[1:-1]) if (a or b or c).strip()]
+
+server, server_keys, urls, paths, other, other_keys = {}, [], [], [], {}, []
+cur, ind = None, None
+for l in body:
+    if not l.strip() or l.lstrip().startswith("#"):
+        continue
+    m = re.match(r"^(\s+)(\S.*?)\s*$", l.rstrip("\n"))
+    if not m:
+        continue
+    sp, rest = len(m.group(1)), m.group(2)
+    ind = sp if ind is None else ind
+    km = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", rest)
+    if sp == ind:
+        cur = km.group(1) if km else None
+        if not km or cur == "server":
+            continue
+        if cur in ("urls", "paths"):
+            (urls if cur == "urls" else paths).extend(inline_list(km.group(2)))
+        elif cur not in other:
+            other[cur] = km.group(2); other_keys.append(cur)
+    elif cur == "server" and km and km.group(1) not in server:
+        server[km.group(1)] = km.group(2); server_keys.append(km.group(1))
+    elif cur in ("urls", "paths"):
+        im = re.match(r"^-\s*(.*)$", rest)
+        if im:
+            (urls if cur == "urls" else paths).append(scalar(im.group(1)))
+
+def q(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def bare(s):
+    return s if re.fullmatch(r"[A-Za-z0-9_./-]+", s) else q(s)
+
+notes = []
+own_urls = [u for u in urls if u != public]
+enabled = scalar(server.get("enabled", "false")).lower() == "true"
+if not enabled and not (own_urls or paths):
+    enabled = True
+    notes.append("embedded DERP server turned ON (the config had it off and lists no DERP relays of its own)")
+new_urls = own_urls + ([public] if optin else [])
+if (public in urls) != optin:
+    notes.append("public Tailscale DERP map " + ("listed (opt-in on)" if optin else "removed (opt-in off)"))
+rid = scalar(server.get("region_id", ""))
+rid = rid if re.fullmatch(r"9[0-9][0-9]", rid) else "999"
+aa = scalar(server.get("automatically_add_embedded_derp_region", "true")).lower()
+auto = "true" if public in new_urls else (other.get("auto_update_enabled", "false") if own_urls else "false")
+block = [
+    "derp:\n", "  server:\n",
+    "    enabled: %s\n" % ("true" if enabled else "false"),
+    "    region_id: %s\n" % rid,
+    "    region_code: %s\n" % q(code or scalar(server.get("region_code", "")) or "hugmesh"),
+    "    region_name: %s\n" % q(name or scalar(server.get("region_name", "")) or "hugmesh embedded relay"),
+    "    stun_listen_addr: %s\n" % q(scalar(server.get("stun_listen_addr", "")) or "0.0.0.0:3478"),
+    "    private_key_path: %s\n" % bare(scalar(server.get("private_key_path", "")) or "/var/lib/headscale/derp_server_private.key"),
+    "    automatically_add_embedded_derp_region: %s\n" % ("false" if aa == "false" else "true"),
+]
+canon = {"enabled", "region_id", "region_code", "region_name", "stun_listen_addr",
+         "private_key_path", "automatically_add_embedded_derp_region"}
+block += ["    %s: %s\n" % (k, server[k]) for k in server_keys if k not in canon]
+block.append("  urls: [%s]\n" % ", ".join(q(u) for u in new_urls))
+block.append("  paths: [%s]\n" % ", ".join(q(p) for p in paths))
+block.append("  auto_update_enabled: %s\n" % scalar(auto))
+block.append("  update_frequency: %s\n" % (scalar(other.get("update_frequency", "")) or "24h"))
+block += ["  %s: %s\n" % (k, other[k]) for k in other_keys if k not in ("auto_update_enabled", "update_frequency")]
+if start is None:
+    out = lines + ([] if not lines or lines[-1].endswith("\n") else ["\n"]) + ["\n"] + block
+    notes.append("derp: block added (the config had none)")
+else:
+    out = lines[:start] + block + lines[end:]
+new = "".join(out)
+if new != text:
+    if notes and not os.path.exists(path + ".derp.bak"):
+        open(path + ".derp.bak", "w", encoding="utf-8").write(text)
+    tmp = path + ".derp.tmp"
+    open(tmp, "w", encoding="utf-8").write(new)
+    os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    os.replace(tmp, path)
+for n in notes:
+    print("note: " + n)
+PY
+}
+
+provision_headscale_derp() {
+    local cfg="$1"
+    [ -f "${cfg}" ] || return 0
+
+    # 1. Region name from the brand's cluster domain (fail-closed hostname gate, the
+    #    same one base_domain uses: no sed metachars, no quotes, no newlines).
+    local dom code="" name=""
+    dom="$(jqm '.hugmesh.cluster_domain // ""')"
+    { [ -z "${dom}" ] || [ "${dom}" = "null" ]; } && [ -r /etc/hugmesh/cluster-domain ] \
+        && dom="$(tr -d '[:space:]' < /etc/hugmesh/cluster-domain 2>/dev/null)"
+    dom="$(printf '%s' "${dom}" | tr '[:upper:]' '[:lower:]')"
+    if [[ "${dom}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+        code="${dom%%.*}"; name="${dom} embedded relay"
+    elif [ -n "${dom}" ] && [ "${dom}" != "null" ]; then
+        warn "headscale DERP: cluster domain '${dom}' is not a valid hostname — keeping the configured region name"
+    fi
+
+    # 2+3. The whole derp: block, declaratively.
+    local pub notes
+    pub="$(resolve_headscale_public_derp)"
+    if ! command -v python3 >/dev/null 2>&1; then
+        warn "headscale DERP: python3 is missing — the derp: block of ${cfg} is left as written"
+    elif notes="$(headscale_derp_render "${cfg}" "${HEADSCALE_PUBLIC_DERP_URL}" "${pub}" "${code}" "${name}")"; then
+        [ -n "${code}" ] && log "headscale DERP: embedded region named ${code} (${name})"
+        [ "${pub}" = true ] && log "headscale DERP: public Tailscale DERP map OPTED IN (${HEADSCALE_PUBLIC_DERP_URL}) next to the embedded region"
+        if [ -n "${notes}" ]; then
+            while IFS= read -r n; do log "headscale DERP: ${n#note: }"; done <<<"${notes}"
+            [ -f "${cfg}.derp.bak" ] && log "headscale DERP: ${cfg}.derp.bak keeps the config as it was before the first such rewrite"
+        fi
+    else
+        warn "headscale DERP: could not rewrite the derp: block of ${cfg} — left as written"
+    fi
+
+    # 4. Firewall hand-off: the embedded server's STUN port, or no marker at all.
+    local en port
+    read -r en port <<<"$(headscale_derp_server_state "${cfg}")"
+    mkdir -p "$(dirname "${HEADSCALE_DERP_STUN_MARKER}")"
+    if [ "${en}" = "true" ] && [[ "${port}" =~ ^[0-9]{1,5}$ ]] && [ "${port}" -ge 1 ] && [ "${port}" -le 65535 ]; then
+        printf '%s\n' "${port}" > "${HEADSCALE_DERP_STUN_MARKER}"
+        log "headscale DERP: embedded relay ON, STUN ${port}/udp handed to the node firewall"
+    else
+        rm -f "${HEADSCALE_DERP_STUN_MARKER}"
+        if [ "${en}" = "true" ]; then
+            warn "headscale DERP: embedded relay ON but stun_listen_addr has no usable port — the node firewall admits no STUN port"
+        elif ! grep -qE '^  urls: \[.+\]|^    - https?://|^  paths: \[.+\]' "${cfg}"; then
+            warn "headscale DERP: embedded relay OFF and no DERP map either — headscale will refuse to start (initial DERPMap is empty)"
+        fi
+    fi
+}
+
+# ── headscale TLS: the embedded relay needs an HTTPS server_url ─────────────────
+# Tailscale clients always speak TLS to a DERP node, and headscale serves /derp on
+# its own listener at the server_url host:port. With a plain http:// server_url the
+# map still holds the embedded region and STUN answers, but the relay refuses every
+# client ("tls: first record does not look like a TLS handshake", measured), so peers
+# with no direct path between them get no relay at all. So:
+#   * resolve_endpoint's DEFAULT is https://<LAN IP>:8080, and
+#   * headscale TERMINATES TLS ITSELF on that listener (tls_cert_path/tls_key_path),
+#     with a serving certificate from the MESH CA the KEYS stick carries
+#     (certs/cluster-ca.{crt,key}, written by gen-keystores.sh for every pki stick).
+#   * Every node trusts that CA the way it already trusts cluster-ca.crt:
+#     provision_certs copies KEYS certs/*.crt into the system trust store, which is
+#     the store tailscaled's Go TLS stack reads, for the control channel and for DERP.
+# What serves TLS is read from the resolved server_url (provision_headscale_tls):
+#   http://...                       plain HTTP as written (an explicit override):
+#                                    the mesh works, the relay does not (warned).
+#   https://<host>:<listen port>     headscale serves TLS itself (the default).
+#   https://<host>[:<other port>]    a TLS FRONT in front of headscale (the published
+#                                    facade, an operator's proxy): headscale stays
+#                                    plain behind it, and the front must pass /derp.
+# The certificate names every address this node can be dialled at: the server_url
+# host, every address on its interfaces, loopback (the control node's own client logs
+# in at https://127.0.0.1:<port>), its host names, the pki address from .nodes[], and
+# its tailnet address once it has one (publish_cp_dns_record re-issues with it). It
+# is issued on every provisioning run from the CA key on the stick (or the copy
+# provision_certs left in /etc/ssl/keys), valid HEADSCALE_TLS_DAYS days. A stick with
+# no CA key (an external CA kept off the stick) uses the headscale/tls.{crt,key}
+# gen-provision-keys.sh issued for it when that names the server_url host. With
+# neither, headscale stays on plain http at the same address and that is said loudly.
+HEADSCALE_TLS_CERT="${HEADSCALE_TLS_CERT:-/var/lib/headscale/tls.crt}"
+HEADSCALE_TLS_KEY="${HEADSCALE_TLS_KEY:-/var/lib/headscale/tls.key}"
+HEADSCALE_TLS_DAYS="${HEADSCALE_TLS_DAYS:-825}"
+HEADSCALE_TLS_INSTALLED_CA_CRT="${HEADSCALE_TLS_INSTALLED_CA_CRT:-/usr/local/share/ca-certificates/cluster-ca.crt}"
+HEADSCALE_TLS_INSTALLED_CA_KEY="${HEADSCALE_TLS_INSTALLED_CA_KEY:-/etc/ssl/keys/cluster-ca.key}"
+
+# headscale_url_parts <url> -> "<scheme> <host> <port>" (port empty when the URL names
+# none; an IPv6 host without its brackets). rc 1 for anything else.
+headscale_url_parts() {
+    local hp
+    [[ "$1" =~ ^(https?)://([^/?#@]+)(/[^[:space:]]*)?$ ]] || return 1
+    local scheme="${BASH_REMATCH[1]}"; hp="${BASH_REMATCH[2]}"
+    if [[ "${hp}" =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]{1,5}))?$ ]] \
+       || [[ "${hp}" =~ ^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:([0-9]{1,5}))?$ ]]; then
+        local host="${BASH_REMATCH[1]}" port
+        if [[ "${hp}" == \[* ]]; then port="${BASH_REMATCH[3]}"; else port="${BASH_REMATCH[4]}"; fi
+        printf '%s %s %s\n' "${scheme}" "${host}" "${port}"
+        return 0
+    fi
+    return 1
+}
+
+# headscale_listen_port <config> -> the port listen_addr names (8080 when unreadable).
+headscale_listen_port() {
+    local la port
+    la="$(sed -n 's/^listen_addr:[[:space:]]*//p' "$1" 2>/dev/null | head -1 | tr -d "\"' ")"
+    port="${la##*:}"
+    [[ "${port}" =~ ^[0-9]{1,5}$ ]] || port=8080
+    echo "${port}"
+}
+
+# headscale_tls_cert_path <config> -> the tls_cert_path value ("" when unset/empty).
+headscale_tls_cert_path() {
+    sed -n 's/^tls_cert_path:[[:space:]]*//p' "$1" 2>/dev/null | head -1 | sed -e 's/[[:space:]]#.*$//' | tr -d "\"' "
+}
+
+# headscale_tls_config_set <config> on|off — declares tls_cert_path/tls_key_path:
+# on = this node's managed pair, off = empty (plain HTTP on the listener).
+headscale_tls_config_set() {
+    local cfg="$1" c="" k="" key val
+    [ "$2" = on ] && { c="${HEADSCALE_TLS_CERT}"; k="${HEADSCALE_TLS_KEY}"; }
+    [ -s "${cfg}" ] && [ -n "$(tail -c1 "${cfg}")" ] && echo >> "${cfg}"
+    for key in tls_cert_path tls_key_path; do
+        val="${c}"; [ "${key}" = tls_key_path ] && val="${k}"
+        if grep -q "^${key}:" "${cfg}"; then
+            sed -i "s|^${key}:.*|${key}: \"${val}\"|" "${cfg}"
+        else
+            printf '%s: "%s"\n' "${key}" "${val}" >> "${cfg}"
+        fi
+    done
+}
+
+# headscale_tls_san_line <name> -> "IP:<addr>" | "DNS:<name>" | nothing (not usable).
+headscale_tls_san_line() {
+    local h="$1"
+    h="${h#[}"; h="${h%]}"
+    if [[ "${h}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then echo "IP:${h}"
+    elif [[ "${h}" == *:* ]] && [[ "${h}" =~ ^[0-9A-Fa-f:.]+$ ]]; then
+        case "${h,,}" in fe80:*) return 0 ;; esac   # link-local needs a zone; no client dials it
+        echo "IP:${h}"
+    elif [[ "${h}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [[ "${h}" =~ [A-Za-z] ]]; then
+        echo "DNS:${h,,}"
+    fi
+}
+
+# headscale_tls_sans <server_url host> -> the SAN list, one per line, deduplicated.
+headscale_tls_sans() {
+    local h n i
+    {
+        printf '%s\n' "$1" 127.0.0.1 ::1 localhost
+        ip -o addr show 2>/dev/null | awk '{print $4}' | sed 's|/.*||'
+        hostname 2>/dev/null; hostname -f 2>/dev/null
+        command -v tailscale >/dev/null 2>&1 && tailscale ip 2>/dev/null
+        for h in "$(jqm '.headscale.server_url // ""')" "$(jqm '.mesh.endpoint // ""')" \
+                 "$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"; do
+            headscale_url_parts "${h}" 2>/dev/null | awk '{print $2}'
+        done
+        n="$(jqm '.nodes // [] | length')"
+        [[ "${n}" =~ ^[0-9]+$ ]] || n=0
+        for ((i = 0; i < n; i++)); do
+            [ "$(jqm ".nodes[$i].role")" = "pki" ] && { jqm ".nodes[$i].ip"; jqm ".nodes[$i].name"; }
+        done
+        # The in-cluster name of the selector-less headscale Service
+        # (specs/cluster/manifests/headscale), so an in-cluster https client can verify it.
+        printf '%s\n' headscale.hugmesh-pki.svc.cluster.local headscale.hugmesh-pki.svc
+        printf '%s\n' "${HEADSCALE_TLS_EXTRA_SANS:-}" | tr ' ,' '\n\n'
+    } 2>/dev/null | while IFS= read -r h; do
+        [ -n "${h}" ] && [ "${h}" != "null" ] && headscale_tls_san_line "${h}"
+    done | awk '!seen[$0]++'
+}
+
+# headscale_tls_ca_pair -> "<ca.crt> <ca.key>" of a matching mesh CA pair: the KEYS
+# stick's, else the copies provision_certs installed. rc 1 when there is none.
+headscale_tls_ca_pair() {
+    local crt key a b
+    for crt in "${BASE:-/nonexistent}/certs/cluster-ca.crt" "${HEADSCALE_TLS_INSTALLED_CA_CRT}"; do
+        for key in "${BASE:-/nonexistent}/certs/cluster-ca.key" "${HEADSCALE_TLS_INSTALLED_CA_KEY}"; do
+            [ -f "${crt}" ] && [ -s "${crt}" ] && [ -f "${key}" ] && [ -s "${key}" ] || continue
+            # The PEM public keys themselves, not a digest of them: a digest of two
+            # failed extractions is the digest of nothing, and those match.
+            a="$(openssl x509 -in "${crt}" -noout -pubkey 2>/dev/null)"
+            b="$(openssl pkey -in "${key}" -pubout 2>/dev/null)"
+            if [[ "${a}" == *"BEGIN PUBLIC KEY"* ]] && [ "${a}" = "${b}" ]; then
+                echo "${crt} ${key}"; return 0
+            fi
+            # stderr: this function's stdout is the pair its caller captures.
+            [ "${crt%/*}" = "${key%/*}" ] && warn "headscale TLS: ${key} is not the key of ${crt} — not used" >&2
+        done
+    done
+    return 1
+}
+
+# headscale_tls_covers <cert> <host> — rc 0 when <cert> is in date and names <host>.
+headscale_tls_covers() {
+    local out
+    openssl x509 -in "$1" -noout -checkend 86400 >/dev/null 2>&1 || return 1
+    if [[ "$2" =~ ^[0-9.]+$ ]] || [[ "$2" == *:* ]]; then
+        out="$(openssl x509 -in "$1" -noout -checkip "$2" 2>/dev/null)"
+    else
+        out="$(openssl x509 -in "$1" -noout -checkhost "$2" 2>/dev/null)"
+    fi
+    case "${out}" in *" does match certificate"*) return 0 ;; esac
+    return 1
+}
+
+# headscale_tls_issue <server_url host> — issue the serving certificate from the mesh
+# CA into HEADSCALE_TLS_CERT/KEY (leaf + CA, key 0600). rc 1 = no CA pair / failed.
+headscale_tls_issue() {
+    local pair crt key d san
+    pair="$(headscale_tls_ca_pair)" || return 1
+    read -r crt key <<<"${pair}"
+    d="$(mktemp -d)" || return 1
+    headscale_tls_sans "$1" > "${d}/sans"
+    san="$(paste -sd, "${d}/sans")"
+    printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
+        "${san}" > "${d}/ext"
+    if ( umask 077
+         openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${d}/tls.key" \
+             -out "${d}/tls.csr" -subj "/CN=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9.:-')" \
+         && openssl x509 -req -in "${d}/tls.csr" -CA "${crt}" -CAkey "${key}" -set_serial "0x$(openssl rand -hex 16)" \
+             -days "${HEADSCALE_TLS_DAYS}" -sha256 -extfile "${d}/ext" -out "${d}/leaf.crt" \
+         && openssl x509 -in "${crt}" -out "${d}/ca.pem" ) >/dev/null 2>&1; then
+        mkdir -p "$(dirname "${HEADSCALE_TLS_CERT}")" "$(dirname "${HEADSCALE_TLS_KEY}")"
+        cat "${d}/leaf.crt" "${d}/ca.pem" > "${HEADSCALE_TLS_CERT}.tmp" && chmod 0644 "${HEADSCALE_TLS_CERT}.tmp"
+        cp "${d}/tls.key" "${HEADSCALE_TLS_KEY}.tmp" && chmod 0600 "${HEADSCALE_TLS_KEY}.tmp"
+        mv -f "${HEADSCALE_TLS_KEY}.tmp" "${HEADSCALE_TLS_KEY}" && mv -f "${HEADSCALE_TLS_CERT}.tmp" "${HEADSCALE_TLS_CERT}"
+        log "headscale TLS: serving certificate issued from the mesh CA (${crt}), valid ${HEADSCALE_TLS_DAYS} days, for ${san}"
+        rm -rf "${d}"
+        return 0
+    fi
+    rm -rf "${d}"
+    warn "headscale TLS: issuing the serving certificate from ${crt} failed"
+    return 1
+}
+
+# headscale_tls_material <server_url host> — make HEADSCALE_TLS_CERT/KEY a pair that
+# names <host>: issue it from the mesh CA, else take the stick's pre-issued
+# headscale/tls.{crt,key}, else keep a pair an earlier run left. rc 1 = none.
+headscale_tls_material() {
+    headscale_tls_issue "$1" && return 0
+    local pc="${BASE:-/nonexistent}/headscale/tls.crt" pk="${BASE:-/nonexistent}/headscale/tls.key"
+    if [ -s "${pc}" ] && [ -s "${pk}" ]; then
+        if headscale_tls_covers "${pc}" "$1"; then
+            mkdir -p "$(dirname "${HEADSCALE_TLS_CERT}")"
+            cp -f "${pc}" "${HEADSCALE_TLS_CERT}" && chmod 0644 "${HEADSCALE_TLS_CERT}" \
+                && cp -f "${pk}" "${HEADSCALE_TLS_KEY}" && chmod 0600 "${HEADSCALE_TLS_KEY}" \
+                && { log "headscale TLS: using the KEYS stick's pre-issued headscale/tls.crt (it names ${1})"; return 0; }
+        else
+            warn "headscale TLS: the KEYS stick's headscale/tls.crt does not name ${1} (or is out of date) — not used"
+        fi
+    fi
+    if [ -s "${HEADSCALE_TLS_CERT}" ] && [ -s "${HEADSCALE_TLS_KEY}" ] && headscale_tls_covers "${HEADSCALE_TLS_CERT}" "$1"; then
+        log "headscale TLS: keeping the serving certificate an earlier run issued (it names ${1})"
+        return 0
+    fi
+    return 1
+}
+
+# mesh_control_tls_passthrough <host> <port> — true when <host>:<port> is this node's
+# mesh control name and port with mesh control over Tor active: the relay in front of
+# headscale is a TCP passthrough (socat), not a TLS terminator.
+mesh_control_tls_passthrough() {
+    mesh_control_active 2>/dev/null || return 1
+    [ "$1" = "$(resolve_mesh_control_name 2>/dev/null)" ] && [ "$2" = "$(resolve_mesh_control_port 2>/dev/null)" ]
+}
+
+# provision_headscale_tls <config> <server_url> — decide who serves TLS for
+# <server_url> (see the header), make it so in <config>, and set HEADSCALE_SERVED_URL
+# to the URL headscale will actually answer at (https -> http only when no
+# certificate can be had).
+provision_headscale_tls() {
+    local cfg="$1" url="$2" parts scheme host port lport cur hp
+    HEADSCALE_SERVED_URL="${url}"
+    lport="$(headscale_listen_port "${cfg}")"
+    cur="$(headscale_tls_cert_path "${cfg}")"
+    if [ -n "${cur}" ] && [ "${cur}" != "${HEADSCALE_TLS_CERT}" ]; then
+        log "headscale TLS: ${cfg} names its own certificate (${cur}) — left as written"
+        return 0
+    fi
+    if grep -Eq "^tls_letsencrypt_hostname:[[:space:]]*[\"']?[A-Za-z0-9]" "${cfg}"; then
+        log "headscale TLS: ${cfg} uses Let's Encrypt (tls_letsencrypt_hostname) — left as written"
+        return 0
+    fi
+    if ! parts="$(headscale_url_parts "${url}")"; then
+        warn "headscale TLS: server_url '${url}' is not scheme://host[:port] — headscale stays on plain HTTP"
+        headscale_tls_config_set "${cfg}" off
+        return 0
+    fi
+    read -r scheme host port <<<"${parts}"
+    if [ "${scheme}" = http ]; then
+        headscale_tls_config_set "${cfg}" off
+        warn "headscale TLS: server_url ${url} is plain http (an explicit override) — nodes join, but the embedded DERP relay is NOT usable over it (clients speak TLS to DERP), so peers with no direct path get no relay. Drop the override (the default is https://<LAN IP>:${lport}) or front headscale with TLS (docs/HEADSCALE-DERP.md)"
+        return 0
+    fi
+    # Mesh control over Tor: the URL's port (7443) is the node-local relay's, which
+    # passes TLS through UNREAD to headscale's own listener — so headscale serves the
+    # TLS itself, exactly as when the ports match. Any other mismatch is a TLS front.
+    if [ "${port:-443}" != "${lport}" ] && ! mesh_control_tls_passthrough "${host}" "${port}"; then
+        headscale_tls_config_set "${cfg}" off
+        log "headscale TLS: server_url ${url} names a TLS front (port ${port:-443}; headscale listens on ${lport}) — headscale stays plain HTTP behind it, and that front must pass /derp with its Upgrade header for the relay to work (docs/HEADSCALE-DERP.md)"
+        return 0
+    fi
+    if headscale_tls_material "${host}"; then
+        headscale_tls_config_set "${cfg}" on
+        log "headscale TLS: headscale serves HTTPS itself on :${lport} (${HEADSCALE_TLS_CERT}); the embedded DERP relay rides it"
+        return 0
+    fi
+    headscale_tls_config_set "${cfg}" off
+    hp="${host}"; [[ "${host}" == *:* ]] && hp="[${host}]"
+    HEADSCALE_SERVED_URL="http://${hp}:${lport}"
+    warn "headscale TLS: NO serving certificate for ${host} (the KEYS stick carries no mesh CA key, certs/cluster-ca.key, and no pre-issued headscale/tls.crt naming it) — headscale serves PLAIN HTTP at ${HEADSCALE_SERVED_URL}: nodes whose login server is that http:// URL join, nodes given https:// do NOT, and the embedded DERP relay is NOT usable (peers with no direct path get no relay)"
+    return 0
+}
+
+# headscale_tls_cover_address <addr> — on a node whose headscale serves this node's
+# managed certificate, re-issue it when it does not name <addr> yet (the tailnet
+# address, known only after the control node's own `tailscale up`). rc 0 = it names it
+# now (or TLS is not ours to manage); the caller restarts headscale anyway.
+headscale_tls_cover_address() {
+    local cfg="${HEADSCALE_CONFIG:-/etc/headscale/config.yaml}" host
+    [ "$(headscale_tls_cert_path "${cfg}")" = "${HEADSCALE_TLS_CERT}" ] || return 0
+    headscale_tls_covers "${HEADSCALE_TLS_CERT}" "$1" && return 0
+    host="$(sed -n 's/^server_url:[[:space:]]*//p' "${cfg}" | head -1 | tr -d "\"' ")"
+    host="$(headscale_url_parts "${host}" 2>/dev/null | awk '{print $2}')"
+    HEADSCALE_TLS_EXTRA_SANS="$1" headscale_tls_issue "${host:-$1}" || return 1
+    chown headscale:headscale "${HEADSCALE_TLS_CERT}" "${HEADSCALE_TLS_KEY}" 2>/dev/null || true
+    return 0
+}
+
+# provision_headscale_config <config> — the config-stage of provision_headscale:
+# server_url (resolve_endpoint; https by default), who serves TLS for it, the MagicDNS
+# base domain, and the DERP block. Run on the live config BEFORE headscale starts.
+provision_headscale_config() {
+    local cfg="$1" endpoint dnsdom
+    [ -f "${cfg}" ] || return 0
+    endpoint="$(resolve_endpoint)"
+    if [ -n "${endpoint}" ]; then
+        provision_headscale_tls "${cfg}" "${endpoint}"
+        endpoint="${HEADSCALE_SERVED_URL:-${endpoint}}"
+        # Escape sed replacement metacharacters in the URL.
+        local esc; esc="$(printf '%s' "${endpoint}" | sed -e 's/[&|\\/]/\\&/g')"
+        sed -i "s|^server_url:.*|server_url: ${esc}|" "${cfg}"
+        log "headscale server_url set to ${endpoint}"
+    else
+        warn "Could not resolve a mesh endpoint (no config + no LAN IP) — keeping baked server_url"
+    fi
+    # Overridable MagicDNS base domain.
+    dnsdom="$(resolve_magic_dns_domain)"
+    if [ -n "${dnsdom}" ]; then
+        # dnsdom (.mesh.magic_dns_domain) is interpolated into a '|'-delimited sed
+        # writing MagicDNS base_domain. Validate fail-closed as a hostname (rejects
+        # the sed metachars '| & \' and newlines) then escape, so a malformed manifest
+        # value cannot corrupt or inject config.yaml.
+        if [[ "${dnsdom}" =~ ^[a-z0-9.-]+$ ]]; then
+            local dnsdom_esc; dnsdom_esc="$(printf '%s' "${dnsdom}" | sed -e 's/[&|\\/]/\\&/g')"
+            sed -i "s|^\(\s*\)base_domain:.*|\1base_domain: ${dnsdom_esc}|" "${cfg}"
+            log "headscale MagicDNS base_domain set to ${dnsdom}"
+        else
+            warn "headscale MagicDNS base_domain '${dnsdom}' is not a valid hostname ([a-z0-9.-]) — leaving baked default"
+        fi
+    fi
+    # Embedded DERP region name + public-map opt-in + STUN firewall hand-off.
+    provision_headscale_derp "${cfg}"
+}
+
+# ── provision_mesh_control: the node side of mesh control over Tor (OPT-IN) ─────
+# Runs before provision_headscale/provision_tailscale (main). Nothing at all happens
+# on lan except removing what an earlier run of this step left behind. Otherwise:
+#   * /etc/hosts: <control_name> -> 127.77.0.1 (one managed line);
+#   * tailscaled: a managed block in /etc/conf.d/tailscaled exporting
+#     TS_FORCE_NOISE_443=true and TS_NO_LOGS_NO_SUPPORT=true, and NO proxy variable.
+#     Measured on the pinned 1.78.1 (no network, 30 s): without the knob tailscaled made
+#     25 log.tailscale.io attempts and 24 bootstrap-DNS dials to Tailscale's public DERP
+#     IPs; with TS_NO_LOGS_NO_SUPPORT=true, 0 and 0 — the same as --no-logs-no-support
+#     (the flag only sets this knob). On a node with a default route those would leave
+#     outside Tor. PR #965 turns log upload off for every node in the init script; this
+#     block is the Tor-mode guarantee that does not wait for it;
+#   * Tor: /etc/hugmesh/tor/mesh-control for hugmesh-tor-reconcile ("control <port>
+#     <headscale port>" on the pki, "client" on a worker); where the tor optional
+#     service was not selected at build time, mesh-control-only too, so this node
+#     publishes no onion of its own; the reconcile + tor are linked and the reconcile
+#     run now;
+#   * the relay (hugmesh-mesh-control-relay) on EVERY node, listening on
+#     127.77.0.1:<control port>: on a worker it goes to the pki on the LAN or the control
+#     onion (+ the keeper); on the pki it forwards to headscale's own TLS listener
+#     (TRANSPORT=local, no keeper) — the URL's port is not headscale's (see above);
+#   * the pki: the control onion key from the pki stick (headscale/control-onion/)
+#     into /var/lib/tor/hugmesh-control, 0700/0600 tor:tor, refused when its hostname
+#     is not the .mesh.control_onion every worker stick carries. headscale runs WITHOUT
+#     OIDC in a Tor mode (mesh_control_oidc_off): first sign-in is the pre-auth keys.
+MESH_CONTROL_HOSTS_TAG="# hugmesh-mesh-control"
+MESH_CONTROL_DIR="${MESH_CONTROL_DIR:-/etc/hugmesh/mesh-control}"
+MESH_CONTROL_TOR_MARKER="${MESH_CONTROL_TOR_MARKER:-/etc/hugmesh/tor/mesh-control}"
+MESH_CONTROL_TOR_ONLY="${MESH_CONTROL_TOR_ONLY:-/etc/hugmesh/tor/mesh-control-only}"
+MESH_CONTROL_HS_DIR="${MESH_CONTROL_HS_DIR:-/var/lib/tor/hugmesh-control}"
+MESH_CONTROL_TS_CONF="${MESH_CONTROL_TS_CONF:-/etc/conf.d/tailscaled}"
+MESH_CONTROL_HOSTS="${MESH_CONTROL_HOSTS:-/etc/hosts}"
+MESH_CONTROL_RUNLEVEL="${MESH_CONTROL_RUNLEVEL:-/etc/runlevels/default}"
+MESH_CONTROL_TOR_CRON="${MESH_CONTROL_TOR_CRON:-/etc/cron.d/hugmesh-tor-reconcile}"
+
+mesh_control_hosts_line() {  # <name|""> — (re)write the one managed /etc/hosts line
+    local tmp
+    tmp="$(mktemp)" || return 1
+    grep -v -F "${MESH_CONTROL_HOSTS_TAG}" "${MESH_CONTROL_HOSTS}" > "${tmp}" 2>/dev/null || true
+    [ -n "$1" ] && printf '%s %s %s\n' "${MESH_CONTROL_LOOPBACK}" "$1" "${MESH_CONTROL_HOSTS_TAG}" >> "${tmp}"
+    cat "${tmp}" > "${MESH_CONTROL_HOSTS}"; rm -f "${tmp}"
+}
+
+mesh_control_tailscaled_env() {  # on|closed|off — the managed block in /etc/conf.d/tailscaled
+    # on: the Tor path runs here. closed: Tor only cannot run here (fail closed) — the
+    # same no-upload variables, but no rc_need on a relay that is not configured, so an
+    # operator's explicit login server can still start tailscaled.
+    local tmp
+    mkdir -p "$(dirname "${MESH_CONTROL_TS_CONF}")"
+    tmp="$(mktemp)" || return 1
+    sed '/^# >>> hugmesh-mesh-control/,/^# <<< hugmesh-mesh-control/d' "${MESH_CONTROL_TS_CONF}" > "${tmp}" 2>/dev/null || true
+    if [ "$1" = on ] || [ "$1" = closed ]; then
+        cat >> "${tmp}" <<'EOT'
+# >>> hugmesh-mesh-control (keys-provision; docs/MESH-CONTROL-OVER-TOR.md)
+# Noise over the TLS port only: the control URL's port is the node-local relay. No
+# proxy variable here, ever (an HTTPS_PROXY leaks the onion name to DNS).
+export TS_FORCE_NOISE_443=true
+# No log upload to log.tailscale.io and no bootstrap-DNS dials to Tailscale's public
+# DERP addresses (the --no-logs-no-support knob): neither would go through Tor.
+export TS_NO_LOGS_NO_SUPPORT=true
+EOT
+        [ "$1" = on ] && cat >> "${tmp}" <<'EOT'
+# tailscaled only with the relay listening: when nothing answers on the control port,
+# tailscaled 1.78.1 falls back to bootstrap DNS for the control NAME over the clearnet,
+# whatever the knob above says (measured; docs/MESH-CONTROL-OVER-TOR.md "Privacy").
+rc_need="hugmesh-mesh-control-relay"
+EOT
+        echo "# <<< hugmesh-mesh-control" >> "${tmp}"
+    fi
+    if [ -s "${tmp}" ]; then cat "${tmp}" > "${MESH_CONTROL_TS_CONF}"; else rm -f "${MESH_CONTROL_TS_CONF}"; fi
+    rm -f "${tmp}"
+}
+
+# mesh_control_off — undo what provision_mesh_control set up, and nothing else: on a
+# node that never ran a Tor transport every branch below is a no-op. The relay and
+# keeper are stopped and unlinked. Tor itself is unlinked only where this step linked
+# it, which the mesh-control-only marker records (the tor optional service was not
+# selected): left running, hugmesh-tor-reconcile would find no mesh-control marker,
+# drop into its full mode and publish this node's own fe-gateway onion, which nobody
+# chose. Where the tor optional service runs Tor anyway, the reconcile is re-run so the
+# ControlSocket and the control onion leave the torrc.
+mesh_control_off() {
+    local had_marker=false svc
+    grep -q -F "${MESH_CONTROL_HOSTS_TAG}" "${MESH_CONTROL_HOSTS}" 2>/dev/null && mesh_control_hosts_line ""
+    [ -f "${MESH_CONTROL_TS_CONF}" ] && mesh_control_tailscaled_env off
+    [ -e "${MESH_CONTROL_TOR_MARKER}" ] && had_marker=true
+    rm -f "${MESH_CONTROL_TOR_MARKER}" "${MESH_CONTROL_DIR}/relay.conf" 2>/dev/null || true
+    for svc in hugmesh-mesh-control-keeper hugmesh-mesh-control-relay; do
+        if [ -e "${MESH_CONTROL_RUNLEVEL}/${svc}" ]; then
+            rc-service "${svc}" stop 2>/dev/null || true
+            rc-update del "${svc}" default 2>/dev/null || true
+        fi
+    done
+    if [ -e "${MESH_CONTROL_TOR_ONLY}" ]; then
+        rc-service tor stop 2>/dev/null || true
+        rc-update del tor default 2>/dev/null || true
+        rc-update del hugmesh-tor-reconcile default 2>/dev/null || true
+        rm -f "${MESH_CONTROL_TOR_CRON}" 2>/dev/null || true
+        # Last: while it exists, a reconcile run that slips in publishes no onion.
+        rm -f "${MESH_CONTROL_TOR_ONLY}" 2>/dev/null || true
+        log "mesh control: off — tor ran here for the control plane only; it is stopped and unlinked"
+    elif ${had_marker}; then
+        have hugmesh-tor-reconcile && hugmesh-tor-reconcile </dev/null >/dev/null 2>&1 \
+            || warn "mesh control: off, but hugmesh-tor-reconcile failed (see /var/log/hugmesh-tor-reconcile.log)"
+    fi
+    return 0
+}
+
+# mesh_control_oidc_off <live headscale config> — on the pki in a Tor mode, remove the
+# top-level oidc: block, so headscale runs with pre-auth-key (and CLI) registration
+# only. Operator decision 2026-11-11: first sign-in via the sticks' pre-auth keys, no
+# OIDC over the onion. It could not work through the control name anyway: headscale
+# builds its redirect URI from server_url (https://<control name>:<port>/oidc/callback),
+# which Casdoor's init job does not register and which only provisioned nodes resolve.
+# Called by provision_headscale AFTER the KEYS config was installed (the baked config
+# carries no oidc block). lan: nothing changes.
+mesh_control_oidc_off() {
+    local cfg="$1" tmp
+    mesh_control_active 2>/dev/null || return 0
+    [ "$(jqm '.headscale.enabled // false')" = "true" ] || return 0
+    grep -q '^oidc:' "${cfg}" 2>/dev/null || return 0
+    tmp="$(mktemp)" || return 0
+    awk 'skip && /^[^[:space:]#]/ {skip=0} /^oidc:/ {skip=1; next} !skip' "${cfg}" > "${tmp}" \
+        && cat "${tmp}" > "${cfg}"
+    rm -f "${tmp}"
+    log "mesh control: headscale runs WITHOUT OIDC in a Tor mode (oidc: removed from ${cfg}); nodes join with the KEYS sticks' pre-auth keys"
+    return 0
+}
+
+provision_mesh_control() {
+    if ! mesh_control_active; then
+        mesh_control_off
+        if mesh_control_blocked; then
+            # Fail closed: keep tailscaled's no-log-upload block (nothing may leave
+            # outside Tor), configure nothing else; provision_tailscale dials nothing.
+            mesh_control_tailscaled_env closed
+            warn "mesh control: Tor only, and the Tor path cannot run on this node — nothing is configured, and this node will not dial any other control path"
+        fi
+        return 0
+    fi
+    local t name onion port is_pki=false svc_port="${MESH_CONTROL_SERVICE_PORT}"
+    t="$(resolve_mesh_control_transport)"; name="$(resolve_mesh_control_name)"
+    onion="$(resolve_mesh_control_onion)"; port="$(resolve_mesh_control_port)"
+    [ "$(jqm '.headscale.enabled // false')" = "true" ] && is_pki=true
+    log "mesh control over Tor: transport ${t}, name ${name}, port ${port}, $(${is_pki} && echo 'control node' || echo worker)"
+
+    mesh_control_hosts_line "${name}"
+    mesh_control_tailscaled_env on
+
+    # Tor: a client everywhere, the control onion on the pki.
+    mkdir -p "$(dirname "${MESH_CONTROL_TOR_MARKER}")" "${MESH_CONTROL_DIR}"
+    if [ ! -e "${MESH_CONTROL_RUNLEVEL}/hugmesh-tor-reconcile" ]; then
+        : > "${MESH_CONTROL_TOR_ONLY}"
+        log "mesh control: the tor optional service is not selected here — Tor runs for the control plane only (no onion of this node's own)"
+    fi
+    if ${is_pki}; then
+        local src="${BASE}/headscale/control-onion" f got
+        # headscale's own listener, as the KEYS config names it (default 8080).
+        [ -f "${BASE}/headscale/config.yaml" ] && svc_port="$(headscale_listen_port "${BASE}/headscale/config.yaml")"
+        if [ -s "${src}/hs_ed25519_secret_key" ] && [ -s "${src}/hostname" ]; then
+            got="$(tr -d '[:space:]' < "${src}/hostname")"
+            if [ "${got}" != "${onion}" ]; then
+                warn "mesh control: the pki stick's control onion key is for $(mesh_control_onion_short "${got}"), but the sticks say $(mesh_control_onion_short "${onion}") — NOT installed (workers would dial an onion nobody publishes); re-make the sticks from one --mesh-control-onion-dir"
+            else
+                mkdir -p "${MESH_CONTROL_HS_DIR}"
+                for f in hs_ed25519_secret_key hs_ed25519_public_key hostname; do
+                    [ -f "${src}/${f}" ] && install -m 0600 "${src}/${f}" "${MESH_CONTROL_HS_DIR}/${f}"
+                done
+                chown -R tor:tor "${MESH_CONTROL_HS_DIR}" 2>/dev/null || true
+                chmod 0700 "${MESH_CONTROL_HS_DIR}"
+                log "mesh control: control onion $(mesh_control_onion_short "${onion}") installed (key from the pki stick, 0600 tor:tor)"
+            fi
+        else
+            warn "mesh control: no headscale/control-onion/ on the pki stick — the control onion is NOT published; workers reach this node over the LAN only"
+        fi
+        # Publish the control onion only from the key the sticks name: with no key in
+        # place tor would mint a random one and publish headscale at an address no
+        # worker knows. A key installed by an earlier run (and matching) still counts.
+        if [ -s "${MESH_CONTROL_HS_DIR}/hs_ed25519_secret_key" ] \
+           && [ "$(tr -d '[:space:]' < "${MESH_CONTROL_HS_DIR}/hostname" 2>/dev/null)" = "${onion}" ]; then
+            printf 'control %s %s\n' "${port}" "${svc_port}" > "${MESH_CONTROL_TOR_MARKER}"
+        else
+            printf 'client\n' > "${MESH_CONTROL_TOR_MARKER}"
+        fi
+        # The URL's port -> headscale's own TLS listener (TLS passes through untouched).
+        {
+            echo "# Written by keys-provision (provision_mesh_control). hugmesh-mesh-control-relay"
+            echo "# parses it; every value is shape-checked there."
+            echo "TRANSPORT=local"
+            echo "LISTEN=${MESH_CONTROL_LOOPBACK}:${port}"
+            echo "LAN=127.0.0.1:${svc_port}"
+        } > "${MESH_CONTROL_DIR}/relay.conf"
+    else
+        local lan_ip="" lan=""
+        if [ "${t}" = "lan+onion" ]; then
+            lan_ip="$(resolve_pki_lan_ip)"
+            [ -n "${lan_ip}" ] && lan="${lan_ip}:${svc_port}"
+            [ -n "${lan}" ] || warn "mesh control: lan+onion but no .mesh.pki_lan_ip on this stick — the relay uses the onion only"
+        fi
+        {
+            echo "# Written by keys-provision (provision_mesh_control). hugmesh-mesh-control-relay"
+            echo "# parses it; every value is shape-checked there."
+            echo "TRANSPORT=${t}"
+            echo "LISTEN=${MESH_CONTROL_LOOPBACK}:${port}"
+            echo "LAN=${lan}"
+            echo "ONION=${onion}:${port}"
+        } > "${MESH_CONTROL_DIR}/relay.conf"
+        printf 'client\n' > "${MESH_CONTROL_TOR_MARKER}"
+    fi
+    # Root-only: the onion address is not a secret, but every readable copy widens who
+    # can reach the control onion (docs/MESH-CONTROL-OVER-TOR.md).
+    chmod 0600 "${MESH_CONTROL_DIR}/relay.conf"
+
+    # Tor itself: the reconcile renders the torrc from the markers and starts tor.
+    if [ ! -e "${MESH_CONTROL_RUNLEVEL}/hugmesh-tor-reconcile" ]; then
+        rc-update add hugmesh-tor-reconcile default 2>/dev/null || true
+        rc-update add tor default 2>/dev/null || true
+        [ -f /etc/hugmesh/registry/cron-tor-reconcile ] \
+            && cp -f /etc/hugmesh/registry/cron-tor-reconcile "${MESH_CONTROL_TOR_CRON}"
+    fi
+    have hugmesh-tor-reconcile && hugmesh-tor-reconcile </dev/null >/dev/null 2>&1 \
+        || warn "mesh control: hugmesh-tor-reconcile failed (see /var/log/hugmesh-tor-reconcile.log)"
+    if ${is_pki} && [ -s "${MESH_CONTROL_HS_DIR}/hostname" ] \
+       && [ "$(tr -d '[:space:]' < "${MESH_CONTROL_HS_DIR}/hostname")" != "${onion}" ]; then
+        warn "mesh control: tor publishes $(mesh_control_onion_short "$(tr -d '[:space:]' < "${MESH_CONTROL_HS_DIR}/hostname")") but the sticks say $(mesh_control_onion_short "${onion}")"
+    fi
+
+    local svc svcs=(hugmesh-mesh-control-relay)
+    ${is_pki} || svcs+=(hugmesh-mesh-control-keeper)
+    for svc in "${svcs[@]}"; do
+        rc-update add "${svc}" default 2>/dev/null || true
+        rc-service "${svc}" start 2>/dev/null || warn "mesh control: ${svc} did not start"
+    done
+    return 0
+}
+
 provision_headscale() {
     have headscale || { log "headscale not installed — skipping"; return 0; }
     local enabled
     enabled="$(jqm '.headscale.enabled // false')"
     if [ "${enabled}" != "true" ]; then
         log "headscale disabled in manifest — removing from runlevel"
+        rm -f "${HEADSCALE_DERP_STUN_MARKER}" "${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}" 2>/dev/null || true
         rc-update del headscale default 2>/dev/null || true
         rc-service headscale stop 2>/dev/null || true
+        rm -f "${HEADSCALE_LAN_CONTROL_MARKER}" 2>/dev/null || true
         return 0
     fi
 
@@ -648,7 +2203,7 @@ provision_headscale() {
     # policy.hujson and re-applies it, replacing this bootstrap policy with the
     # generated default-deny per-edge ssh block. A USB-supplied policy.hujson
     # override still wins (operator escape hatch). If neither the bootstrap file
-    # nor a USB/baked policy.hujson exists, fall back to whatever is present.
+    # nor a USB/baked policy.hujson exists, the deny-all policy is staged below.
     if [ ! -f "${BASE}/headscale/policy.hujson" ] && [ -f /etc/headscale/policy.bootstrap.hujson ]; then
         cp -f /etc/headscale/policy.bootstrap.hujson /etc/headscale/policy.hujson \
             && log "headscale: staged Layer-A BOOTSTRAP policy (no any-to-any :22 rule; replaced by first verified Layer-A sync)" \
@@ -660,38 +2215,132 @@ provision_headscale() {
     if   [ -f "${BASE}/headscale/policy.hujson" ]; then policy_file=/etc/headscale/policy.hujson
     elif [ -f /etc/headscale/policy.hujson ];      then policy_file=/etc/headscale/policy.hujson
     fi
-    # ── Local-first endpoint: rewrite server_url BEFORE starting the server ──
-    # The baked config.yaml ships server_url=http://127.0.0.1:8080 (a placeholder
-    # that loopback-only peers cannot reach). Resolve the real endpoint
-    # (configured override else this node's LAN IP) and rewrite the single
-    # server_url line idempotently so LAN peers can register at first boot.
-    if [ -f /etc/headscale/config.yaml ]; then
-        local endpoint dnsdom
-        endpoint="$(resolve_endpoint)"
-        if [ -n "${endpoint}" ]; then
-            # Escape sed replacement metacharacters in the URL.
-            local esc; esc="$(printf '%s' "${endpoint}" | sed -e 's/[&|\\/]/\\&/g')"
-            sed -i "s|^server_url:.*|server_url: ${esc}|" /etc/headscale/config.yaml
-            log "headscale server_url set to ${endpoint}"
-        else
-            warn "Could not resolve a mesh endpoint (no config + no LAN IP) — keeping baked server_url"
-        fi
-        # Overridable MagicDNS base domain.
-        dnsdom="$(resolve_magic_dns_domain)"
-        if [ -n "${dnsdom}" ]; then
-            # dnsdom (.mesh.magic_dns_domain) is interpolated into a '|'-delimited sed
-            # writing MagicDNS base_domain. Validate fail-closed as a hostname (rejects
-            # the sed metachars '| & \' and newlines) then escape, so a malformed manifest
-            # value cannot corrupt or inject config.yaml.
-            if [[ "${dnsdom}" =~ ^[a-z0-9.-]+$ ]]; then
-                local dnsdom_esc; dnsdom_esc="$(printf '%s' "${dnsdom}" | sed -e 's/[&|\\/]/\\&/g')"
-                sed -i "s|^\(\s*\)base_domain:.*|\1base_domain: ${dnsdom_esc}|" /etc/headscale/config.yaml
-                log "headscale MagicDNS base_domain set to ${dnsdom}"
+    # Tailscale SSH may be granted to tag:superadmin only (headscale_guard_ssh_sources).
+    # Checked BEFORE the owner check below, on the policy and on the bootstrap that
+    # check falls back on, so whichever of them ends up loaded names no member source.
+    if [ -n "${policy_file}" ]; then
+        headscale_guard_ssh_sources /etc/headscale/policy.hujson /etc/headscale/policy.bootstrap.hujson || true
+    fi
+    # A policy that gives a SECURITY tag an owner lets every pre-auth key holder
+    # claim that tag (see headscale_policy_owned_security_tags). A USB override (or a
+    # stale baked file) that does so, or that cannot be read to check, is NOT loaded
+    # as is: the baked bootstrap policy is staged in its place. Only when there is no
+    # clean bootstrap to fall back on is the file itself narrowed (those owners
+    # emptied under every spelling headscale reads, comments lost), and the narrowed
+    # file must pass the same check before it replaces the original. Every other
+    # outcome FAILS CLOSED: a policy that could not be narrowed, one that could not be
+    # read, and no policy at all are each replaced by the deny-all policy
+    # (headscale_deny_all_policy), and first-boot health is marked UNPROTECTED.
+    local policy_fail=""
+    if [ -n "${policy_file}" ]; then
+        local owned_sec="" sec_readable=1
+        owned_sec="$(headscale_policy_owned_security_tags "${policy_file}")" || sec_readable=0
+        if [ "${sec_readable}" = 0 ] || [ -n "${owned_sec}" ]; then
+            if [ "${sec_readable}" = 0 ]; then
+                warn "headscale: ${policy_file} could not be parsed to check its security-tag owners — not loading it as is"
             else
-                warn "headscale MagicDNS base_domain '${dnsdom}' is not a valid hostname ([a-z0-9.-]) — leaving baked default"
+                warn "headscale: ${policy_file} gives an owner to security tag(s): $(printf '%s' "${owned_sec}" | tr '\n' ' ')— any pre-auth key holder could claim them; not loading it as is"
+            fi
+            local boot_sec=""
+            if [ -f /etc/headscale/policy.bootstrap.hujson ] \
+               && boot_sec="$(headscale_policy_owned_security_tags /etc/headscale/policy.bootstrap.hujson)" \
+               && [ -z "${boot_sec}" ] \
+               && cp -f /etc/headscale/policy.bootstrap.hujson /etc/headscale/policy.hujson; then
+                warn "headscale: staged the baked BOOTSTRAP policy instead — fix the KEYS headscale/policy.hujson (security tags take an empty owner list)"
+            elif [ "${sec_readable}" = 1 ]; then
+                local narrowed="/etc/headscale/policy.hujson.narrowed.$$" narrowed_sec=""
+                if sed -e 's#//.*$##' "${policy_file}" | jq '
+                        with_entries(
+                            if (.key | ascii_downcase) == "tagowners" and (.value | type) == "object" then
+                                .value |= with_entries(
+                                    if (.key | test("^tag:(superadmin$|mesh_|dev_|dom_)")) then .value = [] else . end)
+                            else . end)' \
+                        > "${narrowed}" 2>/dev/null \
+                   && narrowed_sec="$(headscale_policy_owned_security_tags "${narrowed}")" \
+                   && [ -z "${narrowed_sec}" ] \
+                   && mv -f "${narrowed}" /etc/headscale/policy.hujson; then
+                    warn "headscale: no clean bootstrap policy — emptied the security-tag owners in ${policy_file} instead"
+                else
+                    rm -f "${narrowed}" 2>/dev/null
+                    policy_fail="${policy_file} gives an owner to security tag(s) and could not be narrowed, and there is no clean bootstrap policy"
+                fi
+            else
+                policy_fail="${policy_file} could not be read to check its security-tag owners, and there is no clean bootstrap policy"
             fi
         fi
+    else
+        policy_fail="no headscale policy: none on the KEYS stick and no baked bootstrap policy"
     fi
+    # POLICY GATE. /etc/headscale/policy.hujson is re-read once more, so headscale starts
+    # only on a file that was just read and found clean. Anything else gets the deny-all
+    # policy; when even that cannot be written, headscale is not started at all (and is
+    # taken out of the runlevel) rather than run on an unchecked file or on none. That
+    # this is the file headscale reads at startup is NOT assumed: the CONFIG GATE right
+    # before the start below refuses any configuration that loads another one.
+    local final_sec=""
+    if [ -z "${policy_fail}" ]; then
+        if [ ! -f /etc/headscale/policy.hujson ]; then
+            policy_fail="/etc/headscale/policy.hujson is missing after staging"
+        elif ! final_sec="$(headscale_policy_owned_security_tags /etc/headscale/policy.hujson)" \
+             || [ -n "${final_sec}" ]; then
+            policy_fail="/etc/headscale/policy.hujson is not clean on the final check"
+        fi
+    fi
+    if [ -n "${policy_fail}" ]; then
+        if headscale_stage_deny_all_policy; then
+            headscale_policy_unprotected "deny-all" "${policy_fail}; the deny-all policy is in force (no node reaches another, no Tailscale SSH, no tag can be self-assigned) until a clean policy is loaded"
+        else
+            rm -f /etc/headscale/policy.hujson 2>/dev/null
+            # Set aside like a CONFIG GATE refusal: a later restart must not start
+            # headscale on whatever the configuration names instead.
+            headscale_refuse_config "${policy_fail}; the deny-all policy could not be written either"
+            return 1
+        fi
+    else
+        rm -f /run/hugmesh/firewall-health/headscale_policy.unprotected 2>/dev/null || true
+    fi
+    policy_file=/etc/headscale/policy.hujson
+    # ── Local-first endpoint: rewrite server_url BEFORE starting the server ──
+    # The baked config.yaml ships server_url=http://127.0.0.1:8080 (a placeholder
+    # that loopback-only peers cannot reach). provision_headscale_config resolves the
+    # real endpoint (configured override else https://<this node's LAN IP>:8080),
+    # makes headscale serve TLS for it when it should (provision_headscale_tls),
+    # rewrites the single server_url line idempotently so LAN peers can register at
+    # first boot, sets the MagicDNS base domain and renders the DERP block.
+    [ -f /etc/headscale/config.yaml ] && provision_headscale_config /etc/headscale/config.yaml
+    # Mesh control over Tor (OPT-IN): headscale runs without OIDC; first sign-in is the
+    # pre-auth keys (no-op on lan). BEFORE the CONFIG GATE: this edit is line-based, so
+    # the gate must judge the file it leaves, the one headscale starts on.
+    mesh_control_oidc_off /etc/headscale/config.yaml
+
+    # CONFIG GATE. Every check above is on /etc/headscale/policy.hujson, but headscale
+    # loads the policy its EFFECTIVE configuration names (policy.mode, policy.path), and
+    # that configuration came from the KEYS stick (headscale/config.yaml, or the
+    # manifest's .headscale.config_file), next to any acl* / *.hujson files the stick
+    # carries. A stick config that names another file, names none (headscale then runs
+    # with no policy at all: allow-all), or selects database mode would put none of the
+    # checks above in force. So headscale starts only when its own reading of its
+    # configuration is policy.mode file with policy.path /etc/headscale/policy.hujson,
+    # the one file the checks above, the deny-all fallback and the Layer-A renderer
+    # (gen-headscale-policy.sh POLICY_OUT) all write. Anything else, including a
+    # configuration that cannot be read, is REFUSED (headscale_refuse_config): headscale
+    # is not started, is taken out of the runlevel, and the configuration is set aside so
+    # that no later restart can start it on that configuration either. The deny-all
+    # policy is no fallback here, because such a configuration does not read the file it
+    # is staged in. This runs after this function's last edit to config.yaml (server_url,
+    # base_domain, the Tor modes' OIDC removal) and right before the start; publish_cp_dns_record, which edits it
+    # again later, runs the same check before its restart.
+    local cfg_fail=""
+    if ! cfg_fail="$(headscale_config_gate)"; then
+        headscale_refuse_config "${cfg_fail} (the KEYS headscale/config.yaml must keep policy.mode: file and policy.path: /etc/headscale/policy.hujson)"
+        return 1
+    fi
+    # A configuration passed the gate: an earlier refusal's marker (hugmesh-generator#1036) no longer applies.
+    rm -f "${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}" 2>/dev/null || true
+
+    # LAN workers dial this node's headscale port before go-live
+    # (resolve_control_endpoint). Hand that port to the node firewall.
+    headscale_lan_control_marker /etc/headscale/config.yaml
 
     chown -R headscale:headscale /etc/headscale /var/lib/headscale /run/headscale
     chmod 0600 /var/lib/headscale/*.key 2>/dev/null || true
@@ -787,22 +2436,225 @@ provision_headscale() {
             fi
         fi
     else
-        warn "No headscale policy.hujson found — tailnet runs allow-all (no tags/route approval)"
+        # The final gate above always leaves a checked policy file; one that is gone
+        # by now was removed underneath this run. Never leave headscale serving without it.
+        headscale_policy_unprotected "not-started" "${policy_file} disappeared after the final check; headscale is stopped"
+        rc-service headscale stop 2>/dev/null || true
+        return 1
     fi
 
     # Defensive backfill: approve the pod + service routes for any fleet node
     # that registered before the policy was loaded. autoApprovers makes this a
     # no-op for nodes that join afterwards. Routes/CIDRs mirror
     # kubernetes/kubeadm-config.yaml (podSubnet/serviceSubnet).
-    local mesh_routes id
+    # The approval itself lives in gen-headscale-policy.sh (approve_mesh_routes:
+    # headscale 0.23 has `routes list`/`routes enable -r ID`, not the 0.25
+    # `nodes approve-routes` this used to call, which silently did nothing on the
+    # shipped version), and the same function runs on the 60s policy-sync cron,
+    # so a node that advertised while headscale was mid-restart converges too.
+    approve_mesh_routes_now
+}
+
+# headscale_deny_all_policy: prints the policy provision_headscale stages when it has
+# no policy it can check and trust (a KEYS override it can neither read nor narrow,
+# or no policy at all, with no clean baked bootstrap to use instead). Static text: no
+# value from the KEYS stick or the rejected file ends up in it.
+#   * acls and ssh are empty: no node reaches any other, nobody gets Tailscale SSH.
+#   * No tag has an owner: tag:superadmin is listed with [] and every other tag
+#     (tag:mesh_*, tag:dev_*, tag:dom_*, even tag:hugmesh) is unlisted, so headscale
+#     refuses any tag a node advertises for itself. Forced tags still apply.
+#   * The empty group is there only because headscale 0.23 refuses a policy with no
+#     groups, hosts, acls and ssh entries at all ("empty policy") and does not start.
+# Measured on headscale 0.23.0 + tailscale 1.78.1: headscale starts on it, both nodes'
+# advertised tag:hugmesh and tag:superadmin land in invalid_tags, and every node's
+# packet filter is empty.
+headscale_deny_all_policy() {
+    # Indented on purpose: no line of the text starts with "}", so the usual
+    # awk '/^fn\(\)/,/^}/' extraction of this function still ends at its own brace.
+    cat <<'HUJSON'
+    {
+      // keys-provision FAIL-CLOSED fallback: DENY-ALL. provision_headscale staged this
+      // because it had no policy it could check and trust; the reason is in
+      // /var/log/keys-provision.log. It grants nothing: no ACL, no SSH rule, and no tag
+      // has an owner, so no node can claim a tag for itself. The control node's first
+      // verified Layer-A sync (gen-headscale-policy.sh) replaces it, and so does
+      // re-provisioning with a clean KEYS headscale/policy.hujson.
+      "groups": {
+        "group:keys-provision-deny-all": []
+      },
+      "tagOwners": {
+        "tag:superadmin": []
+      },
+      "acls": [],
+      "ssh": []
+    }
+HUJSON
+}
+
+# headscale_stage_deny_all_policy: write headscale_deny_all_policy over
+# /etc/headscale/policy.hujson (temp file + rename, so a half-written file is never in
+# place) after checking what was written. Returns 1 when it could not be staged; the
+# caller must then not start headscale.
+headscale_stage_deny_all_policy() {
+    local tmp="/etc/headscale/policy.hujson.deny-all.$$" sec=""
+    rm -f "${tmp}" 2>/dev/null
+    if headscale_deny_all_policy > "${tmp}" 2>/dev/null \
+       && sec="$(headscale_policy_owned_security_tags "${tmp}")" && [ -z "${sec}" ] \
+       && mv -f "${tmp}" /etc/headscale/policy.hujson; then
+        return 0
+    fi
+    rm -f "${tmp}" 2>/dev/null
+    return 1
+}
+
+# headscale_policy_unprotected <state> <reason>: say that the headscale policy step
+# failed closed, the way the host firewall reconcilers do (hugmesh-firewall-reconcile):
+# an ERROR line, a daemon.crit syslog line, and the machine-readable first-boot health
+# mark /run/hugmesh/firewall-health/headscale_policy.unprotected, which the QEMU
+# assertions already fail on (tests/qemu/assertions.sh: no *.unprotected mark). <state>
+# is deny-all (headscale runs the deny-all policy) or not-started. /run is tmpfs, so the
+# mark is boot-scoped; keys-provision.log keeps the record. A run that loads a clean
+# policy removes the mark.
+headscale_policy_unprotected() {
+    local mark=/run/hugmesh/firewall-health/headscale_policy.unprotected
+    mkdir -p /run/hugmesh/firewall-health 2>/dev/null || true
+    printf 'policy=/etc/headscale/policy.hujson\nstate=%s\nsince=%s\nreason=%s\n' \
+        "$1" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(printf '%s' "$2" | tr '\n' ' ')" > "${mark}" 2>/dev/null || true
+    log "ERROR: headscale policy step FAILED CLOSED (${1}): ${2} — first-boot health marked UNPROTECTED (${mark})"
+    have logger && logger -p daemon.crit -t keys-provision -- "headscale policy failed closed (${1}): ${2}" 2>/dev/null || true
+}
+
+# headscale_config_gate: exit 0 when headscale's own reading of its configuration is
+# policy.mode file with policy.path /etc/headscale/policy.hujson (the checked file);
+# otherwise prints why and exits 1. See the CONFIG GATE in provision_headscale.
+headscale_config_gate() {
+    local eff=""
+    if ! eff="$(headscale_effective_policy_path)"; then
+        echo "headscale's configuration does not load the checked policy file: ${eff}"
+        return 1
+    fi
+    if [ "${eff}" != /etc/headscale/policy.hujson ]; then
+        echo "headscale's configuration loads its policy from ${eff}, not from the checked /etc/headscale/policy.hujson"
+        return 1
+    fi
+    return 0
+}
+
+# headscale_refuse_config <reason>: headscale is NOT to run (the CONFIG GATE refused its
+# configuration, or the policy step could not even stage the deny-all). It is stopped and
+# taken out of the runlevel, and every file headscale's config search would find in
+# /etc/headscale (config.<ext>, in viper's extension list) is moved aside to
+# <file>.refused. Stopping is not enough on its own: OpenRC's `restart` STARTS a
+# stopped service, and later steps restart headscale (publish_cp_dns_record, the
+# Layer-A policy-sync apply leg every minute, an operator), which would bring it up on
+# the refused configuration. With no configuration headscale cannot start at all.
+# Re-provisioning with a KEYS headscale/config.yaml that keeps policy.mode: file and
+# policy.path: /etc/headscale/policy.hujson installs a configuration again.
+#
+# THE MARKER (hugmesh-generator#1036). The refusal first leaves HEADSCALE_REFUSED_MARK, THEN stops
+# the service. The Layer-A policy-sync apply leg restarts headscale every minute and OpenRC's
+# `restart` starts a stopped service, so a cron restart landing between the stop and the move
+# below would start headscale on the configuration just refused. The init script's start_pre and
+# gen-headscale-policy.sh's restart_headscale both refuse while the marker exists, so no restart
+# path can win that race. provision_headscale removes it once a configuration passes the gate.
+HEADSCALE_REFUSED_MARK="${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}"
+headscale_refuse_config() {
+    local f left=""
+    mkdir -p "$(dirname "${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}")" 2>/dev/null || true
+    printf 'since=%s\nreason=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(printf '%s' "$1" | tr '\n' ' ')" \
+        > "${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}" 2>/dev/null \
+        || warn "could not write ${HEADSCALE_REFUSED_MARK:-/run/hugmesh/headscale.refused}: a restart landing before the configuration is set aside could start headscale on it"
+    rc-service headscale stop 2>/dev/null || true
+    rc-update del headscale default 2>/dev/null || true
+    for f in json toml yaml yml properties props prop hcl tfvars dotenv env ini; do
+        f="/etc/headscale/config.${f}"
+        [ -e "${f}" ] || [ -L "${f}" ] || continue
+        mv -f "${f}" "${f}.refused" 2>/dev/null || rm -f "${f}" 2>/dev/null
+        if [ -e "${f}" ] || [ -L "${f}" ]; then left="${left} ${f}"; fi
+    done
+    if [ -n "${left}" ]; then
+        headscale_policy_unprotected "not-started" "$1; headscale is stopped, but its configuration could not be set aside (${left# }), so a later restart could start it on it"
+    else
+        headscale_policy_unprotected "not-started" "$1; headscale is NOT started and its configuration is set aside as /etc/headscale/config.*.refused"
+    fi
+}
+
+# headscale_effective_policy_path: prints the policy FILE headscale will load at its
+# next start, as headscale itself resolves its configuration. Exit 0 = file mode and a
+# plain absolute policy.path (printed). Exit 1 = anything else, with the reason printed
+# instead: database mode, no policy.path (headscale then starts with no policy at all,
+# i.e. allow-all), a relative or odd path, or a configuration headscale cannot read.
+# WHY headscale's own reading and not a read of config.yaml: headscale (viper over
+# yaml.v3) matches keys in any case (Policy:, PATH:), lets a top-level dotted key
+# (policy.path:) win over the nested one, merges <<: anchors, resolves a relative path
+# against the config directory, treats CR, NEL, U+2028 and U+2029 as line breaks, lets a
+# multi-line quoted scalar swallow a later "policy:" block, reads only the first YAML
+# document, and prefers /etc/headscale/config.json or config.toml over config.yaml.
+# Measured on the pinned headscale 0.23.0: each of these made it load a different file
+# from the one a line-by-line read of config.yaml finds. `headscale dumpConfig` (hidden;
+# present in 0.23.0 and 0.26.1) runs the same config search and resolution as
+# `headscale serve` and writes the result, normalised, to /etc/headscale/config.dump.yaml.
+#   * Its exit status says nothing (it prints "Failed to dump config" and exits 0), so
+#     the dump is removed first and must exist, non-empty, afterwards.
+#   * -o json switches off headscale's update check (no network).
+#   * It runs from / with every HEADSCALE_* variable unset, as the openrc service does.
+#     The daemon's own environment is not visible from here; the image's init script
+#     sets no HEADSCALE_* variable and nothing on the KEYS stick can. That is the
+#     boundary of this check.
+#   * The dump repeats the whole configuration (inline secrets too), so it is deleted
+#     again before this returns.
+#   * Its policy block is read strictly: exactly one top-level "policy:", nothing in it
+#     but one mode and one path line; any other shape is refused.
+headscale_effective_policy_path() {
+    local dump=/etc/headscale/config.dump.yaml res="" rc=0
+    rm -f "${dump}" 2>/dev/null
+    if [ -e "${dump}" ] || [ -L "${dump}" ]; then
+        echo "a stale ${dump} could not be removed, so headscale's reading of its configuration cannot be told apart from it"
+        return 1
+    fi
+    (
+        cd / || exit 1
+        for v in $(compgen -A export -X '!HEADSCALE_*'); do unset "${v}"; done
+        umask 077
+        timeout 60 headscale dumpConfig -o json
+    ) >/dev/null 2>&1
+    if [ -L "${dump}" ] || [ ! -f "${dump}" ] || [ ! -s "${dump}" ]; then
+        rm -f "${dump}" 2>/dev/null
+        echo "headscale dumpConfig wrote no configuration dump, so headscale could not read its configuration"
+        return 1
+    fi
+    # (Every line of the awk program keeps its braces balanced and has no double quote
+    # before its last `}`, and the last `}` is followed by a space, not the closing
+    # quote: the shell-group model in
+    # tests/scripts/test-eso-provider-refs.sh reads this file line by line and counts
+    # a `{` / `}` between blanks as grouping. The END rules run in order, and the first
+    # `exit 1` ends the program.)
+    res="$(awk '
+        function clean(s) { gsub(/[^A-Za-z0-9_.\/:@ -]/, "?", s); return substr(s, 1, 120) }
+        /^policy:$/          { blocks++; inb = 1; next }
+        /^[^ ]/              { inb = 0; if (tolower($0) ~ /^[^a-z0-9_ ]?policy/) odd++; next }
+        inb && /^    mode: / { nm++; mode = substr($0, 11); next }
+        inb && /^    path: / { np++; path = substr($0, 11); next }
+        inb                  { odd++ }
+        END { if (blocks != 1 || odd || nm != 1 || np > 1) { print "the dump has no single plain policy block (mode and path only)"; exit 1 } }
+        END { if (mode == "database") { print "policy.mode is database: headscale loads whatever policy its database holds, which keys-provision cannot check before headscale starts"; exit 1 } }
+        END { if (mode != "file") { print "policy.mode is \"" clean(mode) "\", not file"; exit 1 } }
+        END { if (np == 0) { print "it names no policy.path: headscale would start with no policy at all (allow-all)"; exit 1 } }
+        END { if (path !~ /^\/[A-Za-z0-9_.\/-]+$/) { print "policy.path \"" clean(path) "\" is not a plain absolute path"; exit 1 } }
+        END { print path } ' "${dump}" 2>/dev/null)" || rc=1
+    rm -f "${dump}" 2>/dev/null
+    [ -n "${res}" ] || { echo "the configuration dump could not be read"; return 1; }
+    printf '%s\n' "${res}"
+    return "${rc}"
+}
+
+# Run the renderer's mesh-route approval once, now (see provision_headscale).
+approve_mesh_routes_now() {
+    local mesh_routes
     mesh_routes="$(jqm '.tailscale.mesh_routes // "10.244.0.0/16,10.96.0.0/12"')"
     [ -n "${mesh_routes}" ] && [ "${mesh_routes}" != "null" ] || mesh_routes="10.244.0.0/16,10.96.0.0/12"
-    if headscale nodes list -o json >/dev/null 2>&1; then
-        for id in $(headscale nodes list -o json 2>/dev/null | jq -r '.[].id' 2>/dev/null); do
-            [ -n "${id}" ] && [ "${id}" != "null" ] || continue
-            headscale nodes approve-routes -i "${id}" -r "${mesh_routes}" 2>/dev/null \
-                && log "Approved routes ${mesh_routes} for headscale node ${id}" || true
-        done
+    if [ -x /usr/sbin/gen-headscale-policy.sh ]; then
+        HUGMESH_MESH_ROUTES="${mesh_routes}" /usr/sbin/gen-headscale-policy.sh --approve-routes 2>/dev/null || true
     fi
 }
 
@@ -829,14 +2681,24 @@ publish_cp_dns_record() {
                 | grep -E '^100\.' | head -1)"
     fi
     [ -n "${tip}" ] || { warn "No tailnet IP yet for CP DNS record ${cpname} — skipping"; return 0; }
+    # The restart below also picks up a serving certificate that names this node's
+    # tailnet address, which only exists now (provision_headscale_tls).
+    headscale_tls_cover_address "${tip}" \
+        || warn "headscale TLS: could not add the tailnet address ${tip} to the serving certificate"
 
     # Build a managed extra_records block and splice it into config.yaml,
     # replacing any previous managed block. headscale 0.23.x accepts an inline
     # dns.extra_records list of {name,type,value}.
-    python3 - "$cpname" "$tip" <<'PY' 2>/dev/null || { warn "Failed to write CP DNS record"; return 0; }
-import sys, re, io
+    # The edit goes to a temp file beside config.yaml and is renamed over it (hugmesh-generator#1036): a
+    # write that fails part-way (I/O error, full disk) leaves the OLD config.yaml whole instead of a
+    # truncated one. The temp name is not one headscale's config search reads (config.<ext> only).
+    # Whether or not the write landed, the config gate below still runs before anything restarts.
+    local wrote=0
+    if python3 - "$cpname" "$tip" <<'PY' 2>/dev/null
+import sys, re, os, shutil
 cpname, tip = sys.argv[1], sys.argv[2]
 p = "/etc/headscale/config.yaml"
+p = os.path.realpath(p)
 txt = open(p).read()
 block = ("  # >>> hugmesh cp dns (managed)\n"
          "  extra_records:\n"
@@ -856,14 +2718,186 @@ for i, ln in enumerate(lines):
         out.append(block); inserted = True
 if not inserted:
     out.append("\ndns:\n  magic_dns: true\n"); out.append(block)
-open(p, "w").write("".join(out))
+tmp = p + ".hugmesh-new"
+try:
+    with open(tmp, "w") as fh:
+        fh.write("".join(out))
+        fh.flush()
+        os.fsync(fh.fileno())
+    shutil.copymode(p, tmp)
+    os.replace(tmp, p)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PY
+    then
+        wrote=1
+    else
+        warn "Failed to write CP DNS record: /etc/headscale/config.yaml was left as it was"
+    fi
     chown headscale:headscale /etc/headscale/config.yaml 2>/dev/null || true
-    log "Published MagicDNS CP record ${cpname} -> ${tip}"
+    [ "${wrote}" = 1 ] && log "Published MagicDNS CP record ${cpname} -> ${tip}"
+    # This edit comes AFTER provision_headscale's CONFIG GATE, and the restart below
+    # makes headscale read it, so the gate runs again first. The managed-block removal
+    # above deletes everything between its two marker lines: a KEYS config.yaml that put
+    # its policy: block between them passed the first gate and, measured on headscale
+    # 0.23.0, came back from this rewrite with no policy.path (allow-all).
+    local cfg_fail=""
+    if ! cfg_fail="$(headscale_config_gate)"; then
+        headscale_refuse_config "after the CP DNS record was written: ${cfg_fail}"
+        return 0
+    fi
+    # Nothing was written, so there is nothing for headscale to re-read: the gate above kept the old
+    # file honest, and a restart (which would drop this node's session for no change) is skipped.
+    [ "${wrote}" = 1 ] || return 0
+    # headscale 0.23 reads dns.extra_records at startup only (SIGHUP reloads the
+    # policy, not the config), so this is a restart, not a reload — and it happens
+    # under this node's own tailscaled session. control_client_regain (called by
+    # provision_tailscale right after this) checks that session survived.
     rc-service headscale restart 2>/dev/null || warn "headscale reload after CP DNS record failed"
 }
 
+# ── The control node's own mesh client ─────────────────────────────
+# Where the CONTROL node's own tailscaled logs in: headscale on loopback, at the
+# port config.yaml's listen_addr names (8080 unless the image changed it), over
+# https when headscale serves TLS itself (provision_headscale_tls: the default since
+# 2026-11-10; its certificate names 127.0.0.1, and this node trusts the mesh CA
+# through provision_certs), else over http.
+#
+# Why loopback and not resolve_endpoint (the LAN / mesh address the FLEET dials).
+# Observed 2026-11-04 (rpi5 pki, tailscale 1.78.1 against headscale 0.23.0 on
+# http://10.77.0.13:8080): publish_cp_dns_record restarts headscale a few seconds
+# after this node's `tailscale up`; the client's next control dial logs
+# "controlhttp: forcing port 443 dial due to recent noise dial", then 35x
+# "PollNetMap: Post https://10.77.0.13:8080/machine/map: ... context deadline
+# exceeded" over six minutes, Online=false, and headscale lists the node offline.
+# tailscale's control/controlhttp/client.go (v1.78.1): Dialer.forceNoise443() is
+# true whenever the previous noise dial was "recent" (HealthTracker, < 2 min, and
+# every retry re-stamps it), and dialHost() then never starts the plaintext
+# attempt ("if !forceTLS || u443 == nil { go try(u80) }") and, with only the 443
+# attempt failed, waits for the context deadline. headscale serves no :443, so
+# the client never reconnects until tailscaled is restarted.
+# control/controlclient/noise.go (same tag) derives the ports from the login
+# server URL: an explicit http://IP:PORT gets httpsPort=443 — unless the host is
+# "127.0.0.1" or "localhost", where httpsPort is left empty (NoPort), u443 is nil
+# and the plaintext dial is always started. So the control node's own client,
+# logged in over loopback, cannot be stranded by a headscale restart — and the
+# restarts the product makes (publish_cp_dns_record above, the policy load in
+# provision_headscale, gen-headscale-policy.sh on every rendered change) stop
+# costing the control node its session. The FLEET still dials the address
+# resolve_endpoint gives; that is a worker-side exposure to the same lockout
+# and is documented, not changed, here.
+# With https://127.0.0.1:<port> (headscale serving TLS) the same file derives
+# httpsPort=<port> and httpPort=80: the forced TLS dial goes to headscale's own
+# listener, so a forced "443" dial now reaches it too. An https server_url is also
+# what moves the FLEET out of that lockout: its clients' TLS dial is headscale's port.
+HEADSCALE_CONFIG="${HEADSCALE_CONFIG:-/etc/headscale/config.yaml}"
+control_self_login_server() {
+    local port="" la tls scheme=http
+    la="$(sed -n 's/^listen_addr:[[:space:]]*//p' "${HEADSCALE_CONFIG}" 2>/dev/null | head -1 | tr -d "\"' ")"
+    port="${la##*:}"
+    [[ "${port}" =~ ^[0-9]{1,5}$ ]] || port=8080
+    # The certificate keys-provision issues (provision_headscale_tls) names 127.0.0.1;
+    # an operator's own tls_cert_path may not, so that case keeps the server_url.
+    tls="$(sed -n 's/^tls_cert_path:[[:space:]]*//p' "${HEADSCALE_CONFIG}" 2>/dev/null | head -1 | sed -e 's/[[:space:]]#.*$//' | tr -d "\"' ")"
+    if [ -n "${tls}" ] && [ "${tls}" != "${HEADSCALE_TLS_CERT:-/var/lib/headscale/tls.crt}" ]; then
+        la="$(sed -n 's/^server_url:[[:space:]]*//p' "${HEADSCALE_CONFIG}" 2>/dev/null | head -1 | tr -d "\"' ")"
+        [ -n "${la}" ] && { printf '%s' "${la}"; return 0; }
+    fi
+    [ -n "${tls}" ] && scheme=https
+    printf '%s://127.0.0.1:%s' "${scheme}" "${port}"
+}
+
+# After the headscale restart publish_cp_dns_record makes: wait for headscale to
+# answer again, then make sure this node's own client is back on it. A client that
+# does not report Online within the window is restarted (a fresh tailscaled has
+# no "recent noise dial" and dials the plaintext port again — see above) and
+# re-checked. Bounded at every step; keys-provision runs before sshd.
+control_client_regain() {
+    have tailscale || return 0
+    local i online="" hs_ok=false
+    for ((i = 0; i < 30; i++)); do
+        headscale nodes list >/dev/null 2>&1 && { hs_ok=true; break; }
+        sleep 2
+    done
+    ${hs_ok} || warn "headscale did not answer within 60s of its restart — checking the mesh client anyway"
+    for ((i = 0; i < 20; i++)); do
+        online="$(tailscale status --json 2>/dev/null | jq -r '.Self.Online // false' 2>/dev/null)"
+        [ "${online}" = true ] && break
+        sleep 3
+    done
+    if [ "${online}" = true ]; then
+        log "control node's mesh client is Online after the headscale restart"
+        return 0
+    fi
+    warn "control node's mesh client is NOT online 60s after the headscale restart — restarting tailscaled (tailscale 1.78 keeps forcing a port-443 control dial after a recent failure until the daemon restarts)"
+    rc-service tailscaled restart >/dev/null 2>&1 || { warn "tailscaled restart failed"; return 0; }
+    online=""
+    for ((i = 0; i < 20; i++)); do
+        online="$(tailscale status --json 2>/dev/null | jq -r '.Self.Online // false' 2>/dev/null)"
+        [ "${online}" = true ] && break
+        sleep 3
+    done
+    if [ "${online}" = true ]; then
+        log "control node's mesh client is Online after the tailscaled restart"
+    else
+        warn "control node's mesh client is still not online after the tailscaled restart (see 'tailscale status'; the fleet's workers cannot see a peer that is offline on the control server)"
+    fi
+    return 0
+}
+
 # ── Tailscale client ───────────────────────────────────────────────
+# control_url_tls_migrate <login-url> — check the control server this node is about
+# to log in to, and set CONTROL_URL to the URL to use. Since 2026-11-10 the pki
+# node's headscale serves HTTPS on its own port by default (provision_headscale_tls),
+# so a stick written for the old default, http://<pki>:<port>, would dial plain HTTP
+# at a TLS listener. With curl available and the server answering:
+#   http://<host>:<port> whose server now speaks TLS -> https://<host>:<port>
+#     (migrated; when the certificate does not verify against this node's trust store,
+#     that is said loudly: the mesh CA is missing from this stick);
+#   http:// that still answers plain HTTP -> kept, with the relay limit stated;
+#   https:// whose certificate this node does not trust -> kept, said loudly.
+# A server that does not answer yet is left as written. Any HTTP status counts as an
+# answer (a front may protect /health); only the TLS layer is being asked.
+control_url_tls_migrate() {
+    CONTROL_URL="$1"
+    command -v curl >/dev/null 2>&1 || return 0
+    local parts scheme host port hp to="${CONTROL_PROBE_TIMEOUT:-5}"
+    parts="$(headscale_url_parts "$1")" || return 0
+    read -r scheme host port <<<"${parts}"
+    hp="${host}"; [[ "${host}" == *:* ]] && hp="[${host}]"
+    [ -n "${port}" ] && hp="${hp}:${port}"
+    _ctl_answers() { [ "$(curl -sS "$@" -m "${to}" -o /dev/null -w '%{http_code}' 2>/dev/null)" != "000" ]; }
+    if [ "${scheme}" = http ]; then
+        [ -n "${port}" ] && [ "${port}" != 80 ] || return 0
+        if _ctl_answers "https://${hp}/health"; then
+            CONTROL_URL="https://${hp}"
+            log "control server ${1} now serves HTTPS (its certificate verifies against this node's trust store) — logging in at ${CONTROL_URL}"
+        elif _ctl_answers -k "https://${hp}/health"; then
+            CONTROL_URL="https://${hp}"
+            warn "control server ${1} now serves HTTPS with a certificate this node does NOT trust — logging in at ${CONTROL_URL} will FAIL until the mesh CA is on this KEYS stick (certs/cluster-ca.crt from the pki stick; provision_certs installs it)"
+        elif _ctl_answers "http://${hp}/health"; then
+            warn "control server ${1} serves plain HTTP — this node joins, but the embedded DERP relay cannot carry its traffic (docs/HEADSCALE-DERP.md)"
+        else
+            log "control server ${1} does not answer yet — logging in at it as written"
+        fi
+    elif ! _ctl_answers "https://${hp}/health"; then
+        if _ctl_answers -k "https://${hp}/health"; then
+            warn "control server ${1} presents a certificate this node does NOT trust — the join will FAIL until the mesh CA is on this KEYS stick (certs/cluster-ca.crt from the pki stick; provision_certs installs it)"
+        elif _ctl_answers "http://${hp}/health"; then
+            # Not downgraded: an https:// login server is what the stick asked for.
+            warn "control server ${1} answers only PLAIN HTTP (its headscale got no TLS certificate: no mesh CA key on the pki stick) — this node will NOT join at https://; fix the pki node, or set this stick's login_server to http://${hp} (no relay then)"
+        else
+            log "control server ${1} does not answer yet — its certificate could not be checked"
+        fi
+    fi
+    unset -f _ctl_answers
+    return 0
+}
+
 provision_tailscale() {
     have tailscaled || { log "tailscaled not installed — skipping"; return 0; }
     local enabled
@@ -873,6 +2907,23 @@ provision_tailscale() {
         rc-update del tailscaled default 2>/dev/null || true
         rc-service tailscaled stop 2>/dev/null || true
         return 0
+    fi
+
+    # Mesh control over Tor, Tor only, and the Tor path cannot run here: FAIL CLOSED,
+    # before tailscaled even starts. With no login server `tailscale up` would dial
+    # Tailscale's own control plane over the clearnet (and hand it the pre-auth key);
+    # with the LAN / baked / .nodes[] one it would leave Tor. An explicit
+    # .tailscale.login_server, .headscale.server_url or .mesh.endpoint is the
+    # operator's and still wins (resolve_control_endpoint returns those first).
+    if [ "$(jqm '.headscale.enabled // false')" != "true" ] && mesh_control_blocked; then
+        local explicit_login; explicit_login="$(jqm '.tailscale.login_server // ""')"
+        if { [ -z "${explicit_login}" ] || [ "${explicit_login}" = "null" ]; } \
+           && [ -z "$(resolve_control_endpoint 2>/dev/null)" ]; then
+            warn "tailscale: mesh control transport onion (Tor only), but the Tor path cannot run on this node — tailscaled is STOPPED and taken out of the runlevel; no other control path is dialled. Build the image with --mesh-control-transport onion (tor + socat) and make the sticks with a valid control name and onion, then re-run keys-provision."
+            rc-service tailscaled stop 2>/dev/null || true
+            rc-update del tailscaled default 2>/dev/null || true
+            return 0
+        fi
     fi
 
     mkdir -p /var/lib/tailscale /run/tailscale
@@ -899,22 +2950,40 @@ provision_tailscale() {
     fi
     login="$(jqm '.tailscale.login_server // ""')"
     # Local-first: if no explicit login_server, derive the control server URL.
-    # On the CONTROL node (headscale enabled) that is its own resolve_endpoint
-    # (configured override else its own LAN IP). On a WORKER / additional CP it
-    # is resolve_control_endpoint -> the PKI node (override / brand HEADSCALE_URL
-    # / the pki node's LAN IP from .nodes[]), never the worker's own LAN IP. So a
-    # pre-public-domain worker still reaches the control server over the LAN.
+    # On the CONTROL node (headscale enabled) its OWN client logs in over
+    # loopback (control_self_login_server: the headscale listen port on
+    # 127.0.0.1); the endpoint peers dial (resolve_endpoint: override / LAN IP)
+    # still goes into headscale's server_url and the fleet's sticks. On a WORKER
+    # / additional CP it is resolve_control_endpoint -> the PKI node (override /
+    # before go-live the confirmed pki LAN address .mesh.pki_lan_ip / brand
+    # HEADSCALE_URL / the pki row of .nodes[]), never the worker's own LAN IP. So a
+    # pre-public-domain worker reaches the control server over the LAN even when
+    # its image was baked with a public HEADSCALE_URL that cannot answer yet.
     if [ -z "${login}" ] || [ "${login}" = "null" ]; then
         if [ "$(jqm '.headscale.enabled // false')" = "true" ]; then
-            login="$(resolve_endpoint)"
+            login="$(control_self_login_server)"
         else
             login="$(resolve_control_endpoint)"
         fi
         [ -n "${login}" ] && log "tailscale login_server defaulted to ${login}"
     fi
+    # Any login server but the control node's own loopback one: check it speaks the
+    # scheme the URL says (the old http:// default moved to https).
+    case "${login}" in
+        ""|null|http://127.0.0.1:*|https://127.0.0.1:*) ;;
+        *) control_url_tls_migrate "${login}"; login="${CONTROL_URL:-${login}}" ;;
+    esac
     up_args="$(jqm '.tailscale.up_args // ""')"
     if [ -n "${authkey}" ]; then
         local cmd=(tailscale up --authkey "${authkey}")
+        # BOUNDED. keys-provision runs before sshd, and `tailscale up` with no
+        # --timeout blocks until the node is Running — so a control server that is
+        # unreachable at first boot (down, or a NIC not yet up) froze the whole boot
+        # with no way in. tailscaled keeps the prefs and keeps trying after this
+        # returns. .tailscale.up_timeout overrides; an explicit --timeout in up_args wins.
+        local ts_to; ts_to="$(jqm '.tailscale.up_timeout // "120s"')"
+        [[ "${ts_to}" =~ ^[0-9]+[smh]$ ]] || ts_to="120s"
+        [[ " ${up_args} " == *" --timeout"* ]] || cmd+=(--timeout "${ts_to}")
         [ -n "${login}" ] && [ "${login}" != "null" ] && cmd+=(--login-server "${login}")
         # shellcheck disable=SC2206
         [ -n "${up_args}" ] && [ "${up_args}" != "null" ] && cmd+=(${up_args})
@@ -937,9 +3006,14 @@ provision_tailscale() {
 
     # On the control (headscale) node, now that we are on the tailnet, publish
     # the stable MagicDNS control-plane record so additional CPs / workers /
-    # autodiscovering nodes can resolve the API endpoint over the mesh.
+    # autodiscovering nodes can resolve the API endpoint over the mesh. That
+    # publish restarts headscale under this node's own client, so the client's
+    # control session is checked (and the daemon restarted if it lost it) right
+    # after — see control_client_regain.
     if [ "$(jqm '.headscale.enabled // false')" = "true" ] && have headscale; then
         publish_cp_dns_record
+        control_client_regain
+        approve_mesh_routes_now
         # Layer-A: wire the headscale-policy renderer + server-forced-tag pass +
         # boot/cron sync (CENTRALIZED on the control node ONLY). The socket + mesh
         # are up now, so the first best-effort render can apply immediately if the
@@ -987,14 +3061,8 @@ provision_device_registry() {
     # (in precedence) .device_registry.owner_type, else an ADMIN image_type, else
     # SUPERADMIN. .device_registry.image_type∈{primary,mesh-extension,client}.
     local owner_type image_type
-    owner_type="$(jqm '.device_registry.owner_type // ""')"
+    owner_type="$(device_registry_owner_type)"
     image_type="$(jqm '.device_registry.image_type // ""')"
-    if [ -z "${owner_type}" ] || [ "${owner_type}" = "null" ]; then
-        case "${image_type}" in
-            mesh-extension) owner_type="ADMIN" ;;
-            *)              owner_type="SUPERADMIN" ;;   # primary/client/unknown
-        esac
-    fi
 
     if [ "${owner_type}" != "ADMIN" ]; then
         # (c) SUPERADMIN / core / client: registry-enforced sshd is NOT installed.
@@ -1262,6 +3330,71 @@ provision_headscale_policy_sync() {
 }
 
 # ── Kubernetes ─────────────────────────────────────────────────────
+# Node labels from the KEYS stick (.hugmesh.node_labels) handed to the KUBELET, so
+# the node registers WITH them. Before this, the only code that applied those labels
+# was the `kubectl label` in provision_hugmesh(), which needs
+# /etc/kubernetes/admin.conf — a file only a control plane has. A worker (backend,
+# frontend, backend-gpu, edge-ai) joined with no labels at all, so the GPU tier
+# (nvidia-device-plugin DaemonSet, edge-ai, owncast, tube, games, media-poisoner,
+# every one pinned to hugmesh.net/compute=gpu) could never schedule onto it.
+#
+# How it reaches the kubelet: openrc-run sources /etc/conf.d/kubelet before
+# /etc/init.d/kubelet, and the init script appends ${KUBELET_EXTRA_ARGS} to the
+# kubelet command line. This is written BEFORE kubeadm runs, because `kubeadm
+# join`/`init` restarts the kubelet and the kubelet applies --node-labels only when
+# it first registers the node.
+#
+# Each key and value is checked against the Kubernetes label syntax (this file is
+# sourced as shell, so nothing outside [A-Za-z0-9._/-] may reach it). Keys in the
+# kubernetes.io / k8s.io namespaces are NOT passed: the kubelet refuses to start
+# when --node-labels carries one outside its small allowed set ("unknown
+# 'kubernetes.io' or 'k8s.io' labels specified with --node-labels"), which would
+# leave the node unable to join. Those stay with the control-plane kubectl path.
+KUBELET_CONFD="${KUBELET_CONFD:-/etc/conf.d/kubelet}"
+_KUBELET_LABELS_TAG="# hugmesh keys-provision: node labels from KEYS .hugmesh.node_labels"
+_stage_kubelet_node_labels() {
+    local raw kv k v name prefix ok_labels="" conf="${KUBELET_CONFD}" tmp
+    local re_name='^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'
+    local re_prefix='^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+    local re_value='^([A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)?$'
+    raw="$(jq -r '.hugmesh.node_labels // {} | to_entries[] | "\(.key)=\(.value)"' "${MANIFEST}" 2>/dev/null)" || raw=""
+    while IFS= read -r kv; do
+        [ -n "${kv}" ] || continue
+        k="${kv%%=*}"; v="${kv#*=}"
+        case "${k}" in
+            */*) prefix="${k%/*}"; name="${k##*/}" ;;
+            *)   prefix="";        name="${k}" ;;
+        esac
+        if ! [[ "${name}" =~ ${re_name} ]] \
+           || { [ -n "${prefix}" ] && { [ "${#prefix}" -gt 253 ] || ! [[ "${prefix}" =~ ${re_prefix} ]]; }; } \
+           || ! [[ "${v}" =~ ${re_value} ]]; then
+            warn "node label '${k}' is not a valid Kubernetes label (or its value is not) — NOT passed to the kubelet"
+            continue
+        fi
+        case "${prefix}" in
+            kubernetes.io|*.kubernetes.io|k8s.io|*.k8s.io)
+                log "node label '${k}' is in a kubernetes.io/k8s.io namespace the kubelet may not set on itself — left for the control-plane kubectl path"
+                continue ;;
+        esac
+        ok_labels="${ok_labels:+${ok_labels},}${k}=${v}"
+    done <<< "${raw}"
+
+    mkdir -p "$(dirname "${conf}")"
+    tmp="${conf}.hugmesh.$$"
+    # Drop only the lines this function wrote before (re-provision), keep the rest.
+    if [ -f "${conf}" ]; then
+        grep -vF -e "${_KUBELET_LABELS_TAG}" "${conf}" > "${tmp}" || true
+    else
+        : > "${tmp}"
+    fi
+    if [ -n "${ok_labels}" ]; then
+        printf 'KUBELET_EXTRA_ARGS="${KUBELET_EXTRA_ARGS:+${KUBELET_EXTRA_ARGS} }--node-labels=%s"  %s\n' \
+            "${ok_labels}" "${_KUBELET_LABELS_TAG}" >> "${tmp}"
+        log "kubelet will register this node with labels: ${ok_labels} (${conf})"
+    fi
+    mv -f "${tmp}" "${conf}"
+}
+
 # Shared kubeadm join helper. Workers omit the extra args; additional
 # control-plane nodes pass `--control-plane --certificate-key <ck>`.
 # Idempotent: a node that already has a kubelet.conf is treated as joined.
@@ -1432,6 +3565,11 @@ provision_kubernetes() {
         modprobe "${m}" 2>/dev/null || true
     done
     sysctl --system >/dev/null 2>&1 || true
+
+    # Before any kubeadm run (here, or a manual join when bootstrap=false): kubeadm
+    # restarts the kubelet, and the kubelet applies --node-labels only when it first
+    # registers the node.
+    _stage_kubelet_node_labels
 
     [ "${bootstrap}" = "true" ] || {
         log "K8s config staged; skipping live bootstrap (set kubernetes.bootstrap=true to run kubeadm)"
@@ -1938,6 +4076,33 @@ provision_vpn() {
     log "egress-vpn: staged ${installed} config(s) for domain ${dom} (service NOT started — default-off optional service)"
 }
 
+# ── "Go live when ready" provider tokens (#1201) ───────────────────────────────────
+# A domain opted into "Go live when ready" at build time may need a provider secret (a
+# Cloudflare tunnel token, a DuckDNS / Cloudflare-DDNS API token). The Studio writes it
+# onto the KEYS stick of each role that can be the public edge, as
+# KEYS/go-live/<domain>.token — never into an image. This installs each one root-only
+# under /etc/hugmesh/go-live-tokens/ (0700 dir, 0600 files), where
+# hugmesh-go-live-at-ready hands it to `hugmesh-go-live plan --token-file`; the driver
+# then stores it where the provider reads it. No KEYS/go-live/ = nothing to do.
+provision_go_live_tokens() {
+    local src="${BASE}/go-live" dest=/etc/hugmesh/go-live-tokens f name dom n=0
+    [ -d "${src}" ] || return 0
+    mkdir -p "${dest}" && chmod 0700 "${dest}" 2>/dev/null || true
+    for f in "${src}/"*.token; do
+        [ -f "${f}" ] || continue
+        name="$(basename "${f}")"; dom="${name%.token}"
+        if ! [[ "${dom}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; then
+            warn "go-live: ignoring KEYS/go-live/${name} (not <domain>.token)"; continue
+        fi
+        ( umask 077; cp -f "${f}" "${dest}/${name}" ) || { warn "go-live: could not install the token for ${dom}"; continue; }
+        chmod 0600 "${dest}/${name}"; chown root:root "${dest}/${name}" 2>/dev/null || true
+        n=$((n + 1))
+        log "go-live: installed the provider token for ${dom} (0600; value not logged)"
+    done
+    [ "${n}" -gt 0 ] || log "go-live: KEYS/go-live/ carries no <domain>.token — nothing installed"
+    return 0
+}
+
 # ── Domain-registry -> brand-repo bridge (#4): enable the signed-export reconcile ──
 # The bridge ingests the signed #118 cross-domain domain-registry export and emits a
 # per-domain CA + per-brand GitOps repo into a node-local staging dir. It is a
@@ -2216,6 +4381,20 @@ provision_desktop_governance() {
     rm -f /etc/sssd/conf.d/hugmesh-oidc.conf 2>/dev/null || true
     render_gov "${tpl}/discover/bearer-forward.sh.tmpl" \
                "${tpl}/bearer-forward.sh" 0755
+
+    # ── 4. GEN-SSO session-start from the BAKED templates ─────────────────────
+    # The desktop builders bake the whole template dir (scripts/_desktop-sso-lib.sh),
+    # so the token producer, deposit, session wrapper and XDG autostart no longer
+    # depend on a KEYS run[] hook. session-install.sh.tmpl is runnable as shipped
+    # (its placeholder sits in a comment), resolves the domain the same way this
+    # function does and is idempotent, so a KEYS run[] copy may still run after it.
+    if [ -f "${tpl}/autostart/session-install.sh.tmpl" ]; then
+        if KEYS_BASE="${BASE}" bash "${tpl}/autostart/session-install.sh.tmpl"; then
+            log "desktop-governance: GEN-SSO session-start installed from the baked templates"
+        else
+            warn "desktop-governance: session-install returned non-zero — session-start not installed (sudo claim stays dark)"
+        fi
+    fi
 
     log "desktop-governance: done (domain ${dom}; store empty until admin curates; sudo only for the verified desktop-sudo SSO claim)"
 }
@@ -2704,10 +4883,19 @@ provision_run_hooks() {
         local s; s="$(jqm ".run[$i]")"
         [ -f "${BASE}/${s}" ] || { warn "run hook missing: ${s}"; continue; }
         log "Running hook ${s}"
-        # Copy out of the read-only mount so it is executable
-        local tmp; tmp="$(mktemp)"; cp "${BASE}/${s}" "${tmp}"; chmod +x "${tmp}"
+        # Copy out of the read-only, noexec KEYS mount so it is executable. NOT into
+        # mktemp's default /tmp: both fstabs (specs-rpi5, specs-x86) mount /tmp (and
+        # x86 /var/tmp) noexec, so exec'ing a copy there fails "Permission denied" and
+        # EVERY run[] hook was silently skipped as "exited non-zero". /run is a tmpfs
+        # mounted without noexec on every image; a private 0700 dir keeps the copy
+        # unreadable to other users while it runs.
+        local hookdir tmp
+        hookdir="$(mktemp -d -p /run keys-hook.XXXXXX)" || { warn "hook ${s}: cannot create a private dir under /run"; continue; }
+        chmod 0700 "${hookdir}"
+        tmp="${hookdir}/$(basename "${s}")"
+        cp "${BASE}/${s}" "${tmp}"; chmod 0700 "${tmp}"
         KEYS_BASE="${BASE}" "${tmp}" || warn "hook ${s} exited non-zero"
-        rm -f "${tmp}"
+        rm -rf "${hookdir}"
     done
 }
 
@@ -2779,10 +4967,44 @@ selinux_policy_loaded() {
 # warn loudly + persist the reason where the enforce-gate looks for it.
 selinux_provision_failed() {
     warn "SELinux: $*"
-    warn "SELinux: this image was BUILT selinux-aware but first boot ends WITHOUT a working policy load."
+    # Callers include a failed root login MAPPING after a good policy load, so this
+    # line must not claim the load failed: the reason above says which step it was.
+    warn "SELinux: this image was BUILT selinux-aware but first-boot SELinux setup did NOT complete (the step that failed is named above; the policy itself may still have loaded)."
     warn "SELinux: recording ${SELINUX_FAIL_MARKER}; /etc/init.d/selinux-enforce-gate refuses to flip while it exists."
     warn "SELinux: fix the load, then re-provision (KEYS_FORCE=1 or .provision-force) to clear it."
     echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*" >> "${SELINUX_FAIL_MARKER}"
+}
+
+# selinux_map_root_login <type> — map the root login to __default__'s SELinux user and
+# range, so genhomedircon writes a /root line and the relabel below gives /root
+# user_home_dir_t. The refpolicy store's seusers names only __default__; with no
+# root: line /root labels default_t and local_login_t is denied { search } on it at
+# every console login (3 of the 25 boot-path AVCs #863 answered). The x86 and Frite
+# builders map it at BUILD time (slx_map_root_login in scripts/_selinux-policy-lib.sh);
+# the other ARM images build their store HERE, at first boot, so they map it here
+# (#863 refute, blocker 3). Idempotent: an existing root: line is left alone.
+# A failed mapping on a selinux-aware image is recorded like a failed load: the
+# enforce-gate must not flip a node whose console login enforcing would deny.
+selinux_map_root_login() {
+    local type="$1" aware="$2" seusers="/etc/selinux/$1/seusers" def seuser range err
+    _rootmap_fail() {
+        if [ "${aware}" = 1 ]; then selinux_provision_failed "root login mapping: $*"; else warn "SELinux: root login mapping: $*"; fi
+    }
+    [ -r "${seusers}" ] || { _rootmap_fail "${seusers} missing — /root stays default_t"; return 0; }
+    if grep -E '^root:' "${seusers}" >/dev/null; then
+        log "SELinux: root login already mapped ($(grep -E '^root:' "${seusers}" | head -1))"
+        return 0
+    fi
+    def="$(grep -E '^__default__:' "${seusers}" | head -1)"
+    seuser="$(printf '%s' "${def}" | cut -d: -f2)"; range="$(printf '%s' "${def}" | cut -d: -f3-)"
+    [ -n "${seuser}" ] || { _rootmap_fail "${seusers} has no usable __default__ line ('${def}')"; return 0; }
+    have semanage || { _rootmap_fail "no semanage on this image (sys-apps/selinux-python) — /root stays default_t"; return 0; }
+    log "SELinux: mapping the root login: semanage login -S ${type} -a -s ${seuser} -r ${range:-s0} root"
+    err="$(semanage login -S "${type}" -a -s "${seuser}" -r "${range:-s0}" root 2>&1)" \
+        || { _rootmap_fail "semanage login failed: $(printf '%s' "${err}" | tr '\n' ' ')"; return 0; }
+    grep -E "^root:${seuser}:" "${seusers}" >/dev/null \
+        || { _rootmap_fail "${seusers} still has no 'root:${seuser}:' line after semanage"; return 0; }
+    log "SELinux: root login mapped to ${seuser} (${range:-s0}); the relabel gives /root user_home_dir_t"
 }
 
 provision_selinux() {
@@ -2925,8 +5147,17 @@ EOF
             warn "SELinux mode=enforcing AND hugmesh node policy loaded: those modules' INFERRED-WIDE rules have not been narrowed against a real AVC pass. Prefer permissive + /etc/init.d/selinux-enforce-gate."
     fi
     # ── END hugmesh node-policy load ──
+    # After the store is built and loaded, BEFORE the relabel: the mapping changes
+    # file_contexts.homedirs, which the relabel then applies to /root.
+    selinux_map_root_login "${type}" "${aware}"
     log "Relabelling filesystem (this can take a while)"
     local relabel_ok=1
+    # LIVE OVERLAY ROOT: SKIP THE FULL WALK (#503, D3). On the live ISO / is a tmpfs
+    # overlay over the squashfs, and the kernel has no OVERLAY_FS_METACOPY, so every
+    # file restorecon relabels is COPIED UP into RAM — a multi-GB copy-up storm on a
+    # 4 GiB node. The squashfs is labelled at build time (slx_label_tree, gated by
+    # live_label_gate), so there is nothing to walk; the #152 probe postcondition
+    # below still asks restorecon whether /bin/sh, /etc/passwd and /usr/bin are right.
     # restorecon IS THE RELABELER. setfiles used to be tried first with restorecon
     # as an `||` fallback, and that combination is what left the fleet kernel_t.
     #
@@ -2949,7 +5180,9 @@ EOF
     # correct labels — including repairing paths setfiles had already corrupted.
     # So: restorecon first, always. setfiles remains only for an image with no
     # restorecon at all, and the postcondition below catches it when it lies.
-    if have restorecon; then
+    if have findmnt && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = overlay ]; then
+        log "Live overlay root: labels were written at build time — skipping the full relabel (copy-up storm); probing instead"
+    elif have restorecon; then
         restorecon -RF / 2>/dev/null || { relabel_ok=0; warn "restorecon -RF / failed"; }
     elif have setfiles && [ -f "/etc/selinux/${type}/contexts/files/file_contexts" ]; then
         warn "no restorecon on this image — falling back to setfiles, which has been"
@@ -3219,14 +5452,19 @@ main() {
     provision_hosts      # peers reachable by IP before mesh/k8s join
     provision_binhost    # binary OS updates over the VPN
     provision_users
+    provision_root_breakglass   # worker sticks: the break-glass root key ships with no users.json
+    provision_dial_user         # BFF SSH dial account (unprivileged, no sudo) — the staged ssh/<dial_user>.authorized_keys has no owner without it
     provision_device_password   # superadmin client variant: set device password from KEYS hash
     provision_network
     provision_files
+    provision_certs      # KEYS/certs -> system trust store, for EVERY manifest (no `files` gate)
     provision_truststore
     provision_storage
     provision_vpn        # egress-VPN provider configs (own-domain-only, 0600; service default-off)
+    provision_go_live_tokens   # #1201: KEYS/go-live/<domain>.token -> /etc/hugmesh/go-live-tokens (0600)
     if ! ${STANDALONE_IMG}; then
         provision_desktop_governance   # client desktops: Discover->BFF registry remote, SSO-claim sudo gate (default-deny, empty store)
+        provision_mesh_control   # OPT-IN Tor fallback for the control plane (no-op on lan)
         provision_headscale
         provision_tailscale
         provision_device_registry   # Layer-B sshd enforcement (ADMIN nodes) — after mesh join, before k8s

@@ -328,6 +328,44 @@ def test_generate_keys_opt_out(monkeypatch, tmp_path):
     assert all(r.keys_ok is None for r in drv.results)
 
 
+def test_mesh_ca_handed_to_every_other_stick(monkeypatch, tmp_path):
+    """Without the Domain CA keys step the pki stick makes its own mesh CA and the
+    other sticks get none — but the pki node's headscale serves HTTPS with a
+    certificate from that CA (docs/HEADSCALE-DERP.md). After the run every other keys
+    folder carries the CA CERTIFICATE (never a key), wherever the pki entry sits."""
+    _install_fake_builddriver(monkeypatch)
+    cert = b"-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
+
+    class Proc:
+        stdout = iter(["generating keys"])
+
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        out = cmd[cmd.index("--out") + 1]
+        os.makedirs(out, exist_ok=True)
+        if cmd[cmd.index("--role") + 1] == "pki":
+            os.makedirs(os.path.join(out, "certs"))
+            with open(os.path.join(out, "certs", "cluster-ca.crt"), "wb") as f:
+                f.write(cert)
+            with open(os.path.join(out, "certs", "cluster-ca.key"), "wb") as f:
+                f.write(b"-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n")
+        return Proc()
+
+    monkeypatch.setattr(wd.subprocess, "Popen", fake_popen)
+    wl = _worklist(tmp_path, roles=(("backend", "rpi5"), ("pki", "x86"), ("frontend", "x86")))
+    drv = WorklistDriver(str(tmp_path), wl, host=host())
+    lines = []
+    assert drv.run_all(on_line=lambda i, ln: lines.append((i, ln))) == 0
+    for r in drv.results:
+        with open(os.path.join(r.keys_path, "certs", "cluster-ca.crt"), "rb") as f:
+            assert f.read() == cert
+    for i in (0, 2):
+        assert sorted(os.listdir(os.path.join(drv.results[i].keys_path, "certs"))) == ["cluster-ca.crt"]
+        assert any(j == i and ln.startswith("mesh CA: certs/cluster-ca.crt") for j, ln in lines)
+
+
 # ── cancel ───────────────────────────────────────────────────────────────────────────
 def test_cancel_entry_before_start_skips_it(monkeypatch, tmp_path):
     built = _install_fake_builddriver(monkeypatch)
@@ -419,6 +457,28 @@ def test_preflight_flags_unwritable_output_dir(tmp_path, monkeypatch):
     assert len(hits) == 1, f"expected exactly one writability problem, got {problems}"
     assert str(out / "sessions") in hits[0]      # names the ancestor actually at fault
     assert "chown" in hits[0]                    # and the remedy
+    # The remedy must never be `chown -R <probe>`: followed on <out>, that hands
+    # the build system (<out>/snap-build-*/sysroot) to the user and the next
+    # --resume builds an image whose every directory is theirs (hugmesh-generator#659).
+    assert "chown -R" not in hits[0].split("(not 'chown -R'")[0]
+    assert "-name sysroot -prune" in hits[0]
+    assert "chown -h" in hits[0]
+
+
+def test_preflight_remedy_quotes_an_output_dir_with_a_space(tmp_path, monkeypatch):
+    # The remedy is a command to paste: a path with a space in it must reach `find`
+    # as ONE argument, or the person is told to chown two other directories.
+    out = tmp_path / "my builds" / "out"
+    (out / "sessions").mkdir(parents=True)
+    workdir = out / "sessions" / "20260930-090000-abcdef"
+    real_access = os.access
+    monkeypatch.setattr(
+        wd.os, "access",
+        lambda p, m: False if os.path.abspath(p) == str(out / "sessions") else real_access(p, m))
+    drv = WorklistDriver(str(tmp_path), _worklist(tmp_path), host=host(), workdir=str(workdir))
+    hits = [p for p in drv.preflight() if "not writable" in p]
+    assert len(hits) == 1
+    assert f"sudo find '{out / 'sessions'}' -type d -name sysroot -prune" in hits[0]
 
 
 def test_preflight_silent_when_output_dir_writable(tmp_path):
@@ -482,3 +542,52 @@ def test_manifest_v2_carries_cluster_domain_services_when_picked(monkeypatch, tm
     # the v1 shim and the v2 envelope agree
     for _entry, cfg in drv.materialize():
         assert cfg.mesh_manifest()["cluster_domain_services"] == ["games", "akkoma"]
+
+
+# ── the per-domain GitHub org (the Go-Live export step) on the v2 envelope ─────────
+def test_manifest_v2_carries_the_github_org_exactly_as_the_v1_shim(monkeypatch, tmp_path):
+    """The v1 shim (config.mesh_manifest) learnt ``domains[].github_org`` and
+    ``cluster_domain_github_org``; manifest_v2 builds its rows by hand and carries
+    both too, so the one manifest a fleet build writes up front keeps them. With an
+    org set, the v2 domain rows equal the shim's byte for byte and the top-level key
+    is on both; without one, neither key appears."""
+    _install_fake_builddriver(monkeypatch)
+    _install_fake_genkeys(monkeypatch)
+    wl = _worklist(tmp_path)
+    drv = WorklistDriver(str(tmp_path), wl, host=host())
+    plain = drv.manifest_v2()
+    assert "cluster_domain_github_org" not in plain
+    assert all("github_org" not in row for row in plain["domains"])
+    wl.base.cluster_domain_github_org = "exampleorg"
+    wl.base.domains[1].github_org = "otherorg"
+    m = drv.manifest_v2()
+    assert m["cluster_domain_github_org"] == "exampleorg"
+    assert [row.get("github_org") for row in m["domains"]] == [None, "otherorg"]
+    v1 = wl.base.mesh_manifest()
+    assert m["domains"] == v1["domains"]
+    assert m["cluster_domain_github_org"] == v1["cluster_domain_github_org"]
+    written = json.loads(open(drv.write_manifest_v2()).read())
+    assert written["domains"] == v1["domains"]
+    assert written["cluster_domain_github_org"] == "exampleorg"
+
+
+# ── the per-domain sign-in methods (#1107) on the v2 envelope ─────────────────────────
+def test_manifest_v2_carries_the_signin_methods_exactly_as_the_v1_shim(monkeypatch, tmp_path):
+    """``domains[].signin_methods`` and ``cluster_domain_signin_methods`` reach the v2
+    envelope as the v1 shim writes them; with the default (password only) neither key
+    appears, so every earlier manifest keeps its bytes."""
+    _install_fake_builddriver(monkeypatch)
+    _install_fake_genkeys(monkeypatch)
+    wl = _worklist(tmp_path)
+    drv = WorklistDriver(str(tmp_path), wl, host=host())
+    plain = drv.manifest_v2()
+    assert "cluster_domain_signin_methods" not in plain
+    assert all("signin_methods" not in row for row in plain["domains"])
+    wl.base.cluster_domain_signin_methods = ["password", "google"]
+    wl.base.domains[1].signin_methods = ["discord"]
+    m = drv.manifest_v2()
+    assert m["cluster_domain_signin_methods"] == ["password", "google"]
+    assert [row.get("signin_methods") for row in m["domains"]] == [None, ["discord"]]
+    v1 = wl.base.mesh_manifest()
+    assert m["domains"] == v1["domains"]
+    assert m["cluster_domain_signin_methods"] == v1["cluster_domain_signin_methods"]

@@ -73,6 +73,26 @@
 # the device is returned to the run state it was ALREADY in — a device the
 # operator had paused by hand stays paused.
 #
+# BOOT FROM A SAVE (--boot-save LABEL=QCOW2)
+# ------------------------------------------
+# The other half of the save: boot a row again from the standalone qcow2 a mesh
+# save wrote, so what was done inside the emulated device (a go-live posture, a
+# provisioned cluster) survives a restart instead of the next boot starting again
+# from the golden image, in whatever posture that image bakes. Three rules, each
+# load-bearing:
+#
+#   * THE SAVE IS NEVER WRITTEN. The launcher puts the per-run overlay over it
+#     (qemu-img create -b SAVE -F qcow2), exactly as it does over the golden, so a
+#     save can be booted any number of times and still be what was saved.
+#   * A BOOT-FROM-SAVE RUN BOOTS ONLY THE SAVED ROWS. Rows the other filters select
+#     but no --boot-save names are dropped, never booted golden alongside: a fleet
+#     where pki is resumed and a worker is fresh is a worker holding a first-boot
+#     key the resumed control node never minted. A --boot-save label that matches
+#     no selected row is an error, not a silent golden boot.
+#   * THE SAVE NEEDS ITS KEYS. The saved disk only opens with the login key it was
+#     provisioned with, so <stem>.keys.img and <stem>.id_ed25519 (what a mesh save
+#     writes beside each disk) are required and checked here, before any container.
+#
 # Examples:
 #   ./tests/qemu/run-qemu-docker.sh --list
 #   ./tests/qemu/run-qemu-docker.sh --platform rpi5
@@ -125,6 +145,8 @@ TIMEOUT="2400"
 # as a number here: this script only forwards what the operator actually asked
 # for, so the default lives in exactly one file and cannot drift between them.
 ASSERT_TIMEOUT=""
+# Same rule: empty = the entrypoint's own --boot-stall-grace default.
+BOOT_STALL_GRACE=""
 LIST_ONLY=false
 FORCE_BUILD=false
 KEEP=false
@@ -150,6 +172,7 @@ IDENTITIES=""                  # the planner's identity file
 # docker network, and the operator's live stack has networks of its own.
 MESH_NAME_PREFIX="hugmesh-qemu-mesh-"
 MESH_NET_NAME=""               # resolved from the session hash at start time
+MESH_RENDEZVOUS_REL=""         # <work>-relative mesh-client rendezvous, set at fleet start
 # Extra wheel logins to add to the guest payload. Empty by default so a run with
 # no --extra-user forwards nothing and the payload stays exactly what it is today.
 EXTRA_USERS=()
@@ -157,6 +180,9 @@ EXTRA_USERS=()
 # containers a previous --keep-alive run left up, exit.
 DEV_ACTION=""
 DEV_LABEL=""
+# --boot-save LABEL=QCOW2, repeatable: label -> HOST path as given, and (after
+# boot_save_preflight) label -> the CONTAINER path under /work the entrypoint gets.
+declare -A BOOT_SAVE_FOR=() BOOT_SAVE_CPATH=()
 DEV_QMP_CMD=""
 
 # ── Pause-and-save knobs ────────────────────────────────────────────────────
@@ -188,6 +214,32 @@ SAVE_JOB="hugmesh-save"
 # save path needs a much longer one for the same client.
 QMP_TIMEOUT=15
 
+# ── Display door knobs (2026-11-04) ─────────────────────────────────────────
+# Forwarded to docker-entrypoint.sh as DISPLAY_MODE: auto = a SPICE door for every
+# --keep-alive DESKTOP row (the entrypoint reads its own kubernetes.role "none"
+# classification), spice = every row, none = no row. The door is published on
+# loopback as <ssh port>+DISPLAY_PORT_OFFSET, so 22400-22499 — still a private
+# range with nothing of the live stack in it — and the noVNC fallback, OPT-IN via
+# --display-web, as <ssh port>+WEB_PORT_OFFSET (22500-22599). Deriving both from
+# the ssh port means one claim/retry loop and one row = one triple of ports.
+DISPLAY_MODE="auto"
+DISPLAY_WEB=false
+DISPLAY_PORT_OFFSET=100
+WEB_PORT_OFFSET=200
+# In-container ports the entrypoint's launcher/websockify listen on (0.0.0.0 in
+# the CONTAINER's namespace; the host only ever sees the 127.0.0.1 publish).
+GUEST_SPICE_PORT=5930
+GUEST_WEB_PORT=6080
+# --open-display: which viewer. auto = remote-viewer, else spicy, else the
+# browser (when a web port exists), else print.
+DEV_VIEWER="auto"
+# What the images of THIS run are known to do on a viewer resize, forwarded to
+# every row's record as display_resize: "scale" (the picture scales to the
+# window) until an image's guest-side resize is proven, then DISPLAY_RESIZE=guest
+# in the environment flips it for the run. Environment only — it is a statement
+# about the images, not a per-row option, and nothing here can measure it.
+DISPLAY_RESIZE="${DISPLAY_RESIZE:-scale}"
+
 # Host ports published for keep-alive devices. Loopback ONLY, and a private range
 # with nothing else in it: the operator runs a live hugmesh stack on this machine
 # and the container header (docker/Dockerfile.qemu-runner "NETWORKING NOTE") is
@@ -218,8 +270,12 @@ usage() {
 cat <<EOF
 Usage: $0 [OPTIONS]
 
-  --session DIR     build-session dir holding the artifacts.
-                    Default: newest non-empty dir under out/sessions/
+  --session DIR     build-session dir holding the artifacts, or a bare session
+                    NAME looked up in every known output folder.
+                    Default: newest non-empty session in any known output
+                    folder: out/sessions/, plus every folder a Studio build
+                    wrote sessions into (the per-user registry; see
+                    studio/hugmesh_studio/core/session_locations.py)
   --artifacts DIR   explicit artifacts dir (wins over --session)
   --work DIR        writable scratch for decompressed images/overlays/results.
                     Default: ${WORK}
@@ -245,6 +301,11 @@ Usage: $0 [OPTIONS]
                     wall clock for the in-guest assertion ssh, forwarded to the
                     container. Used verbatim, never clamped. Unset = the
                     entrypoint's own default.
+  --boot-stall-grace SEC
+                    FAIL a row this many seconds after its guest console shows
+                    a login prompt while ssh still does not answer (a stalled
+                    boot, e.g. a lost udev coldplug). 0 = wait the full
+                    --timeout. Unset = the entrypoint's own default.
   --list            enumerate the rows that WOULD run, then exit
   --build-image     (re)build the runner image before running
   --keep            keep per-run scratch dirs
@@ -260,6 +321,21 @@ Usage: $0 [OPTIONS]
                     the container payload. Root ssh stays off (assertions.sh
                     asserts PermitRootLogin no), so a superuser shell is one of
                     these logins plus 'sudo -i'.
+  --display MODE    auto (default) | spice | none. A SPICE display door for each
+                    --keep-alive device, published on 127.0.0.1:<ssh port>+${DISPLAY_PORT_OFFSET}
+                    and locked with a per-run random password FILE (0600, named
+                    in the record, never printed). auto = desktop rows only.
+  --display-web     also publish a noVNC browser fallback on 127.0.0.1:<ssh
+                    port>+${WEB_PORT_OFFSET} (scale-to-fit only; VNC auth is weak, so
+                    opt-in; skipped with a WARN if the runner image has no
+                    websockify).
+  --boot-save LABEL=QCOW2
+                    boot row LABEL from a STANDALONE save instead of its golden
+                    image; repeatable, one per row. The save must be a .qcow2
+                    under --work with its <stem>.keys.img and <stem>.id_ed25519
+                    beside it (a mesh save writes all three). The save is never
+                    written (the run overlay goes over it), and a run with any
+                    --boot-save boots ONLY the rows it names.
   -h, --help
 
 Shared-L2 mesh (--keep-alive only; both flags off by default, and a run without
@@ -304,8 +380,44 @@ delta on top of the golden's data). The golden build artifact is NEVER written:
                         It never means writing into the golden image.
   --save-timeout SEC    wall clock for the copy. Default: ${DEV_SAVE_TIMEOUT}
   --list-saves LABEL    print the saves that exist for LABEL, as a JSON array
+
+Open a device's display (desktop images; the door is on from the moment qemu
+launches, so the firmware and boot are visible too):
+  --open-display LABEL  open LABEL's SPICE door in a window. With remote-viewer
+                        the GUEST follows the window size when the image
+                        supports it (record field display_resize "guest");
+                        otherwise the picture scales to the window.
+  --viewer V            auto (default) | remote-viewer | spicy | browser | print.
+                        remote-viewer gets a 0600 .vv file that deletes itself
+                        (the password never touches argv); spicy is started
+                        without a password and prompts for it; browser opens the
+                        noVNC URL on an IP literal (never 'localhost': the
+                        gateway's HSTS pin cannot apply to 127.0.0.1) and noVNC
+                        asks for the password; print just shows the endpoint
+                        and the password file's path.
 EOF
 exit "${1:-0}"
+}
+
+# boot_save_arg "LABEL=QCOW2" — record one --boot-save. Split on the FIRST '='
+# (a label never holds one; a path might). Refusals print and return 1 so the
+# parse loop can show the usage, like every other operand check there.
+boot_save_arg() {
+    local spec label path
+    spec="$1"
+    case "${spec}" in
+        *=*) ;;
+        *) echo "--boot-save wants LABEL=QCOW2 (e.g. rpi5/pki=out/qemu-runs/saves/mesh-<stamp>/rpi5_pki.qcow2), got '${spec}'" >&2; return 1 ;;
+    esac
+    label="${spec%%=*}"; path="${spec#*=}"
+    if [ -z "${label}" ] || [ -z "${path}" ]; then
+        echo "--boot-save wants LABEL=QCOW2 with both halves non-empty, got '${spec}'" >&2; return 1
+    fi
+    if [ -n "${BOOT_SAVE_FOR[${label}]:-}" ]; then
+        echo "--boot-save names ${label} twice (one disk per row)" >&2; return 1
+    fi
+    BOOT_SAVE_FOR["${label}"]="${path}"
+    return 0
 }
 
 while [[ $# -gt 0 ]]; do
@@ -326,6 +438,7 @@ while [[ $# -gt 0 ]]; do
         --smp)          SMP="$2"; shift 2 ;;
         -t|--timeout)   TIMEOUT="$2"; shift 2 ;;
         --assert-timeout) ASSERT_TIMEOUT="$2"; shift 2 ;;
+        --boot-stall-grace) BOOT_STALL_GRACE="$2"; shift 2 ;;
         --list)         LIST_ONLY=true; shift ;;
         --build-image)  FORCE_BUILD=true; shift ;;
         --keep)         KEEP=true; shift ;;
@@ -354,6 +467,15 @@ while [[ $# -gt 0 ]]; do
         --save-timeout) [ $# -ge 2 ] || { echo "--save-timeout needs a number of seconds" >&2; usage 1; }
                         DEV_SAVE_TIMEOUT="$2"; shift 2 ;;
         --overwrite)    DEV_SAVE_OVERWRITE=true; shift ;;
+        --boot-save)    [ $# -ge 2 ] || { echo "--boot-save needs LABEL=QCOW2" >&2; usage 1; }
+                        boot_save_arg "$2" || usage 1; shift 2 ;;
+        --display)      [ $# -ge 2 ] || { echo "--display needs auto, spice or none" >&2; usage 1; }
+                        DISPLAY_MODE="$2"; shift 2 ;;
+        --display-web)  DISPLAY_WEB=true; shift ;;
+        --open-display) [ $# -ge 2 ] || { echo "--open-display needs a device label" >&2; usage 1; }
+                        DEV_ACTION="open-display"; DEV_LABEL="$2"; shift 2 ;;
+        --viewer)       [ $# -ge 2 ] || { echo "--viewer needs auto, remote-viewer, spicy, browser or print" >&2; usage 1; }
+                        DEV_VIEWER="$2"; shift 2 ;;
         -h|--help)      usage 0 ;;
         *)              echo "Unknown arg: $1" >&2; usage 1 ;;
     esac
@@ -365,6 +487,8 @@ done
 # into the argv below and come back as "Unknown arg" instead of the real cause.
 [ -z "${ASSERT_TIMEOUT}" ] || [[ "${ASSERT_TIMEOUT}" =~ ^[0-9]+$ ]] \
     || die "--assert-timeout must be a whole number of seconds, got '${ASSERT_TIMEOUT}'"
+[ -z "${BOOT_STALL_GRACE}" ] || [[ "${BOOT_STALL_GRACE}" =~ ^[0-9]+$ ]] \
+    || die "--boot-stall-grace must be a whole number of seconds, got '${BOOT_STALL_GRACE}'"
 
 # Same class of check, and the same reason: this one reaches the perl client's
 # `alarm`, where a non-numeric value would be read as 0 — i.e. no alarm at all,
@@ -379,6 +503,22 @@ done
     || die "--cache-max-gb must be a whole number of GiB (0 = unbounded), got '${CACHE_MAX_GB}'"
 [[ "${JOBS}" =~ ^[0-9]+$ ]] \
     || die "--jobs must be a whole number (0 = ungated in --keep-alive mode), got '${JOBS}'"
+
+# The display knobs reach the container as environment and the derived ports
+# reach `docker run -p`: a typo would be one ERROR row per container, or a bind of
+# the wrong thing. Refused here, by name.
+case "${DISPLAY_MODE}" in
+    auto|spice|none) ;;
+    *) die "--display must be auto, spice or none, got '${DISPLAY_MODE}'" ;;
+esac
+case "${DEV_VIEWER}" in
+    auto|remote-viewer|spicy|browser|print) ;;
+    *) die "--viewer must be auto, remote-viewer, spicy, browser or print, got '${DEV_VIEWER}'" ;;
+esac
+case "${DISPLAY_RESIZE}" in
+    guest|scale) ;;
+    *) die "DISPLAY_RESIZE must be guest or scale, got '${DISPLAY_RESIZE}'" ;;
+esac
 
 # Same reasoning one step further: an --extra-user value is not just an argv item
 # here, it becomes a LOGIN NAME created on the guest. Reject anything useradd
@@ -854,11 +994,18 @@ release_port() {
 
 # The claim belonging to a device record, released when that device is stopped.
 release_port_for_record() {
-    local rec="$1" port
-    port="$(record_field "${rec}" ssh_host_port)"
-    [[ "${port}" =~ ^[0-9]+$ ]] || return 0
-    [ "${port}" -gt 0 ] || return 0            # 0 = the device published nothing
-    release_port "${port}" "$(record_field "${rec}" container)"
+    local rec="$1" port owner field
+    owner="$(record_field "${rec}" container)"
+    # The ssh port and the display door's two derived ports are three claims
+    # held by one container; a record older than the display lane simply has no
+    # display_* fields, which record_field reports as "" and the guard skips.
+    for field in ssh_host_port display_port display_web_port; do
+        port="$(record_field "${rec}" "${field}")"
+        [[ "${port}" =~ ^[0-9]+$ ]] || continue
+        [ "${port}" -gt 0 ] || continue        # 0 = the device published nothing
+        release_port "${port}" "${owner}"
+    done
+    return 0
 }
 
 # Drop every port claim whose owner container no longer exists. claim_port
@@ -1328,12 +1475,37 @@ save_check_target() {
     # subcommands deliberately run before artifact resolution), so this only
     # fires when the operator named one explicitly on the same command line.
     # It costs nothing and covers an artifacts dir that lives under ${WORK}.
-    if [ -n "${ARTIFACTS}" ]; then
-        arts="$(readlink -m "${ARTIFACTS}")"
-        case "${target}/" in
-            "${arts}"/*) die "REFUSING to save into the artifacts dir ${arts}: that is where the golden build images live" ;;
-        esac
-    fi
+    arts="$(save_in_artifacts_refusal "${target}")"
+    [ -z "${arts}" ] || die "REFUSING to save: ${arts}"
+}
+
+# save_in_artifacts_refusal PATH — print why PATH (a save, to write or to boot) is
+# inside the artifacts dir, or nothing when it is not. The ONE rule for both
+# directions: save_check_target and boot_save_preflight both call it, and
+# core/qemu_devices.save_in_artifacts_refusal is the same rule with the same
+# sentence, so a save the save path accepts boots, and a refused one is refused by
+# both in the same words.
+#
+# Containment alone was the first rule, and it disagreed with itself: the flat
+# layout --artifacts <repo>/out with the DEFAULT --work <repo>/out/qemu-runs puts
+# every save under the artifacts dir, so a mesh save (which never checked) wrote a
+# set --boot-save then refused forever. The carve-out is exactly ${WORK}/saves when
+# that directory itself sits inside the artifacts dir: goldens are discovered only
+# at the TOP of the artifacts dir (discover_rows: *.img, *.img.xz), never down in a
+# nested work tree. Only ${WORK}/saves, not all of ${WORK}, so an artifacts dir that
+# lives UNDER the work dir stays protected.
+save_in_artifacts_refusal() {
+    local real arts saves
+    [ -n "${ARTIFACTS}" ] || return 0
+    real="$(readlink -m "$1")"
+    arts="$(readlink -m "${ARTIFACTS}")"
+    saves="$(readlink -m "${WORK}/saves")"
+    case "${real}/" in "${arts}"/*) ;; *) return 0 ;; esac
+    case "${real}/" in
+        "${saves}"/*) case "${saves}/" in "${arts}"/*) return 0 ;; esac ;;
+    esac
+    printf '%s is inside the artifacts dir %s, where the golden build images live; a save belongs under %s\n' \
+        "${real}" "${arts}" "${saves}"
 }
 
 # save_pick_target SAFE LABEL — resolve the target path, honouring --save-to and
@@ -1721,6 +1893,114 @@ sys.stdout.write("\n")
 PYLIST
 }
 
+# ── --open-display ──────────────────────────────────────────────────────────
+# Opens a device's SPICE door in a window on THIS workstation. It reads the
+# record and nothing else: no docker, no boot. The password is read from the
+# file the record names, into a 0600 .vv file for remote-viewer (which deletes
+# it), and it is never placed on any argv, never printed, never logged.
+#
+# RESIZE, stated per path rather than promised: remote-viewer and spicy send a
+# monitors-config when the window is resized; whether the GUEST re-lays out at
+# that size depends on the image (virtio-gpu + an in-guest applier), which the
+# record states in display_resize ("guest" or "scale"). noVNC is scale-to-fit.
+display_viewer_hint() {
+    cat >&2 <<EOF
+  install a viewer:  Gentoo: emerge net-misc/virt-viewer   Debian/Ubuntu: apt install virt-viewer
+                     Windows: the virt-viewer MSI (remote-viewer.exe opens the .vv file)
+  WSL2: run this from the WSL side with WSLg, or open the .vv/URL on Windows — Docker's
+        127.0.0.1 publish is reachable from Windows through WSL's loopback forwarding.
+EOF
+}
+
+cmd_open_display() {
+    local label="$1" viewer="$2" rec proto port web pwfile state resize how vv dir rc=0
+    rec="$(device_record_path "${label}")" \
+        || die "no device record for '${label}' under ${DEVICES_DIR} (--devices to list what is there)"
+    proto="$(record_field "${rec}" display_protocol)"
+    port="$(record_field "${rec}" display_port)"
+    web="$(record_field "${rec}" display_web_port)"
+    pwfile="$(record_field "${rec}" display_password_file)"
+    state="$(record_field "${rec}" state)"
+    resize="$(record_field "${rec}" display_resize)"
+    [ "${state}" != "stopped" ] \
+        || die "device '${label}' is stopped; start it again with --keep-alive --only-exact '${label}'"
+    { [ "${proto}" = "spice" ] && [[ "${port}" =~ ^[0-9]+$ ]] && [ "${port}" -gt 0 ]; } \
+        || die "device '${label}' has no display door (a test run, --display none, a non-desktop row in auto mode, or a launcher without the display flags — see the row's docker logs)"
+    [[ "${web}" =~ ^[0-9]+$ ]] || web=0
+    [ -n "${pwfile}" ] && [ -r "${pwfile}" ] \
+        || die "the display password file for '${label}' is not readable here: '${pwfile}' (the record names a HOST path; the entrypoint hands it to HOST_UID when the record is written)"
+    case "${resize}" in
+        guest) how="the desktop re-lays out to the window size" ;;
+        *)     how="the picture scales to the window (this image has no guest-side resize yet)" ;;
+    esac
+    if [ "${viewer}" = "auto" ]; then
+        if command -v remote-viewer >/dev/null 2>&1; then viewer="remote-viewer"
+        elif command -v spicy >/dev/null 2>&1; then viewer="spicy"
+        elif [ "${web}" -gt 0 ]; then viewer="browser"
+        else viewer="print"
+        fi
+    fi
+    case "${viewer}" in
+        remote-viewer)
+            command -v remote-viewer >/dev/null 2>&1 \
+                || { display_viewer_hint; die "remote-viewer is not installed (--viewer print shows the endpoint)"; }
+            # XDG_RUNTIME_DIR is per-user, tmpfs and 0700; the fallback is a fresh
+            # 0700 directory. The file is created under umask 077 and told to
+            # delete itself; it is removed here too in case the viewer never read it.
+            dir="${XDG_RUNTIME_DIR:-}"
+            if [ -z "${dir}" ] || [ ! -d "${dir}" ] || [ ! -w "${dir}" ]; then
+                dir="$(mktemp -d "${TMPDIR:-/tmp}/hugmesh-display.XXXXXX")" || die "cannot create a private dir for the .vv file"
+            fi
+            vv="$(umask 077; mktemp "${dir}/hugmesh-$(safe_label "${label}").XXXXXX.vv")" || die "cannot create the .vv file"
+            ( umask 077
+              {
+                printf '[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=%s\n' "${port}"
+                printf 'password=%s\n' "$(cat "${pwfile}")"
+                printf 'delete-this-file=1\ntitle=%s\n' "hugmesh ${label} (emulated)"
+              } > "${vv}" ) || { rm -f "${vv}"; die "cannot write the .vv file"; }
+            chmod 600 "${vv}" 2>/dev/null || true
+            info "opening ${label}: spice 127.0.0.1:${port} in remote-viewer — ${how}"
+            remote-viewer "${vv}"; rc=$?
+            rm -f "${vv}" 2>/dev/null || true
+            return "${rc}" ;;
+        spicy)
+            command -v spicy >/dev/null 2>&1 \
+                || { display_viewer_hint; die "spicy (spice-gtk) is not installed"; }
+            # No --password: spice-gtk would put it on argv. spicy prompts on the
+            # auth failure instead; the value is in the file below.
+            info "opening ${label}: spice 127.0.0.1:${port} in spicy — ${how}"
+            info "  spicy asks for the password: it is the contents of ${pwfile}"
+            spicy -h 127.0.0.1 -p "${port}" ;;
+        browser)
+            [ "${web}" -gt 0 ] \
+                || die "device '${label}' has no noVNC port (start it with --display-web; SPICE is at 127.0.0.1:${port})"
+            # An IP literal, never 'localhost': the product's gateway pins HSTS on
+            # localhost and Chrome then hard-blocks every http://localhost door;
+            # HSTS cannot attach to 127.0.0.1. resize=scale: VNC only scales.
+            local url="http://127.0.0.1:${web}/vnc.html?host=127.0.0.1&port=${web}&resize=scale&autoconnect=1"
+            info "opening ${label} in the browser (noVNC, scale-to-fit): ${url}"
+            info "  noVNC asks for the password: the FIRST 8 characters of ${pwfile} (VNC auth is 8-char DES)"
+            if command -v xdg-open >/dev/null 2>&1; then xdg-open "${url}" >/dev/null 2>&1 &
+            elif command -v wslview >/dev/null 2>&1; then wslview "${url}" >/dev/null 2>&1 &
+            elif command -v cmd.exe >/dev/null 2>&1; then cmd.exe /c start "" "${url}" >/dev/null 2>&1 &
+            else warn "no xdg-open/wslview here — open the URL above yourself"
+            fi ;;
+        print)
+            echo "display : spice 127.0.0.1:${port}  (${how})"
+            echo "password: in ${pwfile}  (0600; never on argv or in a log)"
+            echo "viewer  : $(basename "$0") --work '${WORK}' --open-display '${label}' --viewer remote-viewer"
+            echo "          spicy -h 127.0.0.1 -p ${port}   (it prompts for the password)"
+            if [ "${web}" -gt 0 ]; then
+                echo "browser : http://127.0.0.1:${web}/vnc.html?host=127.0.0.1&port=${web}&resize=scale&autoconnect=1  (scale-to-fit; password = first 8 chars)"
+            else
+                echo "browser : none (start with --display-web for a noVNC fallback)"
+            fi
+            command -v remote-viewer >/dev/null 2>&1 || command -v spicy >/dev/null 2>&1 || display_viewer_hint ;;
+        *) die "internal: unknown viewer '${viewer}'" ;;
+    esac
+    return 0
+}
+
 if [ -n "${DEV_ACTION}" ]; then
     # These run BEFORE artifact resolution and before the docker-daemon probe on
     # purpose. Artifact resolution die()s when the newest session holds no image,
@@ -1731,6 +2011,8 @@ if [ -n "${DEV_ACTION}" ]; then
     # effect of being asked a read-only question.
     WORK="$(readlink -m "${WORK}")"
     set_device_paths
+    [ "${#BOOT_SAVE_FOR[@]}" -eq 0 ] \
+        || die "--boot-save boots rows; it does not combine with a device subcommand (--${DEV_ACTION})"
     # --overwrite and --save-to only mean anything to --save-device. Silently
     # ignoring them is how an operator ends up believing a copy was replaced
     # when it never was, so say it out loud instead.
@@ -1745,6 +2027,7 @@ if [ -n "${DEV_ACTION}" ]; then
         qmp)        cmd_qmp "${DEV_LABEL}" "${DEV_QMP_CMD}" ;;
         save)       cmd_save_device "${DEV_LABEL}" ;;
         list-saves) cmd_list_saves "${DEV_LABEL}" ;;
+        open-display) cmd_open_display "${DEV_LABEL}" "${DEV_VIEWER}" ;;
         *)          die "internal: unknown device action '${DEV_ACTION}'" ;;
     esac
     exit $?
@@ -1861,7 +2144,58 @@ discover_rows() {
 }
 
 # ── Resolve the artifacts dir ───────────────────────────────────────────────
-# A build SESSION is out/sessions/<stamp>/; several are usually empty shells
+# A build SESSION is <out>/sessions/<stamp>/, and <out> is whatever output folder
+# the operator chose: out/ in this checkout by default, anywhere at all otherwise.
+# The list of folders comes from the Studio's per-user registry through
+# core/session_locations.py, the same answer the Studio's pickers, the emulation
+# CLIs and the WHPX backend use. Scanning only out/sessions here made a finished
+# session in another folder unbootable from `make qemu-docker`. Without python3
+# (or with a state dir it cannot read) the answer degrades to out/sessions alone.
+session_dirs() {
+    local found=""
+    if command -v python3 >/dev/null 2>&1; then
+        # -I: no cwd, no PYTHONPATH, no user site; the package comes from THIS checkout.
+        found="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from hugmesh_studio.core.session_locations import main; sys.exit(main(sys.argv[2:]))' \
+            "${REPO_DIR}/studio" sessions-dirs --generator-dir "${REPO_DIR}" 2>/dev/null)" || found=""
+    fi
+    if [ -n "${found}" ]; then
+        printf '%s\n' "${found}"
+    elif [ -d "${REPO_DIR}/out/sessions" ]; then
+        printf '%s\n' "${REPO_DIR}/out/sessions"
+    fi
+    return 0
+}
+
+# The folders session_dirs searched, for an error message: comma-separated, and
+# never empty. With no known output folder at all (no out/sessions here, and every
+# folder a build ever recorded is away) it used to print "(searched: )", which
+# reads like a bug; say where the default would have been instead.
+searched_text() {
+    local text
+    text="$(session_dirs | paste -sd, -)"
+    if [ -n "${text}" ]; then
+        printf '%s' "${text}"
+    else
+        printf '%s' "${REPO_DIR}/out/sessions (absent), and no other known output folder is there right now"
+    fi
+}
+
+# A bare --session NAME (no slash): the folder of that session in any known
+# output folder, first hit in session_dirs order. Prints nothing when unknown.
+find_session_by_name() {
+    local name="$1" root
+    case "${name}" in ""|.|..|*/*) return 0 ;; esac
+    while IFS= read -r root; do
+        [ -n "${root}" ] || continue
+        if [ -d "${root}/${name}" ]; then
+            printf '%s\n' "${root}/${name}"
+            return 0
+        fi
+    done < <(session_dirs)
+    return 0
+}
+
+# Several sessions are usually empty shells
 # (a session dir is minted at wizard time, before any artifact lands), so
 # "newest" means newest that actually holds an image.
 # "Holds an image" must mean exactly what discover_rows means by it, or this
@@ -1874,20 +2208,31 @@ discover_rows() {
 # (Capture into a variable rather than `| grep -q`: pipefail is set, and a
 # SIGPIPE'd producer makes a FOUND match report failure.)
 newest_session_with_images() {
-    local d rows
+    local d rows root
+    local -a globs=()
+    while IFS= read -r root; do
+        [ -n "${root}" ] && globs+=("${root}"/*/)
+    done < <(session_dirs)
+    [ "${#globs[@]}" -gt 0 ] || return 1
+    # ONE ls over every folder's sessions, so "newest" is newest across all of them.
     while IFS= read -r d; do
         rows="$(discover_rows "${d}")"
         if [ -n "${rows}" ]; then
             printf '%s\n' "${d}"; return 0
         fi
-    done < <(ls -1dt "${REPO_DIR}"/out/sessions/*/ 2>/dev/null)
+    done < <(ls -1dt "${globs[@]}" 2>/dev/null)
     return 1
 }
 
 if [ -z "${ARTIFACTS}" ]; then
+    if [ -n "${SESSION}" ] && [ ! -d "${SESSION}" ]; then
+        named="$(find_session_by_name "${SESSION}")"
+        [ -n "${named}" ] || die "no build session named '${SESSION}' in any known output folder (searched: $(searched_text)) — pass the session's directory, or --artifacts DIR"
+        SESSION="${named}"
+    fi
     if [ -z "${SESSION}" ]; then
         SESSION="$(newest_session_with_images || true)"
-        [ -n "${SESSION}" ] || die "no build session under out/sessions/ holds a bootable image — build first, or pass --artifacts DIR. (A zero-byte .img from a killed build, or a name with no YYYYmmddTHHMMSSZ stamp, does not count.)"
+        [ -n "${SESSION}" ] || die "no build session in any known output folder (searched: $(searched_text)) holds a bootable image — build first, or pass --artifacts DIR. (A zero-byte .img from a killed build, or a name with no YYYYmmddTHHMMSSZ stamp, does not count.)"
     fi
     ARTIFACTS="${SESSION}"
 fi
@@ -1916,6 +2261,20 @@ platform_rank() {
         *)              echo 1 ;;
     esac
 }
+# row_rank PLATFORM ROLE — the sort key. Without --mesh-net it IS platform_rank, so
+# every other run orders exactly as before. On a shared L2 the control roles (the
+# ones that run headscale) go FIRST within their platform: the other rows wait for
+# the control node's mesh key before they can even write their KEYS stick, and the
+# role-name sort used to put pki LAST (backend < frontend < pki).
+row_rank() {
+    local pr
+    pr="$(platform_rank "$1")"
+    if [ -z "${MESH_NET}" ]; then echo "${pr}"; return 0; fi
+    case "$(hugmesh_role_canonicalize "$2" 2>/dev/null || printf '%s' "$2")" in
+        pki|generic|omnibus) echo $((pr * 10)) ;;
+        *)                   echo $((pr * 10 + 1)) ;;
+    esac
+}
 
 # row_matches_filters PLATFORM ROLE — every row filter in one place. --only
 # stays a SUBSTRING on the label (the human spelling); --only-exact is full
@@ -1931,12 +2290,78 @@ row_matches_filters() {
     return 0
 }
 
+# boot_save_preflight — check every --boot-save BEFORE a container exists, and
+# fill BOOT_SAVE_CPATH with the path the entrypoint sees. The checks mirror the
+# entrypoint's (it re-checks; this is the "fail once, not once per container"
+# copy): a .qcow2, a real file, under --work (the only writable mount, and where
+# saves live — a path outside it does not exist inside the container), not in the
+# artifacts dir, and its saved KEYS stick + login key beside it.
+boot_save_preflight() {
+    local label path real wreal in_arts stem rel
+    [ "${#BOOT_SAVE_FOR[@]}" -gt 0 ] || return 0
+    [ "${MODE}" = "golden" ] || die "--boot-save is golden-mode only (stage4 fabricates its own throwaway disk)"
+    # The test lane (run_row) grades a FIRST boot with assertions.sh and then powers
+    # the guest off: on a resumed disk that is a verdict about the wrong thing, and
+    # a resume nobody can use afterwards. Boot-from-save is a standing-fleet verb.
+    ${KEEP_ALIVE:-false} || die "--boot-save is a --keep-alive lane: the test lane grades a FIRST boot and powers the guest off, so a resumed disk would be graded against first-boot checks and then stopped"
+    wreal="$(readlink -m "${WORK}")"
+    for label in "${!BOOT_SAVE_FOR[@]}"; do
+        path="${BOOT_SAVE_FOR[${label}]}"
+        real="$(readlink -m "${path}")"
+        case "${real}" in
+            *.qcow2) ;;
+            *) die "--boot-save ${label}: ${path} is not a .qcow2 (boot-from-save takes what a save wrote)" ;;
+        esac
+        [ -f "${real}" ] || die "--boot-save ${label}: no such file ${real}"
+        case "${real}" in
+            "${wreal}"/*) ;;
+            *) die "--boot-save ${label}: ${real} is not under --work ${wreal} — the container only mounts --work writable, and saves live in ${wreal}/saves" ;;
+        esac
+        in_arts="$(save_in_artifacts_refusal "${real}")"
+        [ -z "${in_arts}" ] || die "--boot-save ${label}: ${in_arts}"
+        stem="${real%.qcow2}"
+        [ -s "${stem}.keys.img" ] \
+            || die "--boot-save ${label}: the saved KEYS stick ${stem}.keys.img is missing — boot-from-save needs a MESH save (core/emulation_save.py writes it); a bare --save-device copy has no stick, and the saved disk does not open with a fresh one"
+        [ -s "${stem}.id_ed25519" ] \
+            || die "--boot-save ${label}: the saved login key ${stem}.id_ed25519 is missing — the saved disk's accounts only accept the key they were provisioned with"
+        rel="${real#"${wreal}"/}"
+        BOOT_SAVE_CPATH["${label}"]="/work/${rel}"
+    done
+    return 0
+}
+
+# boot_save_filter_rows — with any --boot-save, keep ONLY the rows it names (see
+# BOOT FROM A SAVE in the header) and refuse a label that matched no row. Reads
+# and rewrites ROWS in place; a no-op without --boot-save.
+boot_save_filter_rows() {
+    local r kept=() label _rank platform role env img
+    declare -A seen=()
+    [ "${#BOOT_SAVE_FOR[@]}" -gt 0 ] || return 0
+    for r in "${ROWS[@]}"; do
+        IFS='|' read -r _rank platform role env img <<< "${r}"
+        label="${platform}/${role}"
+        if [ -n "${BOOT_SAVE_FOR[${label}]:-}" ]; then
+            kept+=("${r}"); seen["${label}"]=1
+        else
+            info "--boot-save: not booting ${label} (no save named for it; a boot-from-save run boots only the saved rows)"
+        fi
+    done
+    for label in "${!BOOT_SAVE_FOR[@]}"; do
+        [ -n "${seen[${label}]:-}" ] \
+            || die "--boot-save ${label}: no runnable row ${label} in ${ARTIFACTS} under the current filters — refusing rather than booting the others without it"
+    done
+    ROWS=("${kept[@]}")
+    return 0
+}
+
 ROWS=()
 while IFS=$'\t' read -r platform role env img; do
     [ -n "${platform}" ] || continue
     row_matches_filters "${platform}" "${role}" || continue
-    ROWS+=("$(platform_rank "${platform}")|${platform}|${role}|${env}|${img}")
+    ROWS+=("$(row_rank "${platform}" "${role}")|${platform}|${role}|${env}|${img}")
 done < <(discover_rows | collapse_rows)
+boot_save_preflight
+boot_save_filter_rows
 
 [ "${#ROWS[@]}" -gt 0 ] || die "no runnable rows found in ${ARTIFACTS} (filters: platform='${PLATFORM_FILTER}' role='${ROLE_FILTER}' only='${ONLY}' only-exact='${ONLY_EXACT}')"
 
@@ -1954,6 +2379,8 @@ for r in "${ROWS[@]}"; do
     IFS='|' read -r _rank platform role env img <<< "${r}"
     i=$((i+1))
     printf '%-4s %-14s %-22s %-6s %s\n' "${i}" "${platform}" "${role}" "${env}" "$(basename "${img}")"
+    [ -z "${BOOT_SAVE_FOR[${platform}/${role}]:-}" ] \
+        || printf '%-4s %-14s %s\n' "" "" "from save: ${BOOT_SAVE_FOR[${platform}/${role}]} (never written)"
 done
 echo "----------------------------------------------------------------------"
 echo "${#ROWS[@]} row(s) runnable"
@@ -1985,6 +2412,14 @@ run_row() {
     local label="${platform}/${role}"
     local safe; safe="$(echo "${label}" | tr '/+' '__')"
     local name="hugmesh-qemu-${safe}-$$"
+    # This row's --boot-save, as docker-run argv (empty = the golden). `declare -p`
+    # FIRST: tests drive this function extracted, without the global, and an
+    # undeclared array's "rpi5/pki" subscript would be evaluated as ARITHMETIC
+    # under set -u — a crash instead of a golden boot.
+    local bs_args=()
+    if declare -p BOOT_SAVE_CPATH >/dev/null 2>&1 && [ -n "${BOOT_SAVE_CPATH[${label}]:-}" ]; then
+        bs_args=(--boot-save "${BOOT_SAVE_CPATH[${label}]}")
+    fi
     local log="${WORK}/${safe}.log"
 
     # --privileged: losetup -P inside. Container-local networking only, so the
@@ -2007,7 +2442,9 @@ run_row() {
         --img "/artifacts/$(basename "${img}")" \
         --mem "${MEM}" --smp "${SMP}" --timeout "${TIMEOUT}" \
         ${ASSERT_TIMEOUT:+--assert-timeout "${ASSERT_TIMEOUT}"} \
+        ${BOOT_STALL_GRACE:+--boot-stall-grace "${BOOT_STALL_GRACE}"} \
         --label "${label}" $( ${KEEP} && echo --keep ) \
+        "${bs_args[@]}" \
         > "${log}" 2>&1
     local rc=$?
     if [ "${rc}" -eq 0 ]; then
@@ -2210,6 +2647,65 @@ candidate_ports() {
     done
 }
 
+# ── Display door ports: derived from the ssh port, claimed with it ──────────
+# claim_display_ports SSHPORT NAME — claim <ssh+100> (SPICE) and, with
+# --display-web, <ssh+200> (noVNC) for container NAME. Each derived port gets the
+# same three exclusions as the ssh port (this run's picks, docker's publishes, a
+# host listener) plus the atomic mkdir claim; on ANY failure every claim this
+# call made is released and it returns 1, so the caller moves the WHOLE row to
+# the next ssh port — a row is one triple, never a mix of two rows' ports.
+# With --display none it claims nothing and returns 0.
+claim_display_ports() {
+    local sshport="$1" owner="$2" p busy
+    [ "${DISPLAY_MODE}" != "none" ] || return 0
+    busy=" ${DEV_PORTS_TAKEN[*]-} $(docker_published_ports | tr '\n' ' ') "
+    for p in $(display_ports_for "${sshport}"); do
+        case "${busy}" in *" ${p} "*) release_display_ports "${sshport}" "${owner}"; return 1 ;; esac
+        port_free "${p}" || { release_display_ports "${sshport}" "${owner}"; return 1; }
+        claim_port "${p}" "${owner}" || { release_display_ports "${sshport}" "${owner}"; return 1; }
+    done
+    return 0
+}
+
+# display_ports_for SSHPORT — the derived ports this run would publish for a row
+# on SSHPORT, one per line: the SPICE door, then the noVNC port only when asked.
+display_ports_for() {
+    [ "${DISPLAY_MODE}" != "none" ] || return 0
+    printf '%s\n' "$(( $1 + DISPLAY_PORT_OFFSET ))"
+    ${DISPLAY_WEB} && printf '%s\n' "$(( $1 + WEB_PORT_OFFSET ))"
+    return 0
+}
+
+# release_display_ports SSHPORT NAME — drop the derived claims (only NAME's).
+release_display_ports() {
+    local p
+    for p in $(display_ports_for "$1"); do release_port "${p}" "$2"; done
+    return 0
+}
+
+# display_publish_args SSHPORT -> the `docker run` additions for the door, on
+# stdout one per line. THE HOST SIDE IS 127.0.0.1 AND NOTHING ELSE: an emulated
+# desktop is never reachable off this workstation, exactly like its ssh. The env
+# halves tell the entrypoint which host numbers to write into the record — it
+# cannot see them from inside — and which mode the operator chose.
+display_publish_args() {
+    local sshport="$1"
+    if [ "${DISPLAY_MODE}" = "none" ]; then
+        printf '%s\n' "-e" "DISPLAY_MODE=none"
+        return 0
+    fi
+    printf '%s\n' "-e" "DISPLAY_MODE=${DISPLAY_MODE}"
+    printf '%s\n' "-e" "DISPLAY_RESIZE=${DISPLAY_RESIZE}"
+    printf '%s\n' "-p" "127.0.0.1:$(( sshport + DISPLAY_PORT_OFFSET )):${GUEST_SPICE_PORT}"
+    printf '%s\n' "-e" "DISPLAY_HOST_PORT=$(( sshport + DISPLAY_PORT_OFFSET ))"
+    if ${DISPLAY_WEB}; then
+        printf '%s\n' "-p" "127.0.0.1:$(( sshport + WEB_PORT_OFFSET )):${GUEST_WEB_PORT}"
+        printf '%s\n' "-e" "DISPLAY_WEB_PORT=$(( sshport + WEB_PORT_OFFSET ))"
+        printf '%s\n' "-e" "DISPLAY_WEB=1"
+    fi
+    return 0
+}
+
 # --extra-user has no environment spelling, so it has to be argv. That is safe
 # for the entrypoint that will actually run: docker/Dockerfile.qemu-runner's shim
 # prefers the bind-mounted /src copy, which is THIS checkout's, over the baked
@@ -2231,8 +2727,25 @@ start_device_row() {
     # ONE place below. Empty unless --mesh-net was given, which is what keeps a
     # normal run's docker argv byte-for-byte what it has always been.
     local mesh_args=()
+    # The display door's -p/-e lines, filled per candidate port (they derive
+    # from it). Empty only with --display none.
+    local display_args=()
+    # This row's --boot-save, as docker-run argv (empty = the golden). `declare -p`
+    # FIRST: tests drive this function extracted, without the global, and an
+    # undeclared array's "rpi5/pki" subscript would be evaluated as ARITHMETIC
+    # under set -u — a crash instead of a golden boot.
+    local bs_args=()
+    if declare -p BOOT_SAVE_CPATH >/dev/null 2>&1 && [ -n "${BOOT_SAVE_CPATH[${label}]:-}" ]; then
+        bs_args=(--boot-save "${BOOT_SAVE_CPATH[${label}]}")
+    fi
 
     if docker ps --format '{{.Names}}' 2>/dev/null | grep -xF "${name}" >/dev/null; then
+        # "Leave it alone" is a success for a plain start (the device is up), but a
+        # boot-from-save asked for a SPECIFIC disk, and the running one is not it.
+        if [ "${#bs_args[@]}" -gt 0 ]; then
+            warn "${label} is already up as ${name}, NOT from the save it was asked to boot (${bs_args[1]}) — --stop-device '${label}' first"
+            return 1
+        fi
         warn "${label} is already up as ${name} — leaving it alone (--stop-device '${label}' first to replace it)"
         return 0
     fi
@@ -2264,6 +2777,19 @@ start_device_row() {
                    -e MESH_MAC="${mesh_mac}"
                    -e MESH_IP="${mesh_ip}"
                    -e MESH_PREFIX_LEN="${mesh_plen}")
+        # The fleet's mesh-client rendezvous (docker-entrypoint.sh MESH_RENDEZVOUS):
+        # one directory per shared L2, so a worker started on its own later (a
+        # per-device Start) still finds the RUNNING control node's key. A control
+        # row starting clears what is there first: its headscale database is new
+        # (the overlay is throwaway), so an earlier key would be refused, and rows
+        # after it must wait for the fresh one instead of reading the stale one.
+        if [ -n "${MESH_RENDEZVOUS_REL}" ]; then
+            case "$(hugmesh_role_canonicalize "${role}" 2>/dev/null || printf '%s' "${role}")" in
+                pki|generic|omnibus)
+                    rm -f "${WORK}/${MESH_RENDEZVOUS_REL}/authkey" "${WORK}/${MESH_RENDEZVOUS_REL}/login_server" 2>/dev/null || true ;;
+            esac
+            mesh_args+=(-e MESH_RENDEZVOUS="/work/${MESH_RENDEZVOUS_REL}")
+        fi
     fi
 
     while IFS= read -r port; do
@@ -2275,6 +2801,10 @@ start_device_row() {
             warn "refusing to publish out-of-range port ${port}"; continue
         fi
         claim_port "${port}" "${name}" || continue
+        # The door's derived ports ride the same claim: if <ssh+100> (or <ssh+200>)
+        # is taken, this ssh port is given back and the whole row moves on.
+        claim_display_ports "${port}" "${name}" || { release_port "${port}" "${name}"; continue; }
+        mapfile -t display_args < <(display_publish_args "${port}")
 
         # THE PORT GOES IN TWICE, and both halves are load-bearing:
         #   -p 127.0.0.1:<port>:2222  makes it reachable from the host, loopback
@@ -2318,6 +2848,7 @@ start_device_row() {
             -e SSH_HOST_PORT="${port}" \
             -e CONTAINER_NAME="${name}" \
             "${mesh_args[@]}" \
+            "${display_args[@]}" \
             -p "127.0.0.1:${port}:${GUEST_SSH_PORT}" \
             -v "${REPO_DIR}":/src:ro \
             -v "${ARTIFACTS}":/artifacts:ro \
@@ -2327,7 +2858,9 @@ start_device_row() {
             --img "/artifacts/$(basename "${img}")" \
             --mem "${MEM}" --smp "${SMP}" --timeout "${TIMEOUT}" \
             ${ASSERT_TIMEOUT:+--assert-timeout "${ASSERT_TIMEOUT}"} \
+            ${BOOT_STALL_GRACE:+--boot-stall-grace "${BOOT_STALL_GRACE}"} \
             --label "${label}" --keep --keep-alive \
+            "${bs_args[@]}" \
             "${EXTRA_USER_ARGS[@]}" 2>&1)"
         rc=$?
         if [ "${rc}" -eq 0 ]; then
@@ -2340,6 +2873,7 @@ start_device_row() {
             break
         fi
         release_port "${port}" "${name}"
+        release_display_ports "${port}" "${name}"
 
         # A bind failure is the one outcome worth retrying: something took the
         # port between the probe and the bind. Anything else is a real error and
@@ -2369,13 +2903,21 @@ start_device_row() {
         warn "${label}: container ${name} exited immediately. Its last words:"
         docker logs --tail 20 "${name}" 2>&1 | sed 's/^/    /' >&2
         release_port "${chosen}" "${name}"
+        release_display_ports "${chosen}" "${name}"
         return 1
     fi
+    # The display column names the host door (desktop rows only get one in auto
+    # mode; the record is the authority once the entrypoint has classified the
+    # row) and the one command that opens it.
+    local display_col="-"
+    if [ "${DISPLAY_MODE}" != "none" ]; then
+        display_col="127.0.0.1:$(( chosen + DISPLAY_PORT_OFFSET )) (open: $(basename "$0") --open-display ${label})"
+    fi
     if [ -n "${MESH_NET}" ]; then
-        printf '%-24s %-32s %-22s %s\n' "${label}" "${name}" \
-            "127.0.0.1:${chosen}" "${mesh_ip}/${mesh_plen} ${mesh_mac}"
+        printf '%-24s %-32s %-22s %-28s %s\n' "${label}" "${name}" \
+            "127.0.0.1:${chosen}" "${mesh_ip}/${mesh_plen} ${mesh_mac}" "${display_col}"
     else
-        printf '%-24s %-32s %s\n' "${label}" "${name}" "127.0.0.1:${chosen}"
+        printf '%-24s %-32s %-16s %s\n' "${label}" "${name}" "127.0.0.1:${chosen}" "${display_col}"
     fi
     return 0
 }
@@ -2565,6 +3107,10 @@ if ${KEEP_ALIVE}; then
         mesh_network_ensure "${MESH_NET_NAME}" \
             || die "could not create the shared mesh network ${MESH_NET_NAME} — the devices would have no L2 to meet on"
         info "mesh L2: docker bridge ${MESH_NET_NAME} carrying qemu socket netdev ${MESH_NET}; identities from ${IDENTITIES}"
+        MESH_RENDEZVOUS_REL="mesh/${MESH_NET_NAME}"
+        mkdir -p "${WORK}/${MESH_RENDEZVOUS_REL}" && chmod 0700 "${WORK}/${MESH_RENDEZVOUS_REL}" \
+            || die "could not create the mesh-client rendezvous ${WORK}/${MESH_RENDEZVOUS_REL}"
+        info "mesh client: control rows publish a reusable preauth key in ${WORK}/${MESH_RENDEZVOUS_REL}; the other rows wait for it and join that tailnet"
     fi
     if [ "${JOBS}" -gt 0 ]; then
         info "boot admission: at most ${JOBS} device(s) mid-boot at once — a row admits the next when its registry record appears, or after ${ADMIT_STAGGER}s (--jobs 0 for the old ungated all-at-once fan-out)"
@@ -2572,9 +3118,9 @@ if ${KEEP_ALIVE}; then
         info "--jobs 0: starting all ${#ROWS[@]} devices at once, ungated"
     fi
     if [ -n "${MESH_NET}" ]; then
-        printf '%-24s %-32s %-22s %s\n' "LABEL" "CONTAINER" "SSH" "MESH"
+        printf '%-24s %-32s %-22s %-28s %s\n' "LABEL" "CONTAINER" "SSH" "MESH" "DISPLAY"
     else
-        printf '%-24s %-32s %s\n' "LABEL" "CONTAINER" "SSH"
+        printf '%-24s %-32s %-16s %s\n' "LABEL" "CONTAINER" "SSH" "DISPLAY"
     fi
     STARTED=0; DEV_FAILED=0
     for r in "${ROWS[@]}"; do
@@ -2596,6 +3142,9 @@ if ${KEEP_ALIVE}; then
     echo "Devices are BOOTING; records land in ${DEVICES_DIR} as each row's qemu launches (state \"booting\"), and turn \"running\" when the guest answers ssh."
     echo "  $0 --work '${WORK}' --devices"
     echo "  $0 --work '${WORK}' --qmp <label> status"
+    if [ "${DISPLAY_MODE}" != "none" ]; then
+        echo "  $0 --work '${WORK}' --open-display <label>     (desktop rows: a window on the guest's display)"
+    fi
     echo "  $0 --work '${WORK}' --stop-all-devices"
     [ "${DEV_FAILED}" -eq 0 ]
     exit $?

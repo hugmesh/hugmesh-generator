@@ -12,6 +12,40 @@
 # guess: several suites exit 0 while skipping their most valuable assertions when a
 # tool is absent, and would have looked perfectly gateable from source.
 #
+# MEASURED, 2026-11-11: tests/scripts/test-edge-ai-analysis-ssrf.sh (CodeQL
+# py/full-ssrf #9, the edge-ai-analysis image_url guard) was executed in
+# python:3.12-slim with openssl and the service image's pinned requirements.txt
+# installed, the checkout mounted READ-ONLY and --network=none, before getting its
+# own debian leg: 13 passed / 0 failed, rc=0, in 32 s. That is 14 tests on the real
+# app.py plus a 12-mutation battery the suite runs itself (every mutation caught by
+# the assertion it names). Run on the vulnerable app.py from origin/main 39b953ad,
+# 10 of the 14 tests fail (14 failures counting subtests: the tailnet addresses,
+# the second lookup, the proxy reroute, the echoed error) and the 2 TLS tests
+# error, because that file has no TLS trust seam. It needs the app's own imports
+# (httpx, FastAPI, Pillow, imagehash), which is why its leg installs that
+# requirements file and no other leg does. Without them it exits 2 rather than
+# skipping, which was measured in a bare python:3.12-slim.
+#
+# MEASURED, 2026-11-11: tests/scripts/test-akkoma-image-pin.sh was executed in
+# python:3.12-slim with the checkout mounted READ-ONLY and --network=none before
+# being added to the debian job's first leg: 40 passed / 0 failed, rc=0, including
+# its 37-mutation battery (37 caught / 0 survived, each mutation verified to change
+# its file) and one positive control. In an image without python3 it prints FATAL
+# and exits 2 rather than passing. It is a NEGATIVE guard, hence debian.
+#
+# MEASURED, 2026-11-09: tests/scripts/test-compose-no-literal-passwords.sh and
+# tests/stack/test-gen-stack-db-env.sh (hugmesh-generator#857) were executed in
+# python:3.12-slim with this job's apt packages, the checkout mounted READ-ONLY,
+# before being added to the debian job's first leg: 22 passed / 0 failed and
+# 54 passed / 0 failed / 2 skipped (docker compose and pwsh are absent in this
+# image; the static key-parity section pins what the compose render would), rc=0
+# both. A 14-mutation battery against the real tree (literal put back, ${VAR:-x}
+# default, rotate, no adoption, docker-down read as no volume, a dropped key row, a
+# wrong volume, a mismatched key, a leaked value, the Makefile ensure step dropped
+# from stack-up/stack-halt or added to read-only stack-ps, --remove dropped from
+# stack-down, stack-up.ps1's ensure-before-down removed) was 14 caught / 0
+# survived. Both are NEGATIVE guards, hence debian, not alpine.
+#
 # MEASURED, 2026-09-06: tests/scripts/test-e2e-shell-nav-entry.sh was executed in
 # python:3.12-slim (the debian job's own image) with the checkout mounted READ-ONLY
 # and --network=none, before being added to that job's list — 3 passed, 0 failed,
@@ -186,7 +220,14 @@
 #       a container runtime INSIDE the job container (it starts casdoor itself);
 #       alpine:3 has neither docker nor podman and no daemon socket is mounted
 #   * tests/device-registry/test-layer-a-headscale-acl.sh
-#       the hugmesh-admin-bff-api sibling checkout, for the BFF-side Layer-A compiler
+#       NOT for want of the hugmesh-admin-bff-api sibling checkout: that repository
+#       is public now, and the layer-a job below checks it out at a pinned commit.
+#       It stays out because two of its checks (policy mode, `file` vs the BFF's
+#       `database`) are red against the BFF by design until the hugmesh-generator#634
+#       cut-over flips them (#634 item 4). Its cross-repo fixture identity leg DOES
+#       gate every pull request, as tests/device-registry/test-layer-a-bff-fixture-identity.sh
+#       in the layer-a job. Under CI it no longer exits 3 for a missing sibling: it
+#       fails with exit 1.
 #   * tests/stack/test-gateway-auth-flag-parity.sh
 #       the hugmesh-gateway sibling checkout. It compares the EFFECTIVE auth-carrier
 #       flags on the two lanes, and "effective" means resolving each key through the
@@ -197,6 +238,14 @@
 #       and the suite reports INCOMPLETE and FAILS rather than degrading, so listing
 #       it here would just paint the PR gate red. It IS gated post-merge by
 #       .gitlab-ci.yml's lint:gateway-auth-flag-parity, which clones it.
+#   * tests/stack/test-route-access-reconcile.sh — ENGINE LEG ONLY (the suite IS
+#       listed, in the debian job): its static leg (make -n stack-up ordering,
+#       stack-up.ps1, the reconciler's -1 + ON_ERROR_STOP, 7 mutations) runs and
+#       gates there; its engine leg prints NOT RUN because it needs either a
+#       docker daemon (a throwaway postgres:16-alpine) or POSTGRES_HOST, and the
+#       container jobs have neither. It is gated post-merge by .gitlab-ci.yml's
+#       lint:route-access-reconcile (postgres `services:`, REQUIRE_ENGINE=1, so a
+#       missing engine there FAILS instead of printing NOT RUN).
 #   * tests/stack/test-m2-bootstrap.sh
 #       the ${STACK_SRC:-.stack-src} consumer checkouts its pin-drift leg walks
 #       (`make stack-clone`), or M2_PIN_DRIFT_SKIP=1
@@ -241,8 +290,18 @@
 # leaving them out means any red it shows is a NEW regression.
 name: shell-suites
 
+# ON MAIN TOO (hugmesh-generator#946). A pull request is checked against the main it
+# branched from, so two PRs that are each green alone can merge into a red main, and
+# with this workflow on pull_request only nothing said so until the next PR inherited
+# the red (eight such collisions landed on one day). Every push to main now runs the
+# same suites; the concurrency group below is keyed on the ref, so a newer merge
+# cancels an older run of main. tests/scripts/test-guard-integrity.sh check 7c fails
+# when a gated suite is run by no push-to-main workflow, and
+# tests/scripts/test-shell-syntax-all.sh parses every tracked script in seconds.
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -266,13 +325,40 @@ jobs:
       image: alpine:3
     steps:
       # git-daemon: on Alpine `git-http-backend` (the CGI that tests/scripts/
-      # test-stack-clone-credential.sh stands its real smart-HTTP-over-TLS fixture
+      # test-stack-clone-credential.sh stands its real smart-HTTP-over-TLS fixtures
       # server on) ships in the SEPARATE `git-daemon` package, not in `git`
       # (`apk info -W /usr/libexec/git-core/git-http-backend` -> git-daemon).
       # MEASURED 2026-09-30 in this image WITHOUT it: that suite exits 2
       # "SKIPPED-LOUDLY: /usr/libexec/git-core/git-http-backend is absent ... This
       # guard checked NOTHING", which this job's runner rightly counts as a failure.
-      - run: apk add --no-cache attr bash coreutils curl e2fsprogs-extra flock gawk git git-daemon helm jq make mtools nodejs openjdk17-jre-headless openjdk21-jre-headless openssh-keygen openssl py3-yaml python3 tar util-linux xz
+      # binutils (strings), file, xorriso: tests/scripts/test-verify-artifact-neutrality-frite.sh
+      # runs scripts/verify-artifact-neutrality.sh, whose host preflight FAILs closed
+      # without all three; the suite builds its frite FAT media with mtools (already here).
+      # grep (GNU), on all three lines, since 2026-11-11. Before that this job ran on
+      # busybox grep, which has no --include. Two guards here,
+      # tests/scripts/test-makefile-reown-skips-sysroot.sh (the "no other chown -R" scan)
+      # and tests/scripts/test-outbound-mtls-client.sh (rule 4, http:// to a TLS-serving
+      # peer), ran `grep -r --include=...` with `2>/dev/null || true`. Busybox printed
+      # "unrecognized option", exited 2, and both read that as "no matches" and PASSED.
+      # MEASURED in alpine:3 with this job's old apk set: a planted `chown -R "$WORK_DIR"`
+      # and a planted http:// URL to admin-bff both passed, and rule 4 reported
+      # "0 known-broken" against its five real exempt hits. Both guards now fail closed
+      # (a grep status above 1 is a FAIL) and carry a positive control. The preflight
+      # asserts --include WORKS, not merely that a grep exists, so losing this package
+      # turns the job red at the door. Measurements below that name "busybox grep"
+      # predate this change.
+      # nginx: tests/stack/test-mastodon-front.sh runs the committed
+      # mastodon-front/default.conf through a real nginx (alpine's is built with
+      # http_sub_module); without it that suite exits 2 "SKIPPED-LOUDLY".
+      - run: apk add --no-cache attr bash binutils coreutils curl e2fsprogs-extra file flock gawk git git-daemon grep helm jq make mtools nginx nodejs openjdk17-jre-headless openjdk21-jre-headless openssh-keygen openssl py3-yaml python3 tar util-linux xorriso xz
+      # xorriso: tests/qemu/launch_arm_medium_test.sh builds a real ISO9660 Frite
+      # medium fixture with it (the launcher reads such media with xorriso or
+      # bsdtar); without it that suite exits 2 "SKIPPING LOUDLY", a red job.
+      - run: apk add --no-cache attr bash coreutils curl e2fsprogs-extra flock gawk git git-daemon grep helm jq make mtools nodejs openjdk17-jre-headless openjdk21-jre-headless openssh-keygen openssl py3-yaml python3 tar util-linux xorriso xz
+      # gnupg: tests/scripts/test-host-guard-rust-std.sh signs and verifies throwaway
+      # rust-std tarballs with gpg (the fingerprint-pin cases); without it the suite exits 2.
+      - run: apk add --no-cache gnupg
+      - run: apk add --no-cache attr bash coreutils curl dosfstools e2fsprogs e2fsprogs-extra flock gawk git git-daemon grep helm jq make mtools nodejs openjdk17-jre-headless openjdk21-jre-headless openssh-keygen openssl parted py3-yaml python3 tar util-linux xz
       - uses: actions/checkout@v4
       - name: trust the workspace
         # Container jobs run as root against a checkout git considers foreign, so
@@ -294,14 +380,23 @@ jobs:
           # suite exits 2 with a named reason when they are absent rather than
           # exiting 0, so it cannot go quietly inert — but a missing package here
           # would still cost the whole job that suite, so name it at the door.
-          for b in bash jq openssl python3 git make flock gawk mcopy minfo mformat sfdisk cmp; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
+          for b in bash jq openssl python3 git make flock gawk mcopy minfo mformat sfdisk cmp strings file xorriso; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
+          # xorriso + mdir/mtype + mke2fs/debugfs: tests/qemu/launch_arm_medium_test.sh and
+          # tests/qemu/frite_emmc_layout_test.sh build their media / eMMC layouts with them.
+          for b in bash jq openssl python3 git make flock gawk mcopy minfo mformat mdir mtype sfdisk cmp xorriso mke2fs debugfs; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
           # git-http-backend lives in git's exec-path, not on PATH, so it cannot join the
           # `command -v` list above. tests/scripts/test-stack-clone-credential.sh looks for
           # it at exactly this path and exits 2 (a failure here) when it is absent; its
           # package is git-daemon, which the install step names.
           [ -x "$(git --exec-path)/git-http-backend" ] || missing="$missing git-http-backend(apk:git-daemon)"
+          # GNU grep, asserted by BEHAVIOUR: `command -v grep` passes on busybox too. The
+          # reown and outbound-mTLS suites scan with `grep -r --include=...`, which busybox
+          # rejects with exit 2. Both now fail closed on that, but name it here first.
+          g="$(mktemp -d)"; printf 'x\n' > "$g/a.yaml"; printf 'x\n' > "$g/b.txt"
+          [ "$(grep -rl --include='*.yaml' x "$g")" = "$g/a.yaml" ] || missing="$missing grep-with-working---include(apk:grep)"
+          rm -rf "$g"
           [ -z "$missing" ] || { echo "::error::preflight: missing$missing — suites would silently skip"; exit 1; }
-          echo "preflight ok: bash jq openssl python3 git make flock gawk mcopy minfo mformat sfdisk cmp git-http-backend"
+          echo "preflight ok: bash jq openssl python3 git make flock gawk mcopy minfo mformat sfdisk cmp strings file xorriso git-http-backend grep--include"
       - name: run suites
         shell: bash
         run: |
@@ -323,6 +418,69 @@ jobs:
           # passed here vs 146 on a Gentoo host: its section C execution tier needs
           # portage and prints "NOTE ... execution tier SKIPPED" otherwise, so CI gets
           # its static tier only — the other nine are identical on both.
+          # tests/scripts/test-builder-resume-safety.sh and tests/scripts/
+          # test-makefile-reown-skips-sysroot.sh (hugmesh-generator#659): the x86
+          # builder's --resume checks (owner gate, seed choice, static restore, link
+          # test, stale-mount refusal and umount_chroot, run through a symlink, a
+          # space, an umlaut and a relative path against a fixture mount table) and
+          # the Makefile's post-build reown, executed against fixtures and stubs with
+          # a mutation battery (the first suite re-runs itself against 28 mutated
+          # copies of the library, which is why it takes a minute and a half).
+          # MEASURED, 2026-10-07, in alpine:3 with EXACTLY this job's apk set, as
+          # root (checkout copied in; busybox sed, grep and find): 128 passed / 0
+          # failed in 98 s (the one `unshare -Ur` leg SKIPs here — user namespaces
+          # are blocked in a container — and its stat-shim twin covers the pass
+          # path) and 9 / 0. The reown suite grew on 2026-11-10 (the reown must reach
+          # the host user: HOST_UID from DOCKER_RUN's env, and the reown on a FAILED
+          # build too, 19 build targets driven through the real Makefile with stub
+          # builders, plus mutations M4-M8): MEASURED in alpine:3 as root with this
+          # job's busybox sed/grep/find, 21 passed / 0 failed in ~6 s. Their sibling
+          # tests/scripts/test-builder-unmount-real.sh needs `unshare -Urm` and exits
+          # 2 SKIPPED-LOUDLY in this image (measured the same way), so it is NOT
+          # listed: see PREMERGE_UNGATED and `make builder-unmount-real-check`.
+          # tests/qemu/display_argv_test.sh (2026-11-04): the launchers' opt-in
+          # display door (--display spice / --display-secret / --vnc-socket /
+          # --virt-dtb). Hermetic: qemu-system-* and qemu-img are PATH stubs that
+          # record argv; it pins the no-flag argv of all three launchers to a
+          # golden, element for element, and proves the per-run password reaches
+          # QEMU only as a secret OBJECT (never argv, never stdout). MEASURED,
+          # 2026-11-04, in alpine:3 with this job's apk set (checkout copied in;
+          # busybox grep/sed/diff/cmp): 134 passed / 0 failed. Mutation-tested
+          # on a Gentoo host: 23 planted defects, 23 caught.
+          # tests/qemu/boot_stall_test.sh and tests/scripts/test-udev-coldplug-guard.sh
+          # (2026-11-10): the lost-udev-coldplug fix. The first drives the REAL
+          # ssh-wait loop of docker-entrypoint.sh (fake ssh, fake clock) over the
+          # captured consoles of a stalled and a healthy x86 display-door boot; the
+          # second runs specs/usr/libexec/udev-coldplug-guard under busybox sh against
+          # a fake root (sysfs + udevd's rules dirs) + udevadm and executes the x86
+          # build's sysinit wiring against a scratch sysroot. MEASURED, 2026-11-11, in
+          # alpine:3 + bash coreutils (busybox sh): 33 passed / 0 failed and 107 passed
+          # / 0 failed, 40 of 40 runs green with 8 suites in parallel plus CPU load (the
+          # ping-poll checks read the clock). Mutation-tested on a Gentoo host: 36
+          # planted defects, 36 caught.
+          # tests/qemu/golive_emulated_test.sh (2026-11-09): the go-live-on-an-
+          # emulated-device proof lane (tests/qemu/golive-emulated.sh). Hermetic:
+          # `ssh` is a PATH shim that records argv and runs the remote command
+          # against a throwaway guest root with the REAL hugmesh-go-live driver;
+          # it pins loopback-only destinations, plan/commit/rollback argv, commit
+          # and rollback on `ssh -tt` with 'y' typed on a pty, and NO -y /
+          # GL_ASSUME_YES / token on any argv; a rollback that never converges, an
+          # absent/truncated/empty nft table or a read cut off before its rc marker
+          # (unknown, never public) and a status/nft disagreement all fail. Needs
+          # python3 (pty) only. MEASURED, 2026-11-11, in alpine:3 (bash python3
+          # coreutils util-linux; busybox grep/sed): 121 passed / 0 failed.
+          # Mutation-tested on a Gentoo host: 18 planted defects in the lane in
+          # round 2, 17 caught; round 3's two missing-rc-marker mutants, both caught
+          # (they survived the round-2 suite). The survivor is named in the PR.
+          # tests/scripts/test-rpi5-img-preflight.sh (2026-11-11): the rpi5 .img
+          # pre-flight measures what the stage4 carries and grows a too-small root.
+          # It is here, not in the debian job, because it packs its fixture with the
+          # builder's own `tar -cJf` and python:3.12-slim has no xz even after that
+          # job's apt line (measured). It needs GNU du (--exclude; coreutils, which
+          # this job installs) and checks for it, so it fails closed under busybox du.
+          # MEASURED in alpine:3 with this job's apk set (checkout copied in; busybox
+          # sed/grep/cmp): 16 passed / 0 failed, and a 14-mutation battery against
+          # the real builder run in that image: 14 caught / 0 survived.
           SUITES="
             tests/api/test-bff-admin.sh
             tests/auto-update/test-provision-update.sh
@@ -340,6 +498,7 @@ jobs:
             tests/desktop-governance/test-desktop-sudo-mapper.sh
             tests/desktop-governance/test-gen-sso-session-start.sh
             tests/desktop-governance/test-provision-desktop-governance.sh
+            tests/desktop-governance/test-sso-greeter.sh
             tests/device-registry/test-registry-allow-deny.sh
             tests/device-registry/test-self-report.sh
             tests/domain-registry/test-domain-reconcile-verify.sh
@@ -352,6 +511,7 @@ jobs:
             tests/federation/test-federation-modules-selection.sh
             tests/go-live/test-go-live-driver.sh
             tests/go-live/test-go-live-reconcile-verify.sh
+            tests/go-live/test-go-live-at-ready.sh
             tests/keystores/test-keystores-external-ca.sh
             tests/keystores/test-keystores.sh
             tests/menu/build_menu_cmd_test.sh
@@ -361,6 +521,8 @@ jobs:
             tests/node-storage/test-pool-entrypoint.sh
             tests/node-storage/test-provision-pool.sh
             tests/pentest/test-dast-honesty.sh
+            tests/pentest/test-harness-fetch.sh
+            tests/pentest/test-run-sca-nvd-key.sh
             tests/phone/test-make-phone-face.sh
             tests/phone/test-mdm-providers.sh
             tests/posix-sh-no-arrays.sh
@@ -368,36 +530,56 @@ jobs:
             tests/qemu/stage4_rootfs_test.sh
             tests/qemu/kernel_extract_test.sh
             tests/qemu/launch_pi_kernel_test.sh
+            tests/qemu/launch_arm_medium_test.sh
+            tests/qemu/frite_emmc_layout_test.sh
             tests/qemu/role_topology_test.sh
             tests/qemu/assertions_test.sh
             tests/qemu/avc-workout_test.sh
             tests/qemu/devices_test.sh
             tests/qemu/mesh-cluster_test.sh
+            tests/qemu/mesh_client_test.sh
             tests/qemu/save_test.sh
             tests/qemu/verdict_test.sh
             tests/qemu/qemu-e2e-lane_test.sh
+            tests/qemu/display_door_test.sh
+            tests/qemu/display_argv_test.sh
+            tests/qemu/boot_stall_test.sh
+            tests/qemu/golive_emulated_test.sh
+            tests/qemu/no_egress_argv_test.sh
             tests/requested-atoms-resolvable.sh
+            tests/scripts/test-admin-bff-mesh-token-secret-refs.sh
             tests/scripts/test-anubis-env-gate.sh
+            tests/scripts/test-arm-desktop-package-sets.sh
             tests/scripts/test-arm-ro-distdir.sh
             tests/scripts/test-binpkg-pool-fingerprint.sh
             tests/scripts/test-brand-path-validation.sh
             tests/scripts/test-builder-log-paths.sh
+            tests/scripts/test-builder-resume-safety.sh
             tests/scripts/test-calamares-boost-seed.sh
             tests/scripts/test-casdoor-domains-appset.sh
             tests/scripts/test-casdoor-init-honesty.sh
             tests/scripts/test-casdoor-jwt-no-preferred-username.sh
             tests/scripts/test-catalog-discovery-gate.sh
+            tests/scripts/test-catalog-internal-consistency.sh
             tests/scripts/test-cloud-package.sh
             tests/scripts/test-container-image-tags.sh
+            tests/scripts/test-desktop-config-lib.sh
+            tests/scripts/test-desktop-sso-bake.sh
+            tests/scripts/test-domain-golive-flag.sh
             tests/scripts/test-download-verify.sh
             tests/scripts/test-dracut-cross-lib.sh
+            tests/scripts/test-host-guard-rust-std.sh
             tests/scripts/test-e2e-persona-catalogue.sh
             tests/scripts/test-edge-ai-cuda-host-compiler.sh
             tests/scripts/test-edge-ai-ollama-pin.sh
             tests/scripts/test-fetch-retry-hardening.sh
             tests/scripts/test-frite-builder-input-validation.sh
+            tests/scripts/test-frite-installer.sh
+            tests/scripts/test-frite-install-layout.sh
             tests/scripts/test-github-auth-lib.sh
+            tests/scripts/test-frite-kernel-emulation-symbols.sh
             tests/scripts/test-guard-integrity.sh
+            tests/scripts/test-guest-host-facts.sh
             tests/scripts/test-harbor-robots-ownership.sh
             tests/scripts/test-host-accept-keywords.sh
             tests/scripts/test-host-bdep-pool.sh
@@ -409,16 +591,31 @@ jobs:
             tests/scripts/test-installer-ui-node-default.sh
             tests/scripts/test-intltool-preseed.sh
             tests/scripts/test-kernel-artifact-cache.sh
+            tests/scripts/test-kernel-reconfig-x86.sh
+            tests/scripts/test-keys-breakglass-root-key.sh
             tests/scripts/test-kind-addon-channel.sh
             tests/scripts/test-kind-bootstrap-honesty.sh
             tests/scripts/test-kind-doctor.sh
             tests/scripts/test-kind-halt.sh
+            tests/scripts/test-kind-up-halted-refusal.sh
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh
             tests/scripts/test-lsm-posture-honesty.sh
+            tests/scripts/test-makefile-reown-skips-sysroot.sh
+            tests/scripts/test-mesh-extension-gpu-throttle.sh
+            tests/scripts/test-mesh-extension-keys-bundle.sh
+            tests/scripts/test-mesh-extension-launcher.sh
+            tests/scripts/test-mesh-extension-node.sh
+            tests/scripts/test-mesh-extension-options.sh
+            tests/scripts/test-mesh-extension-pool.sh
+            tests/scripts/test-mesh-extension-role-gate.sh
+            tests/scripts/test-mesh-extension-state-volume.sh
             tests/scripts/test-no-duplicate-env.sh
             tests/scripts/test-no-literal-vault-brand-prose.sh
+            tests/scripts/test-node-telemetry-off.sh
             tests/scripts/test-nullmailer-cross-postinst.sh
+            tests/scripts/test-desktop-firmware-input-wifi.sh
+            tests/scripts/test-seed-host-nullmail.sh
             tests/scripts/test-outbound-mtls-client.sh
             tests/scripts/test-password-reset-front-door.sh
             tests/scripts/test-platform-key-spelling.sh
@@ -428,10 +625,12 @@ jobs:
             tests/scripts/test-qt6-keyword-preseeds.sh
             tests/scripts/test-rebrand-frozen-label-keys.sh
             tests/scripts/test-role-key-spelling.sh
+            tests/scripts/test-riscv64-no-selinux.sh
             tests/scripts/test-reserved-prefix-copy-gate.sh
             tests/scripts/test-route-access-coverage-scanner.sh
             tests/scripts/test-route-access-oracle.sh
             tests/scripts/test-rpi5-builder-input-validation.sh
+            tests/scripts/test-rpi5-img-preflight.sh
             tests/scripts/test-rpi5-per-board-pkgdir.sh
             tests/scripts/test-seed-password-reconcile.sh
             tests/scripts/test-shared-build-assets.sh
@@ -439,23 +638,42 @@ jobs:
             tests/scripts/test-stack-clone-credential.sh
             tests/scripts/test-stack-e2e-argv.sh
             tests/scripts/test-stack-fetch-repos.sh
+            tests/scripts/test-stack-idp-exposure.sh
+            tests/scripts/test-stack-golive-knobs.sh
+            tests/docker-mesh-node/test-mesh-ca.sh
+            tests/stack/test-casdoor-origin-follows-issuer.sh
+            tests/scripts/test-stage4-pack-ownership.sh
             tests/scripts/test-studio-launch.sh
             tests/scripts/test-sunshine-fence.sh
             tests/scripts/test-superadmin-bff-reachability.sh
             tests/scripts/test-tools-path-lib.sh
+            tests/scripts/test-tor-export-sync.sh
             tests/scripts/test-tor-node-contract.sh
+            tests/scripts/test-tor-node-rotation.sh
+            tests/scripts/test-udev-coldplug-guard.sh
+            tests/scripts/test-verify-artifact-neutrality-frite.sh
+            tests/scripts/test-vm-display-guest.sh
+            tests/scripts/test-virtual-display-kernel.sh
+            tests/scripts/test-x86-boot-firewall-snort.sh
             tests/scripts/test-x86-fetchcommand-bound.sh
             tests/scripts/test-x86-identity-injection.sh
             tests/scripts/test-x86-kernel-net-symbols.sh
             tests/scripts/test-x86-prefetch-gate.sh
             tests/stack/test-attestation-dockerfile-patches.sh
             tests/stack/test-coturn-optional-service.sh
+            tests/stack/test-derive-games-admin.sh
             tests/stack/test-front-door-client-surface.sh
+            tests/stack/test-mastodon-front.sh
+            tests/stack/test-matrix-sso-env.sh
             tests/stack/test-no-store-posture.sh
             tests/stack/test-optional-services-exclude.sh
             tests/stack/test-optional-services-parity.sh
             tests/stack/test-probe-auth-surface.sh
+            tests/stack/test-seed-e2e-lockout.sh
+            tests/stack/test-seed-front-door-port.sh
             tests/stack/test-tls-front.sh
+            tests/stack/test-anubis-front.sh
+            tests/stack/test-phpbb-install-config.sh
             tests/stack/test-tube-media-signed-gate.sh
           "
           # Accumulate. A bare `for t in ...; do bash "$t"; done` exits with the LAST
@@ -492,7 +710,10 @@ jobs:
   debian:
     name: shell suites (debian/python${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 25 -> 40 on 2026-11-12: the leg measured 1480 s of suites once the workflow file was
+    # valid again (test-control-endpoint-lan-first.sh alone 626 s; it had never run in CI)
+    # and was cancelled at 25 min. 40 is the alpine leg's limit.
+    timeout-minutes: 40
     # SPLIT 2026-10-07 (GEN-5). One job ran all 44 suites serially and finished run
     # 37682082806 in 24 min 34 s against a 25-minute timeout; two suites were 16 of
     # those minutes (test-tor-flip-wiring.sh 9m04s, test-cluster-manifest-integrity.sh
@@ -502,6 +723,14 @@ jobs:
     # "shell suites (debian/python)", so a branch-protection rule that requires it
     # still matches. fail-fast is off so one red leg does not cancel the others and
     # hide a second failure.
+    # 2026-10-29: the cluster-manifest leg was CANCELLED at 25 min on most runs from
+    # 2026-10-22 on. Not a hang: every log shows it still passing controls when it
+    # was killed. The image-pin rounds took the suite from 60 negative controls to
+    # ~195, each a full checker run (~6.4 s on a fast runner, ~12.7 s on a slow
+    # one), so a serial pass took 21 min on a fast runner and >40 min on a slow
+    # one. The suite now runs its controls as a bounded parallel pool (nproc,
+    # capped at 8; CMI_JOBS=1 is the old serial run) and bounds every checker run,
+    # so the 25-minute limit stands; a run that nears it again is a regression.
     strategy:
       fail-fast: false
       matrix:
@@ -509,6 +738,9 @@ jobs:
           - part: ''
             suites: |
               tests/auto-update/test-builder-opt-in.sh
+              tests/device-registry/test-headscale-policy-fallback.sh
+              tests/device-registry/test-headscale-refusal-race.sh
+              tests/device-registry/test-headscale-security-tag-owners.sh
               tests/egress-vpn/test-vpn-reconcile-verify.sh
               tests/keystores/test-keystores-multidomain.sh
               tests/managed-services/test-managed-services-gate.sh
@@ -517,14 +749,23 @@ jobs:
               tests/platform-capability-rbac/test-argocd-route-honesty.sh
               tests/platform-capability-rbac/test-probe-rbac-namespaces.sh
               tests/phone/test-phone-wizard.sh
+              tests/scripts/test-akkoma-image-pin.sh
               tests/scripts/test-appstore-effector-flags.sh
               tests/scripts/test-argocd-serverside-diff.sh
               tests/scripts/test-backing-service-endpoints-closure.sh
               tests/scripts/test-casdoor-login-budget.sh
               tests/scripts/test-cassandra-cluster-wiring.sh
               tests/scripts/test-client-connect-routes.sh
+              tests/scripts/test-compose-no-literal-passwords.sh
+              tests/scripts/test-control-endpoint-lan-first.sh
+              tests/scripts/test-frozen-build-source.sh
+              tests/scripts/test-mesh-control-onion.sh
               tests/scripts/test-db-connection-budget.sh
+              tests/scripts/test-kind-local-domains.sh
+              tests/scripts/test-local-ai-primer.sh
+              tests/scripts/test-bff-hpa-sizing.sh
               tests/scripts/test-deeplink-remote-coverage.sh
+              tests/desktop-governance/test-sso-greeter.sh
               tests/scripts/test-e2e-shell-nav-entry.sh
               tests/scripts/test-e2e-spec-symbol-resolution.sh
               tests/scripts/test-eso-provider-refs.sh
@@ -532,21 +773,37 @@ jobs:
               tests/scripts/test-fe-bff-route-lane-parity.sh
               tests/scripts/test-first-run-lib.sh
               tests/scripts/test-fragment-route-target.sh
+              tests/scripts/test-games-screens-wiring.sh
               tests/scripts/test-gitlab-ci-wellformed.sh
+              tests/scripts/test-github-workflows-wellformed.sh
+              tests/scripts/test-headscale-embedded-derp.sh
               tests/scripts/test-headscale-oidc-secret-staging.sh
               tests/scripts/test-mfa-raw-jwt-posture.sh
               tests/scripts/test-mfa-required-rules.sh
               tests/scripts/test-passhash-lib.sh
+              tests/scripts/test-standalone-login-firstboot.sh
+              tests/scripts/test-subject-revocation-ttl.sh
               tests/scripts/test-pki-role-san-coverage.sh
+              tests/scripts/test-prod-gate-env-apps.sh
               tests/scripts/test-provision-keys-escrow-guard.sh
               tests/scripts/test-python-targets-seed.sh
               tests/scripts/test-run-ungated-lane.sh
               tests/scripts/test-url-embedded-credentials.sh
               tests/scripts/test-docs-command-coverage.sh
+              tests/scripts/test-docs-reference-voice.sh
+              tests/scripts/test-shell-syntax-all.sh
               tests/scripts/test-x86-artifact-integrity.sh
+              tests/scripts/test-x86-build-sudoers-strip.sh
+              tests/scripts/test-x86-from-step.sh
+              tests/scripts/test-sec-policy-keyword-coherence.sh
+              tests/scripts/test-x86-live-root-pack.sh
               tests/stack/test-anubis-flip-wiring.sh
+              tests/stack/test-gen-route-access-env.sh
+              tests/stack/test-gen-stack-db-env.sh
+              tests/stack/test-headscale-local.sh
               tests/stack/test-mfa-flip-wiring.sh
               tests/stack/test-patch-stack-src.sh
+              tests/stack/test-route-access-reconcile.sh
               tests/workload-console/test-console-posture-and-inventory.sh
               tests/workload-console/test-workload-console.sh
           - part: ', cluster-manifest'
@@ -555,12 +812,25 @@ jobs:
           - part: ', tor-flip'
             suites: |
               tests/stack/test-tor-flip-wiring.sh
+          # 2026-10-30: the org release suite (scripts/release.sh, beta and stable, with
+          # 29 mutations) takes ~8 min serially; with it, the first leg (17 min on
+          # PR #839 with the beta-only suite) would near its 25-minute limit.
+          - part: ', release'
+            suites: |
+              tests/scripts/test-release-beta.sh
+          # 2026-11-11: the edge-ai-analysis image_url SSRF guard (CodeQL py/full-ssrf
+          # #9). It imports the service's own app.py, so this leg installs that image's
+          # pinned requirements; the other legs do not pay for numpy/scipy/Pillow.
+          - part: ', edge-ai-analysis'
+            requirements: specs/cluster/manifests/edge-ai-analysis/image/requirements.txt
+            suites: |
+              tests/scripts/test-edge-ai-analysis-ssrf.sh
     container:
       image: python:3.12-slim
     steps:
       - run: |
           apt-get update -qq
-          apt-get install -y --no-install-recommends git jq openssl perl procps make m4 openssh-client libarchive-tools passwd default-jre-headless
+          apt-get install -y --no-install-recommends git jq openssl perl procps make m4 openssh-client libarchive-tools passwd default-jre-headless squashfs-tools squashfs-tools-ng xz-utils attr
           pip install --quiet pyyaml
       - uses: actions/checkout@v4
       - name: trust the workspace
@@ -570,6 +840,13 @@ jobs:
         # other git-reading suites would quietly cover less. Explicit rather than
         # relying on actions/checkout doing it for us.
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: leg requirements
+        # Only a leg that names a requirements file installs it (the edge-ai-analysis
+        # leg). The path comes through env, never interpolated into the script text.
+        if: matrix.requirements
+        env:
+          LEG_REQUIREMENTS: ${{ matrix.requirements }}
+        run: pip install --quiet -r "$LEG_REQUIREMENTS"
       - name: preflight
         run: |
           # PREFLIGHT. Many of these suites SKIP their most valuable assertions when a
@@ -727,7 +1004,9 @@ jobs:
             tests/scripts/test-e2e-docker-base-url-parity.sh
             tests/scripts/test-e2e-enumeration-without-credentials.sh
             tests/scripts/test-e2e-reporter-shape.sh
+            tests/scripts/test-e2e-reporter-ingest.sh
             tests/scripts/test-e2e-toolchain-readiness.sh
+            tests/scripts/test-fe-template-route-parity.sh
           "
           # Accumulate. A bare `for t in ...; do bash "$t"; done` exits with the LAST
           # suite's status and silently forgives every earlier one — that is defect
@@ -770,7 +1049,7 @@ jobs:
       - run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends git jq openssl curl ca-certificates \
-            make m4 checkpolicy semodule-utils policycoreutils selinux-policy-dev
+            make m4 checkpolicy semodule-utils policycoreutils selinux-policy-dev attr
           pip install --quiet pyyaml
           # Pinned. An unpinned "latest" here would change what these suites assert
           # without a commit ever saying so.
@@ -778,12 +1057,31 @@ jobs:
             | tar -xz -C /tmp linux-amd64/helm
           mv /tmp/linux-amd64/helm /usr/local/bin/helm
           curl -fsSLo /usr/local/bin/kubectl https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl
+          # The binary's checksum is pinned HERE, not fetched next to it: a mirror that
+          # served a different v1.31.0 would otherwise verify against its own .sha256.
+          # (sha256 of kubectl v1.31.0 linux/amd64, dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl.sha256,
+          # re-measured 2026-11-05 on the downloaded binary.)
+          echo "7c27adc64a84d1c0cc3dcf7bf4b6e916cc00f3f576a2dbac51b318d926032437  /usr/local/bin/kubectl" | sha256sum -c -
           chmod +x /usr/local/bin/kubectl
       - uses: actions/checkout@v4
       - name: trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: preflight
         run: |
+          # tests/scripts/test-games-two-realms.sh (hugmesh-generator#848) is here, and
+          # NOT in the debian/python job, for curl + kubectl: it asks ghcr.io for the
+          # pinned backend tag's manifest and clones the hugmesh-games commit graph
+          # (curl), renders manifests/games the way ArgoCD will (kubectl kustomize) and
+          # runs the Casdoor render script (awk). In python:3.12-slim with the debian
+          # job's apt line it exits 2 on `FATAL: curl required` before asserting
+          # anything (run 41950923587, job 126994785328), so its online pin verifier had
+          # never once executed in CI. It also needs helm: it renders EVERY Application
+          # reachable from the roots the way argocd-repo-server would (kubectl kustomize,
+          # helm template for this repository's chart), nested and generated ones too,
+          # and judges the union by rendered namespace; it exits 2 without helm.
+          # MEASURED 2026-11-05 on a Linux host (helm v3.16.3, kubectl, curl, awk):
+          # 121 passed / 0 failed, rc=0, the online verifier and its five controls
+          # among them; the render cache keeps each negative control to one warm walk.
           # kubectl matters MORE than usual here: without it
           # tests/stack/test-mdm-manifests-render.sh exits 0 having rendered and
           # asserted nothing. If the download above ever silently fails, this job
@@ -801,8 +1099,11 @@ jobs:
           # test-optional-netpol-autosync.sh (#617) is here for kubectl kustomize: it
           # renders every git-served overlay the build's prune touched, and FAILS
           # without kubectl.
+          # test-gateway-vanity-domains.sh (hugmesh-generator#582) is here for helm:
+          # it renders the fe-gateway chart with `vanityDomains[i]` parameters exactly
+          # as ArgoCD does, and FAILS (never skips) without helm.
           missing=""
-          for b in bash jq openssl python3 git helm kubectl checkpolicy make; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
+          for b in bash jq openssl python3 git helm kubectl checkpolicy make curl awk; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
           [ -z "$missing" ] || { echo "::error::preflight: missing$missing — suites would silently skip"; exit 1; }
           python3 -c "import yaml" || { echo "::error::pyyaml missing"; exit 1; }
           echo "preflight ok"
@@ -811,6 +1112,7 @@ jobs:
         run: |
           SUITES="
             tests/scripts/test-selinux-policy-install.sh
+            tests/scripts/test-selinux-sysroot-labels.sh
             tests/scripts/test-selinux-auditallow-generator.sh
             tests/stack/test-gateway-mfa-env.sh
             tests/stack/test-mdm-manifests-render.sh
@@ -818,6 +1120,8 @@ jobs:
             tests/scripts/test-kind-tor.sh
             tests/scripts/test-tor-onion-ingress.sh
             tests/scripts/test-optional-netpol-autosync.sh
+            tests/scripts/test-gateway-vanity-domains.sh
+            tests/scripts/test-games-two-realms.sh
           "
           rc=0; failed=""; ran=0
           for t in $SUITES; do
@@ -831,6 +1135,242 @@ jobs:
             # pipeline stage killed, NOT a failed assertion), 137 is the OOM
             # killer, 124 the timeout. Without it every one of those looks
             # exactly like a guard that legitimately went red.
+            if bash "$t" </dev/null; then echo "PASS $t"; else
+              s=$?; echo "FAIL($s) $t"
+              case "$s" in
+                141) echo "::warning::$t exited 141 (SIGPIPE) — a pipeline stage was killed mid-write; this is NOT an assertion failure" ;;
+                137) echo "::warning::$t exited 137 (SIGKILL) — almost always the OOM killer on the runner" ;;
+                124) echo "::warning::$t exited 124 — it hit the timeout" ;;
+              esac
+              rc=1; failed="$failed $t($s)"
+            fi
+            echo "::endgroup::"
+            ran=$((ran+1))
+          done
+          echo "── ran $ran suite(s) ──"
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; }
+          exit $rc
+
+  docker:
+    name: shell suites (host docker)
+    runs-on: ubuntu-latest
+    # NO `container:` ON PURPOSE. The four jobs above run inside alpine:3,
+    # python:3.12-slim and node:24-alpine, where there is no docker daemon and no
+    # socket is mounted (that is why tests/casdoor/test-jwt-custom-token.sh sits in
+    # PREMERGE_UNGATED). tests/boot/test-gpu-worker-node-labels.sh runs the REAL
+    # keys-provision engine inside a kindest/node container (bash, jq and a real
+    # kubelet binary live there; --network none, no privileges) and exits 2 rather
+    # than passing when docker or the image is absent — which is a FAIL here, never a
+    # silent green. It therefore needs the runner host's own daemon, which
+    # ubuntu-latest ships. MEASURED 2026-10-29 on a Linux host with docker and the
+    # pinned image: 17 passed / 0 failed, rc=0. It joined the gate because it was the
+    # one suite on disk that nothing ran (check 3 and check 7b of
+    # tests/scripts/test-guard-integrity.sh both named it): it landed in 1abc9bf3 /
+    # 2ab3325f with neither this file nor .gitlab-ci.yml naming it.
+    # tests/device-registry/test-headscale-policy-fallback-live.sh runs the PINNED
+    # headscale and tailscale on a private --internal network against the deny-all
+    # policy keys-provision falls back to (cut from the real provision.sh): headscale
+    # starts on it, joining nodes get no self-advertised tag and an empty packet
+    # filter, and the owner spellings the old check missed ("TagOwners", a repeated
+    # tagOwners member) really grant tag:superadmin; controls show a granting policy
+    # is seen and that the text without its group is refused as an empty policy.
+    # Exits 2 (a failure here) without docker or an image. MEASURED 2026-11-11 on a
+    # Linux host with docker, images cached: 14 passed / 0 failed in 29 s at load
+    # average 45 (3.5 min at 75), and each of four mutations of the deny-all text or
+    # the owner check (an allow-all rule, no group, an owned tag:hugmesh, the old
+    # `.tagOwners` read) turned it red. It also checks keys-provision's config gate
+    # against the binary: over 18 config.yaml spellings, what `headscale serve` loads,
+    # what `headscale dumpConfig` reports and the gate's verdict must agree, and the
+    # real provision_headscale refuses stick configs that redirect the policy or name
+    # none, while with the gate off those sticks really grant tag:superadmin / run
+    # allow-all, and a refused config is set aside so a later restart cannot start it
+    # (the CP DNS rewrite is re-checked too). MEASURED 2026-11-11 with the gate: 96
+    # passed / 0 failed in about 2 min.
+    # tests/device-registry/test-headscale-tag-ownership.sh starts throwaway
+    # headscale 0.23.0 + tailscale 1.78.1 containers (and curlimages/curl as a
+    # LocalAPI client) on one private docker network, no published ports, and
+    # proves a node cannot self-advertise a server-forced tag (tag:superadmin,
+    # tag:dev_*, tag:mesh_*, tag:dom_*) while forced tags still apply. Missing
+    # docker or an image is a FAIL (exit 1), never a skip. MEASURED 2026-11-04 on
+    # a Linux host with docker: 25 passed / 0 failed in about 60 s.
+    # tests/device-registry/test-headscale-security-tag-live.sh runs the PINNED
+    # headscale (headscale/headscale:<HEADSCALE_VERSION>) and stock
+    # tailscale/tailscale:v<TAILSCALE_VERSION> clients on a private --internal
+    # network and proves a membership pre-auth key cannot self-assign
+    # tag:superadmin; it exits 2 (a failure here) when docker or an image is
+    # unavailable. MEASURED 2026-11-04 on a Linux host with docker: 13 passed /
+    # 0 failed in ~8 s, and 6 failed against the unfixed policy.
+    # tests/stack/test-stack-idp-exposure-live.sh (NEW-15) renders the real
+    # compose.local.yaml, starts casbin/casdoor:3.80.0 + postgres:16-alpine from that
+    # render under a throwaway project on a free port, and proves Casdoor refuses
+    # connections on the docker bridge gateway (the LAN view) and that the real
+    # seed-e2e.sh moves the built-in admin off the factory default. Exits 2 (a
+    # failure here) without docker. MEASURED 2026-11-11 on a Linux host with docker:
+    # 30 passed / 0 failed in 25 s (images cached) to ~3 min; against origin/main
+    # 39b953ad, 22 failed (incl. an admin session from the factory default via a
+    # non-loopback address).
+    # tests/device-registry/test-headscale-tag-minters-live.sh runs the same pinned
+    # headscale and tailscale with keys minted by the REAL minters: the whole
+    # keys-provision engine (inside the kindest/node image the gpu-labels suite
+    # above already pulls) from a keys-template-shaped stick, and the Studio's
+    # mint_preauth_key; then the real Layer-A apply path of gen-headscale-policy.sh
+    # and the real hugmesh-headscale-forcetags. Exit 2 (a failure here) when docker
+    # or an image is unavailable.
+    # tests/scripts/test-headscale-embedded-derp-live.sh runs the PINNED headscale on
+    # a private --internal network with the configs this repo ships (rendered by
+    # keys-provision's real provision_headscale_derp) and proves the mesh starts and
+    # relays with no internet: a negative control shows the old public-map-only
+    # config dies there with "initial DERPMap is empty", a stock client receives a
+    # map holding only the embedded region and a STUN answer, the public-map opt-in
+    # still starts offline, and two clients relay "via DERP" through the local
+    # stack's real tests/stack/tls-front/default.conf. Its section D drives the
+    # SHIPPED node path with nothing edited by hand: KEYS sticks from
+    # scripts/gen-provision-keys.sh (keytool + ssh-keygen + openssl, checked in the
+    # preflight below), keys-provision's own functions in a nicolaka/netshoot
+    # container sharing the node's network namespace, headscale serving HTTPS from
+    # the stick's mesh CA, and two clients on split --internal networks that relay
+    # "via DERP(hugmesh)" to an IP-literal node, plus a packet capture (zero lookups
+    # of a Tailscale name, with a positive control) and a worker without the CA that
+    # must not join. Exits 2 without docker or an image. MEASURED 2026-11-11 on a
+    # Linux host with docker, images cached: 43 passed / 0 failed in about 5 min.
+    # tests/scripts/test-mesh-control-headscale-start.sh STARTS the pinned headscale on
+    # the config keys-provision's own functions render from a Tor-mode pki stick made by
+    # scripts/gen-provision-keys.sh with NO --mesh-control-name (mesh control over Tor,
+    # docs/MESH-CONTROL-OVER-TOR.md): no stubbed resolver, server_url asserted to be the
+    # control name before headscale starts. Round 1's default (hs.<superdomain>) made
+    # headscale exit "server_url cannot contain the base_domain"; this suite's negative
+    # control is that pairing, and its other cells check keys-provision's clash rule
+    # against headscale's own verdict. It also reaches /key through the shipped relay's
+    # 7443 forward with only the mesh CA trusted, and joins a worker through its relay
+    # on the LAN path. No Tor, no internet (--internal networks). Exits 2 without docker
+    # or an image.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: preflight
+        run: |
+          # Fail here, loudly, rather than let the suite's own `exit 2` be the first
+          # sign that the runner image stopped shipping docker.
+          docker info >/dev/null 2>&1 || { echo "::error::preflight: no usable docker daemon — the suite would exit 2"; exit 1; }
+          command -v jq >/dev/null 2>&1 || { echo "::error::preflight: jq missing"; exit 1; }
+          # test-headscale-embedded-derp-live.sh section D runs scripts/gen-provision-keys.sh.
+          for t in keytool ssh-keygen openssl python3; do
+            command -v "$t" >/dev/null 2>&1 || { echo "::error::preflight: $t missing (gen-provision-keys.sh needs it)"; exit 1; }
+          done
+      - name: run suites
+        shell: bash
+        run: |
+          SUITES="
+            tests/boot/test-gpu-worker-node-labels.sh
+            tests/device-registry/test-headscale-policy-fallback-live.sh
+            tests/device-registry/test-headscale-tag-ownership.sh
+            tests/device-registry/test-headscale-security-tag-live.sh
+            tests/stack/test-stack-idp-exposure-live.sh
+            tests/device-registry/test-headscale-tag-minters-live.sh
+            tests/scripts/test-headscale-embedded-derp-live.sh
+            tests/scripts/test-mesh-control-headscale-start.sh
+          "
+          rc=0; failed=""; ran=0
+          for t in $SUITES; do
+            [ -f "$t" ] || { echo "::error::listed suite does not exist: $t"; rc=1; failed="$failed $t(MISSING)"; continue; }
+            echo "::group::$t"
+            if bash "$t" </dev/null; then echo "PASS $t"; else
+              s=$?; echo "FAIL($s) $t"
+              case "$s" in
+                2) echo "::error::$t exited 2 — it could not run at all (docker or the kindest/node image); that is a job failure, not a skip" ;;
+                141) echo "::warning::$t exited 141 (SIGPIPE) — a pipeline stage was killed mid-write; this is NOT an assertion failure" ;;
+                137) echo "::warning::$t exited 137 (SIGKILL) — almost always the OOM killer on the runner" ;;
+                124) echo "::warning::$t exited 124 — it hit the timeout" ;;
+              esac
+              rc=1; failed="$failed $t($s)"
+            fi
+            echo "::endgroup::"
+            ran=$((ran+1))
+          done
+          echo "── ran $ran suite(s) ──"
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; }
+          exit $rc
+
+  layer-a:
+    name: shell suites (layer-a cross-repo)
+    runs-on: ubuntu-latest
+    # The cross-repo leg of the Layer-A parity contract. The node-side renderer
+    # (specs/usr/sbin/gen-headscale-policy.sh) and hugmesh-admin-bff-api's dark
+    # HeadscaleAclCompiler (the ONLY policy writer after the #634 cut-over, decision
+    # 101 = B) are held to one shared golden; this job checks the BFF's copy is the
+    # same bytes as ours, that the renderer still emits it, and that neither copy
+    # gives a security tag an owner. No job ran that comparison before, and the BFF's
+    # copy kept the pre-#896 owners on tag:superadmin and tag:dev_* unseen.
+    #
+    # THE SIBLING IS PINNED, not main: a change on the BFF's main cannot turn this
+    # repo's pull requests red, and a pin bump is a reviewed edit here. Bump
+    # LAYERA_BFF_PIN (a full 40-hex commit of hugmesh/hugmesh-admin-bff-api) whenever
+    # the BFF side of the contract changes; the run-suites step asserts the checkout
+    # is that commit. The suite exits 1 (never 0, never 3) when the checkout is absent.
+    #
+    # WHAT THE PIN MAY BE: a commit on the BFF's main, or the head commit of a BFF
+    # pull request. A change to the shared golden has to land in both repositories,
+    # and the pull request here cannot be green until the BFF's copy exists, so the
+    # pin names the BFF pull request's head. It does NOT have to move when that pull
+    # request is squash-merged: GitHub keeps the head under refs/pull/<n>/head after
+    # the merge and after the branch is deleted, and serves it to the checkout's
+    # `fetch --depth=1 origin <sha>`. Seen on run 43168293125: #159's head 1fb23d8f
+    # was fetched 83 minutes after #159 was squash-merged as 0b5ba2ec, when no branch
+    # held it. This job compares bytes, not history, so moving the pin to the squash
+    # commit later changes nothing unless the squash changed a fixture. Two things DO
+    # need a pin bump: a further commit on the BFF pull request, and any later change
+    # to the BFF's compiler or fixtures. Never force-push a pinned BFF branch.
+    #
+    # THE PIN NOW: hugmesh-admin-bff-api#161's head (the compiler sources every ssh
+    # rule from tag:superadmin and emits the one :22 accept, like the renderer here).
+    # MEASURED 2026-11-11 in alpine:3 with this job's apk set and CI=true, against
+    # that commit: 24 passed / 0 failed in 9 s (its negative controls include three
+    # runs of test-layer-a-headscale-acl.sh on an absent or partial sibling). Against
+    # the previous pin 1fb23d8f and against hugmesh-admin-bff-api main 93460e29 (both
+    # carry the golden whose per-node ssh src is tag:hugmesh): 1 failed (the golden
+    # DIFFERS).
+    timeout-minutes: 10
+    container:
+      image: alpine:3
+    env:
+      LAYERA_BFF_PIN: 0163b9ebef31f2a02b79bd131aa44b36abfdace7
+    steps:
+      - run: apk add --no-cache bash coreutils diffutils gawk git grep jq openssl sed
+      - uses: actions/checkout@v4
+      - name: check out hugmesh-admin-bff-api at the pin
+        uses: actions/checkout@v4
+        with:
+          repository: hugmesh/hugmesh-admin-bff-api
+          ref: ${{ env.LAYERA_BFF_PIN }}
+          path: .layera-siblings/hugmesh-admin-bff-api
+          persist-credentials: false
+      - name: trust both checkouts
+        # Container jobs run as root against checkouts git considers foreign; without
+        # this, `git rev-parse HEAD` in the sibling fails and the pin check below
+        # cannot see which commit it got.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/.layera-siblings/hugmesh-admin-bff-api"
+      - name: preflight
+        run: |
+          missing=""
+          for b in bash jq openssl gawk cmp diff git; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
+          [ -z "$missing" ] || { echo "::error::preflight: missing$missing"; exit 1; }
+          head="$(git -C .layera-siblings/hugmesh-admin-bff-api rev-parse HEAD)"
+          [ "$head" = "$LAYERA_BFF_PIN" ] || { echo "::error::preflight: sibling HEAD $head is not LAYERA_BFF_PIN $LAYERA_BFF_PIN"; exit 1; }
+          echo "preflight ok: hugmesh-admin-bff-api at $head"
+      - name: run suites
+        shell: bash
+        run: |
+          export LAYERA_BFF_ROOT="$GITHUB_WORKSPACE/.layera-siblings/hugmesh-admin-bff-api"
+          export LAYERA_BFF_EXPECT_REF="$LAYERA_BFF_PIN"
+          SUITES="
+            tests/device-registry/test-layer-a-bff-fixture-identity.sh
+          "
+          rc=0; failed=""; ran=0
+          for t in $SUITES; do
+            [ -f "$t" ] || { echo "::error::listed suite does not exist: $t"; rc=1; failed="$failed $t(MISSING)"; continue; }
+            echo "::group::$t"
             if bash "$t" </dev/null; then echo "PASS $t"; else
               s=$?; echo "FAIL($s) $t"
               case "$s" in

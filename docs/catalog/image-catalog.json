@@ -2,19 +2,23 @@
   "archs": [
     {
       "id": "x86-64",
-      "label": "x86-64 (Intel/AMD PCs)"
+      "label": "x86-64 (Intel/AMD PCs)",
+      "selinux": true
     },
     {
       "id": "arm64",
-      "label": "ARM64 (single-board / edge devices)"
+      "label": "ARM64 (single-board / edge devices)",
+      "selinux": true
     },
     {
       "id": "armv7",
-      "label": "ARMv7 (32-bit \u2014 no aarch64 toolchain fit)"
+      "label": "ARMv7 (32-bit \u2014 no aarch64 toolchain fit)",
+      "selinux": true
     },
     {
       "id": "riscv64",
-      "label": "RISC-V 64 (no builder / no toolchain)"
+      "label": "RISC-V 64 (no SELinux; no builder yet)",
+      "selinux": false
     }
   ],
   "devices": [
@@ -46,15 +50,15 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
           },
           {
@@ -62,7 +66,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -132,15 +136,15 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
           },
           {
@@ -148,7 +152,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -233,7 +237,7 @@
       "family": "raspberry-pi",
       "id": "rpi5",
       "label": "Raspberry Pi 5",
-      "notes": "desktop client + cluster node (pki/be/fe) + plain generic server",
+      "notes": "desktop client + cluster node (pki/be/fe; omnibus on a 16 GB Pi 5 only) + plain generic server",
       "reason": "",
       "roles": {
         "cloud": [
@@ -244,16 +248,20 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
+          },
+          {
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
+            "role": "omnibus"
           },
           {
             "label": "Raspberry Pi 5 / 4 / 3 desktop \u2014 arm64 client (compose with --standalone for FDE, no mesh)",
@@ -279,7 +287,7 @@
       "family": "raspberry-pi",
       "id": "rpi4",
       "label": "Raspberry Pi 4 Model B",
-      "notes": "desktop client + cluster node (pki/be/fe) + plain generic server",
+      "notes": "desktop client + cluster node (pki/be/fe; omnibus on a 16 GB Pi 5 only) + plain generic server",
       "reason": "",
       "roles": {
         "cloud": [
@@ -290,15 +298,15 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
           },
           {
@@ -442,7 +450,7 @@
       "id": "orin-nano",
       "label": "NVIDIA Jetson Orin Nano [Super] devkit 8GB",
       "notes": "mesh-only: edge_ai / gpu-host / full / jetson-desktop",
-      "reason": "hardware validation pending (specs-jetson/README.md) \u2014 fail-loud preflight; mesh-only roles in ROLE_CHOICES; the builder blocks --encrypt-root; the l4t kernel-flavor build is a stub that hard-errors",
+      "reason": "hardware validation pending (specs-jetson/README.md) \u2014 fail-loud preflight; mesh-only roles in ROLE_CHOICES; no root-disk encryption: the builder refuses --encrypt-root, because the Orin firmware reads the boot config off the single boot+root partition; the l4t kernel flavour is not offered (the builder refuses it: NVIDIA's L4T kernel and CUDA userspace are EULA-gated downloads it does not fetch)",
       "roles": {
         "cloud": [],
         "mesh": [
@@ -451,7 +459,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -478,7 +486,7 @@
       "id": "orin-nano-4gb",
       "label": "NVIDIA Jetson Orin Nano devkit 4GB",
       "notes": "mesh-only: edge_ai / gpu-host / full / jetson-desktop",
-      "reason": "hardware validation pending (specs-jetson/README.md) \u2014 fail-loud preflight; mesh-only roles; no --encrypt-root; l4t kernel-flavor is a stub",
+      "reason": "hardware validation pending (specs-jetson/README.md) \u2014 fail-loud preflight; mesh-only roles; no root-disk encryption: the builder refuses --encrypt-root, because the Orin firmware reads the boot config off the single boot+root partition; the l4t kernel flavour is not offered (the builder refuses it: NVIDIA's L4T kernel and CUDA userspace are EULA-gated downloads it does not fetch)",
       "roles": {
         "cloud": [],
         "mesh": [
@@ -487,7 +495,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -514,7 +522,7 @@
       "id": "orin-nx-8gb",
       "label": "NVIDIA Jetson Orin NX 8GB (devkit carrier)",
       "notes": "mesh-only: edge_ai / gpu-host / full / jetson-desktop",
-      "reason": "hardware validation pending \u2014 additionally marked UNTESTED in the builder's own usage text; mesh-only roles; no --encrypt-root; l4t kernel-flavor is a stub",
+      "reason": "hardware validation pending \u2014 additionally marked UNTESTED in the builder's own usage text; mesh-only roles; no root-disk encryption: the builder refuses --encrypt-root, because the Orin firmware reads the boot config off the single boot+root partition; the l4t kernel flavour is not offered (the builder refuses it: NVIDIA's L4T kernel and CUDA userspace are EULA-gated downloads it does not fetch)",
       "roles": {
         "cloud": [],
         "mesh": [
@@ -523,7 +531,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -550,7 +558,7 @@
       "id": "orin-nx-16gb",
       "label": "NVIDIA Jetson Orin NX 16GB (devkit carrier)",
       "notes": "mesh-only: edge_ai / gpu-host / full / jetson-desktop",
-      "reason": "hardware validation pending \u2014 additionally marked UNTESTED in the builder's own usage text; mesh-only roles; no --encrypt-root; l4t kernel-flavor is a stub",
+      "reason": "hardware validation pending \u2014 additionally marked UNTESTED in the builder's own usage text; mesh-only roles; no root-disk encryption: the builder refuses --encrypt-root, because the Orin firmware reads the boot config off the single boot+root partition; the l4t kernel flavour is not offered (the builder refuses it: NVIDIA's L4T kernel and CUDA userspace are EULA-gated downloads it does not fetch)",
       "roles": {
         "cloud": [],
         "mesh": [
@@ -559,7 +567,7 @@
             "role": "backend-gpu"
           },
           {
-            "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
             "role": "omnibus"
           },
           {
@@ -585,8 +593,8 @@
       "family": "orange-pi",
       "id": "orange-pi-5-plus",
       "label": "Orange Pi 5 Plus",
-      "notes": "single 'orangepi5' role (FDE local desktop; board + flavor axes)",
-      "reason": "hardware validation pending (specs-orangepi5/README.md) \u2014 fail-loud preflight; single client-desktop role: the orangepi5 builder has no cluster-node role axis (extending it is a builder change, not a selection)",
+      "notes": "the 'orangepi5' light desktop (board + flavor axes) + cluster node pki/backend/frontend/omnibus (installer; RAM 4/8/16/32 GB; omnibus 16 GB+, backend 8 GB+)",
+      "reason": "hardware validation pending (specs-orangepi5/README.md) \u2014 fail-loud preflight; the light desktop plus the pki/backend/frontend/omnibus cluster node roles (EXPERIMENTAL; nodes are installer-only; omnibus needs 16 GB+ RAM, backend 8 GB+)",
       "roles": {
         "cloud": [
           {
@@ -594,7 +602,24 @@
             "role": "orangepi5"
           }
         ],
-        "mesh": [],
+        "mesh": [
+          {
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
+            "role": "pki"
+          },
+          {
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
+            "role": "backend"
+          },
+          {
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
+            "role": "frontend"
+          },
+          {
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
+            "role": "omnibus"
+          }
+        ],
         "standalone": [
           {
             "label": "Orange Pi 5 / 5 Plus arm64 standalone \u2014 EXPERIMENTAL (FDE local desktop; board + flavor)",
@@ -614,8 +639,8 @@
       "family": "orange-pi",
       "id": "orange-pi-5",
       "label": "Orange Pi 5",
-      "notes": "single 'orangepi5' role (FDE local desktop; board + flavor axes)",
-      "reason": "hardware validation pending (specs-orangepi5/README.md) \u2014 fail-loud preflight; single client-desktop role: the orangepi5 builder has no cluster-node role axis (extending it is a builder change, not a selection)",
+      "notes": "the 'orangepi5' light desktop (board + flavor axes) + cluster node pki/backend/frontend/omnibus (installer; RAM 4/8/16/32 GB; omnibus 16 GB+, backend 8 GB+)",
+      "reason": "hardware validation pending (specs-orangepi5/README.md) \u2014 fail-loud preflight; the light desktop plus the pki/backend/frontend/omnibus cluster node roles (EXPERIMENTAL; nodes are installer-only; omnibus needs 16 GB+ RAM, backend 8 GB+)",
       "roles": {
         "cloud": [
           {
@@ -623,7 +648,24 @@
             "role": "orangepi5"
           }
         ],
-        "mesh": [],
+        "mesh": [
+          {
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
+            "role": "pki"
+          },
+          {
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
+            "role": "backend"
+          },
+          {
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
+            "role": "frontend"
+          },
+          {
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
+            "role": "omnibus"
+          }
+        ],
         "standalone": [
           {
             "label": "Orange Pi 5 / 5 Plus arm64 standalone \u2014 EXPERIMENTAL (FDE local desktop; board + flavor)",
@@ -759,7 +801,7 @@
       "family": "orange-pi",
       "id": "orange-pi-4-lts",
       "label": "Orange Pi 4 LTS",
-      "notes": "single 'orangepi4-lts' light-desktop role (flavor axis only)",
+      "notes": "the 'orangepi4-lts' light desktop (flavor axis) + the frontend cluster node role (installer; EXPERIMENTAL). 4 GB RAM / 16 GB eMMC: no pki, backend or omnibus",
       "reason": "hardware validation pending (specs-orangepi4-lts/README.md) \u2014 fail-loud preflight; LIGHT DESKTOP (not an appliance: the mainline rk3399-orangepi DTB it boots has an enabled Mali-T860 GPU, enabled HDMI and both VOPs); no board axis (single-board platform \u2014 mainline ships one Orange Pi RK3399 DTB/defconfig for the whole 4/4B/4 LTS family); onboard GbE works via the SoC GMAC, and the boot chain is blob-free (mainline U-Boot TPL + mainline TF-A BL31)",
       "roles": {
         "cloud": [
@@ -768,7 +810,12 @@
             "role": "orangepi4-lts"
           }
         ],
-        "mesh": [],
+        "mesh": [
+          {
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
+            "role": "frontend"
+          }
+        ],
         "standalone": [
           {
             "label": "Orange Pi 4 LTS arm64 standalone LIGHT DESKTOP \u2014 EXPERIMENTAL (FDE local desktop; flavor only, single board)",
@@ -799,15 +846,15 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
           },
           {
@@ -845,15 +892,15 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
           },
           {
@@ -891,16 +938,20 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
+          },
+          {
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
+            "role": "omnibus"
           },
           {
             "label": "Raspberry Pi 5 / 4 / 3 desktop \u2014 arm64 client (compose with --standalone for FDE, no mesh)",
@@ -937,16 +988,20 @@
         ],
         "mesh": [
           {
-            "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+            "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "pki"
           },
           {
-            "label": "Backend node (x86 or Raspberry Pi 4/5)",
+            "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
             "role": "backend"
           },
           {
-            "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+            "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
             "role": "frontend"
+          },
+          {
+            "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
+            "role": "omnibus"
           },
           {
             "label": "Raspberry Pi 5 / 4 / 3 desktop \u2014 arm64 client (compose with --standalone for FDE, no mesh)",
@@ -970,21 +1025,9 @@
       "id": "rpi2",
       "label": "Raspberry Pi 2",
       "notes": "",
-      "reason": "INFEASIBLE: 32-bit ARMv7 \u2014 the whole rpi5 toolchain is aarch64-only (#351 verdict)",
+      "reason": "INFEASIBLE: 32-bit ARMv7 \u2014 the rpi5 builder (build-rpi5-stage4.sh) and its whole cross toolchain are aarch64-only",
       "roles": {},
       "soc": "Broadcom BCM2836 (4x Cortex-A7, 32-bit)",
-      "status": "unsupported"
-    },
-    {
-      "arch": "arm64",
-      "config_axes": null,
-      "family": "raspberry-pi",
-      "id": "rpi6",
-      "label": "\"Raspberry Pi 6\"",
-      "notes": "",
-      "reason": "DOES NOT EXIST \u2014 the latest shipping Raspberry Pi is the Pi 5 (#351 verdict); listed so the request dies honestly",
-      "roles": {},
-      "soc": "does not exist",
       "status": "unsupported"
     },
     {
@@ -1006,7 +1049,7 @@
       "id": "opi2",
       "label": "Orange Pi 2",
       "notes": "",
-      "reason": "INFEASIBLE: 32-bit ARMv7 \u2014 the aarch64-only toolchain blocker (#351 verdict)",
+      "reason": "INFEASIBLE: 32-bit ARMv7 \u2014 every Orange Pi builder here cross-compiles for aarch64 only",
       "roles": {},
       "soc": "Allwinner H3 (4x Cortex-A7, 32-bit)",
       "status": "unsupported"
@@ -1018,7 +1061,7 @@
       "id": "opi3",
       "label": "Orange Pi 3 (non-LTS)",
       "notes": "",
-      "reason": "the LTS revision now has its own platform (orangepi3-lts / specs-orangepi3-lts, which ironically boots THIS board's own mainline DTB/defconfig \u2014 mainline has no -lts variant), so promoting the non-LTS board is a validation task, not a builder task \u2014 but its board row (AP6256 radio, 1/2GB RAM SKUs, PCIe) is unverified against that recipe and is not claimed until a real board proves it (#351 honesty rule)",
+      "reason": "the LTS revision has its own platform (orangepi3-lts / specs-orangepi3-lts), which boots THIS board's own mainline DTB and U-Boot defconfig (mainline has no -lts variant), so promoting the non-LTS board is a validation task, not a builder task. Its board row (AP6256 radio, 1/2 GB RAM SKUs, PCIe) is unverified against that recipe, so it is not claimed until a real board proves it",
       "roles": {},
       "soc": "Allwinner H6 (4x Cortex-A53)",
       "status": "unsupported"
@@ -1030,7 +1073,7 @@
       "id": "opi4",
       "label": "Orange Pi 4",
       "notes": "",
-      "reason": "the LTS revision now has its own platform (orangepi4-lts / specs-orangepi4-lts, which boots THIS board's own mainline DTB and U-Boot defconfig \u2014 mainline has no -lts variant of either), so promoting the non-LTS board is a validation task, not a builder task. Its board row (no onboard eMMC, differing RAM SKUs) is unverified against that recipe and is not claimed until a real board proves it (#351 honesty rule)",
+      "reason": "the LTS revision has its own platform (orangepi4-lts / specs-orangepi4-lts), which boots THIS board's own mainline rk3399-orangepi DTB and orangepi-rk3399_defconfig (mainline has no -lts variant of either), so promoting the non-LTS board is a validation task, not a builder task. Its board row (no onboard eMMC, differing RAM SKUs) is unverified against that recipe, so it is not claimed until a real board proves it",
       "roles": {},
       "soc": "Rockchip RK3399 (2x Cortex-A72 + 4x Cortex-A53)",
       "status": "unsupported"
@@ -1042,7 +1085,7 @@
       "id": "opi4-pro",
       "label": "Orange Pi 4 Pro",
       "notes": "",
-      "reason": "UNCONFIRMED SKU \u2014 folds into the Orange Pi 4 verdict only IF proven RK3399 (#351). If proven, it would ride the orangepi4-lts platform rather than needing a new builder",
+      "reason": "UNCONFIRMED SKU \u2014 nothing in tree confirms its SoC. Only if it is proven RK3399 does it fold into the Orange Pi 4 row, riding the orangepi4-lts platform rather than needing a new builder",
       "roles": {},
       "soc": "unconfirmed SKU",
       "status": "unsupported"
@@ -1078,7 +1121,7 @@
       "id": "opi6",
       "label": "Orange Pi 6 / 6 Plus",
       "notes": "",
-      "reason": "2025 SoC on a vendor-BSP/out-of-tree stack \u2014 no trustworthy mainline u-boot/kernel/DTB to build a recipe against (#351 verdict)",
+      "reason": "2025 SoC on a vendor-BSP/out-of-tree stack \u2014 no trustworthy mainline U-Boot, kernel or DTB to build a recipe against",
       "roles": {},
       "soc": "CIX Sky1 (CD8180)",
       "status": "unsupported"
@@ -1162,7 +1205,7 @@
       "id": "rk3588-generic",
       "label": "Generic RK3588 mini-PCs (Khadas Edge2, Mekotronics, no-name boxes)",
       "notes": "",
-      "reason": "vendor/unknown boot chains \u2014 no verifiable mainline u-boot defconfig + DTB pair per device; each needs individual verification before even EXPERIMENTAL (#351: generic RK3588 mini-PCs not added)",
+      "reason": "vendor/unknown boot chains \u2014 no verifiable mainline U-Boot defconfig + DTB pair per device; each needs individual verification before even EXPERIMENTAL",
       "roles": {},
       "soc": "Rockchip RK3588 (vendor boot chains)",
       "status": "unsupported"
@@ -1174,7 +1217,7 @@
       "id": "rk3399-generic",
       "label": "Generic RK3399 boards (Rock Pi 4, NanoPi M4, ...)",
       "notes": "",
-      "reason": "same RK3399 blocker as the Orange Pi 4: the RK3588 recipe is not reusable \u2014 a new builder would be required",
+      "reason": "each board needs its own boot chain: the one RK3399 builder here (orangepi4-lts) accepts a single board and is pinned to the Orange Pi's rk3399-orangepi DTB and orangepi-rk3399_defconfig. A Rock Pi 4 or NanoPi M4 needs its own mainline U-Boot defconfig + DTB pair wired in and validated before even EXPERIMENTAL",
       "roles": {},
       "soc": "Rockchip RK3399",
       "status": "unsupported"
@@ -1599,7 +1642,7 @@
     "mesh": [
       {
         "image_class": "node",
-        "label": "PKI node \u2014 cluster certificate authority (x86 or Raspberry Pi 4/5)",
+        "label": "PKI node \u2014 cluster certificate authority (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
         "platforms": [
           {
             "axes": {},
@@ -1613,13 +1656,25 @@
               ]
             },
             "platform": "rpi5"
+          },
+          {
+            "axes": {
+              "board": [
+                "orange-pi-5-plus",
+                "orange-pi-5"
+              ],
+              "flavor": [
+                "installer"
+              ]
+            },
+            "platform": "orangepi5"
           }
         ],
         "role": "pki"
       },
       {
         "image_class": "node",
-        "label": "Backend node (x86 or Raspberry Pi 4/5)",
+        "label": "Backend node (x86, Raspberry Pi 4/5, or Orange Pi 5 \u2014 EXPERIMENTAL)",
         "platforms": [
           {
             "axes": {},
@@ -1633,13 +1688,25 @@
               ]
             },
             "platform": "rpi5"
+          },
+          {
+            "axes": {
+              "board": [
+                "orange-pi-5-plus",
+                "orange-pi-5"
+              ],
+              "flavor": [
+                "installer"
+              ]
+            },
+            "platform": "orangepi5"
           }
         ],
         "role": "backend"
       },
       {
         "image_class": "node",
-        "label": "Frontend node (x86 or Raspberry Pi 4/5)",
+        "label": "Frontend node (x86, Raspberry Pi 4/5, or Orange Pi 5 / 4 LTS \u2014 EXPERIMENTAL)",
         "platforms": [
           {
             "axes": {},
@@ -1653,6 +1720,26 @@
               ]
             },
             "platform": "rpi5"
+          },
+          {
+            "axes": {
+              "board": [
+                "orange-pi-5-plus",
+                "orange-pi-5"
+              ],
+              "flavor": [
+                "installer"
+              ]
+            },
+            "platform": "orangepi5"
+          },
+          {
+            "axes": {
+              "flavor": [
+                "installer"
+              ]
+            },
+            "platform": "orangepi4-lts"
           }
         ],
         "role": "frontend"
@@ -1681,7 +1768,7 @@
       },
       {
         "image_class": "node",
-        "label": "Omnibus \u2014 every cluster role on one node (x86, or Jetson Orin \u2014 EXPERIMENTAL)",
+        "label": "Omnibus \u2014 every cluster role on one node (x86; Raspberry Pi 5 or Orange Pi 5 with 16 GB+ RAM; Jetson Orin / Orange Pi \u2014 EXPERIMENTAL)",
         "platforms": [
           {
             "axes": {},
@@ -1697,6 +1784,26 @@
               ]
             },
             "platform": "jetson"
+          },
+          {
+            "axes": {
+              "board": [
+                "rpi5"
+              ]
+            },
+            "platform": "rpi5"
+          },
+          {
+            "axes": {
+              "board": [
+                "orange-pi-5-plus",
+                "orange-pi-5"
+              ],
+              "flavor": [
+                "installer"
+              ]
+            },
+            "platform": "orangepi5"
           }
         ],
         "role": "omnibus"

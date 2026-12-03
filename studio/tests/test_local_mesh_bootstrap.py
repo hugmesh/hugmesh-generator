@@ -96,10 +96,16 @@ def test_plan_points_to_go_live_for_public_exposure(tmp_path):
 
 
 def test_plan_tor_on_reports_onion_not_go_live_for_public(tmp_path):
-    # With Tor already enabled the public step is already satisfied — do not tell the
-    # operator to run Go Live for an onion they already have.
+    # With Tor already enabled on a TEST mesh the address starts with the mesh — do not
+    # tell the operator to run Go Live for an onion they already have. #654 (D1, D14)
+    # replaced 'Public ... already ON' with what a Tor address IS: a way in that opens
+    # no public port; the public flip is a separate thing.
     p = _boot(tmp_path, env="test", with_tor=True).plan()
-    assert "already ON — the Tor v3 .onion" in p
+    assert "already ON" not in p
+    assert "A Tor address is another way in" in p
+    assert "starts with this mesh" in p
+    assert "opens no public port" in p
+    assert "Open public ports 80 and 443" in p
 
 
 def test_plan_flags_prod_blockers(tmp_path):
@@ -107,6 +113,35 @@ def test_plan_flags_prod_blockers(tmp_path):
     assert "BLOCKERS" in p
     assert "cluster domain" in p.lower()
     assert "auth key" in p.lower()
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_prod_apex_plan_names_no_domain_and_no_issuer(tmp_path, blank):
+    """GUI-21: a prod plan with no public apex printed ``Domain: hugmesh.net`` and
+    ``Issuer: https://id.hugmesh.net`` (resolved_domain()'s brand fallback) right above
+    the blocker saying no domain was given, and its overlay section said "SKIPPED —
+    the platform still comes up fully without a tailnet" above the blocker saying
+    prod refuses without a key. The header and the overlay line must agree with the
+    blockers; nothing in the plan may name the brand default as this mesh's domain."""
+    for own in ((), ("team.example",)):        # the own-Casdoor block names the issuer too
+        p = _boot(tmp_path, env="prod", cluster_domain=blank,
+                  own_idp_domains=own).plan()
+        lines = p.splitlines()
+        assert "Domain:     (not set — required in prod)" in lines, p
+        assert not [ln for ln in lines if ln.startswith("Issuer:")], p
+        assert boot_mod.DEFAULT_DOMAIN not in p, p
+        assert "NOT SET — prod requires a tailnet/headscale auth key;" in lines[
+            lines.index("(3) MESH OVERLAY (hugmesh-mesh compose project, tailscale):") + 1]
+        assert "comes up fully without a tailnet" not in p
+        assert "BLOCKERS" in p
+    # a prod mesh WITH its apex, and a test mesh, keep exactly the header they had
+    pd = _boot(tmp_path, env="prod", cluster_domain="e.com").plan().splitlines()
+    assert "Domain:     e.com" in pd and "Issuer:     https://id.e.com" in pd
+    t = _boot(tmp_path, env="test").plan().splitlines()
+    assert (f"Domain:     {boot_mod.DEFAULT_DOMAIN}  (brand default; not a public "
+            "issuer in test)") in t
+    assert "Issuer:     http://localhost:8000" in t
+    assert "      SKIPPED — LAN-only (no TS_AUTHKEY); the from-scratch" in t
 
 
 def test_plan_accounts_for_every_row_the_services_table_shows(tmp_path):

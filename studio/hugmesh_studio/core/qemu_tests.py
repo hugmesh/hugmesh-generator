@@ -40,9 +40,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .platform_info import wsl_docker_remedy
-from . import proc_group
+from . import platform_info, proc_group, session_locations
 
-#: Where the builders drop per-session artifact dirs, relative to the generator repo.
+
+def native_blocker() -> str:
+    """WHY the QEMU lanes cannot run in a native Windows Studio, "" elsewhere. Every
+    lane is a bash script (run-qemu-docker.sh, run-qemu-e2e.sh); the page used to gate
+    them on Docker alone, so on Windows the buttons were live and failed at spawn."""
+    return platform_info.native_windows_blocker(
+        "QEMU device tests and mesh emulation", runs="bash scripts")
+
+#: Where the builders drop per-session artifact dirs, relative to the generator repo,
+#: when no other output folder was chosen. It is the FIRST place searched, not the
+#: only one: core/session_locations.py owns the full list (every folder a build ever
+#: wrote a session into, plus the live config's).
 SESSIONS_SUBDIR = os.path.join("out", "sessions")
 #: The host-side runner this module drives.
 RUNNER_SCRIPT = os.path.join("tests", "qemu", "run-qemu-docker.sh")
@@ -180,6 +191,14 @@ class BuildSession:
     def platforms(self) -> list[str]:
         return sorted({r.platform for r in self.rows})
 
+    @property
+    def location(self) -> str:
+        """The OUTPUT FOLDER this session lives in (``<out>`` of ``<out>/sessions/<id>``),
+        or the session's own parent for a hand-picked folder of any other shape. What a
+        picker shows so two sessions in two folders are never mistaken for each other."""
+        return (session_locations.root_of(self.path)
+                or os.path.dirname(os.path.normpath(self.path)))
+
     def summary(self) -> str:
         """One line for a picker: what this session can actually be tested with."""
         if not self.rows:
@@ -234,8 +253,8 @@ def _split_artifact_name(basename: str, brand: str = "") -> list[str] | None:
     ``brand``, when given (:func:`declared_brand`), is the session's own declared
     brand: a leading ``<brand>-`` is then removed as ONE field however many
     hyphens it spells, so field 1 is the platform for a hyphenated brand too. The
-    trailing "-" matters — brand "snap" must not swallow the head of
-    ``snapdragon-…``. With no declared brand the split is purely positional, which
+    trailing "-" matters — brand "exam" must not swallow the head of
+    ``example-…``. With no declared brand the split is purely positional, which
     is right for every brand that holds no hyphen (hugmesh, sdhm, gentoo).
     """
     name = basename
@@ -440,48 +459,57 @@ def expected_image_count(session_path: str) -> int:
     return len(images) if isinstance(images, list) else 0
 
 
-def discover_sessions(generator_dir: str, *, only_with_images: bool = True) -> list[BuildSession]:
-    """Build sessions under ``out/sessions/``, newest first.
+def discover_sessions(generator_dir: str, *, only_with_images: bool = True,
+                      extra_roots=()) -> list[BuildSession]:
+    """Build sessions in EVERY known output folder, newest first.
+
+    The folders are ``<generator>/out``, then ``extra_roots`` (a page passes the live
+    config's output folder), then every folder the per-user registry and the session
+    records name (core/session_locations.py). Before that module, only
+    ``<generator>/out/sessions`` was scanned, so a session built into any other folder
+    was listed on the Sessions page and invisible to every emulation path.
 
     A session dir is minted when a build STARTS, so many hold no artifacts at
     all; ``only_with_images`` keeps those out of a picker whose every entry is
     supposed to be runnable.
     """
-    root = os.path.join(generator_dir, SESSIONS_SUBDIR)
-    if not os.path.isdir(root):
-        return []
-
     sessions: list[BuildSession] = []
-    try:
-        names = os.listdir(root)
-    except OSError:
-        return []
-
-    for name in names:
-        path = os.path.join(root, name)
-        if not os.path.isdir(path):
-            continue
+    seen: set[str] = set()
+    for root in session_locations.sessions_dirs(generator_dir, extra_roots):
         try:
-            mtime = os.path.getmtime(path)
+            names = os.listdir(root)
         except OSError:
-            mtime = 0.0
-        session = BuildSession(path=path, name=name, rows=discover_rows(path), mtime=mtime,
-                               expected_images=expected_image_count(path))
-        if only_with_images and not session.has_images:
             continue
-        sessions.append(session)
+        for name in names:
+            path = os.path.join(root, name)
+            if not os.path.isdir(path):
+                continue
+            key = os.path.normcase(os.path.realpath(path))
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                mtime = 0.0
+            session = BuildSession(path=path, name=name, rows=discover_rows(path),
+                                   mtime=mtime, expected_images=expected_image_count(path))
+            if only_with_images and not session.has_images:
+                continue
+            sessions.append(session)
 
     sessions.sort(key=lambda s: s.mtime, reverse=True)
     return sessions
 
 
-def newest_session(generator_dir: str) -> BuildSession | None:
+def newest_session(generator_dir: str, *, extra_roots=()) -> BuildSession | None:
     """The newest session that actually holds images, or None."""
-    sessions = discover_sessions(generator_dir, only_with_images=True)
+    sessions = discover_sessions(generator_dir, only_with_images=True,
+                                 extra_roots=extra_roots)
     return sessions[0] if sessions else None
 
 
-def default_session(generator_dir: str) -> BuildSession | None:
+def default_session(generator_dir: str, *, extra_roots=()) -> BuildSession | None:
     """The session a picker should preselect: the newest COMPLETE one.
 
     A partial session (a build that aborted mid-fleet) still LISTS — its images are
@@ -490,7 +518,8 @@ def default_session(generator_dir: str) -> BuildSession | None:
     was configured. When every session with images is partial, the newest of them
     is still the answer: runnable-with-a-badge beats nothing.
     """
-    sessions = discover_sessions(generator_dir, only_with_images=True)
+    sessions = discover_sessions(generator_dir, only_with_images=True,
+                                 extra_roots=extra_roots)
     for session in sessions:
         if not session.is_partial:
             return session
@@ -534,6 +563,11 @@ class QemuRunOptions:
     #: command preview and its spawn, and it can only emit what it knows about.
     #: Distinct from ``keep`` above, which only preserves per-run scratch dirs.
     keep_alive: bool = False
+    #: BOOT FROM A SAVE: ``(label, save.qcow2)`` pairs, the runner's repeatable
+    #: ``--boot-save LABEL=QCOW2``. Empty (the default) emits nothing. Non-empty
+    #: also means "boot ONLY these rows" — the runner drops every row no pair names
+    #: (a fleet mixing resumed and fresh nodes is refused there, not here).
+    boot_saves: tuple[tuple[str, str], ...] = ()
 
 
 def runner_command(generator_dir: str, opts: QemuRunOptions) -> list[str]:
@@ -574,6 +608,8 @@ def runner_command(generator_dir: str, opts: QemuRunOptions) -> list[str]:
         cmd.append("--keep")
     if opts.keep_alive:
         cmd.append("--keep-alive")
+    for label, save in opts.boot_saves:
+        cmd += ["--boot-save", f"{label}={save}"]
     return cmd
 
 
@@ -633,7 +669,8 @@ def results_summary(results: list[dict]) -> tuple[int, int, int]:
 DOCKER_PROBE_TIMEOUT_S = 4.0
 
 
-def docker_available(timeout_s: float = 15.0) -> tuple[bool, str]:
+def docker_available(timeout_s: float = 15.0,
+                     osname: str | None = None) -> tuple[bool, str]:
     """Whether this host can run the containerized harness at all.
 
     The Studio must say so up-front rather than let the operator configure a run
@@ -644,20 +681,28 @@ def docker_available(timeout_s: float = 15.0) -> tuple[bool, str]:
     daemon on the Windows side and exposes it per distro through a checkbox. So the
     WSL remedy REPLACES the generic advice rather than being appended to it — sending
     the operator to `systemctl start docker` in a distro that has no such unit is how
-    an unhelpful message becomes a wrong one.
+    an unhelpful message becomes a wrong one. Native Windows is the same trap one
+    level up: the daemon IS Docker Desktop, and Windows has no 'docker' group to join
+    (Docker Desktop's is docker-users), so it gets its own sentence. ``osname`` is
+    ``os.name`` unless a test passes another.
     """
+    native = (osname or os.name) == "nt"
     try:
         proc = subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True, timeout=timeout_s)
     except FileNotFoundError:
-        wsl = wsl_docker_remedy()
-        return False, ("docker was not found on PATH." + (" " + wsl if wsl else ""))
+        fix = wsl_docker_remedy() or ("Install Docker Desktop and start it."
+                                      if native else "")
+        return False, ("docker was not found on PATH." + (" " + fix if fix else ""))
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"could not run docker: {exc}"
     if proc.returncode != 0:
         wsl = wsl_docker_remedy()
         if wsl:
             return False, "cannot talk to the docker daemon. " + wsl
+        if native:
+            return False, ("cannot talk to the docker daemon: start Docker Desktop and "
+                           "wait until it says it is running.")
         return False, ("cannot talk to the docker daemon — is it running, and is "
                        "your user in the 'docker' group?")
     return True, "docker is available."
@@ -707,6 +752,11 @@ class QemuTestRunner:
     def run(self, opts: QemuRunOptions,
             on_line: Callable[[str], None] | None = None) -> int:
         """Run the matrix, calling ``on_line`` per output line. Returns the exit code."""
+        blocker = native_blocker()
+        if blocker:
+            if on_line:
+                on_line(f"!! {blocker}")
+            return 2
         cmd = runner_command(self.generator_dir, opts)
         if on_line:
             on_line(f"$ {command_string(self.generator_dir, opts)}")

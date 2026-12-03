@@ -1,0 +1,5 @@
+# Fixups for failures measured on the first full builds against the freshest tree.
+# See env/openssl4-engine-stubs.conf and env/no-buildpkg.conf for the cause of each.
+dev-embedded/u-boot-tools openssl4-engine-stubs.conf
+sys-block/parted          no-buildpkg.conf
+media-fonts/noto       no-buildpkg.conf

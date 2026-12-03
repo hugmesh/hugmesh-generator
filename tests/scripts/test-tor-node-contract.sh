@@ -91,6 +91,10 @@ for t in basename cat chmod cmp cp date dirname install mkdir mktemp mv rm sort 
     p="$(command -v "${t}")" || { echo "FAIL host lacks ${t}"; exit 1; }
     ln -s "${p}" "${TOOLS}/${t}"
 done
+# setsid (util-linux) is what the boot oneshot detaches its export waiter with; the
+# agent falls back to a trap+exec subshell without it, and the legs below hold
+# either way.
+p="$(command -v setsid 2>/dev/null)" && ln -s "${p}" "${TOOLS}/setsid"
 STUB="${WORK}/stub"; mkdir -p "${STUB}"
 # rc-service: logs its argv; `status` exits with the code in $STATE_DIR/status,
 # `reload` with the one in $STATE_DIR/reload (default 0), everything else 0.
@@ -106,6 +110,7 @@ EOF
 cat > "${STUB}/tor" <<'EOF'
 #!/bin/bash
 echo "$*" >> "${STATE_DIR}/tor.log"
+echo "tor $*" >> "${STATE_DIR}/seq.log"
 exit "$(cat "${STATE_DIR}/verify" 2>/dev/null || echo 0)"
 EOF
 cat > "${STUB}/id" <<'EOF'
@@ -113,7 +118,9 @@ cat > "${STUB}/id" <<'EOF'
 [ -f "${STATE_DIR}/no-tor-user" ] && exit 1
 exit 0
 EOF
-printf '#!/bin/bash\nexit 0\n' > "${STUB}/chown"
+# chown: records its argv in the shared sequence log (with tor's), so a leg can
+# tell WHAT was handed to tor:tor and whether that happened BEFORE the verify.
+printf '#!/bin/bash\necho "chown $*" >> "${STATE_DIR}/seq.log"\nexit 0\n' > "${STUB}/chown"
 # sleep: logs each call; with $STATE_DIR/mint-at = N and $STATE_DIR/mint-file = PATH,
 # the Nth sleep writes ONION_LATE into PATH — tor minting a key mid-wait.
 cat > "${STUB}/sleep" <<'EOF'
@@ -194,6 +201,22 @@ ls "${R}/etc/tor/" | grep -F 'torrc.hugmesh.' >/dev/null && bad "A1 a candidate 
     && ok "A1 HiddenServiceDir + DataDirectory are 0700 (Tor refuses a group/world-readable HS dir)" \
     || bad "A1 state dir modes: hs='$(mode_of "${R}/var/lib/tor/hugmesh-onion")' data='$(mode_of "${R}/var/lib/tor/data")', want 700"
 
+# A1b — the DataDirectory's PARENT. An ARM image packed with every owner forced to
+# root shipped /var/lib/tor root:root 0750; tor setuids to `tor` before checking its
+# DataDirectory, so `tor --verify-config` failed and tor never started (2026-11-04,
+# reproduced with the image's own tor under qemu-user). The agent must hand
+# /var/lib/tor to tor:tor at the ebuild's 0750, and do it BEFORE the verify.
+_seq="$(cat "${STATE_DIR}/seq.log" 2>/dev/null)"
+_n_own="$(printf '%s\n' "${_seq}" | grep -n -x -F "chown tor:tor ${R}/var/lib/tor" | head -1 | cut -d: -f1)"
+_n_ver="$(printf '%s\n' "${_seq}" | grep -n -F -- "tor --verify-config" | head -1 | cut -d: -f1)"
+[ -n "${_n_own}" ] && ok "A1b /var/lib/tor itself (the DataDirectory's parent) is chowned tor:tor" \
+    || { bad "A1b /var/lib/tor was never chowned tor:tor — a root-owned parent makes tor refuse its DataDirectory"; printf '%s\n' "${_seq}" | sed 's/^/      | /'; }
+[ -n "${_n_own}" ] && [ -n "${_n_ver}" ] && [ "${_n_own}" -lt "${_n_ver}" ] \
+    && ok "A1b ...and before the candidate is verified (the verify runs as tor and needs it)" \
+    || bad "A1b the /var/lib/tor chown (line ${_n_own:-none}) does not precede the verify (line ${_n_ver:-none})"
+[ "$(mode_of "${R}/var/lib/tor")" = 750 ] && ok "A1b /var/lib/tor is 0750 (net-vpn/tor's fperms)" \
+    || bad "A1b /var/lib/tor mode is '$(mode_of "${R}/var/lib/tor")', want 750"
+
 # A2 — the same node again, tor running, nothing changed: a pure no-op.
 : > "${STATE_DIR}/rc.log"; echo 0 > "${STATE_DIR}/status"
 cp "${R}/etc/tor/torrc" "${WORK}/a2.before"; run_agent
@@ -217,7 +240,10 @@ hasnt "$(rc_log)" "restart" && hasnt "$(rc_log)" "tor start" \
 # A4 — reload refused by OpenRC: fall back to SIGHUP on the pidfile's pid.
 fresh_root a4; echo 0 > "${STATE_DIR}/status"; echo 1 > "${STATE_DIR}/reload"
 HUP_MARK="${WORK}/a4.hup"
-bash -c 'trap "echo got > '"${HUP_MARK}"'; exit 0" HUP; while :; do sleep 0.1; done' &
+# env --default-signal=HUP: a suite started under `nohup`, or from a detached/backgrounded
+# harness, inherits SIGHUP as IGNORED, and bash cannot trap a signal that was ignored on
+# entry -- so the stand-in daemon below would never see the agent's HUP and A4 failed.
+env --default-signal=HUP bash -c 'trap "echo got > '"${HUP_MARK}"'; exit 0" HUP; while :; do sleep 0.1; done' &
 HUP_PID=$!
 mkdir -p "${R}/run/tor"; echo "${HUP_PID}" > "${R}/run/tor/tor.pid"
 run_agent
@@ -306,14 +332,54 @@ n_other="$(grep -c -v -F -- '--verify-config' "${STATE_DIR}/tor.log" 2>/dev/null
 
 # A11 — BOOT ONESHOT, first boot (tor stopped, no key yet): write the torrc, but never
 # `rc-service tor start` (a nested start waits on this oneshot's own OpenRC lock for
-# 60 s — tor is `iafter` it) and never wait for a hostname a stopped tor cannot mint.
-fresh_cold a11; echo 3 > "${STATE_DIR}/status"; run_boot
+# 60 s — tor is `iafter` it) and never wait IN the oneshot for a hostname a stopped
+# tor cannot mint. Instead it leaves a detached export WAITER behind (2026-11-04:
+# before it, the first export was the @reboot cron's run after `sleep 90`, and the
+# QEMU proof run graded both rpi5 nodes "no v3 onion" for their first minutes).
+# The waiter polls through the same stubbed `sleep`; mint-at=2 makes the second poll
+# mint the key, so a deterministic "tor minted it while the waiter was polling".
+# The oneshot's own exit must not wait on it: its sleeps happen AFTER run_boot
+# returns (the waiter is still running when the oneshot's rc is read).
+fresh_cold a11; echo 3 > "${STATE_DIR}/status"
+echo 2 > "${STATE_DIR}/mint-at"; echo "${R}/var/lib/tor/hugmesh-onion/hostname" > "${STATE_DIR}/mint-file"
+HUGMESH_TOR_EXPORT_WAIT_TRIES=6 run_boot
 [ "${AGENT_RC}" -eq 0 ] && has "$(torrc)" "HiddenServicePort 443 ${REG_UP}" && ok "A11 boot oneshot: verified torrc written, exit 0" || bad "A11 boot oneshot: rc=${AGENT_RC}, torrc missing"
 [ "$(rc_log)" = "tor status" ] && ok "A11 boot oneshot + stopped tor -> only 'rc-service tor status' (no nested start: OpenRC starts tor next)" \
     || bad "A11 boot oneshot made service calls: $(rc_log | tr '\n' ';')"
-[ ! -e "${STATE_DIR}/sleep.log" ] && ok "A11 boot oneshot: no hostname wait on a stopped tor (no 20 s on the boot path)" || bad "A11 boot oneshot slept $(grep -c . "${STATE_DIR}/sleep.log") time(s) on a stopped tor"
 has "$(agent_log)" "leaves the start to OpenRC" && ok "A11 boot oneshot logs why it did not start tor" || bad "A11 no log line for the deferred start"
-[ ! -e "${R}/var/lib/hugmesh/tor/hostname" ] && ok "A11 nothing exported before a key exists (the @reboot cron run exports it)" || bad "A11 exported a hostname that does not exist"
+has "$(agent_log)" "export waiter pid" && ok "A11 boot oneshot leaves a detached export waiter behind and logs its pid + bound" || bad "A11 no export waiter spawned on a cold first boot"
+_wp="$(tr -d '[:space:]' < "${R}/run/hugmesh-tor-export-wait.pid" 2>/dev/null)"
+_exp=""; for _i in $(seq 1 300); do _exp="$(cat "${R}/var/lib/hugmesh/tor/hostname" 2>/dev/null)"; [ -n "${_exp}" ] && break; /bin/sleep 0.1; done
+[ "${_exp}" = "${ONION_LATE}" ] && ok "A11 the key tor mints after the oneshot exited is exported by the waiter (no second agent run, no cron)" \
+    || bad "A11 first-boot export missing or wrong: '${_exp}' (waiter pid '${_wp}', log: $(agent_log | tr '\n' ';'))"
+for _i in $(seq 1 300); do [ -e "${R}/run/hugmesh-tor-export-wait.pid" ] || break; /bin/sleep 0.1; done
+[ ! -e "${R}/run/hugmesh-tor-export-wait.pid" ] && has "$(agent_log)" "export waiter: first-boot hostname(s) exported after" \
+    && ok "A11 the waiter exits once exported (pidfile removed, export logged)" || bad "A11 waiter did not finish: pidfile $( [ -e "${R}/run/hugmesh-tor-export-wait.pid" ] && echo present || echo gone ), log: $(agent_log | tr '\n' ';')"
+[ "$(rc_log)" = "tor status" ] && [ "$(grep -c -v -F -- '--verify-config' "${STATE_DIR}/tor.log" 2>/dev/null)" -eq 0 ] \
+    && ok "A11 the waiter touched neither the service nor tor (one 'tor status', from the oneshot)" || bad "A11 the waiter made service/tor calls: $(rc_log | tr '\n' ';') / $(cat "${STATE_DIR}/tor.log" 2>/dev/null | tr '\n' ';')"
+# A11b — the waiter is BOUNDED: tor never mints -> it gives up after
+# HUGMESH_TOR_EXPORT_WAIT_TRIES polls, logs that, exports nothing, and the pidfile goes.
+fresh_cold a11b; echo 3 > "${STATE_DIR}/status"
+HUGMESH_TOR_EXPORT_WAIT_TRIES=3 run_boot
+for _i in $(seq 1 300); do [ -e "${R}/run/hugmesh-tor-export-wait.pid" ] || break; /bin/sleep 0.1; done
+[ "$(grep -c . "${STATE_DIR}/sleep.log" 2>/dev/null)" = 3 ] && [ ! -e "${R}/var/lib/hugmesh/tor/hostname" ] \
+    && has "$(agent_log)" "export waiter: tor did not mint every onion hostname within 6s" && [ ! -e "${R}/run/hugmesh-tor-export-wait.pid" ] \
+    && ok "A11b a key that never appears: the waiter polls HUGMESH_TOR_EXPORT_WAIT_TRIES times (3), gives up loudly, exports nothing, cleans its pidfile" \
+    || bad "A11b waiter bound: sleeps=$(grep -c . "${STATE_DIR}/sleep.log" 2>/dev/null) export=$( [ -e "${R}/var/lib/hugmesh/tor/hostname" ] && echo present || echo none ) pidfile=$( [ -e "${R}/run/hugmesh-tor-export-wait.pid" ] && echo present || echo gone ) log: $(agent_log | tr '\n' ';')"
+# A11c — one waiter at a time: a live pidfile is respected, a stale one is not.
+fresh_cold a11c; echo 3 > "${STATE_DIR}/status"; mkdir -p "${R}/run"
+( trap '' TERM; while [ ! -e "${STATE_DIR}/release" ]; do /bin/sleep 0.1; done ) & _live=$!
+echo "${_live}" > "${R}/run/hugmesh-tor-export-wait.pid"
+HUGMESH_TOR_EXPORT_WAIT_TRIES=3 run_boot
+has "$(agent_log)" "already running — not starting another" && [ "$(tr -d '[:space:]' < "${R}/run/hugmesh-tor-export-wait.pid")" = "${_live}" ] \
+    && ok "A11c a live export waiter is not duplicated (pidfile ${_live} respected)" || bad "A11c duplicated or clobbered a live waiter: $(agent_log | tr '\n' ';')"
+touch "${STATE_DIR}/release"; wait "${_live}" 2>/dev/null
+# The stale pid is above the kernel ceiling (PID_MAX_LIMIT is 4194304 on 64-bit), so no
+# process can hold it: 999999 was a live pid on a host whose pid_max is 4194304.
+fresh_cold a11d; echo 3 > "${STATE_DIR}/status"; mkdir -p "${R}/run"; echo 4194305 > "${R}/run/hugmesh-tor-export-wait.pid"
+HUGMESH_TOR_EXPORT_WAIT_TRIES=3 run_boot
+has "$(agent_log)" "export waiter pid" && ok "A11c a STALE pidfile (dead pid) does not block a new waiter" || bad "A11c stale pidfile blocked the waiter: $(agent_log | tr '\n' ';')"
+for _i in $(seq 1 300); do [ -e "${R}/run/hugmesh-tor-export-wait.pid" ] || break; /bin/sleep 0.1; done
 
 # A12 — BOOT ONESHOT, OpenRC says crashed: no nested restart either.
 fresh_root a12; echo 32 > "${STATE_DIR}/status"; run_boot
@@ -402,6 +468,58 @@ leg "rpi5 frontend --optional-services tor" "${WANT_ON}" build-rpi5-stage4.sh --
 leg "rpi5 pki (tor not selected)"           "off"        build-rpi5-stage4.sh --role pki
 leg "rpi5 CLIENT desktop --optional-services tor" "off"  build-rpi5-stage4.sh --role desktop --optional-services tor
 has "${LEG_OUT}" "tor selected on CLIENT role 'desktop' — dropped" && ok "B rpi5 CLIENT desktop: the drop is warned" || bad "B rpi5 CLIENT desktop: no drop warning"
+
+# ── hugmesh-generator#615: the SAME dead-CLIENT-check shape, for the four cluster-only
+# services whose refusals sat before the role case (edge-ai, character-studio,
+# character-forge, edge-ai-tts). Per CLIENT role and per flag: the drop is WARNED, and
+# the NODE role still keeps the slug (the refusal is not over-broad).
+for role in desktop laptop standalone-unaffiliated; do
+    for pair in "edge-ai:--with-edge-ai" "character-studio:--with-character-studio" \
+                "character-forge:--with-character-forge" "edge-ai-tts:--with-edge-ai-tts"; do
+        slug="${pair%%:*}"; flag="${pair#*:}"
+        out="$(plan build-x86-host-stage4.sh --role "${role}" "${flag}")"
+        has "${out}" "${slug} selected on CLIENT role '${role}' — dropped" \
+            && ok "B615 x86 CLIENT ${role} ${flag}: the drop is WARNED" \
+            || bad "B615 x86 CLIENT ${role} ${flag}: no drop warning — the client refusal is dead again"
+    done
+done
+out="$(plan build-x86-host-stage4.sh --role backend --standalone --with-edge-ai --with-character-studio --with-character-forge --with-edge-ai-tts)"
+for slug in edge-ai character-studio character-forge edge-ai-tts; do
+    has "${out}" "${slug} selected on CLIENT role 'backend' — dropped" \
+        && ok "B615 x86 backend --standalone --with-${slug}: the drop is WARNED (after the STANDALONE fold)" \
+        || bad "B615 x86 backend --standalone --with-${slug}: dropped SILENTLY — the refusal runs before the STANDALONE fold"
+done
+out="$(plan build-x86-host-stage4.sh --role laptop --optional-services edge-ai-tts,character-forge)"
+has "${out}" "edge-ai-tts selected on CLIENT role 'laptop' — dropped" && has "${out}" "character-forge selected on CLIENT role 'laptop' — dropped" \
+    && ok "B615 x86 CLIENT laptop --optional-services: the drop is WARNED however the slug arrived" \
+    || bad "B615 x86 CLIENT laptop --optional-services: not warned"
+out="$(plan build-x86-host-stage4.sh --role backend --with-edge-ai --with-character-studio --with-character-forge --with-edge-ai-tts)"
+hasnt "${out}" "on CLIENT role" && [ "$(plan_val "${out}" OPTIONAL_SERVICES)" = "akkoma tuwunel phpbb edge-ai character-studio character-forge edge-ai-tts" ] \
+    && ok "B615 x86 NODE backend keeps all four (no CLIENT warning, plan lists them)" \
+    || bad "B615 x86 NODE backend: a node role lost a cluster service or was warned as CLIENT"
+# edge-ai-analysis is the fifth cluster-only slug: --with-edge-ai-analysis folds BOTH
+# edge-ai and edge-ai-analysis, so on a CLIENT role it used to warn for edge-ai only
+# and leave edge-ai-analysis selected, silently, for the gate's dependsOn guard.
+for role in desktop laptop standalone-unaffiliated; do
+    out="$(plan build-x86-host-stage4.sh --role "${role}" --with-edge-ai-analysis)"
+    has "${out}" "edge-ai-analysis selected on CLIENT role '${role}' — dropped" \
+        && has "${out}" "edge-ai selected on CLIENT role '${role}' — dropped" \
+        && ok "B615 x86 CLIENT ${role} --with-edge-ai-analysis: BOTH folded slugs are WARNED" \
+        || bad "B615 x86 CLIENT ${role} --with-edge-ai-analysis: edge-ai-analysis (or edge-ai) dropped silently"
+done
+out="$(plan build-x86-host-stage4.sh --role backend --standalone --with-edge-ai-analysis)"
+has "${out}" "edge-ai-analysis selected on CLIENT role 'backend' — dropped" \
+    && ok "B615 x86 backend --standalone --with-edge-ai-analysis: the drop is WARNED" \
+    || bad "B615 x86 backend --standalone --with-edge-ai-analysis: dropped SILENTLY"
+out="$(plan build-x86-host-stage4.sh --role backend --with-edge-ai-analysis)"
+hasnt "${out}" "on CLIENT role" && [ "$(plan_val "${out}" OPTIONAL_SERVICES)" = "akkoma tuwunel phpbb edge-ai edge-ai-analysis" ] \
+    && ok "B615 x86 NODE backend --with-edge-ai-analysis keeps edge-ai + edge-ai-analysis (no CLIENT warning)" \
+    || bad "B615 x86 NODE backend --with-edge-ai-analysis: lost a slug or was warned as CLIENT"
+# the refusal must run AFTER the role case and the STANDALONE fold
+x86_cs_ln="$(grep -n -F 'for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-ai-tts; do' "${X86}" | head -1 | cut -d: -f1)"
+[ -n "${x86_cs_ln}" ] && [ "${x86_cs_ln}" -gt "$(grep -n -E '^if [$][{]STANDALONE[}]; then$' "${X86}" | head -1 | cut -d: -f1)" ] \
+    && ok "B615 x86: the cluster-service CLIENT drop (line ${x86_cs_ln}) is after the STANDALONE fold" \
+    || bad "B615 x86: cluster-service CLIENT drop at '${x86_cs_ln}' is not after the STANDALONE fold"
 
 # ── the builders' own tor definitions, loaded as bash would read them ──
 tor_defs() {  # BUILDER -> the three definition lines (arrays + predicate), column 0
@@ -535,6 +653,8 @@ grep -E '^assert_tor_node_contract "" live$' "${ASSERTIONS}" >/dev/null \
     && ok "D assertions.sh CALLS assert_tor_node_contract \"\" live on the guest" || bad "D assertions.sh never calls the tor block live"
 DSTUB="${WORK}/dstub"; mkdir -p "${DSTUB}"
 printf '#!/bin/bash\nexit "$(cat "${TOR_STATUS_FILE}" 2>/dev/null || echo 0)"\n' > "${DSTUB}/rc-service"; chmod +x "${DSTUB}/rc-service"
+# sleep: instant, counted (the hostname wait is bounded, and the count is the bound).
+printf '#!/bin/bash\necho sleep >> "${DSLEEP_LOG}"\n' > "${DSTUB}/sleep"; chmod +x "${DSTUB}/sleep"
 has_v() { printf '%s\n' "$1" | grep -F -- "$2" | grep -F -- "$3" >/dev/null; }   # OUT VERDICT MSG
 fx() {  # NAME ROLE ARTEFACTS... -> fixture root in FX
     local a
@@ -569,7 +689,8 @@ fx() {  # NAME ROLE ARTEFACTS... -> fixture root in FX
 }
 run_fx() {  # [live] [status-rc]
     echo "${2:-0}" > "${WORK}/tor-status"
-    TOR_STATUS_FILE="${WORK}/tor-status" PATH="${DSTUB}:${PATH}" bash -c '
+    DSLEEP_LOG="${WORK}/dsleep.log"; : > "${DSLEEP_LOG}"
+    TOR_STATUS_FILE="${WORK}/tor-status" DSLEEP_LOG="${DSLEEP_LOG}" PATH="${DSTUB}:${PATH}" bash -c '
         set -u; source "$1/scripts/_roles-lib.sh"; source "$2"; assert_tor_node_contract "$3" "$4"' _ "${REPO}" "${EXT}" "${FX}" "${1:-}" 2>&1
 }
 FULL=(package initd agent admit tor-linked reconcile-linked cron)
@@ -632,6 +753,18 @@ fx live-torrc backend "${LIVE_OK[@]}"; printf 'HiddenServicePort 80 127.0.0.1:80
 has_v "${o}" FAIL "no managed 'HiddenServicePort 443" && ok "D live: torrc without the 443 stanza -> FAIL" || { bad "D torrc not caught"; echo "${o}" | sed 's/^/      | /'; }
 fx live-host backend "${LIVE_OK[@]}"; echo "not-an-onion" > "${FX}/var/lib/hugmesh/tor/hostname"; o="$(run_fx live 0)"
 has_v "${o}" FAIL "holds no v3 onion" && ok "D live: garbage exported hostname -> FAIL" || { bad "D hostname not caught"; echo "${o}" | sed 's/^/      | /'; }
+# The exported hostname is WAITED for, bounded: 30 polls x 2 s. Shorter than the old
+# first export (the @reboot cron after sleep 90), so a product regression to the
+# cron-only export stays a FAIL here; long enough for the oneshot's export waiter.
+arts=(); for a in "${LIVE_OK[@]}"; do [ "${a}" = hostname ] || arts+=("${a}"); done
+fx live-nohost backend "${arts[@]}"; o="$(run_fx live 0)"
+n_sl="$(grep -c . "${WORK}/dsleep.log" 2>/dev/null)"
+has_v "${o}" FAIL "holds no v3 onion" && has_v "${o}" FAIL "after a 60s wait" && [ "${n_sl}" -eq 30 ] \
+    && ok "D live: no exported hostname -> waits 30 x 2 s (bounded), then FAIL names the wait and the export waiter" \
+    || { bad "D live no-hostname wait: ${n_sl} sleep(s), want 30"; echo "${o}" | sed 's/^/      | /'; }
+fx live-ok2 backend "${LIVE_OK[@]}"; o="$(run_fx live 0)"
+[ "$(grep -c . "${WORK}/dsleep.log" 2>/dev/null)" -eq 0 ] && has_v "${o}" PASS "v3 onion hostname is exported" \
+    && ok "D live: an exported hostname is graded at once (no wait)" || { bad "D live: waited $(grep -c . "${WORK}/dsleep.log") time(s) with the hostname present"; echo "${o}" | sed 's/^/      | /'; }
 # #614: the live admission leg (only a control-plane node, which holds admin.conf, can admit)
 has_v "$(fx live-worker backend "${LIVE_OK[@]}"; run_fx live 0)" SKIP "a worker cannot admit its onion" \
     && ok "D live: no admin.conf -> the admission leg SKIPs (never a PASS it did not measure)" || bad "D live worker admission not skipped"
@@ -641,6 +774,53 @@ fx live-notadmitted pki "${LIVE_OK[@]}" adminconf notadmitted; o="$(run_fx live 
 has_v "${o}" FAIL "is NOT an fe-gateway Ingress host" && ok "D live: control plane + NOT admitted -> FAIL (the 404 at the edge)" || { bad "D live not-admitted not caught"; echo "${o}" | sed 's/^/      | /'; }
 fx live-unknown pki "${LIVE_OK[@]}" adminconf unknown; o="$(run_fx live 0)"
 has_v "${o}" SKIP "admission unknown" && hasnt "${o}" "every exported onion is an fe-gateway Ingress host" && ok "D live: Application unreadable -> SKIP, not PASS" || { bad "D live unknown"; echo "${o}" | sed 's/^/      | /'; }
+
+# ═══════════ E. the export half (#629): wiring + the shared validators (static) ═══════════
+# The fetch/verify/apply/report BEHAVIOUR is driven in tests/scripts/test-tor-export-sync.sh;
+# this section pins what makes it RUN on a node: the cron entry, both builders' bake lines
+# (executed), and that the sync refuses exactly the values the reconcile ignores.
+echo "== E. hugmesh-tor-export-sync wiring + shared validators =="
+SYNC="${REPO}/specs/usr/sbin/hugmesh-tor-export-sync"
+TVLIB="${REPO}/specs/usr/lib/hugmesh/tor-verify.sh"
+[ -f "${SYNC}" ] && [ -f "${TVLIB}" ] && ok "E the sync agent and tor-verify.sh exist" || bad "E missing ${SYNC} or ${TVLIB}"
+sline="$(printf '%s\n' "${cron_code}" | grep -aE '[[:space:]]root[[:space:]]+/usr/sbin/hugmesh-tor-export-sync([[:space:]]|$)' || true)"
+[ "$(printf '%s' "${sline}" | grep -ac .)" -eq 1 ] && ok "E cron.d: exactly one entry runs the export sync as root" || bad "E cron.d: sync entries: '${sline}'"
+[ "$(awk '{print $1" "$2" "$3" "$4" "$5}' <<<"${sline}")" = '* * * * *' ] \
+    && ok "E cron.d: the export sync runs every minute (the egress-VPN 60 s convergence floor; 'within one cron cycle' in #629)" \
+    || bad "E cron.d: sync cadence '$(awk '{print $1" "$2" "$3" "$4" "$5}' <<<"${sline}")' is not every minute"
+printf '%s\n' "${sline}" | grep -F 'RC_SVCNAME' >/dev/null && bad "E cron.d: the sync entry sets RC_SVCNAME" || ok "E cron.d: the sync entry does not pose as the boot oneshot"
+for B in "${X86}" "${RPI5}"; do
+    bn="$(basename "${B}")"
+    cps="$(grep -av -E '^[[:space:]]*#' "${B}" | grep -aE '^[[:space:]]*cp "\$\{SHARED_SPECS\}/(usr/sbin|usr/lib/hugmesh|etc/init.d|etc/cron.d)/(hugmesh-tor-|tor-verify)')"
+    SB="${WORK}/bake-e-${bn}"; rm -rf "${SB}"; mkdir -p "${SB}/usr/sbin" "${SB}/usr/lib/hugmesh" "${SB}/etc/init.d" "${SB}/etc/hugmesh/registry"
+    ( SHARED_SPECS="${REPO}/specs"; SYSROOT="${SB}"; eval "${cps}" ) >/dev/null 2>&1
+    if [ -x "${SB}/usr/sbin/hugmesh-tor-export-sync" ] && cmp -s "${SB}/usr/sbin/hugmesh-tor-export-sync" "${SYNC}" \
+       && [ -f "${SB}/usr/lib/hugmesh/tor-verify.sh" ] && cmp -s "${SB}/usr/lib/hugmesh/tor-verify.sh" "${TVLIB}" \
+       && [ -x "${SB}/usr/sbin/hugmesh-tor-reconcile" ]; then
+        ok "E ${bn}: its tor bake lines, executed, put an executable sync agent + tor-verify.sh next to the reconcile"
+    else
+        bad "E ${bn}: executed tor bake lines did not bake /usr/sbin/hugmesh-tor-export-sync (+x) and /usr/lib/hugmesh/tor-verify.sh"; printf '%s\n' "${cps}" | sed 's/^/      | /'
+    fi
+    # tor-verify.sh sources registry-verify.sh: the bake must put both in the same dir
+    grep -aE '^[[:space:]]*cp "\$\{SHARED_SPECS\}/usr/lib/hugmesh/registry-verify.sh"[[:space:]]+"\$\{SYSROOT\}/usr/lib/hugmesh/registry-verify.sh"' "${B}" >/dev/null \
+        && ok "E ${bn}: registry-verify.sh is baked to the same /usr/lib/hugmesh (tor-verify.sh sources it)" || bad "E ${bn}: registry-verify.sh bake line not found"
+done
+# the sync refuses exactly what the reconcile ignores: one spelling of each validator
+rec_up="$(grep -aE '^_UPSTREAM_RE=' "${AGENT}")"; syn_up="$(grep -aE '^_UPSTREAM_RE=' "${SYNC}")"
+[ -n "${rec_up}" ] && [ "${rec_up}" = "${syn_up}" ] && ok "E _UPSTREAM_RE is byte-identical in the reconcile and the sync" || bad "E _UPSTREAM_RE differs: reconcile '${rec_up}' sync '${syn_up}'"
+rec_slug="$(grep -aoE '\^\[a-z0-9\]\[a-z0-9-\]\{0,62\}\$' "${AGENT}" | head -1)"
+syn_slug="$(sed -n 's/^_SLUG_RE=.\(.*\).$/\1/p' "${SYNC}")"
+[ -n "${rec_slug}" ] && [ "${rec_slug}" = "${syn_slug}" ] && ok "E the slug pattern is the same in both agents (${syn_slug})" || bad "E slug pattern differs: reconcile '${rec_slug}' sync '${syn_slug}'"
+[ "$(sed -n 's/^_ONION_RE=.\(.*\).$/\1/p' "${SYNC}")" = '^[a-z2-7]{56}\.onion$' ] && ok "E the sync reports only v3 onions (admin-bff's TorOnionRules spelling)" || bad "E _ONION_RE drifted"
+# the sync writes the two files the reconcile reads, by the same paths
+grep -aF 'UPSTREAM_FILE="/etc/hugmesh/tor/upstream"' "${AGENT}" >/dev/null && grep -aF 'UPSTREAM_FILE="${TOR_ETC}/upstream"' "${SYNC}" >/dev/null && grep -aF 'TOR_ETC="${R}/etc/hugmesh/tor"' "${SYNC}" >/dev/null \
+    && grep -aF 'DOMAINS_FILE="/etc/hugmesh/tor/domains"' "${AGENT}" >/dev/null && grep -aF 'DOMAINS_FILE="${TOR_ETC}/domains"' "${SYNC}" >/dev/null \
+    && ok "E both agents name /etc/hugmesh/tor/upstream and /etc/hugmesh/tor/domains" || bad "E the two agents disagree on the file paths"
+grep -aF 'EXPORT_DIR="/var/lib/hugmesh/tor"' "${AGENT}" >/dev/null && grep -aF 'EXPORT_DIR="${R}/var/lib/hugmesh/tor"' "${SYNC}" >/dev/null \
+    && ok "E the sync reports from the directory the reconcile exports to (/var/lib/hugmesh/tor)" || bad "E export dir disagreement"
+grep -aF 'tor_canonical_bytes' "${TVLIB}" >/dev/null && grep -aF '"v1-tor\n"' "${TVLIB}" >/dev/null && grep -aF 'registry-verify.sh' "${TVLIB}" >/dev/null \
+    && ok "E tor-verify.sh spells v1-tor and layers on registry-verify.sh (one crypto path for every consumer)" || bad "E tor-verify.sh shape"
+grep -aE '[|][[:space:]]*grep[[:space:]]+-[a-zA-Z]*q' "${SYNC}" "${TVLIB}" "${REPO}/tests/scripts/test-tor-export-sync.sh" >/dev/null && bad "E a quiet grep fed by a pipe under pipefail (a found match can report failure)" || ok "E no quiet grep fed by a pipe in the sync, the lib or its suite"
 
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="

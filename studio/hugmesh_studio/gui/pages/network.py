@@ -41,14 +41,19 @@ from __future__ import annotations
 # moved to _widgets.py for their one remaining consumer. Importing Qt "just in case" would
 # leave the next reader a working import for the very idiom this page is now defined by
 # not having.
-from ..qt import QtWidgets
+from ..qt import QtCore, QtWidgets
 from ._scroll import scrollable
 # Imported as a MODULE, not by name, purely so this page can prefer core.config's named
 # predicate the moment it exists without an import-time hard dependency on it — see
 # _cluster_identity_applies() for why both routes are the same rule and neither is a
 # page-local copy of it.
 from ...core import config as _config
+from ...core import mesh_control, pki_lan
+from ...core import plain_words
 from ...core.config import (
+    ANUBIS_CHOICES,
+    ANUBIS_LABELS,
+    ANUBIS_SLUG,
     BUILTIN_DEFAULT_SERVICES,
     ImageConfig,
     MANAGED_SERVICE_DESCRIPTIONS,
@@ -56,16 +61,18 @@ from ...core.config import (
     MANAGED_SERVICE_TIER3_IDS,
     MANAGED_SERVICE_TIER12_IDS,
     OPTIONAL_SERVICES_BY_PLATFORM,
+    services_catalog, field_in_scope, _OPI_NODE_PLATFORMS,
     RELEASE_STATE_CHOICES,
-    RPI5_ROLE_MAP,
     SERVICE_DESCRIPTIONS,
     SERVICE_GROUPS,
     SERVICES_ALL,
     SERVICES_NONE,
     UNAFFILIATED_ROLE,
     USER_LEVEL_SERVICES,
-    X86_NODE_ROLES,
+    anubis_shown,
+    client_class_role,
     field_default,
+    services_picker_hidden,
     tailnet_sso_visible,
 )
 from ._gating import (
@@ -78,6 +85,9 @@ from ._gating import (
     scope_allows_flow,
 )
 from ._widgets import _file_picker, _row, collapsible
+# one sentence and one rule for both faces (the TUI Network step shows the same)
+from ...tui.network_step import brand_mirror_text, brand_mirrored
+from ...core.validate import domain_name_problem
 
 # ── DEFINITE OFF: why there is no tri-state left on this page ────────────────────────
 # Operator, verbatim (asks 1 + 4): "gui studio should leave optional services and edge ai
@@ -181,7 +191,9 @@ _HELP_HEADSCALE_URL = (
     "The mesh control-server URL this image talks to. Baked to "
     "/etc/hugmesh/headscale-url and delivered to the builder as the HEADSCALE_URL "
     "environment variable — not a CLI flag, so it is never platform-greyed. Empty = "
-    "local-first: the control node uses its own LAN IP.")
+    "local-first: the control node uses its own LAN IP. On a mesh, workers dial the "
+    "PKI LAN Address below instead until go-live (a public URL cannot answer "
+    "before then).")
 _HELP_HEADSCALE_VERSION = (
     "Pin the version of Headscale, the control server that runs the tailnet "
     "(--headscale-version). Empty = whatever the builder ships.")
@@ -193,6 +205,12 @@ _HELP_SKIP_TAILSCALE = (
     "That is a headscale-only posture — a control node that SERVES the tailnet "
     "rather than joining it as a peer. It is not the same as declining to join the "
     "mesh, which is the Tailnet + SSO checkbox above.")
+_HELP_HEADSCALE_PUBLIC_DERP = (
+    "Emit --headscale-public-derp: ALSO hand the mesh Tailscale's public DERP relay "
+    "map. Off by default — the control node's headscale runs its own built-in relay, "
+    "so the mesh starts and relays with no internet and sends nothing to Tailscale's "
+    "servers. Turn this on only for a mesh that wants Tailscale's relays as a fallback "
+    "across the internet; the built-in relay stays in the map either way.")
 # ASK 5, "rename orchestration superdomain to tailscale root domain". The operator's
 # term is the one on screen everywhere now — but the value does TWO jobs in the
 # builders and the second one has to be said somewhere or the Users page's
@@ -232,8 +250,17 @@ _HELP_SERVICES_PRESET = (
     "these two say what it cannot. No optional services emits an explicit empty "
     "list, which also suppresses the builders' own default set. Every user-level "
     "service emits --all-services, which expands a fixed USER-level catalogue and "
-    "leaves the infra rows (tor, egress-vpn, workloadConsole, anubis) to the "
-    "table — and anubis comes on by itself on a prod build besides.")
+    "leaves the infra rows (tor, egress-vpn, workloadConsole) to the table; "
+    "either shortcut locks anubis at Default, so a prod build still turns it on "
+    "by itself.")
+_HELP_ANUBIS = (
+    "The public proof-of-work gate in front of the web routes. Three values rather than "
+    "a checkbox because the build has its own policy: Default emits nothing and lets it "
+    "decide (on for a prod build, off for a test build), Force on adds the anubis "
+    "service, Force off adds -anubis, which keeps it out of a prod build too.")
+_ANUBIS_LOCKED_TIP = (
+    "Locked at Default: the whole-set selection above replaces the service list this "
+    "choice rides in. Pick services individually to force anubis on or off.")
 _HELP_EDGE_AI_RUNTIME = (
     "Which inference server actually runs the models on the GPU node "
     "(--edge-ai-runtime): ollama is the builder's default, vllm the alternative "
@@ -395,6 +422,20 @@ _BRAND_IDENTITY_NOTE = (
     "step and bake under neutral names.")
 
 
+# The fields NetworkPage refuses on Next (GUI-20), in _refuse_malformed's order.
+_REFUSABLE_FIELDS = ("cluster_domain", "games_domain", "superdomain", "egress_vpn")
+
+
+def _refusal_label(name: str) -> QtWidgets.QLabel:
+    """A hidden red inline-refusal label (the hostname_error / login_err look)."""
+    label = QtWidgets.QLabel("")
+    label.setObjectName(name)
+    label.setWordWrap(True)
+    label.setStyleSheet("color: #c62828;")
+    label.setVisible(False)
+    return label
+
+
 def _identity_help_text(brand: bool, cluster: bool, superdomain_on_screen: bool) -> str:
     """The "Identity & Domain" help line, COMPOSED from what the section still contains.
 
@@ -428,34 +469,9 @@ def _hint(text: str) -> "QtWidgets.QLabel":
     return lab
 
 
-def _client_class_role(role: str, platform: str) -> bool:
-    """True when the selected role builds a CLIENT-class (desktop) image — the
-    class for which the builders accept --optional-services but never bake it
-    (no cluster GitOps tree on a desktop: build-x86 skips the specs/cluster copy
-    for ROLE_CLIENT and its plan echoes OPTIONAL_SERVICES 'none'; build-rpi5's
-    plan echoes 'n/a (role=desktop; no cluster GitOps tree baked)').
-
-    Mirrors the builders' own ROLE_CLIENT derivation, the same way config.py
-    gates --person-role/--domains on the role class (G18 / X86_NODE_ROLES):
-
-    * x86 — ROLE_CLIENT is every role NOT in X86_NODE_ROLES (build-x86's role
-      switch sets ROLE_CLIENT=true for laptop/chromebook/desktop AND all the
-      standalone-* desktops);
-    * rpi5 — ONLY builder --role desktop (Studio id rpi5-desktop, RPI5_ROLE_MAP)
-      is ROLE_CLIENT; generic/pki/backend/frontend are cluster-node class —
-      notably standalone 'generic' DOES bake the tree (G16), so it must NOT
-      count as client here.
-
-    Only x86 + rpi5 parse --optional-services at all (PLATFORM_FIELD_SUPPORT);
-    on every other platform the services box is greyed by gate_widgets with its
-    own explanation, so this note never applies there.
-    """
-    p = platform or "x86"
-    if p == "rpi5":
-        return RPI5_ROLE_MAP.get(role, role) == "desktop"
-    if p == "x86":
-        return role not in X86_NODE_ROLES
-    return False
+# The role-class predicate lives in core.config (``client_class_role``) so the TUI Network
+# step asks the SAME question this page does (#384 parity); the old private name stays.
+_client_class_role = client_class_role
 
 
 #: An ImageConfig field's declared default — ``core.config.field_default``, imported
@@ -518,6 +534,10 @@ def _service_channel(slug: str, platform: str, catalog: tuple) -> str:
     catalogue slug is the fallback that makes `tor` reachable on rpi5, whose builder has
     no --with-tor at all. A service reachable BOTH ways emits exactly one of them."""
     fld = _FLAG_SERVICE_FIELDS.get(slug)
+    # An Orange Pi DESKTOP row gets an empty catalogue (services_catalog): its builder
+    # takes no cluster flag at all, only the Orange Pi NODE roles do.
+    if (platform or "x86") in _OPI_NODE_PLATFORMS and not catalog:
+        return ""
     if fld is not None and platform_supports(fld[0], platform):
         return "flag"
     if slug in catalog:
@@ -570,6 +590,8 @@ class NetworkPage(QtWidgets.QWizardPage):
         # (None = we are in CUSTOM and nothing is being held). Seeded here for the same
         # PyQt6 reason as the two above: _preset_changed is a slot.
         self._custom_checked: dict[str, bool] | None = None
+        # …and the same for the anubis choice (a combo index, not a tick).
+        self._anubis_held: int | None = None
         # Title/subtitle are set path-aware in initializePage (a standalone desktop has
         # no mesh/tailnet, so this page IS its network-identity + egress + security step,
         # while cloud/mesh use it for the domain, superdomain and cluster services).
@@ -596,6 +618,44 @@ class NetworkPage(QtWidgets.QWizardPage):
         # sentence describes a section that is often not on screen — see defect (2).
         self.identity_help = _hint("")
         il.addWidget(self.identity_help)
+        # On a mesh the superbrand step (Branding) is the one home of the brand's id,
+        # title, organisation and public name (#654, D8): this page SHOWS them, read-only,
+        # and says where they are changed — one editing home per setting.
+        #
+        # WHY NOT EDITABLE HERE (measured 2026-10-21): the Branding page keeps one
+        # superbrand session for the whole run and writes it onto the config on every
+        # Next, so a title typed here was silently put back to the superbrand's on the
+        # next Back-then-Next through Branding. The rows therefore stay read-only and
+        # LOOK it (greyed, with a tooltip), and the box below says where they are
+        # changed and takes the person there in one click — an inline note, no pop-up.
+        sb = plain_words.term("superbrand")
+        self.brand_mirror_box = QtWidgets.QFrame()
+        self.brand_mirror_box.setObjectName("brand_mirror_box")
+        self.brand_mirror_box.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        mbl = QtWidgets.QVBoxLayout(self.brand_mirror_box)
+        self.brand_mirror_note = QtWidgets.QLabel(
+            brand_mirror_text() + " To change them, use the button below or press Back.")
+        self.brand_mirror_note.setWordWrap(True)
+        mbl.addWidget(self.brand_mirror_note)
+        self.brand_mirror_go = QtWidgets.QPushButton(f"Go back to the {sb} step")
+        self.brand_mirror_go.setObjectName("brand_mirror_go")
+        self.brand_mirror_go.setToolTip(
+            f"Goes back to the Branding page; the {sb} step at its top holds the brand's "
+            "ID, title, organisation and public apex domain. Next brings you back here.")
+        self.brand_mirror_go.clicked.connect(self._go_to_superbrand)
+        mbh = QtWidgets.QHBoxLayout()
+        mbh.setContentsMargins(0, 0, 0, 0)
+        mbh.addWidget(self.brand_mirror_go)
+        mbh.addStretch(1)
+        mbl.addLayout(mbh)
+        # what the button could not do, said beside it
+        self.brand_mirror_why = QtWidgets.QLabel("")
+        self.brand_mirror_why.setWordWrap(True)
+        self.brand_mirror_why.setStyleSheet("color: #a65d00;")
+        self.brand_mirror_why.setVisible(False)
+        mbl.addWidget(self.brand_mirror_why)
+        self.brand_mirror_box.setVisible(False)
+        il.addWidget(self.brand_mirror_box)
         # brand profile (G3): -C/--config brands/*.conf — the sole carrier of the
         # HEADSCALE_URL / RELEASE_STATE / ADMIN_EMAILS / MAIL_* / EXCLUDE_SERVICES
         # presets; sourced by every builder before its CLI flags (CLI wins).
@@ -626,11 +686,21 @@ class NetworkPage(QtWidgets.QWizardPage):
         # permanently-internal Tailscale root domain in the mesh-networking section below.
         self.domain_row = _row("Public Apex Domain", self.domain)
         il.addWidget(self.domain_row)
+        # The inline refusals on this page (GUI-20): a red label directly under each
+        # field a Next can be refused for, never a modal (validatePage runs headless).
+        # Before these, a malformed apex / games domain, Tailscale root domain or a
+        # missing egress profile passed Next and surfaced pages later as "Cannot assemble
+        # this build" (or only in Review's preflight pane), worded against the config
+        # field rather than the caption the operator typed into.
+        self.domain_error = _refusal_label("domain_error")
+        il.addWidget(self.domain_error)
         # games domain (G6, x86+rpi5): the games.<domain> host + games OIDC issuer.
         self.games_domain = QtWidgets.QLineEdit()
         self.games_domain.setPlaceholderText("games.<cluster domain>  (empty = builder default)")
         self.games_domain_row = _row("Games Domain", self.games_domain)
         il.addWidget(self.games_domain_row)
+        self.games_domain_error = _refusal_label("games_domain_error")
+        il.addWidget(self.games_domain_error)
         # release state (G4, x86+rpi5): the baked Layer-3 nftables / go-live posture.
         self.release_state = QtWidgets.QComboBox()
         self.release_state.addItems(("default", *RELEASE_STATE_CHOICES))
@@ -703,6 +773,10 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.skip_tailscale = QtWidgets.QCheckBox(
             "Skip the Tailscale agent (headscale-only posture)")
         cp.addWidget(self.skip_tailscale)
+        # DERP relay: built-in (offline-first) by default; the public map is an opt-in.
+        self.headscale_public_derp = QtWidgets.QCheckBox(
+            "Also use Tailscale's public relays (default: built-in relay only)")
+        cp.addWidget(self.headscale_public_derp)
         # Tailscale root domain (spec 5): the permanently-internal <brand>.internal
         # every mesh node joins (manifest + KEYS channel, plus the WS-SUPER-B builder
         # bake: --superdomain on a mesh build writes <etc>/superdomain + the headscale
@@ -711,6 +785,60 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.superdomain = QtWidgets.QLineEdit()
         self.superdomain_row = _row("Tailscale Root Domain", self.superdomain)
         cp.addWidget(self.superdomain_row)
+        self.superdomain_error = _refusal_label("superdomain_error")
+        cp.addWidget(self.superdomain_error)
+        # The pki node's LAN address (core/pki_lan.py) — MESH ONLY. Every other node
+        # dials it before go-live, so a mesh build refuses without it (the Review page /
+        # WorklistDriver.preflight); this row says why, takes the address, and asks
+        # for the "it is fixed" confirmation. A malformed address is refused right here,
+        # inline (no dialog — a modal in page logic hangs the headless tests).
+        self.pki_lan_box = QtWidgets.QWidget()
+        pl = QtWidgets.QVBoxLayout(self.pki_lan_box)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.pki_lan_why = _hint(pki_lan.WHY)
+        pl.addWidget(self.pki_lan_why)
+        self.pki_lan_ip = QtWidgets.QLineEdit()
+        self.pki_lan_ip.setPlaceholderText("e.g. 192.168.1.10  (the PKI node's fixed LAN IPv4)")
+        self.pki_lan_ip_row = _row(pki_lan.LABEL_IP, self.pki_lan_ip)
+        pl.addWidget(self.pki_lan_ip_row)
+        self.pki_lan_fixed = QtWidgets.QCheckBox(pki_lan.LABEL_FIXED)
+        pl.addWidget(self.pki_lan_fixed)
+        self.pki_lan_note = QtWidgets.QLabel()
+        self.pki_lan_note.setWordWrap(True)
+        self.pki_lan_note.setStyleSheet("color: #b00020;")
+        pl.addWidget(self.pki_lan_note)
+        cp.addWidget(self.pki_lan_box)
+        self.pki_lan_ip.textChanged.connect(self._pki_lan_changed)
+        self.pki_lan_fixed.toggled.connect(self._pki_lan_changed)
+        # Mesh control over Tor (core/mesh_control.py) — MESH ONLY, OPT-IN, default
+        # "Local network only". A Tor choice needs the operator's consent to create the
+        # control onion's key on this computer (it goes onto the PKI stick only); the
+        # build refuses without it (WorklistDriver.preflight), and so does an image
+        # whose builder cannot bake Tor (only x86 and rpi5 can).
+        self.mesh_control_box = QtWidgets.QWidget()
+        mc = QtWidgets.QVBoxLayout(self.mesh_control_box)
+        mc.setContentsMargins(0, 0, 0, 0)
+        self.mesh_control_q = QtWidgets.QLabel(mesh_control.QUESTION)
+        self.mesh_control_q.setWordWrap(True)
+        mc.addWidget(self.mesh_control_q)
+        self.mesh_control_transport = QtWidgets.QComboBox()
+        for value, label in mesh_control.CHOICES:
+            self.mesh_control_transport.addItem(label, value)
+        mc.addWidget(self.mesh_control_transport)
+        self.mesh_control_why = _hint(mesh_control.WHY)
+        mc.addWidget(self.mesh_control_why)
+        self.mesh_control_mint = QtWidgets.QCheckBox(mesh_control.MINT_LABEL)
+        mc.addWidget(self.mesh_control_mint)
+        # Why a Tor choice cannot use this superdomain (core/mesh_control.name_problem):
+        # inline, never a dialog; validatePage refuses with the same words.
+        self.mesh_control_note = QtWidgets.QLabel("")
+        self.mesh_control_note.setWordWrap(True)
+        self.mesh_control_note.setStyleSheet("color: #b00020;")
+        self.mesh_control_note.setVisible(False)
+        mc.addWidget(self.mesh_control_note)
+        cp.addWidget(self.mesh_control_box)
+        self.mesh_control_transport.currentIndexChanged.connect(self._mesh_control_changed)
+        self.superdomain.textChanged.connect(self._mesh_control_changed)
         # ASK 8's "this mesh also hosts other domains" CHECKBOX used to sit here, under
         # the superdomain row. ASK 19 promoted that decision to its own choice-card
         # screen (gui/pages/domains_choice.py) in the ModePage idiom — "proceed with the
@@ -743,6 +871,8 @@ class NetworkPage(QtWidgets.QWizardPage):
             "profile (optional). Lock it to stop a managed node's user removing it."))
         self.egress_field_row = _row("Egress VPN", w)
         eg.addWidget(self.egress_field_row)
+        self.egress_error = _refusal_label("egress_error")
+        eg.addWidget(self.egress_error)
         self.egress_locked = QtWidgets.QCheckBox("Lock the egress VPN")
         eg.addWidget(self.egress_locked)
         self.egress_section = collapsible("Egress VPN", self.egress_box)
@@ -926,6 +1056,18 @@ class NetworkPage(QtWidgets.QWizardPage):
             gitem = self._group_row(group_title)
             for slug in slugs:
                 item = self._svc_row(gitem, slug, SERVICE_DESCRIPTIONS.get(slug, ""))
+                if slug == ANUBIS_SLUG:
+                    # NOT a tick: the build has its own ENV policy for this one, so the
+                    # question has three named answers (issue #384). A combo in the MODE
+                    # column, like the edge-AI runtime — and deliberately absent from
+                    # `service_boxes`, whose every member is a two-state checkbox.
+                    self.anubis_mode = QtWidgets.QComboBox()
+                    self.anubis_mode.addItems(
+                        [ANUBIS_LABELS[v] for v in ANUBIS_CHOICES])
+                    self.services_table.setItemWidget(
+                        item, _SVC_COL_MODE, self.anubis_mode)
+                    self._svc_items[slug] = item
+                    continue
                 box = QtWidgets.QCheckBox()
                 box.setToolTip(_OFF_TIP)
                 self.services_table.setItemWidget(item, _SVC_COL_ON, box)
@@ -1086,6 +1228,8 @@ class NetworkPage(QtWidgets.QWizardPage):
               back out: --no-character-studio / --no-character-forge only SKIP a fold-in
               (:1166-1171, :1182-1187 are `if [ "${WANT_…}" = "true" ]` with no false arm),
               and `games` has no --no- flag at all.
+          The anubis combo asks this same question (it is a slug-channel row too), so under
+          EITHER preset it is locked at Default.
           What it does NOT take over is a flag-channel row outside that set — `tor` on x86
           and `edge-ai-tts` — which is the (true) half of the claim this method's
           predecessor generalised from and got wrong for the other three.
@@ -1126,12 +1270,23 @@ class NetworkPage(QtWidgets.QWizardPage):
                     if saved is not None and slug in saved:
                         box.setChecked(saved[slug])
                     box.setEnabled(True)
+                held, self._anubis_held = self._anubis_held, None
+                if held is not None:
+                    self.anubis_mode.setCurrentIndex(held)
+                self.anubis_mode.setEnabled(True)
+                self.anubis_mode.setToolTip(_HELP_ANUBIS)
                 return
             # Snapshot ONCE per departure from CUSTOM: flipping none->all must not
             # overwrite the operator's ticks with the previous preset's forced state.
             if self._custom_checked is None:
                 self._custom_checked = {s: b.isChecked()
                                         for s, b in self.service_boxes.items()}
+                self._anubis_held = self.anubis_mode.currentIndex()
+            if self._preset_takes_over(ANUBIS_SLUG, idx):
+                # A force-on/off cannot ride a list the preset replaces: show Default.
+                self.anubis_mode.setCurrentIndex(ANUBIS_CHOICES.index(""))
+                self.anubis_mode.setEnabled(False)
+                self.anubis_mode.setToolTip(_ANUBIS_LOCKED_TIP)
             for slug, box in self.service_boxes.items():
                 if not self._preset_takes_over(slug, idx):
                     box.setEnabled(True)
@@ -1157,7 +1312,7 @@ class NetworkPage(QtWidgets.QWizardPage):
     def _channel(self, slug: str) -> str:
         """``_service_channel`` for the CURRENT config (flag | slug | unreachable)."""
         c = self.wiz.cfg
-        catalog = tuple(OPTIONAL_SERVICES_BY_PLATFORM.get(c.platform or "x86", ()))
+        catalog = services_catalog(c)
         return _service_channel(slug, c.platform, catalog)
 
     def initializePage(self):
@@ -1232,6 +1387,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.headscale_version.setText(c.headscale_version)
         self.tailscale_version.setText(c.tailscale_version)
         self.skip_tailscale.setChecked(c.skip_tailscale)
+        self.headscale_public_derp.setChecked(c.headscale_public_derp)
         # superdomain: editable in mesh (explicit text, empty = derived); a read-only
         # derived display in cloud (never write the derived value back to the config).
         mesh = c.mode == "mesh"
@@ -1242,6 +1398,16 @@ class NetworkPage(QtWidgets.QWizardPage):
                 f"{c.brand or 'hugmesh'}.internal  (empty = derived)")
         else:
             self.superdomain.setText(c.effective_superdomain())
+        # pki LAN address: a mesh concept (an image that joins no mesh dials no pki).
+        self.pki_lan_box.setVisible(mesh)
+        self.pki_lan_ip.setText(c.pki_lan_ip)
+        self.pki_lan_fixed.setChecked(bool(c.pki_lan_ip_fixed))
+        self._pki_lan_changed()
+        self.mesh_control_box.setVisible(mesh)
+        idx = self.mesh_control_transport.findData(mesh_control.transport(c))
+        self.mesh_control_transport.setCurrentIndex(max(idx, 0))
+        self.mesh_control_mint.setChecked(bool(c.mesh_control_onion_mint))
+        self._mesh_control_changed()
         self.brand_profile.setText(c.brand_profile)
         self.brand.setText(c.brand)
         self.brand_title.setText(c.brand_title)
@@ -1285,6 +1451,20 @@ class NetworkPage(QtWidgets.QWizardPage):
         # that was not there. Composed from what the section still HOLDS.
         self.identity_help.setText(_identity_help_text(brand_ok, cluster_ok, show_cp))
         self.identity_help.setVisible(bool(self.identity_help.text()))
+        # the brand rows are read-only mirrors where the superbrand step is shown, and
+        # look it: a read-only QLineEdit is drawn exactly like an editable one, which is
+        # how "I cannot type in Brand ID" read as a bug rather than a rule
+        mirror = brand_mirrored(c)
+        tip = (f"Set in the {plain_words.term('superbrand')} step on the Branding page; "
+               "shown here so you can check it." if mirror else "")
+        for edit in (self.brand, self.brand_title, self.org, self.domain):
+            edit.setReadOnly(mirror)
+            edit.setToolTip(tip)
+            edit.setStyleSheet(
+                "QLineEdit { background: palette(window); color: palette(window-text); }"
+                if mirror else "")
+        self.brand_mirror_box.setVisible(mirror)
+        self.brand_mirror_why.setVisible(False)
         # Hide the SECTION when both axes reject, or the page keeps a bold
         # "Identity & domain" header over an empty body — the orphan-header rule the
         # tailnet and egress sections already follow (and which
@@ -1299,6 +1479,10 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.identity_reason.setVisible(bool(reasons))
         self.egress.setText(c.egress_vpn)
         self.egress_locked.setChecked(c.egress_vpn_locked)
+        # a refusal from an earlier visit describes values this visit has just re-seeded
+        for label in (self.domain_error, self.games_domain_error, self.superdomain_error,
+                      self.egress_error):
+            label.setVisible(False)
         # same rule for the edge_ai role's auto-check (G11: jetson greys out too)
         edge_on = _on_off(c.edge_ai_service)
         if c.role in ("edge-ai", "edge_ai"):
@@ -1334,11 +1518,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         # tree is baked, so a selection here is accepted and ignored). `_client_class_role`
         # — not a mode test — is what keeps standalone rpi5 'generic' OUT of the hide:
         # generic is cluster-node class and DOES bake the tree (G16).
-        hide_services = (
-            (c.role == UNAFFILIATED_ROLE or getattr(c, "unaffiliated", False))
-            or (c.mode == "standalone"
-                and platform_supports("optional_services", c.platform)
-                and _client_class_role(c.role, c.platform)))
+        hide_services = services_picker_hidden(c)
         # THE HIDE IS NOT ONE-WAY. validatePage writes the [SERVICES_NONE] sentinel while
         # the picker is hidden (that is the D6 fix — emitting NOTHING would hand the
         # selection to whatever OPTIONAL_SERVICES a brand.conf carries). But the seeder
@@ -1366,7 +1546,7 @@ class NetworkPage(QtWidgets.QWizardPage):
             self._services_none_is_ours = False
         else:
             self._services_none_is_ours = False
-        catalog = tuple(OPTIONAL_SERVICES_BY_PLATFORM.get(c.platform or "x86", ()))
+        catalog = services_catalog(c)
         picked = [s for s in c.optional_services if s not in (SERVICES_NONE, SERVICES_ALL)]
         # ── the builders' OWN default set arrives TICKED ──────────────────────────────
         # Ask 23's rule, verbatim: "anything off by default is UNCHECKED; only pre-check
@@ -1430,6 +1610,13 @@ class NetworkPage(QtWidgets.QWizardPage):
             # waiting to happen. setHidden on the item takes the whole line with it.
             self._svc_items[slug].setHidden(not offered)
             self._service_offered[slug] = offered
+        # The anubis row is a combo, not a box, so the loop above never saw it: seed it
+        # from the config (the field, else the picker spelling it replaces) and decide
+        # whether this platform offers it by the same channel rule as every other row.
+        anubis_offered = bool(_service_channel(ANUBIS_SLUG, c.platform, catalog))
+        self.anubis_mode.setCurrentIndex(ANUBIS_CHOICES.index(anubis_shown(c)))
+        self._svc_items[ANUBIS_SLUG].setHidden(not anubis_offered)
+        self._service_offered[ANUBIS_SLUG] = anubis_offered
         # A group whose every row is unreachable on this platform loses its header too,
         # or the section shows a bold "Network & access" over nothing (the orphan-header
         # lesson the egress section already learned). Reads the flags we just computed,
@@ -1461,6 +1648,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         #     would snapshot the pre-forced (empty) state and blank the table on that
         #     switch, i.e. turn a fine-tuning gesture into "no services at all".
         self._custom_checked = None
+        self._anubis_held = None
         # CLIENT-class role (builder ROLE_CLIENT — see _client_class_role): the
         # services are accepted but IGNORED (no cluster GitOps tree in a desktop
         # image; the plan echoes OPTIONAL_SERVICES as n/a). Show the honesty note;
@@ -1687,6 +1875,18 @@ class NetworkPage(QtWidgets.QWizardPage):
             "managed_services": tuple(
                 w for row in self.managed_rows.values() for w in row),
         })
+        # Orange Pi node boards: --games-domain / --release-state are parsed for a NODE
+        # role only (the Orange Pi desktop's builder refuses them), so the platform gate
+        # above is not the whole answer there — grey them (and the services group, as
+        # on every other ARM desktop) on the desktop row.
+        if (c.platform or "x86") in _OPI_NODE_PLATFORMS:
+            for _fld, _w in (("games_domain", self.games_domain),
+                             ("release_state", self.release_state),
+                             ("optional_services", self.services_box)):
+                if not field_in_scope(_fld, c):
+                    _w.setEnabled(False)
+                    _w.setToolTip("Only a cluster node role bakes this; the Orange Pi "
+                                  "desktop has no cluster tree.")
         # Managed backing services (I8/M2): a cluster concern — shown for cloud/mesh
         # builds (a standalone desktop bakes no cluster tree), platform-gated to x86/rpi5
         # by gate_widgets above. Populate each tier-1/2 row from cfg.managed_services;
@@ -1796,6 +1996,7 @@ class NetworkPage(QtWidgets.QWizardPage):
             (self.headscale_version_row, _HELP_HEADSCALE_VERSION),
             (self.tailscale_version_row, _HELP_TAILSCALE_VERSION),
             (self.skip_tailscale, _HELP_SKIP_TAILSCALE),
+            (self.headscale_public_derp, _HELP_HEADSCALE_PUBLIC_DERP),
             (self.superdomain_row, _HELP_SUPERDOMAIN),
             (self.egress_field_row, _HELP_EGRESS),
             (self.egress_locked, _HELP_EGRESS_LOCKED),
@@ -1803,6 +2004,7 @@ class NetworkPage(QtWidgets.QWizardPage):
             (self.snort, _HELP_SNORT),
             (self.root_login_row, _HELP_ROOT_LOGIN),
             (self.services_preset_row, _HELP_SERVICES_PRESET),
+            (self.anubis_mode, _HELP_ANUBIS),
             (self.edge_ai_runtime, _HELP_EDGE_AI_RUNTIME),
             (self.edge_ai_models, _HELP_EDGE_AI_MODELS),
             (self.edge_ai_default, _HELP_EDGE_AI_DEFAULT),
@@ -1854,18 +2056,124 @@ class NetworkPage(QtWidgets.QWizardPage):
         if self.wiz.cfg.managed_services:
             self.group_items[_BACKING_GROUP].setExpanded(True)
 
+    def _go_to_superbrand(self, *_):
+        """Walk Back to the Branding page, where the superbrand step is. A slot: never
+        raises (PyQt6 aborts on an exception escaping one), and anything it cannot do
+        is a sentence beside the button."""
+        try:
+            wiz = self.wizard()
+            target = (getattr(self.wiz, "_page_ids", None) or {}).get("branding")
+            if wiz is None or target is None or target not in wiz.visitedIds():
+                self.brand_mirror_why.setText(
+                    "The Branding page is not behind this one in this walk, so there is "
+                    "no step to go back to: open it from the start of the wizard.")
+                self.brand_mirror_why.setVisible(True)
+                return
+            while wiz.currentId() != target:
+                before = wiz.currentId()
+                wiz.back()
+                if wiz.currentId() == before:      # Back did nothing: stop, never spin
+                    break
+        except Exception as exc:                  # pragma: no cover - qFatal guard
+            self.brand_mirror_why.setText(f"Could not go back: {exc}")
+            self.brand_mirror_why.setVisible(True)
+
+    def mirror_mesh_reach(self, c) -> None:
+        """Show the mesh's Tor and egress VPN file as ``c`` holds them NOW — row 0 of
+        the Domain services step edits the same two values in place (2026-10-21), and
+        this page's ``validatePage`` (re-run by ``collect_all``) collects them from these
+        widgets, so they must say what the config says. Touches those two widgets only:
+        ``initializePage`` re-seeds every service row and the picker's hide sentinel,
+        which a row-0 edit must not."""
+        self.egress.setText(c.egress_vpn or "")
+        self.tor_onion.setChecked(_on_off(c.tor_onion_service)
+                                  and bool(getattr(self, "_service_offered", {}).get(
+                                      "tor", True)))
+
+    def _pki_lan_changed(self, *_):
+        """Re-say what is missing about the pki LAN address, live, under the row. The
+        same words the build's refusal uses (core/pki_lan.problem), minus the WHY the
+        hint above already shows."""
+        ip_text = self.pki_lan_ip.text().strip()
+        err = pki_lan.ip_error(ip_text)
+        if err:
+            msg = f"{pki_lan.LABEL_IP}: {err}."
+        elif not ip_text:
+            msg = (f"{pki_lan.LABEL_IP} is required for a mesh: the build will refuse "
+                   "until it is set and confirmed fixed.")
+        elif not self.pki_lan_fixed.isChecked():
+            msg = ("Tick the box once the address is a static IP or a DHCP reservation: "
+                   "the build will refuse until it is confirmed fixed.")
+        else:
+            msg = ""
+        self.pki_lan_note.setText(msg)
+        self.pki_lan_note.setVisible(bool(msg))
+
+    def _mesh_control_name_problem(self) -> str:
+        """core/mesh_control.name_problem for what the page shows NOW (the transport and
+        the superdomain field), without writing either into the config."""
+        t = self.mesh_control_transport.currentData() or "lan"
+        brand = (self.brand.text().strip() or getattr(self.wiz.cfg, "brand", "")
+                 or _field_default("brand"))
+        probe = ImageConfig(mode="mesh", brand=brand, superdomain=self.superdomain.text().strip(),
+                            mesh_control_transport="" if t == "lan" else t)
+        return mesh_control.name_problem(probe)
+
+    def _mesh_control_changed(self, *_):
+        """The consent box means something only for a Tor transport, and the why-text
+        is shown with it; a superdomain the control name cannot be derived from is said
+        under the choice, live."""
+        tor = (self.mesh_control_transport.currentData() or "lan") != "lan"
+        self.mesh_control_mint.setEnabled(tor)
+        self.mesh_control_why.setVisible(tor)
+        msg = self._mesh_control_name_problem() if tor else ""
+        self.mesh_control_note.setText(msg)
+        self.mesh_control_note.setVisible(bool(msg))
+
     def validatePage(self):
         c = self.wiz.cfg
+        # what the refusable fields held BEFORE this collect — _refuse_malformed puts a
+        # refused one back, so a value the build rejects is never written through
+        prior = {f: getattr(c, f) for f in _REFUSABLE_FIELDS}
         c.tailscale = self.tailscale.isChecked()
         c.sso = self.sso.isChecked()
         c.headscale_url = self.headscale_url.text().strip()
         c.headscale_version = self.headscale_version.text().strip()
         c.tailscale_version = self.tailscale_version.text().strip()
         c.skip_tailscale = self.skip_tailscale.isChecked()
+        c.headscale_public_derp = self.headscale_public_derp.isChecked()
         # superdomain is user-set ONLY in mesh (editable); in cloud the field shows the
         # DERIVED value read-only — never write it back (would pin the derived string).
+        pki_refused = False
         if c.mode == "mesh":
             c.superdomain = self.superdomain.text().strip()
+            # The pki LAN address: a malformed one refuses Next, inline, and is never
+            # written through (the GUI-20 rule _refuse_malformed keeps: no early return,
+            # so every field below is still collected). An EMPTY or unconfirmed one does
+            # not refuse (the walk may continue and be saved); the build refuses it with
+            # the same words (WorklistDriver.preflight).
+            ip_text = self.pki_lan_ip.text().strip()
+            err = pki_lan.ip_error(ip_text)
+            if err:
+                self.pki_lan_note.setText(f"{pki_lan.LABEL_IP}: {err}.")
+                self.pki_lan_note.setVisible(True)
+                pki_refused = True
+            else:
+                c.pki_lan_ip = pki_lan.canonical(ip_text)
+                c.pki_lan_ip_fixed = self.pki_lan_fixed.isChecked()
+            t = self.mesh_control_transport.currentData() or "lan"
+            # A Tor choice whose control name would fall inside the superdomain stops the
+            # page here, inline (headscale would refuse to start on the pki).
+            msg = self._mesh_control_name_problem() if t != "lan" else ""
+            if msg:
+                # refuses Next by the same GUI-20 rule: no early return, every field
+                # below is still collected; the choice is not written through
+                self.mesh_control_note.setText(msg)
+                self.mesh_control_note.setVisible(True)
+                pki_refused = True
+            else:
+                c.mesh_control_transport = "" if t == "lan" else t
+                c.mesh_control_onion_mint = t != "lan" and self.mesh_control_mint.isChecked()
         # ── the identity rows, collected ONLY while their axis has them on screen ──
         # THE HOUSE RULE, both halves. initializePage hides a row it does not apply to,
         # and a hidden QLineEdit KEEPS its text — so a collect that ignores scope here would let
@@ -1945,7 +2253,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         # _service_channel). Unreachable rows are left at the dataclass default rather
         # than at "off": emitting --no-<x> for a flag this builder never had would be a
         # lie in the other direction, and clear_unsupported would strip it anyway.
-        catalog = tuple(OPTIONAL_SERVICES_BY_PLATFORM.get(c.platform or "x86", ()))
+        catalog = services_catalog(c)
         picked: list[str] = []
         # Was the slug channel on screen at all on this flow? Distinguishes "the operator
         # cleared every service" from "this platform's builder parses no --optional-services
@@ -2044,6 +2352,16 @@ class NetworkPage(QtWidgets.QWizardPage):
             # emitting nothing rather than an unsupported explicit "none" that
             # clear_unsupported would strip anyway.
             c.optional_services = [SERVICES_NONE]
+        # The anubis choice rides --optional-services but is its OWN field (issue #384), so
+        # it is collected here, after the preset is known. It is collected only while the
+        # row is on screen AND live: a hidden picker, a platform with no such row, and a
+        # whole-set preset (which replaces the list the choice rides in) all leave the
+        # field at its default, which is exactly what the row shows.
+        if (offered.get(ANUBIS_SLUG) and not hidden
+                and not self._preset_takes_over(ANUBIS_SLUG, preset)):
+            c.anubis = ANUBIS_CHOICES[self.anubis_mode.currentIndex()]
+        else:
+            c.anubis = _field_default("anubis")
         # ASK 2, verbatim: "remove the exclude services field, it makes no sense". The
         # widget is gone; the FIELD and the --exclude-services flag are deliberately kept
         # (it is the only knob that can subtract a slug a brand.conf injected directly
@@ -2091,7 +2409,88 @@ class NetworkPage(QtWidgets.QWizardPage):
             "edge_ai_service", "edge_ai_runtime", "edge_ai_models",
             "edge_ai_model_default", "edge_ai_analysis", "edge_ai_tts", "tor_onion_service",
             "character_studio", "character_forge",
-            "optional_services", "exclude_services", "enable_games",
+            "optional_services", "exclude_services", "enable_games", "anubis",
             "managed_services",
         ))
-        return True
+        refused_ok = self._refuse_malformed(c, prior)
+        if pki_refused:
+            # the pki row sits in the mesh section: open it, and scroll to the refusal
+            # when _refuse_malformed scrolled to nothing (same layout-pass ordering)
+            self.mesh_section.set_expanded(True)
+            if refused_ok:
+                QtCore.QCoreApplication.sendPostedEvents(
+                    None, QtCore.QEvent.Type.LayoutRequest)
+                scroll = getattr(self, "_content_scroll", None)
+                if scroll is not None:
+                    mc = getattr(self, "mesh_control_note", None)
+                    note = (mc if mc is not None and mc.isVisible()
+                            and not self.pki_lan_note.isVisible() else self.pki_lan_note)
+                    scroll.ensureWidgetVisible(note)
+        return refused_ok and not pki_refused
+
+    def _refuse_malformed(self, c, prior: dict) -> bool:
+        """Refuse Next, inline, on a value this page just collected that the build would
+        reject anyway (GUI-20). True when there is nothing to refuse.
+
+        Run LAST, on the values as COLLECTED — after every scope gate above and
+        clear_unsupported — for two reasons. (1) What is checked is exactly what reaches
+        the argv: a hidden or platform-cleared field is already back at its default
+        here, so a value the operator cannot see is never refused. (2) collect_all()
+        re-runs validatePage and ignores its answer, so an early return would silently
+        drop every field below the bad one from a Review/save collect.
+
+        The checks are the build's own: validate_domain_name is what validate_identity
+        applies to --cluster-domain / --games-domain / --superdomain, and the egress file
+        test is BuildDriver.preflight's. Each refusal names the CAPTION the operator typed
+        into, sits under that field, opens the section it lives in, and is scrolled into
+        view (the fleet.py Domains-step precedent: a refusal nobody can see is a modal's
+        worst property without the modal).
+
+        A refused field is put back to ``prior`` (what it held before this collect) —
+        the hostname refusal's "never written through" rule. Otherwise the bad value
+        stays in the config, and a person who walks Back and switches flow instead of
+        fixing it (cloud -> standalone hides the apex; mesh -> cloud makes the Tailscale
+        Root Domain a read-only display) carries it onto a flow with no field to fix it,
+        to meet it again at Review as "Cannot assemble this build"."""
+        apex = games = ""
+        if _cluster_identity_applies(c):
+            apex = domain_name_problem("Public Apex Domain", c.cluster_domain)
+            if apex and brand_mirrored(c):
+                # read-only here on a mesh (#654): say where it CAN be changed
+                apex += (f" On a mesh it is set in the {plain_words.term('superbrand')} "
+                         "step at the top of the Branding page — use the button above.")
+            if c.games_domain:
+                games = domain_name_problem("Games Domain", c.games_domain)
+        superdomain = ""
+        if c.mode == "mesh" and c.superdomain:
+            superdomain = domain_name_problem("Tailscale Root Domain", c.superdomain)
+        egress = ""
+        drv = getattr(self.wiz, "driver", None)
+        if c.egress_vpn and drv is not None:
+            missing = drv.missing_host_path(c.egress_vpn)
+            if missing:
+                where = "" if missing == c.egress_vpn else f" (looked for {missing})"
+                egress = (f"Egress VPN: there is no file at {c.egress_vpn!r}{where}. Pick "
+                          "the VPN profile with Browse…, or clear the field for no "
+                          "egress VPN.")
+        shown = []
+        for field, label, section, text in (
+                ("cluster_domain", self.domain_error, self.identity_section, apex),
+                ("games_domain", self.games_domain_error, self.identity_section, games),
+                ("superdomain", self.superdomain_error, self.mesh_section, superdomain),
+                ("egress_vpn", self.egress_error, self.egress_section, egress)):
+            label.setText(text)
+            label.setVisible(bool(text))
+            if text:
+                setattr(c, field, prior[field])
+                section.set_expanded(True)
+                shown.append(label)
+        if shown:
+            # AFTER the layout pass the setVisible calls only POSTED, or the scroll uses
+            # the hidden label's stale geometry (fleet.py's measured lesson)
+            QtCore.QCoreApplication.sendPostedEvents(
+                None, QtCore.QEvent.Type.LayoutRequest)
+            scroll = getattr(self, "_content_scroll", None)
+            if scroll is not None:
+                scroll.ensureWidgetVisible(shown[0])
+        return not shown

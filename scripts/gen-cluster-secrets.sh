@@ -53,6 +53,12 @@ OUT_DIR="${REPO_DIR}/keys-out/vault"
 # ── brand.conf (built-in defaults < brand.conf < env) ───────────────
 BRAND="${BRAND:-hugmesh}"
 CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"
+# VAULT_ADDR NEVER REACHES THE ClusterSecretStore, ON PURPOSE (issue #531, decision
+# 88 = B): VAULT_ADDR only steers the WRITE side (this script). The reader's
+# spec.provider.vault.server in secretstore.yaml is pinned to the in-cluster
+# https://vault.vault.svc.cluster.local:8200 and an external Vault is not a supported
+# topology, so pointing VAULT_ADDR elsewhere writes secrets the cluster will not read.
+# tests/scripts/test-eso-provider-refs.sh pins that literal and this paragraph.
 # THE MOUNT IS STILL WRITER-SIDE ONLY; THE BASE PATH IS NOT ANY MORE.
 # (issue #285; decision 22 on #347, operator 2026-09-16 "A: drop both controls";
 #  decision 38 = B on #347, operator 2026-09-17 "the reader follows the writer"):
@@ -392,6 +398,8 @@ CASDOOR_CLIENT_SECRET="$(openssl rand -hex 32)"
 CASDOOR_GAMES_ADMIN_PLAIN="$(openssl rand -base64 18)"
 CASDOOR_GAMES_DB_PASSWORD="$(openssl rand -base64 24)"
 CASDOOR_GAMES_CLIENT_SECRET="$(openssl rand -hex 32)"
+# The games BFF's own Postgres (games-bff-db), under its own Vault path.
+GAMES_BFF_DB_PASSWORD="$(openssl rand -hex 32)"
 # GitHub OAuth client (issued by GitHub) — placeholders the operator replaces.
 CASDOOR_GAMES_GITHUB_CLIENT_ID="REPLACE_WITH_GITHUB_OAUTH_CLIENT_ID"
 CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
@@ -403,7 +411,7 @@ CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
 # the apps/users/roles structure; these secrets are injected by casdoor-init).
 # The init Job needs the admin PLAINTEXT to call the Casdoor API, so we keep it
 # alongside the -6 hash. Secrets live only in Vault / the USB bundle, never git.
-CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate harbor headscale"
+CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest harbor headscale"
 CASDOOR_APP_KV_ARGS=()
 CASDOOR_APP_JSON_ENV=()
 for _app in ${CASDOOR_APPS}; do
@@ -600,6 +608,8 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
             db_password_plain="${CASDOOR_GAMES_DB_PASSWORD}" \
             github_client_id="${CASDOOR_GAMES_GITHUB_CLIENT_ID}" \
             github_client_secret="${CASDOOR_GAMES_GITHUB_CLIENT_SECRET}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/games-bff" \
+            db_password_plain="${GAMES_BFF_DB_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/clickhouse" \
             password="${CLICKHOUSE_PASSWORD}"
         # Dedicated per-app Postgres passwords (federation-db / admin-bff-db /
@@ -800,7 +810,7 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         fi
         # NB: harbor-robots is deliberately NOT in this list — see the block
         # above; it belongs to the harbor-provision Job.
-        echo "    wrote ${VAULT_KV_MOUNT}/${BASE}/{casdoor,casdoor-apps,casdoor-superadmin,casdoor-games,clickhouse,federation-db,admin-bff-db,admin-bff-mfa,user-bff-custody-key,user-bff-hs-token,bff-internal-token,mod-bff-db,user-bff-db,forum-bff-db,wiki-bff-db,mesh-bff-db,character-forge-bff-db,forum,forum-db,akkoma,tube,route-access-db,cassandra-admin,cassandra-app-creds,uptrace,mail,harbor,headwind}"
+        echo "    wrote ${VAULT_KV_MOUNT}/${BASE}/{casdoor,casdoor-apps,casdoor-superadmin,casdoor-games,games-bff,clickhouse,federation-db,admin-bff-db,admin-bff-mfa,user-bff-custody-key,user-bff-hs-token,bff-internal-token,mod-bff-db,user-bff-db,forum-bff-db,wiki-bff-db,mesh-bff-db,character-forge-bff-db,forum,forum-db,akkoma,tube,route-access-db,cassandra-admin,cassandra-app-creds,uptrace,mail,harbor,headwind}"
     else
         echo "WARNING: VAULT_ADDR is set but the 'vault' CLI is not installed;" >&2
         echo "         skipping the online write. Writing the offline bundle only." >&2
@@ -852,6 +862,7 @@ CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID}" \
 CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET}" \
 CASDOOR_GAMES_ADMIN_PLAIN="${CASDOOR_GAMES_ADMIN_PLAIN}" \
 CASDOOR_GAMES_DB_PASSWORD="${CASDOOR_GAMES_DB_PASSWORD}" \
+GAMES_BFF_DB_PASSWORD="${GAMES_BFF_DB_PASSWORD}" \
 CASDOOR_GAMES_CLIENT_SECRET="${CASDOOR_GAMES_CLIENT_SECRET}" \
 CASDOOR_GAMES_GITHUB_CLIENT_ID="${CASDOOR_GAMES_GITHUB_CLIENT_ID}" \
 CASDOOR_GAMES_GITHUB_CLIENT_SECRET="${CASDOOR_GAMES_GITHUB_CLIENT_SECRET}" \
@@ -1089,6 +1100,13 @@ data = {
         "admin-bff-mfa": {
             "factor-key": os.environ["ADMIN_BFF_MFA_FACTOR_KEY"],
         },
+        # test-runner Job's NARROW ingest-only Casdoor client-credentials machine account
+        # (app-test-ingest -> ROLE_TEST_INGEST; hugmesh-generator#507, finding 25). Carved out of
+        # casdoor-apps exactly like fragment-sync-casdoor, in the namespace the Jobs run in.
+        "test-ingest-casdoor": {
+            "clientId": "app-test-ingest",
+            "clientSecret": app_secrets["test-ingest"],
+        },
         # SSO back-channel secrets. Three independent Vault paths so each
         # ExternalSecret materializes a focused single-key k8s Secret.
         # user-bff-custody-key: AES-256-GCM key for BffCustodyCipher (APP_BFF_CUSTODY_KEY).
@@ -1107,6 +1125,14 @@ data = {
         # in sso-externalsecrets.yaml — k8s key `client-secret`.
         "user-bff-oidc": {
             "client-secret": app_secrets["user-bff"],
+        },
+        # admin-bff's OWN Casdoor client-credentials pair (app-admin-bff), carved out
+        # of the casdoor-apps doc exactly like harbor-casdoor above. Mirrors the
+        # admin-bff-casdoor-client ExternalSecret in secretstore.yaml (APP_CASDOOR_
+        # PLATFORM_CLIENT_ID / _CLIENT_SECRET on the admin-bff Deployment).
+        "admin-bff-casdoor-client": {
+            "clientId": "app-admin-bff",
+            "clientSecret": app_secrets["admin-bff"],
         },
         # bff-internal-token: shared back-channel auth token (INTERNAL_TOKEN).
         # Mounted in BOTH hugmesh-backend (user-bff) and hugmesh-frontend
@@ -1182,6 +1208,10 @@ data = {
         "casdoor-games-db": {
             "username": "threewizards",
             "password": os.environ["CASDOOR_GAMES_DB_PASSWORD"],
+        },
+        "games-bff-db": {
+            "username": "threewizards",
+            "password": os.environ["GAMES_BFF_DB_PASSWORD"],
         },
         "casdoor-games-admin": {
             "username": "admin",

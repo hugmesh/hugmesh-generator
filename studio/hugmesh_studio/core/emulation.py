@@ -38,6 +38,12 @@ CLI
 the same stdlib subcommand shape as core/emulation_save.py. ``plan`` and ``status``
 take ``--json`` for machine-readable output. The Makefile faces are
 ``mesh-emu-up`` / ``mesh-emu-status`` / ``mesh-emu-down``.
+
+BOOT FROM A SAVE (FG5): ``up --from-save SET`` (and ``plan --from-save SET`` to
+preview it) boots the rows of a mesh save-set from their saved disks instead of
+the golden images — see :func:`plan_from_save`. A go-live flipped inside an
+emulated mesh lasts only while its devices run; saving the mesh and booting it
+back this way is how it survives a restart. The saves are never written.
 """
 from __future__ import annotations
 
@@ -54,7 +60,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from . import emulation_save, mesh_emulation, qemu_devices, qemu_tests
+from . import emulation_save, mesh_emulation, qemu_devices, qemu_tests, session_locations
 # Re-exports: the single argv authors for the verbs the cores already own. The
 # facade adds NO second spelling of any of these — a GUI that imports only this
 # module still runs the exact argv the owning core's tests pin.
@@ -63,7 +69,7 @@ from .qemu_devices import Device, qmp_argv, ssh_argv              # noqa: F401
 from .qemu_devices import device_save_argv as save_device_argv    # noqa: F401
 from .qemu_tests import (BuildSession, DeviceRow, QemuRunOptions,
                          runner_command)
-from . import proc_group
+from . import platform_info, proc_group
 
 #: The SELinux AVC workout (issue #45): boots ONE row through the launchers,
 #: drives the confined workloads and harvests every AVC into a narrowing report.
@@ -250,6 +256,12 @@ class EmulationPlan:
     rows: list[DeviceRow] = field(default_factory=list)
     mesh: mesh_emulation.MeshPlan | None = None
     epoch: str = ""
+    #: BOOT FROM A SAVE: ``(label, save.qcow2)`` for every row, and the set they
+    #: came from. Empty for a golden plan. Set only by :func:`plan_from_save`,
+    #: which also narrows ``rows`` to exactly the saved labels — the runner boots
+    #: nothing else on a boot-from-save run, so the plan must not claim more.
+    boot_saves: tuple[tuple[str, str], ...] = ()
+    save_set: str = ""
 
     @property
     def labels(self) -> list[str]:
@@ -280,22 +292,28 @@ def _utc_now() -> str:
 def _as_session(generator_dir: str, session) -> BuildSession:
     """Coerce a BuildSession, a session path, or a session NAME into a BuildSession.
 
-    A name is resolved under ``out/sessions/`` — and only there. There is
-    deliberately no "else take the newest" here: the caller-facing defaulting
-    lives in ``qemu_tests.default_session`` (newest COMPLETE), and a typo'd name
-    must be an error, not a silent run of some other session's images.
+    A name is resolved in EVERY known output folder (core/session_locations.py:
+    ``<generator>/out`` first, then each folder a build has written sessions into).
+    It used to be ``out/sessions/`` only, which made ``--session <id>`` and the WHPX
+    backend refuse a finished session the operator had built into another folder.
+    There is deliberately no "else take the newest" here: the caller-facing
+    defaulting lives in ``qemu_tests.default_session`` (newest COMPLETE), and a
+    typo'd name must be an error, not a silent run of some other session's images.
     """
     if isinstance(session, BuildSession):
         return session
     path = str(session or "")
     if not os.path.isdir(path):
-        candidate = os.path.join(generator_dir, qemu_tests.SESSIONS_SUBDIR, path)
-        if path and os.path.isdir(candidate):
+        candidate = session_locations.find_session_dir(generator_dir, path) if path else ""
+        if candidate:
             path = candidate
         else:
+            searched = session_locations.sessions_dirs(generator_dir) or [
+                os.path.join(generator_dir, qemu_tests.SESSIONS_SUBDIR)]
             raise ValueError(
                 f"no such build session: {session!r} is neither a directory nor a "
-                f"name under {os.path.join(generator_dir, qemu_tests.SESSIONS_SUBDIR)}")
+                f"session name in any known output folder (searched: "
+                f"{', '.join(searched)})")
     return BuildSession(path=path,
                         name=os.path.basename(os.path.normpath(path)),
                         rows=qemu_tests.discover_rows(path),
@@ -307,7 +325,7 @@ def plan(generator_dir: str, session, mode, envelope: RunEnvelope | None = None,
     """The plan for one session in one lane — pure arithmetic, boots nothing.
 
     ``session`` may be a ``qemu_tests.BuildSession``, a session directory, or a
-    session name under ``out/sessions/``. ``mode`` may be an :class:`EmulationMode`
+    session name in any known output folder. ``mode`` may be an :class:`EmulationMode`
     or its string value. DEPLOY plans additionally run ``mesh_emulation.plan_mesh``
     (which validates port/identity ranges and may raise ValueError for an
     oversized session, exactly as before — this facade adds no second limit).
@@ -330,6 +348,78 @@ def plan(generator_dir: str, session, mode, envelope: RunEnvelope | None = None,
                          session_path=sess.path, session_name=sess.name,
                          work_dir=work, envelope=env, rows=rows, mesh=mesh,
                          epoch=_utc_now() if epoch is None else epoch)
+
+
+def plan_from_save(generator_dir: str, save_ref: str,
+                   envelope: RunEnvelope | None = None, *, session=None,
+                   work_dir: str = "", epoch: str | None = None) -> EmulationPlan:
+    """A DEPLOY plan that boots a mesh save-set's rows from their SAVED disks.
+
+    ``save_ref`` is a set name under ``<work>/saves/`` (``mesh-<stamp>``), its
+    directory, or its ``mesh-save.json``. The build session is the one the saved
+    devices were running from (the manifest records it, and the ARM/Pi kernel is
+    still lifted from that golden); ``session`` may name it explicitly, and must
+    then AGREE. An older manifest without the field needs ``session`` — there is
+    deliberately no "newest session" fallback (see :func:`start_device_argv`).
+
+    Every refusal is a ``ValueError`` naming the reason: an incomplete set, a
+    missing disk/stick/key, a session mismatch, or a saved row the session does
+    not have.
+    """
+    work = work_dir or qemu_devices.default_work_dir(generator_dir)
+    sset = emulation_save.load_save_set(work, save_ref)
+    if sset.on_mesh_net:
+        # This facade's run boots no shared L2 (run_argv never emits --mesh-net),
+        # and each saved disk's mesh0 profile is bound to its mesh MAC: resumed
+        # here, the fleet would come up with no mesh NIC and a dead tailnet, and
+        # the only sign would be a WARN inside each container's log. Refuse, and
+        # name the invocation that does bring the L2 back.
+        raise ValueError(
+            f"save-set {sset.session} was saved from a shared-L2 fleet "
+            f"({', '.join(sset.on_mesh_net)} ran with --mesh-net); this command "
+            "boots no mesh NIC. Resume it with the runner and the SAME identity "
+            "file: tests/qemu/run-qemu-docker.sh --keep-alive --mesh-net auto "
+            "--identities FILE " + " ".join(
+                f"--boot-save {lb}={disk}" for lb, disk in sset.disks))
+    if not work_dir and sset.work_dir:
+        # Saves must sit under the runner's --work (it mounts nothing else), so a
+        # set saved from another work dir is booted against THAT work dir.
+        work = sset.work_dir
+    if session is None or session == "":
+        if not sset.artifacts:
+            raise ValueError(
+                f"save-set {sset.session} predates the manifest's 'artifacts' field, "
+                "so it does not say which build session its devices ran — pass the "
+                "session explicitly (--session)")
+        session = sset.artifacts
+    sess = _as_session(generator_dir, session)
+    if sset.artifacts and (os.path.realpath(sset.artifacts)
+                           != os.path.realpath(sess.path)):
+        raise ValueError(
+            f"save-set {sset.session} was saved from {sset.artifacts}, not "
+            f"{sess.path}; a saved disk boots with the kernel of the build it came "
+            "from — drop --session, or name that one")
+    # The runner's boot_save_preflight applies this same rule to the same three
+    # facts (the disk, --artifacts = sess.path, --work = work) and dies with the
+    # same sentence; refusing here makes `plan --from-save` say so BEFORE `up`
+    # spawns anything, instead of previewing an argv the runner then refuses.
+    for lb, disk in sset.disks:
+        in_arts = qemu_devices.save_in_artifacts_refusal(disk, sess.path, work)
+        if in_arts:
+            raise ValueError(f"--boot-save {lb}: {in_arts}")
+    pl = plan(generator_dir, sess, EmulationMode.DEPLOY, envelope,
+              work_dir=work, epoch=epoch)
+    saved = dict(sset.disks)
+    missing = [lb for lb in saved if pl.row(lb) is None]
+    if missing:
+        raise ValueError(
+            f"save-set {sset.session} holds {', '.join(missing)}, which session "
+            f"{pl.session_name} has no image for (rows: {', '.join(pl.labels)})")
+    return replace(pl,
+                   rows=[r for r in pl.rows if r.label in saved],
+                   boot_saves=tuple((r.label, saved[r.label]) for r in pl.rows
+                                    if r.label in saved),
+                   save_set=sset.session_dir)
 
 
 # ── argv authors ────────────────────────────────────────────────────────────────────
@@ -365,7 +455,8 @@ def run_argv(plan: EmulationPlan) -> list[str]:
     opts = _envelope_options(plan.envelope,
                              artifacts_dir=plan.session_path,
                              work_dir=plan.work_dir,
-                             keep_alive=(plan.mode is EmulationMode.DEPLOY))
+                             keep_alive=(plan.mode is EmulationMode.DEPLOY),
+                             boot_saves=tuple(plan.boot_saves))
     return runner_command(plan.generator_dir, opts)
 
 
@@ -400,6 +491,9 @@ def start_device_argv(plan_or_record, label: str = "", *, generator_dir: str = "
                              f"(session {p.session_name}: {', '.join(p.labels)})")
         gen, artifacts, work = p.generator_dir, p.session_path, p.work_dir
         env = envelope or replace(p.envelope, jobs=1)
+        # A per-row Start on a boot-from-save plan restarts that row FROM ITS SAVE:
+        # the same disk the plan previewed, never a silent golden first boot.
+        boot_saves = tuple(pair for pair in p.boot_saves if pair[0] == label)
     else:
         rec = plan_or_record
         lbl = label or str(getattr(rec, "label", "") or "")
@@ -419,8 +513,25 @@ def start_device_argv(plan_or_record, label: str = "", *, generator_dir: str = "
                 "boot a different build than this device came from.")
         work = work_dir or qemu_devices.default_work_dir(gen)
         env = envelope or RunEnvelope(jobs=1)
+        # A device that was RESUMED from a save restarts from that same save. Round 1
+        # dropped the record's boot_save here, so Start on a stopped resumed device
+        # booted its golden — a silent first boot in the golden's baked posture, with
+        # every bit of state the save carried (a go-live flip included) gone. The save
+        # was never written, so the path still holds exactly what was saved.
+        rec_save = str(getattr(rec, "boot_save", "") or "")
+        if rec_save and str(getattr(rec, "mesh_net", "") or ""):
+            # Same refusal as plan_from_save: this argv boots no mesh NIC, and the
+            # saved disk's mesh0 profile is bound to the MAC it had on the L2.
+            raise ValueError(
+                f"{label} was resumed from {rec_save} on a shared L2 "
+                f"(--mesh-net {rec.mesh_net}); a single-row Start boots no mesh NIC. "
+                "Resume it with the runner and the SAME identity file: "
+                "tests/qemu/run-qemu-docker.sh --keep-alive --mesh-net auto "
+                f"--identities FILE --boot-save {label}={rec_save}")
+        boot_saves = ((label, rec_save),) if rec_save else ()
     opts = _envelope_options(env, artifacts_dir=artifacts, work_dir=work,
-                             only_exact=label, keep_alive=True)
+                             only_exact=label, keep_alive=True,
+                             boot_saves=boot_saves)
     return runner_command(gen, opts)
 
 
@@ -571,7 +682,14 @@ def playwright_root_blocker() -> str:
     interactive sudo prompt and MUST NOT try — so this states the fact, names the
     containerized route the device-test lane already uses for exactly this constraint,
     and leaves ``--list``/``--dry-run`` (which need no root) enabled.
+
+    Native Windows has no root and no bash at all, so there the sentence is the WSL2
+    one: the Linux advice and the "work now" for List/Preview were both untrue.
     """
+    blocker = platform_info.native_windows_blocker("The Playwright lane",
+                                                   runs="bash scripts")
+    if blocker:
+        return blocker
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return ""
     return (
@@ -623,12 +741,14 @@ def plan_mesh_save(plan: EmulationPlan, *, session: str = "", stamp: str = "",
 
 def save_mesh(plan: EmulationPlan, *, session: str = "", stamp: str = "",
               overwrite: bool = False, budget_bytes: int = 0, run=None,
-              disk_usage=None) -> emulation_save.MeshSaveReport:
-    """Save THIS plan's devices — one save-set, emulation_save's orchestration."""
+              disk_usage=None, read_posture=None) -> emulation_save.MeshSaveReport:
+    """Save THIS plan's devices — one save-set, emulation_save's orchestration (each
+    device's go-live posture is read from it before its pause and recorded)."""
     return emulation_save.save_mesh(
         plan.generator_dir, list(plan.rows), work_dir=plan.work_dir,
         session=session, stamp=stamp, overwrite=overwrite,
-        budget_bytes=budget_bytes, run=run, disk_usage=disk_usage)
+        budget_bytes=budget_bytes, run=run, disk_usage=disk_usage,
+        read_posture=read_posture)
 
 
 # ── status: THE reconciled truth ─────────────────────────────────────────────────────
@@ -699,7 +819,12 @@ def _runner_devices(generator_dir: str, work_dir: str) -> list[Device] | None:
     downgraded to stopped before it is printed, and only when the daemon actually
     answered. The subcommand boots nothing, so this is a file read plus one
     ``docker ps`` behind a short timeout.
+
+    On native Windows the runner is a bash script that cannot be executed (WinError
+    193), so it is not tried on every poll: None, and the registry answers instead.
     """
+    if qemu_tests.native_blocker():
+        return None
     try:
         proc = subprocess.run(_devices_argv(generator_dir, work_dir),
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -870,7 +995,18 @@ def spawn(argv: list[str], cwd: str,
     this narrow is what lets every emulation screen be tested with no qemu, no
     docker and no ssh — tests replace THIS function and assert on the argv it
     received. mesh_emulation.spawn is an alias of this function until T4.
+
+    On native Windows a bash script is refused HERE, before Popen, with the WSL2
+    sentence and exit code 2 (QemuTestRunner's refusal). Every lane's argv[0] is one
+    (run-qemu-docker.sh, run-qemu-e2e.sh), and Popen of a .sh there fails with
+    WinError 193, which "could not run" reports truthfully but without the reason.
+    Only scripts are refused: a plain executable still runs.
     """
+    blocker = qemu_tests.native_blocker() if argv and argv[0].endswith(".sh") else ""
+    if blocker:
+        if on_line:
+            on_line(f"!! {blocker}")
+        return 2
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, bufsize=1,
@@ -918,11 +1054,13 @@ def plan_as_dict(pl: EmulationPlan) -> dict:
                           "mac": planned.mac, "ip": planned.ip,
                           "keys_image": planned.keys_image})
         devices.append(entry)
+    for entry in devices:
+        entry["boot_save"] = dict(pl.boot_saves).get(entry["label"], "")
     return {"mode": pl.mode.value, "session": pl.session_name,
             "session_path": pl.session_path, "work_dir": pl.work_dir,
             "epoch": pl.epoch, "gateway": pl.gateway_label,
             "front_door": pl.front_door, "argv": run_argv(pl),
-            "devices": devices}
+            "save_set": pl.save_set, "devices": devices}
 
 
 def status_as_dict(st: MeshStatus) -> dict:
@@ -935,7 +1073,11 @@ def status_as_dict(st: MeshStatus) -> dict:
                           "ssh_host_port": r.device.ssh_host_port,
                           "artifacts": r.device.artifacts,
                           "image": r.device.image,
-                          "started_at": r.device.started_at})
+                          "started_at": r.device.started_at,
+                          # "" = booted from the golden; else the save it
+                          # resumed from (the go-live journal's "resumed from
+                          # save" reads this, beside started_at).
+                          "boot_save": r.device.boot_save})
         rows.append(entry)
     return {"session": st.plan.session_name, "work_dir": st.plan.work_dir,
             "source": st.source, "rows": rows,
@@ -947,6 +1089,9 @@ def _print_plan(pl: EmulationPlan) -> None:
     print(f"emulation plan : {pl.session_name} [{pl.mode.value}]")
     print(f"  artifacts    : {pl.session_path}")
     print(f"  work dir     : {pl.work_dir}")
+    if pl.save_set:
+        print(f"  from save    : {pl.save_set} (each row boots its saved disk; "
+              "the saves are never written)")
     if pl.mesh:
         print(f"  gateway      : {pl.gateway_label}  front door: {pl.front_door}")
     for row in pl.rows:
@@ -954,6 +1099,9 @@ def _print_plan(pl: EmulationPlan) -> None:
         ports = (f"  ssh:{planned.ssh_port} web:{planned.ui_port} ip:{planned.ip}"
                  if planned else "")
         print(f"  {row.label:<24} {row.basename}{ports}")
+        saved = dict(pl.boot_saves).get(row.label)
+        if saved:
+            print(f"  {'':<24} disk: {saved}")
     print(f"  argv         : {' '.join(shlex.quote(a) for a in run_argv(pl))}")
 
 
@@ -964,6 +1112,10 @@ def _print_status(st: MeshStatus) -> None:
         extra = ""
         if r.device is not None and r.device.ssh_host_port:
             extra = f"  ssh 127.0.0.1:{r.device.ssh_host_port}"
+        if r.device is not None and r.device.resumed_from_save:
+            from .golive_target import save_origin
+            extra += (f"  resumed from save {r.device.boot_save} — "
+                      f"{save_origin(r.device.boot_save)}")
         print(f"  {r.label:<24} [{r.state:<10}] {verdict:<10} {r.detail}{extra}")
     for dev in st.unplanned:
         print(f"  {dev.label:<24} (not in this plan; state {dev.state or 'unknown'})")
@@ -971,9 +1123,11 @@ def _print_status(st: MeshStatus) -> None:
 
 
 def _print_save_report(report: emulation_save.MeshSaveReport) -> int:
+    from .golive_target import posture_phrase
     for res in report.results:
         if res.ok:
-            print(f"  saved {res.label} -> {res.target}")
+            print(f"  saved {res.label} -> {res.target} (go-live posture when saved: "
+                  f"{posture_phrase(res.golive_posture)})")
             if res.keys_error:
                 print(f"    keys warning: {res.keys_error}")
             for piece in res.keys_copied:
@@ -1004,7 +1158,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--generator-dir", default=_REPO_ROOT,
                    help="the hugmesh-generator checkout (default: this one)")
     p.add_argument("--session", default="",
-                   help="build session: a name under out/sessions or a path "
+                   help="build session: a name in any known output folder, or a path "
                         "(default: the newest COMPLETE session)")
     p.add_argument("--work", default="",
                    help="runner --work dir (default: <generator>/out/qemu-runs)")
@@ -1045,8 +1199,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--overwrite", action="store_true",
                    help="save-mesh: allow replacing files an earlier run of the "
                         "SAME save-set wrote (never the golden images)")
+    p.add_argument("--from-save", default="", metavar="SET",
+                   help="plan/up: boot a mesh save-set's rows from their SAVED "
+                        "disks (a mesh-<stamp> name under <work>/saves, its dir, "
+                        "or its mesh-save.json). The session defaults to the one "
+                        "the set was saved from; the saves are never written")
     args = p.parse_args(argv)
     gen = args.generator_dir
+
+    if args.from_save and args.subcommand not in ("plan", "up"):
+        print("--from-save applies to plan and up only", file=sys.stderr)
+        return 2
 
     if args.subcommand == "down":
         # No session needed: --stop-all-devices sweeps whatever the registry under
@@ -1055,6 +1218,31 @@ def main(argv: list[str] | None = None) -> int:
         return spawn(mesh_emulation.stop_mesh_argv(gen, work_dir=work), gen,
                      on_line=print)
 
+    if args.from_save:
+        env = RunEnvelope(jobs=args.jobs, mem_mb=args.mem, smp=args.smp,
+                          timeout_s=args.timeout,
+                          assert_timeout_s=args.assert_timeout,
+                          extra_users=tuple(args.extra_user), keep=args.keep,
+                          cache_max_gb=args.cache_max_gb)
+        try:
+            pl = plan_from_save(gen, args.from_save, env,
+                                session=args.session or None, work_dir=args.work)
+        except ValueError as exc:
+            print(f"REFUSED: {exc}", file=sys.stderr)
+            return 1
+        if args.subcommand == "plan":
+            if args.json:
+                json.dump(plan_as_dict(pl), sys.stdout, indent=2)
+                sys.stdout.write("\n")
+            else:
+                _print_plan(pl)
+            return 0
+        rc = spawn(run_argv(pl), gen, on_line=print)
+        _print_status(status(pl))
+        if pl.front_door:
+            print(f"  front door   : {pl.front_door} (via the gateway's web tunnel)")
+        return rc
+
     try:
         sess = (_as_session(gen, args.session) if args.session
                 else qemu_tests.default_session(gen))
@@ -1062,8 +1250,9 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 1
     if sess is None:
-        print("no build session with images under out/sessions — build images "
-              "first, or pass --session", file=sys.stderr)
+        print("no build session with images in any known output folder "
+              f"({', '.join(session_locations.roots(gen)) or gen + '/out'}) — "
+              "build images first, or pass --session", file=sys.stderr)
         return 1
     if sess.is_partial:
         print(f"note: session {sess.name} is {sess.completeness_badge()}",
@@ -1155,6 +1344,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # save-mesh
+    # Without run= the save execs run-qemu-docker.sh --save-device through
+    # emulation_save's own subprocess.call, not spawn(), so spawn's refusal does not
+    # reach it: on native Windows that would come back as "could not run ...: WinError
+    # 193" instead of the reason.
+    blocker = qemu_tests.native_blocker()
+    if blocker:
+        print(f"REFUSED: {blocker}", file=sys.stderr)
+        return 2
     pl = plan(gen, sess, EmulationMode.DEPLOY, env, work_dir=args.work, epoch="")
     try:
         report = save_mesh(pl, session=args.save_session, overwrite=args.overwrite)
@@ -1165,4 +1362,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from .entry import bootstrap as _bootstrap   # the Mac PATH hook: core/entry.py
+    _bootstrap()
     sys.exit(main())

@@ -6,15 +6,18 @@ root + unlock factors) plus the local-login group, which stay in ALL modes. The
 external media-data device keeps its own x86-only platform gate."""
 from __future__ import annotations
 
+import os
 from dataclasses import MISSING
 
-from ..qt import QtWidgets
+from ..qt import QtCore, QtWidgets
 from ._scroll import scrollable
 from ...core import cross_dracut
 from ...core.config import (
     HOME_DESKTOP_FIELDS, PLATFORM_LABELS, ImageConfig, encrypt_root_always,
     external_media_applies, home_options_allowed, image_class, local_login_applies,
+    standalone_login_problem,
 )
+from ...core.validate import username_problem
 from ...core.worklist import resolve_encrypt_root
 from ._gating import (
     capability_allows_flow,
@@ -24,6 +27,7 @@ from ._gating import (
     out_of_scope_note_flow,
     platform_supports,
     scope_allows_flow,
+    unsupported_group_note,
 )
 # Two axis rules this page must ANSWER THE SAME WAY as the pages that own them, rather
 # than re-implement: "is this image unaffiliated" (BrandingPage, which gates the whole
@@ -49,9 +53,10 @@ _HOME_ROLE_CLASS_REASON = (
 # nodes)" group, which is a different pair of flags with a different lifetime.
 _LOCAL_LOGIN_REASON = (
     "This is the DESKTOP login for a personal image — the account you sit down at. The "
-    "images in this build are cluster nodes, which log in over SSO and keep their "
-    "console/rescue credentials on the System step's \"Node fallback login\" group "
-    "instead. Not offered here so one concept is not asked twice.")
+    "images in this build are cluster nodes, which log in over SSO or with the users "
+    "on their KEYS stick. Without a KEYS stick a node gets a fallback console login "
+    "with a random one-time password, and it is not an administrator. Not offered "
+    "here so one concept is not asked twice.")
 
 # The Steam/Vaults media device: desktop-class for the same builder reason as the egress
 # VPN row (see core.config.external_media_applies) — a node would emerge the package set
@@ -91,6 +96,18 @@ _LOCAL_USER_IS_DEFAULT_NOTE = (
     "--local-user and the builder makes that the image's DEFAULT_USER, so the System "
     "step does not ask for a second name.")
 
+# What the 'Administrator' box means, said under it for both states (keyed by the box).
+# Unticked is the default (operator rule: the local login account is not an
+# administrator unless asked), and on a standalone image or a keyless boot root is
+# locked as well, so the note says plainly that no local account can use sudo.
+LOCAL_ADMIN_NOTE = {
+    False: "Not an administrator: this account cannot use sudo. On a standalone image, "
+           "or a boot without a KEYS stick, root is locked too, so no local account on "
+           "the device can administer it. Tick 'Administrator' (with a Login Password) to "
+           "make this account the one that can.",
+    True: "Administrator: this account may use sudo on every image built here.",
+}
+
 # Plain-language description of each home mode (the four values were opaque; each is a
 # different way the local user's home is provisioned into the built image). Keyed by the
 # combo's stored value strings — DO NOT change the keys (they are the emitted --home-mode).
@@ -104,6 +121,67 @@ _HOME_MODE_HELP = {
                "(set 'Home Backup (Restore)' below).",
 }
 
+# ── the "copy a home" hints, per host OS ─────────────────────────────────────────────
+# Every example below is a Linux command run on the machine whose home it is: tar from
+# /home, a bash script that reads Portage's world file. On the native Windows Studio
+# (the MSI) "this machine" has no /home and no Portage, so the Linux wording told the
+# user to archive a home that does not exist. There the hints say where the file has to
+# come from instead; the fields, flags and the preset itself are the same on both.
+_LINUX_HOME_HINTS = {
+    "copy_label": "Copy This Machine's Home Folder…",
+    "copy_tip": (
+        "Preset: sets Home Mode = archive and points you at 'Home Archive (Bake In)' "
+        "(a tarball of an existing home, e.g. tar czf home.tgz -C /home you) and, "
+        "optionally, 'Seed Packages From' (a package list to reinstall your apps)."),
+    "archive_mode": _HOME_MODE_HELP["archive"],
+    "backup_tip": (
+        "For Home Mode 'restore': an encrypted full-home backup made with "
+        "scripts/archive-home.sh --full --encrypt (--home-backup). Type 'auto' to "
+        "detect the backup on any attached USB device at install time."),
+    "archive_tip": (
+        "For Home Mode 'archive': a tarball of an existing home (e.g. tar czf "
+        "home.tgz -C /home you), bundled into the installer ISO and unpacked into "
+        "the new user's home (--include-home-archive)."),
+    "seed_packages_tip": (
+        "A package list appended to the build's package sets (--seed-packages-from) "
+        "— reinstalls this machine's apps in the image. Make one with "
+        "scripts/seed-packages-from-running-system.sh."),
+}
+_WINDOWS_HOME_HINTS = {
+    "copy_label": "Bake In a Linux Home Folder…",
+    "copy_tip": (
+        "Preset: sets Home Mode = archive and points you at 'Home Archive (Bake In)' "
+        "and, optionally, 'Seed Packages From'. A Windows user folder cannot be baked "
+        "in: make the home tarball on the Linux machine whose home it is (there: tar "
+        "czf home.tgz -C /home <user>), copy it here, and pick it below."),
+    "archive_mode": (
+        "archive — bake a home TARBALL straight into the image (set 'Home Archive "
+        "(Bake In)' below). The tarball comes from the Linux machine whose home it "
+        "is; a Windows user folder is not a Linux home."),
+    "backup_tip": (
+        "For Home Mode 'restore': an encrypted full-home backup made on the Linux "
+        "machine whose home it is, with scripts/archive-home.sh --full --encrypt "
+        "(--home-backup). Type 'auto' to detect the backup on any attached USB device "
+        "at install time."),
+    "archive_tip": (
+        "For Home Mode 'archive': a tarball of an existing Linux home, made on that "
+        "Linux machine (there: tar czf home.tgz -C /home <user>) and copied here, e.g. "
+        "C:\\Users\\<you>\\Downloads\\home.tgz. It is bundled into the installer ISO "
+        "and unpacked into the new user's home (--include-home-archive)."),
+    "seed_packages_tip": (
+        "A package list appended to the build's package sets (--seed-packages-from) "
+        "— reinstalls a Gentoo machine's apps in the image. It is made ON that running "
+        "Gentoo system with scripts/seed-packages-from-running-system.sh (it reads "
+        "Portage's world file, so it cannot describe this Windows PC); copy the list "
+        "here and pick it, e.g. C:\\Users\\<you>\\Downloads\\packages.list."),
+}
+
+
+def home_hints(osname: str | None = None) -> dict[str, str]:
+    """The copy-a-home button label and tooltips for this host. ``osname`` is
+    ``os.name`` unless a test passes another; Linux gets its original text."""
+    return dict(_WINDOWS_HOME_HINTS if (osname or os.name) == "nt" else _LINUX_HOME_HINTS)
+
 # ── per-field help for the widgets gate_widgets() itself targets ─────────────────────
 # gate_widgets/gate_widgets_role_class rewrite their target's tooltip on EVERY visit
 # ("" while the field is live), so a tooltip set once in __init__ is wiped on the first
@@ -113,8 +191,11 @@ _HOME_MODE_HELP = {
 # Fields whose help sits on their _row() caption wrapper need none of this — no gate
 # ever writes those wrappers' tooltips.
 _ENCRYPTED_HELP = (
-    "Layers per-user eCryptfs on top of the LUKS2 root (--home-encrypted). The home is "
-    "unwrapped by the login password, so it stays encrypted until that user logs in.")
+    "Prepares per-user eCryptfs on top of the LUKS2 root (--home-encrypted): the login "
+    "stack is wired so an eCryptfs home unwraps with the login password. Moving the "
+    "home INTO eCryptfs is not automatic yet: an administrator runs "
+    "'ecryptfs-migrate-home -u <user>' as root while that user is logged out. The "
+    "LUKS2 root already encrypts the whole disk.")
 _SEED_HELP = (
     "Seeds the HugMesh source tree into ~/hugmesh-stack (--home-seed-code). none — "
     "nothing is seeded. repos — the code only. stack — the code plus a docker-compose "
@@ -161,6 +242,16 @@ class HomePage(QtWidgets.QWizardPage):
         # keeps explaining the field.
         self.home_box = QtWidgets.QGroupBox("Home Provisioning")
         hl = QtWidgets.QVBoxLayout(self.home_box)
+        # GUI-24: the PLATFORM gate greys every field in this box on an ARM builder,
+        # and until this note the only explanation was a hover tooltip on each dead
+        # control. Said on the page, first thing in the box. Inside the box on purpose:
+        # on a node flow the role-class gate hides the box, and home_hidden_note (below
+        # it) is the one that speaks, so the two notes can never both show.
+        self.home_platform_note = QtWidgets.QLabel("")
+        self.home_platform_note.setWordWrap(True)
+        self.home_platform_note.setStyleSheet("color: gray;")
+        self.home_platform_note.setVisible(False)
+        hl.addWidget(self.home_platform_note)
         self.mode = QtWidgets.QComboBox()
         self.mode.addItems(["create", "adopt", "archive", "restore"])
         self.mode_row = _row("Home Mode", self.mode)
@@ -178,11 +269,9 @@ class HomePage(QtWidgets.QWizardPage):
         # selects archive mode (bake a home tarball INTO the image) and points at the
         # include-home-archive / seed-packages-from fields below. It only nudges the
         # controls — the user still picks the tarball, so nothing runs or copies here.
-        self.copy_home_btn = QtWidgets.QPushButton("Copy This Machine's Home Folder…")
-        self.copy_home_btn.setToolTip(
-            "Preset: sets Home Mode = archive and points you at 'Home Archive (Bake In)' "
-            "(a tarball of an existing home, e.g. tar czf home.tgz -C /home you) and, "
-            "optionally, 'Seed Packages From' (a package list to reinstall your apps).")
+        hints = self._hints = home_hints()
+        self.copy_home_btn = QtWidgets.QPushButton(hints["copy_label"])
+        self.copy_home_btn.setToolTip(hints["copy_tip"])
         self.copy_home_btn.clicked.connect(self._preset_copy_home)
         hl.addWidget(self.copy_home_btn)
         self.device = QtWidgets.QLineEdit()
@@ -193,15 +282,13 @@ class HomePage(QtWidgets.QWizardPage):
             "/home without formatting (--home-device). LABEL=…, UUID=…, or a /dev path.")
         hl.addWidget(self.device_row)
         self.backup = QtWidgets.QLineEdit()
-        bbtn = _file_picker(self, self.backup, "Home Backup", "Backup (*.tar* *.gpg *.enc)")
+        bbtn = self.backup_browse = _file_picker(self, self.backup, "Home Backup",
+                                                 "Backup (*.tar* *.gpg *.enc)")
         w = QtWidgets.QWidget(); h = QtWidgets.QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(self.backup, 1); h.addWidget(bbtn)
         self.backup_row = w   # greyed as one unit (line edit + Browse…) per platform
         self.backup_labeled_row = _row("Home Backup (Restore)", w)
-        self.backup_labeled_row.setToolTip(
-            "For Home Mode 'restore': an encrypted full-home backup made with "
-            "scripts/archive-home.sh --full --encrypt (--home-backup). Type 'auto' to "
-            "detect the backup on any attached USB device at install time.")
+        self.backup_labeled_row.setToolTip(hints["backup_tip"])
         hl.addWidget(self.backup_labeled_row)
         self.encrypted = QtWidgets.QCheckBox("Per-user eCryptfs home (on top of LUKS root)")
         self.encrypted.setToolTip(_ENCRYPTED_HELP)
@@ -221,20 +308,18 @@ class HomePage(QtWidgets.QWizardPage):
         # of cloning, and seed the binpkg set from a package list — x86-only, greyed
         # as line-edit+Browse… row units like the backup row above.
         self.include_archive = QtWidgets.QLineEdit()
-        abtn = _file_picker(self, self.include_archive, "Home Archive to Bake In",
-                            "Archive (*.tar* *.tgz *.gpg *.enc)")
+        abtn = self.include_archive_browse = _file_picker(
+            self, self.include_archive, "Home Archive to Bake In",
+            "Archive (*.tar* *.tgz *.gpg *.enc)")
         w = QtWidgets.QWidget(); h = QtWidgets.QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(self.include_archive, 1); h.addWidget(abtn)
         self.include_archive_row = w
         self.include_archive_labeled_row = _row("Home Archive (Bake In)", w)
-        self.include_archive_labeled_row.setToolTip(
-            "For Home Mode 'archive': a tarball of an existing home (e.g. tar czf "
-            "home.tgz -C /home you), bundled into the installer ISO and unpacked into "
-            "the new user's home (--include-home-archive).")
+        self.include_archive_labeled_row.setToolTip(hints["archive_tip"])
         hl.addWidget(self.include_archive_labeled_row)
         self.seed_code_from = QtWidgets.QLineEdit()
-        sbtn = _file_picker(self, self.seed_code_from, "Seed Home Code From a Local Checkout",
-                            directory=True)
+        sbtn = self.seed_code_from_browse = _file_picker(
+            self, self.seed_code_from, "Seed Home Code From a Local Checkout", directory=True)
         w = QtWidgets.QWidget(); h = QtWidgets.QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(self.seed_code_from, 1); h.addWidget(sbtn)
         self.seed_code_from_row = w
@@ -245,16 +330,14 @@ class HomePage(QtWidgets.QWizardPage):
             "Code is not 'none'.")
         hl.addWidget(self.seed_code_from_labeled_row)
         self.seed_packages = QtWidgets.QLineEdit()
-        pbtn = _file_picker(self, self.seed_packages, "Seed Packages List",
-                            "Package list (*.txt *.list);;All files (*)")
+        pbtn = self.seed_packages_browse = _file_picker(
+            self, self.seed_packages, "Seed Packages List",
+            "Package list (*.txt *.list);;All files (*)")
         w = QtWidgets.QWidget(); h = QtWidgets.QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(self.seed_packages, 1); h.addWidget(pbtn)
         self.seed_packages_row = w
         self.seed_packages_labeled_row = _row("Seed Packages From", w)
-        self.seed_packages_labeled_row.setToolTip(
-            "A package list appended to the build's package sets (--seed-packages-from) "
-            "— reinstalls this machine's apps in the image. Make one with "
-            "scripts/seed-packages-from-running-system.sh.")
+        self.seed_packages_labeled_row.setToolTip(hints["seed_packages_tip"])
         hl.addWidget(self.seed_packages_labeled_row)
         # Where the group would be, say WHY it is absent: the role-class gate hides the
         # whole box below, and a tooltip on a hidden box explains nothing (issue #230 —
@@ -275,6 +358,13 @@ class HomePage(QtWidgets.QWizardPage):
         media = QtWidgets.QGroupBox("External Media-Data Device (Steam Library + gocryptfs Vaults)")
         self.media_box = media          # gate target (ask 3): hidden on node-class flows
         ml = QtWidgets.QVBoxLayout(media)
+        # GUI-24: same as home_platform_note — the media trio is x86-only, so an ARM
+        # desktop sees this box with all three controls greyed.
+        self.media_platform_note = QtWidgets.QLabel("")
+        self.media_platform_note.setWordWrap(True)
+        self.media_platform_note.setStyleSheet("color: gray;")
+        self.media_platform_note.setVisible(False)
+        ml.addWidget(self.media_platform_note)
         # tri-state like the proxy stack: leaving the builder default must round-trip,
         # so a plain checkbox (which collapses to explicit on/off) won't do.
         self.media_data = QtWidgets.QComboBox()
@@ -311,10 +401,18 @@ class HomePage(QtWidgets.QWizardPage):
         self.standalone_helper.setWordWrap(True)
         self.standalone_helper.setStyleSheet("color: gray;")
         ll.addWidget(self.standalone_helper)
+        # What the Login Password does, said truthfully for every image this group is
+        # shown on (local_login_applies). The old line ("a customized name or password
+        # renames/hashes the image's default account") described a hash that first
+        # boot threw away on every non-standalone image.
         self.local_note = QtWidgets.QLabel(
-            "User/password below also compose WITHOUT Standalone: on ARM a "
-            "customized name or password renames/hashes the image's default account; "
-            "x86 always bakes the local user.")
+            "The Login Password works on every image built here — standalone, "
+            "tailnet-only and mesh: first boot creates Local User with it. When a KEYS "
+            "stick provisions the image's users, this account is made IN ADDITION to "
+            "them (a KEYS account with the same name keeps its KEYS password). On every "
+            "image it is an administrator only if 'Administrator' is ticked. Left blank on a "
+            "non-standalone image, a keyless first boot makes Local User with a random "
+            "one-time password shown on the console.")
         self.local_note.setWordWrap(True)
         ll.addWidget(self.local_note)
         self.local_user = QtWidgets.QLineEdit()
@@ -324,10 +422,49 @@ class HomePage(QtWidgets.QWizardPage):
         self.local_user_note.setWordWrap(True)
         self.local_user_note.setStyleSheet("color: gray;")
         ll.addWidget(self.local_user_note)
+        # The password this account logs in with at the desktop greeter (--local-pass).
+        # Typed TWICE, with a reveal toggle: a single masked entry bakes a typo into the
+        # image silently, and the operator then cannot log in with the password they
+        # believe they set (the 2026-10-30 standalone report). Not the build host's sudo
+        # password — that is the separate "Administrator access" prompt.
         self.local_pass = QtWidgets.QLineEdit()
         self.local_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.local_pass.setPlaceholderText("hashed at build time; NOT saved to configs")
-        ll.addWidget(_row("Local Password", self.local_pass))
+        self.local_pass.setPlaceholderText(
+            "you log in with this; hashed at build time, never saved")
+        ll.addWidget(_row("Login Password", self.local_pass))
+        self.local_pass_confirm = QtWidgets.QLineEdit()
+        self.local_pass_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.local_pass_confirm.setPlaceholderText("type the same password again")
+        self.local_pass_confirm_row = _row("Confirm Password", self.local_pass_confirm)
+        ll.addWidget(self.local_pass_confirm_row)
+        self.show_pass = QtWidgets.QCheckBox("Show password")
+        self.show_pass.toggled.connect(self._toggle_show_pass)
+        ll.addWidget(self.show_pass)
+        # --local-admin: the ONLY way the local account becomes an administrator, on
+        # every image (operator rule: no admin unless asked). Unticked on a standalone
+        # image or a keyless boot, root is locked too, so nobody on the device can use
+        # sudo — the note under the box says so instead of leaving it to be found out.
+        self.local_admin = QtWidgets.QCheckBox(
+            "Administrator: this account may use sudo (--local-admin)")
+        self.local_admin.setToolTip(
+            "Ticked, the local account may sudo: through the wheel group on a "
+            "standalone image or a keyless boot, through /etc/sudoers.d on an image "
+            "whose users come from a KEYS stick. Unticked, it is a plain user on every "
+            "image. Needs a Login Password.")
+        ll.addWidget(self.local_admin)
+        self.local_admin_note = QtWidgets.QLabel("")
+        self.local_admin_note.setWordWrap(True)
+        self.local_admin_note.setStyleSheet("color: gray;")
+        ll.addWidget(self.local_admin_note)
+        self.local_admin.toggled.connect(self._local_admin_changed)
+        self._local_admin_changed(self.local_admin.isChecked())
+        # Inline refusal (never a modal: validatePage runs headless in tests). Says
+        # why Next is refused: a mismatch, or a standalone image with no password.
+        self.login_err = QtWidgets.QLabel("")
+        self.login_err.setWordWrap(True)
+        self.login_err.setStyleSheet("color: #c62828;")
+        self.login_err.setVisible(False)
+        ll.addWidget(self.login_err)
         lay.addWidget(login)
         # root-disk encryption (installer LUKS2 FDE) + unlock factors — the node-relevant
         # remainder: stays live in ALL modes (in mesh it becomes the worklist
@@ -426,6 +563,20 @@ class HomePage(QtWidgets.QWizardPage):
             "plain text — anyone holding the ISO can read it — and is never saved to "
             "Studio configs. Leave it empty to type a passphrase at install time.")
         el.addWidget(self.luks_pass_row)
+        # Typed twice (only when one is set): a mistyped passphrase seeded into the
+        # installer locks the operator out of the encrypted disk.
+        self.luks_pass_confirm = QtWidgets.QLineEdit()
+        self.luks_pass_confirm.setObjectName("luks_pass_confirm")
+        self.luks_pass_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.luks_pass_confirm.setPlaceholderText("type the same passphrase again")
+        self.luks_pass_confirm_row = _row("Confirm LUKS Passphrase", self.luks_pass_confirm)
+        el.addWidget(self.luks_pass_confirm_row)
+        self.luks_err = QtWidgets.QLabel("")
+        self.luks_err.setObjectName("luks_err")
+        self.luks_err.setWordWrap(True)
+        self.luks_err.setStyleSheet("color: #c62828;")
+        self.luks_err.setVisible(False)
+        el.addWidget(self.luks_err)
         self.unlock_keyfile = QtWidgets.QComboBox()
         self.unlock_keyfile.addItems(["(off)", "boot", "login"])
         # Provenance is otherwise invisible from this page, so spell it out here
@@ -443,7 +594,9 @@ class HomePage(QtWidgets.QWizardPage):
         lay.addStretch(1)
 
     def _mode_changed(self, _text: str = "") -> None:
-        self.mode_help.setText(_HOME_MODE_HELP.get(self.mode.currentText(), ""))
+        mode = self.mode.currentText()
+        self.mode_help.setText(self._hints["archive_mode"] if mode == "archive"
+                               else _HOME_MODE_HELP.get(mode, ""))
 
     def _sync_unlock_choices(self, c) -> None:
         """Offer the "login" unlock factor only on a desktop-class image (finding 8).
@@ -498,6 +651,15 @@ class HomePage(QtWidgets.QWizardPage):
             rows = [(f"{c.role or 'image'}.{c.platform or 'x86'}", c.platform, base_enc)]
         return cross_dracut.cross_fde_rows(rows)
 
+    def _local_admin_changed(self, admin: bool) -> None:
+        self.local_admin_note.setText(LOCAL_ADMIN_NOTE[bool(admin)])
+
+    def _toggle_show_pass(self, shown: bool) -> None:
+        mode = (QtWidgets.QLineEdit.EchoMode.Normal if shown
+                else QtWidgets.QLineEdit.EchoMode.Password)
+        self.local_pass.setEchoMode(mode)
+        self.local_pass_confirm.setEchoMode(mode)
+
     def initializePage(self):
         c = self.wiz.cfg
         self.mode.setCurrentText(c.home_mode)
@@ -515,12 +677,18 @@ class HomePage(QtWidgets.QWizardPage):
         self.no_vaults.setChecked(c.no_vaults)
         self.local_user.setText(c.local_user)
         self.local_pass.setText(c.local_pass)
+        self.local_pass_confirm.setText(c.local_pass)
+        self.local_admin.setChecked(bool(c.local_admin))
+        self._local_admin_changed(self.local_admin.isChecked())
+        self.login_err.setVisible(False)
         # ask 21: a STATEMENT, re-asserted every visit. Reading the box back off cfg
         # would let a loaded config that predates this posture (encrypt_root=false)
         # render an unchecked, disabled box that the collect below then overrides — the
         # GUI would be lying about the image it is going to build.
         self.encrypt_root.setChecked(True)
         self.luks_pass.setText(c.luks_pass)
+        self.luks_pass_confirm.setText(c.luks_pass)
+        self.luks_err.setVisible(False)
         # Finding 8: the "login" unlock factor is a DESKTOP-only choice, and unlike every
         # other finding here the scope is per-ITEM, not per-field — "boot" stays perfectly
         # valid on a node (the installer enrolls it into a LUKS keyslot), so hiding the
@@ -534,21 +702,45 @@ class HomePage(QtWidgets.QWizardPage):
         # --encrypt-root/--luks-pass and the local-login group, which land on every
         # platform. Greyed per the capability table (G10) instead of silently
         # dropping the values from an ARM build's argv.
-        gate_widgets(c.platform, {
-            "home_mode": self.mode,
+        #
+        # GUI-24: a Browse… row is gated as (container, line edit, button), not the
+        # container alone. Greying the container greys its children, but the reason
+        # tooltip landed only on the container, so the four line edits and four
+        # Browse… buttons were greyed with EMPTY tooltips of their own. The copy-home
+        # preset rides home_mode for the same reason: it greys with the mode combo, so
+        # it carries the mode's reason (the preset text returns in the help tail).
+        home_gate = {
+            "home_mode": (self.mode, self.copy_home_btn),
             "home_device": self.device,
-            "home_backup": self.backup_row,
+            "home_backup": (self.backup_row, self.backup, self.backup_browse),
             "home_encrypted": self.encrypted,
             "home_seed_code": self.seed,
-            "include_home_archive": self.include_archive_row,
-            "home_seed_code_from": self.seed_code_from_row,
-            "seed_packages_from": self.seed_packages_row,
+            "include_home_archive": (self.include_archive_row, self.include_archive,
+                                     self.include_archive_browse),
+            "home_seed_code_from": (self.seed_code_from_row, self.seed_code_from,
+                                    self.seed_code_from_browse),
+            "seed_packages_from": (self.seed_packages_row, self.seed_packages,
+                                   self.seed_packages_browse),
+        }
+        media_gate = {
             "media_data": self.media_data,
             "media_label": self.media_label,
             "no_vaults": self.no_vaults,
+        }
+        gate_widgets(c.platform, {
+            **home_gate,
+            **media_gate,
             "unlock_keyfile": self.unlock_keyfile,
             "unlock_yubikey": self.unlock_yubikey,
         })
+        # ...and the reason ON THE PAGE, once per greyed group (GUI-24), keyed on the
+        # same field lists the gate above just used so the note and the greying cannot
+        # drift. Re-set every visit: going back and switching to x86 clears it.
+        for note, fields in ((self.home_platform_note, home_gate),
+                             (self.media_platform_note, media_gate)):
+            text = unsupported_group_note(c.platform, fields)
+            note.setText(text)
+            note.setVisible(bool(text))
         # role-class gate (spec 7): home provisioning is desktop-only — on a node/mesh
         # image HIDE the whole group (overriding any platform-enable) rather than
         # greying it. THE WHOLE BOX, not its widgets one by one (issue #230): the old
@@ -681,7 +873,10 @@ class HomePage(QtWidgets.QWizardPage):
         # visit ("" while the field is live), which is what used to wipe every
         # explanation off this page (issue #230 — see the constants). A gate's reason
         # always wins; the field's own help returns wherever the gates left "".
-        for w, help_text in ((self.encrypted, _ENCRYPTED_HELP),
+        # The copy-home preset is gated with home_mode above (GUI-24), so while it is
+        # greyed it says why instead of describing a preset that cannot be used.
+        for w, help_text in ((self.copy_home_btn, self._hints["copy_tip"]),
+                             (self.encrypted, _ENCRYPTED_HELP),
                              (self.seed_row, _SEED_HELP),
                              (self.unlock_keyfile, _KEYFILE_HELP),
                              (self.unlock_yubikey, _YUBIKEY_HELP)):
@@ -728,8 +923,31 @@ class HomePage(QtWidgets.QWizardPage):
         # matters and the one that is gated: it is a SECRET_FIELD that would otherwise
         # ride the shared mesh base onto every node image.
         login_ok = capability_allows_flow(local_login_applies, c, self.wiz)
-        c.local_user = self.local_user.text().strip() or c.local_user
+        # GUI-20: a Local User the allowlist refuses is NOT written (the hostname rule:
+        # never written through) — checked here, before the password refusals below
+        # can return early, and reported LAST, after the whole collect (see the end).
+        typed_user = self.local_user.text().strip() or c.local_user
+        user_problem = username_problem("Local User", typed_user) if login_ok else ""
+        if not user_problem:
+            c.local_user = typed_user
+        if login_ok and self.local_pass.text() != self.local_pass_confirm.text():
+            self.login_err.setText(
+                "The two passwords do not match. Type the same password in both "
+                "fields: it is the one you will log in with.")
+            self.login_err.setVisible(True)
+            return False
         c.local_pass = self.local_pass.text() if login_ok else ""
+        c.local_admin = self.local_admin.isChecked() if login_ok else False
+        # A standalone image's only way in is this account (root locked, no KEYS
+        # stick, no SSO). Refuse here, where the fields are, rather than let the
+        # build produce an image nobody can log in to. BuildDriver.preflight()
+        # repeats the same check for a config that never passed this page.
+        problem = standalone_login_problem(c) if login_ok else ""
+        if problem:
+            self.login_err.setText(problem)
+            self.login_err.setVisible(True)
+            return False
+        self.login_err.setVisible(False)
         # ASK 21/22 — root encryption is ALWAYS enabled, so this is not a read of the
         # widget: it is the posture, asserted. This SUPERSEDES main's checkbox-driven
         # line. encrypt_root_always is False on exactly one platform (jetson, whose
@@ -737,6 +955,13 @@ class HomePage(QtWidgets.QWizardPage):
         # set), which is also the platform whose checkbox is hidden above — so the
         # platform_supports guard main applied is subsumed, not dropped.
         c.encrypt_root = encrypt_root_always(c)
+        if self.luks_pass.text() != self.luks_pass_confirm.text():
+            self.luks_err.setText(
+                "The two LUKS passphrases do not match. Type the same passphrase in both "
+                "fields: it unlocks the encrypted disk.")
+            self.luks_err.setVisible(True)
+            return False
+        self.luks_err.setVisible(False)
         c.luks_pass = self.luks_pass.text()
         # "login" is desktop-only (see _sync_unlock_choices): drop a stale one rather than
         # emit a factor the builder's ROLE_CLIENT branch will never write a marker for.
@@ -765,4 +990,24 @@ class HomePage(QtWidgets.QWizardPage):
             for fld in HOME_DESKTOP_FIELDS:
                 f = ImageConfig.__dataclass_fields__[fld]
                 setattr(c, fld, f.default_factory() if f.default is MISSING else f.default)
+        # GUI-20: the allowlist validate_identity applies to --local-user ("always
+        # emitted"), applied on the field it was typed into. Before this, 'Bad User'
+        # passed Next and surfaced at Review as "Cannot assemble this build: invalid
+        # local_user". Only while the login group is ON SCREEN (login_ok): where it is
+        # hidden the operator has no field to fix, so refusing there would be a Next that
+        # cannot be satisfied. Reported LAST, after every field above is collected,
+        # because collect_all() re-runs validatePage and ignores its answer; the value
+        # itself was never written (above), so a Back to Mode and a switch to mesh —
+        # where this group is hidden — cannot carry it, unfixable, to Review. Same label
+        # and scroll as the password refusals: under the group, brought into view.
+        problem = user_problem
+        if problem:
+            self.login_err.setText(problem)
+            self.login_err.setVisible(True)
+            QtCore.QCoreApplication.sendPostedEvents(
+                None, QtCore.QEvent.Type.LayoutRequest)
+            scroll = getattr(self, "_content_scroll", None)
+            if scroll is not None:
+                scroll.ensureWidgetVisible(self.login_err)
+            return False
         return True

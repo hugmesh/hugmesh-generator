@@ -35,6 +35,7 @@ STUDIO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
 BUILDER_X86 = os.path.join(GENERATOR_DIR, "build-x86-host-stage4.sh")
 PROVISION = os.path.join(GENERATOR_DIR, "specs", "etc", "keys-provision", "provision.sh")
+GEN_KEYS = os.path.join(GENERATOR_DIR, "scripts", "gen-provision-keys.sh")
 
 
 def _read(path):
@@ -90,8 +91,44 @@ def test_no_builder_parses_a_ca_flag():
 
 def test_the_note_names_the_mechanism_it_describes():
     for needle in ("KEYS", "certs/", "*.crt", "*.pem", "trust store",
-                   "--vault-addr", "Secrets store step is skipped"):
+                   "--vault-addr", "Secrets store step is skipped",
+                   "trusts exactly the certificate authorities"):
         assert needle in CLIENT_CA_INHERITANCE_NOTE, needle
+
+
+def test_the_note_is_right_that_gen_provision_keys_tells_the_operator_to_copy_the_ca():
+    """The note says cluster-ca.crt is something gen-provision-keys.sh tells the operator
+    to copy onto the stick from the pki node — not something it mints for a client.
+    Pinned against the script: it prints that instruction (the "Add:" line and the
+    pki -> certs/cluster-ca.crt copy line) and never writes certs/cluster-ca.crt itself
+    on a client stick unless it was GIVEN the CA certificate (then it writes that).
+
+    Whether keys-provision then IMPORTS that file for a client stick is the engine's
+    side of the note (issue #588): the text pin above cannot see it, and the executing
+    pins live with the engine fix (studio/tests/test_keys_provision_certs.py), which
+    lands in the same change as this note, not here."""
+    assert "gen-provision-keys.sh tells you to copy there" in CLIENT_CA_INHERITANCE_NOTE
+    # ... and the sentence that makes the note honest: the operator PUTS the certificates
+    # on the stick; the image carries none, so it is not "every certificate in" a stick
+    # that arrives with some
+    assert "every certificate you put in the KEYS stick's certs/ folder" in (
+        CLIENT_CA_INHERITANCE_NOTE)
+    src = _read(GEN_KEYS)
+    assert re.search(r'^\s*echo .*Add: .*certs/cluster-ca\.crt', src, re.M), (
+        "gen-provision-keys.sh no longer tells the operator to add certs/cluster-ca.crt "
+        "— the note's clause about it is stale")
+    assert re.search(r'^\s*echo .*pki:.*certs/cluster-ca\.crt\s+->\s+certs/cluster-ca\.crt',
+                     src, re.M), "the pki -> certs/cluster-ca.crt copy instruction is gone"
+    # It writes certs/cluster-ca.crt on a non-pki stick in exactly ONE place: from a
+    # provided CA certificate (the Domain CA keys step passes --ca-cert), re-encoded by
+    # openssl x509 so only the certificate lands. The note says both halves.
+    writes = re.findall(r'^\s*(?:cp|openssl|cat) .*certs/cluster-ca\.crt.*$', src, re.M)
+    assert len(writes) == 1 and writes[0].strip().startswith(
+        'openssl x509 -in "${CA_CERT}" -out "${OUT_DIR}/certs/cluster-ca.crt"'), writes
+    worker = src[src.index('if [ -n "${CA_CERT}" ]; then\n        # The cluster CA CERTIFICATE'):]
+    assert worker.index("openssl x509") < worker.index("else"), (
+        "the worker-stick write is no longer inside the CA_CERT branch")
+    assert "writes there when it is given the CA certificate" in CLIENT_CA_INHERITANCE_NOTE
 
 
 # ── 2. the decision, on both faces ───────────────────────────────────────────────────
@@ -116,15 +153,23 @@ def test_the_tui_domains_step_says_where_a_client_inherits_its_ca():
 
 
 # ── the GUI face ─────────────────────────────────────────────────────────────────────
-gui = pytest.importorskip("hugmesh_studio.gui.qt",
-                          reason="no Qt binding (PySide6/PyQt6) installed")
+# GUI half: the studio-tests job installs NO Qt binding on purpose, so these imports fail there.
+# They must not skip the whole module (a module-level pytest.importorskip skipped the Qt-free tests
+# above it too, hugmesh-generator#537): only the tests below that need Qt are marked.
+from hugmesh_studio.core.platform_info import HostInfo       # Qt-free: stays outside the guard
+try:
+    import importlib
+    gui = importlib.import_module("hugmesh_studio.gui.qt")
+    from hugmesh_studio.gui import wizard as wizard_mod
+    from hugmesh_studio.gui.pages.domains import _COL_CA
+    from hugmesh_studio.gui.qt import QtWidgets
 
-from hugmesh_studio.core.platform_info import HostInfo                 # noqa: E402
-from hugmesh_studio.gui import wizard as wizard_mod                    # noqa: E402
-from hugmesh_studio.gui.pages.domains import _COL_CA                   # noqa: E402
-from hugmesh_studio.gui.qt import QtWidgets                            # noqa: E402
-
-from _helpers import advance_to, check_worklist_rows, enable_additional_domains, pick_mode  # noqa: E402
+    from _helpers import advance_to, check_worklist_rows, enable_additional_domains, pick_mode
+    _HAVE_QT = True
+except ImportError:
+    gui = wizard_mod = _COL_CA = QtWidgets = advance_to = check_worklist_rows = enable_additional_domains = pick_mode = None
+    _HAVE_QT = False
+needs_qt = pytest.mark.skipif(not _HAVE_QT, reason="no Qt binding (PySide6/PyQt6) installed")
 
 HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
                 has_kvm=False, is_root=False, builder_image="hugmesh-builder")
@@ -132,6 +177,8 @@ HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
 
 @pytest.fixture(autouse=True)
 def _pinned_host(monkeypatch, tmp_path):
+    if wizard_mod is None:               # no Qt binding: only the Qt-free tests run, they need no pin
+        return
     monkeypatch.setattr(wizard_mod, "detect",
                         lambda builder_image="hugmesh-builder": HOST)
     monkeypatch.setenv("HUGMESH_STUDIO_STATE_DIR", str(tmp_path / "state"))
@@ -152,6 +199,7 @@ def wiz(qapp):
     w.deleteLater()
 
 
+@needs_qt
 def test_the_cloud_domains_step_shows_the_note_and_keeps_the_column_hidden(wiz):
     pick_mode(wiz, "cloud")
     dom = advance_to(wiz, wizard_mod.DomainsPage)
@@ -164,6 +212,7 @@ def test_the_cloud_domains_step_shows_the_note_and_keeps_the_column_hidden(wiz):
     assert not any(isinstance(p, wizard_mod.VaultPage) for p in walked)
 
 
+@needs_qt
 def test_the_mesh_domains_step_does_not(wiz):
     pick_mode(wiz, "mesh")
     wl = advance_to(wiz, wizard_mod.WorklistPage)
@@ -185,6 +234,7 @@ def _walk_to_build(wiz):
     return seen
 
 
+@needs_qt
 def test_a_cloud_walk_keeps_a_loaded_domain_ca_record_pruned_to_live_domains(wiz):
     """The hidden column used to be rebuilt from pickers that only offer
     cfg.base_ca_certs — which the skipped Secrets store never fills in cloud — so a

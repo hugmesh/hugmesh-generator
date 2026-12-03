@@ -28,6 +28,7 @@ Proves the REQUIREMENT set headlessly:
     reaches driver.cancel() and the record lands ``stopped``, never faked
     ``complete``.
 """
+import functools
 import os
 import threading
 import time
@@ -41,7 +42,10 @@ pytest.importorskip("hugmesh_studio.gui.qt",
 
 from hugmesh_studio.core import build_sessions as bs                # noqa: E402
 from hugmesh_studio.core.fleet import FleetConfig, FleetDriver      # noqa: E402
+from hugmesh_studio.core import platform_info                       # noqa: E402
 from hugmesh_studio.core.platform_info import HostInfo              # noqa: E402
+
+_REAL_BLOCKER = platform_info.native_windows_blocker
 from hugmesh_studio.core import host_resources as hr                # noqa: E402
 from hugmesh_studio.core import resource_limits as rl               # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod                 # noqa: E402
@@ -59,6 +63,10 @@ HOST = HostInfo(os="linux", is_gentoo=True, has_docker=True, has_bash=True,
 def _pinned_host(monkeypatch):
     monkeypatch.setattr(wizard_mod, "detect",
                         lambda builder_image="hugmesh-builder": HOST)
+    # The fake host above is Linux; the WSL2 refusal reads the REAL os.name, so on a
+    # Windows host every lane would refuse. Answer as the pinned host does.
+    monkeypatch.setattr(platform_info, "native_windows_blocker",
+                        functools.partial(_REAL_BLOCKER, osname="posix"))
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +121,16 @@ def _sessions_page(wiz):
 # unchanged collect() -> FleetConfig -> FleetDriver.command translation) with
 # generator_dir=/gen and the pinned HOST above. Byte-identical argv is the fleet's
 # emission contract — do NOT regenerate these to make a refactor pass.
+#
+# One deliberate edit since: "everything" chose jetson_kernel_flavor="l4t", which the
+# fleet page no longer offers (the builder exits 1 on it by design; hugmesh-generator
+# #1060). It now chooses "mainline", the one offered non-default value, and the env
+# golden says JETSON_KERNEL_FLAVOR=mainline. The translation itself is unchanged.
+#
+# BuildDriver.__init__ resolves generator_dir with os.path.abspath, so the /src bind
+# mount carries the resolved form: exactly "/gen" on Linux (the captured golden), and
+# "<drive of the cwd>:\gen" on Windows, which Docker Desktop mounts the same way.
+GEN = os.path.abspath("/gen")
 GOLDEN_CHOICES = {
     "defaults": dict(output_dir="/fleet-out"),
     "everything": dict(
@@ -122,7 +140,7 @@ GOLDEN_CHOICES = {
         frite=True, frite_only=True, frite_board="le-potato", frite_flavor="live",
         frite_desktop="none",
         jetson=True, jetson_only=True, jetson_roles="edge_ai desktop",
-        jetson_board="orin-nx-16gb", jetson_kernel_flavor="l4t",
+        jetson_board="orin-nx-16gb", jetson_kernel_flavor="mainline",
         orangepi5=True, orangepi5_only=True, orangepi5_board="orange-pi-5",
         orangepi5_flavor="installer",
         orangepizero2=True, orangepizero2_only=True, orangepizero2_flavor="live",
@@ -137,7 +155,9 @@ GOLDEN_CHOICES = {
         extra_flags="--foo bar --baz",
     ),
     "mixed": dict(
-        skip_x86=True, rpi_roles="pki desktop", rpi_board="rpi3",
+        # rpi4, not rpi3: a Pi 3 (1 GB) cannot be a pki node, and the fleet check now
+        # refuses that pair up front, as the builder does
+        skip_x86=True, rpi_roles="pki desktop", rpi_board="rpi4",
         frite=True, frite_flavor="both", pentest=True, pentest_scan="baseline",
         headscale_url="https://hs.mixed.example", cluster_domain="mixed.internal",
         output_dir="/fleet-out", jobs=16, env="test",
@@ -156,7 +176,7 @@ _EVERYTHING_ENV = [
     "RPI_ROLES=pki backend frontend desktop", "RPI_BOARD=rpi4",
     "FRITE_BOARD=le-potato", "FRITE_FLAVOR=live", "FRITE_DESKTOP=none",
     "JETSON_ROLES=edge_ai desktop", "JETSON_BOARD=orin-nx-16gb",
-    "JETSON_KERNEL_FLAVOR=l4t", "ORANGEPI5_BOARD=orange-pi-5",
+    "JETSON_KERNEL_FLAVOR=mainline", "ORANGEPI5_BOARD=orange-pi-5",
     "ORANGEPI5_FLAVOR=installer", "ORANGEPIZERO2_FLAVOR=live",
     "ORANGEPIZERO2W_FLAVOR=installer",
     "ORANGEPIZERO3_FLAVOR=installer",
@@ -166,13 +186,13 @@ _EVERYTHING_ENV = [
 ]
 _MIXED_ENV = [
     "SKIP_X86=1", "FRITE=1", "PENTEST=1", "RPI_ROLES=pki desktop",
-    "RPI_BOARD=rpi3", "FRITE_FLAVOR=both", "PENTEST_SCAN=baseline",
+    "RPI_BOARD=rpi4", "FRITE_FLAVOR=both", "PENTEST_SCAN=baseline",
     "HEADSCALE_URL=https://hs.mixed.example",
 ]
 
 
 def _docker_golden(env_pairs, inner):
-    cmd = ["docker", "run", "--rm", "--privileged", "-v", "/gen:/src",
+    cmd = ["docker", "run", "--rm", "--privileged", "-v", f"{GEN}:/src",
            "-v", "/fleet-out:/out"]
     for kv in env_pairs:
         cmd += ["-e", kv]
@@ -216,6 +236,8 @@ def _drive(page, choices):
         elif isinstance(w, QtWidgets.QComboBox):
             i = w.findData(val)
             assert i >= 0, f"{name}: {val!r} not in the combo"
+            # an operator cannot pick a greyed (not offered) item, so neither can this
+            assert w.model().item(i).isEnabled(), f"{name}: {val!r} is not offered"
             w.setCurrentIndex(i)
         elif isinstance(w, QtWidgets.QSpinBox):
             w.setValue(val)
@@ -265,7 +287,7 @@ def test_docker_argv_carries_the_resource_limit_wrapper(qapp, monkeypatch):
     assert cmd[:4] == ["docker", "run", "--rm", "--privileged"]
     assert cmd[4:12] == ["--cpus", "6", "--memory", "8g", "--memory-swap", "8g",
                          "--gpus", "all"], cmd[:14]
-    assert cmd[12:14] == ["-v", "/gen:/src"], "limits must precede the bind mounts"
+    assert cmd[12:14] == ["-v", f"{GEN}:/src"], "limits must precede the bind mounts"
     # and with them off the argv is the pre-limit one, byte for byte
     for k in (rl.CPUS_ENV, hr.MEMORY_ENV, rl.GPUS_ENV):
         monkeypatch.setenv(k, "0")
@@ -342,6 +364,9 @@ def _open_ready_window(wiz, tmp_path, code, lines=("fleet line 1", "fleet line 2
 
     page.driver.run = fake_run
     page.output_dir.setText(str(tmp_path / "out"))
+    # the KEYS folders need the pki node's fixed LAN address (core/pki_lan.py)
+    page.pki_lan_ip.setText("192.168.1.10")
+    page.pki_lan_fixed.setChecked(True)
     return win, page
 
 
@@ -438,7 +463,8 @@ def test_restart_routes_fleet_session_back_into_fleet_window(qapp, wiz, tmp_path
     config reloaded, Review step, prior outcome archived into history on redispatch."""
     wiz.restart()
     cfg = FleetConfig(skip_x86=True, rpi_roles="pki desktop",
-                      output_dir=str(tmp_path / "out"), jobs=5)
+                      output_dir=str(tmp_path / "out"), jobs=5,
+                      pki_lan_ip="192.168.1.10", pki_lan_ip_fixed=True)
     s = bs.new_fleet_session(cfg, GENERATOR_DIR)
     bs.start(s)
     bs.update_image(s, 0, status="failed", exit_code=2)
@@ -513,6 +539,8 @@ def held_run(qapp, wiz, tmp_path):
 
         page.driver.run = fake_run
         page.output_dir.setText(str(tmp_path / "out"))
+        page.pki_lan_ip.setText("192.168.1.10")       # core/pki_lan.py: KEYS need it
+        page.pki_lan_fixed.setChecked(True)
         page._goto(fleet_mod.STEP_REVIEW)
         assert page.problems.toPlainText() == "Preflight: OK"
         sid = page.pending_session_id

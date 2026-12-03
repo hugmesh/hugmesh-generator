@@ -79,6 +79,11 @@ TIMEOUT="2400"
 # Wall clock for the POST-boot phase. ${TIMEOUT} only covers the ssh-wait loop;
 # see the timeout(1) wrapper on the assertion ssh below for why this exists.
 ASSERT_TIMEOUT="900"
+# How long the ssh wait keeps going once the guest console shows a login prompt.
+# Init has finished by then, and sshd starts before getty, so a guest that has a
+# login prompt and still no ssh after this long is not slow, it is stalled (see
+# boot_stall_check). 0 = off: wait the full --timeout, as before.
+BOOT_STALL_GRACE="300"
 SSH_PORT="2222"
 UI_PORT="8443"
 SSH_USER="tester"
@@ -139,6 +144,82 @@ MESH_NET="${MESH_NET:-}"
 MESH_MAC="${MESH_MAC:-}"
 MESH_IP="${MESH_IP:-}"
 MESH_PREFIX_LEN="${MESH_PREFIX_LEN:-24}"
+# ── Display door (2026-11-04): a SPICE window onto an emulated DESKTOP ───────
+# One door: qemu's SPICE server, on the container's own network namespace, behind
+# a per-run random password held in a FILE (a qemu `secret` object — never
+# `password=` on argv, which would show in ps and in the tee'd launch.log). What
+# the HOST sees is decided by run-qemu-docker.sh alone: it publishes the door as
+# `-p 127.0.0.1:<ssh+100>:5930` and hands the host port down in DISPLAY_HOST_PORT
+# so the device record can name it, exactly like SSH_HOST_PORT. Nothing in here
+# binds a host port and nothing in here prints the secret.
+#   auto  : spice when this is a --keep-alive DESKTOP (kubernetes.role "none",
+#           the desktop|laptop|chromebook|standalone-* classification below) and
+#           the platform's launcher knows the display flags; otherwise none, so a
+#           test run's launcher argv stays byte-identical.
+#   spice : always (a launcher without the flags is an ERROR row, by design).
+#   none  : never.
+DISPLAY_MODE="${DISPLAY_MODE:-auto}"
+# noVNC browser fallback (websockify in front of a VNC unix socket). OPT-IN and
+# loopback only: VNC auth is 8-char DES, and the runner image ships no websockify
+# unless docker/Dockerfile.qemu-runner grows one, so this warns and skips rather
+# than failing a row.
+DISPLAY_WEB="${DISPLAY_WEB:-0}"
+# Host-side ports the RUNNER published for the door and the browser fallback; 0 =
+# nothing published. Recorded, never bound here (same contract as SSH_HOST_PORT).
+DISPLAY_HOST_PORT="${DISPLAY_HOST_PORT:-0}"
+DISPLAY_WEB_PORT="${DISPLAY_WEB_PORT:-0}"
+# What this image is KNOWN to do when the viewer window is resized: "guest" =
+# the desktop re-lays out at the new resolution (virtio-gpu + an in-guest agent
+# that applies the preferred mode), "scale" = the picture is scaled to fit. It is
+# "scale" until an image's guest-side proof lands; the runner may pass the proven
+# value per row. Nothing here can measure it, so nothing here guesses.
+DISPLAY_RESIZE="${DISPLAY_RESIZE:-scale}"
+# Resolved by display_setup once the role is classified. In-container listen
+# address/ports are fixed: 0.0.0.0 is THIS container's namespace only (reachable
+# by the runner's loopback publish and, on a --mesh-net bridge, by the sibling
+# containers — which is exactly why the password is required, not optional).
+DISPLAY_PROTOCOL=""
+DISPLAY_SECRET=""
+DISPLAY_LISTEN="0.0.0.0"
+DISPLAY_SPICE_PORT=5930
+DISPLAY_WEB_LISTEN_PORT=6080
+VNC_SOCK=""
+WEBSOCKIFY_PID=""
+DISPLAY_ARGS=()
+# The mesh CLIENT's rendezvous (2026-11-04). The L2 above lets the guests reach each
+# other; joining them to ONE tailnet also needs a key from the control node's own
+# headscale, which exists only once that guest has booted. run-qemu-docker.sh hands
+# every device of one --mesh-net fleet the SAME fresh directory under /work; the
+# control row (pki|generic|omnibus) publishes `authkey` (its reusable preauth key) and
+# `login_server` there once its guest answers ssh, and every other row waits for them
+# (at most MESH_JOIN_WAIT seconds) before writing its KEYS stick. Empty = no fleet:
+# the control node still self-joins its own headscale, a worker gets no key.
+MESH_RENDEZVOUS="${MESH_RENDEZVOUS:-}"
+MESH_JOIN_WAIT="${MESH_JOIN_WAIT:-1800}"
+# ── Boot from a save (FG5, 2026-11-09) — default-off ─────────────────────────
+# A CONTAINER path (under /work) to a STANDALONE qcow2 a save wrote
+# (run-qemu-docker.sh --save-device, or core/emulation_save.py's mesh save-set),
+# booted again instead of the golden. Empty = the golden path, byte for byte.
+#
+# What changes, and why each piece is not optional:
+#   * the DISK: the launcher puts this run's overlay over the SAVE (-F qcow2), so
+#     every write lands in the run overlay and the save itself is never written —
+#     the same promise the golden gets. The golden is STILL resolved: the ARM/Pi
+#     kernel is lifted from it (a qcow2 is opaque to sfdisk/mtools), and the
+#     record's "image" keeps naming it so the cache sweep spares it.
+#   * the IDENTITY: the saved disk's accounts were provisioned at FIRST boot
+#     against the ORIGINAL KEYS stick, so the saved login key
+#     (<stem>.id_ed25519) is the only key that opens it. A fresh ssh-keygen and a
+#     fresh KEYS stick (the golden path) would pair the saved system with a key
+#     it never saw: "booted" and unreachable. The saved stick (<stem>.keys.img)
+#     is attached instead and the saved key is copied into this run dir, so the
+#     record's ssh_key and a later re-save both work exactly as for a golden run.
+#   * the RECORD notes it ("boot_save"), so a reader can tell a resumed device
+#     from a fresh one (mesh-emu-status says "resumed from save", and the go-live
+#     faces "booted from a save taken while <posture>").
+# The sibling names are emulation_save.py's KEYS_IMAGE_SUFFIX / LOGIN_KEY_SUFFIX /
+# KEYS_DIR_SUFFIX, spelled from the save's own stem.
+BOOT_SAVE=""
 
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; CYAN=$'\033[0;36m'; YEL=$'\033[0;33m'; RST=$'\033[0m'
 info() { echo "${GREEN}[qemu-docker]${RST} $*"; }
@@ -166,6 +247,10 @@ Usage: docker run --rm --privileged --device /dev/kvm \\
                    wall clock for the in-guest assertion ssh (SIGTERM, then
                    SIGKILL 30s later). Used verbatim — never clamped.
                    Default: ${ASSERT_TIMEOUT}
+  --boot-stall-grace SEC
+                   stop waiting for ssh this many seconds after the guest
+                   console shows a login prompt, and FAIL the row as a stalled
+                   boot. 0 = wait the full --timeout. Default: ${BOOT_STALL_GRACE}
   --label NAME     result label (default: <platform>/<role>)
   --keep           keep the scratch run dir
   -h, --help
@@ -193,6 +278,19 @@ Interactive devices (golden mode only; everything below is off by default):
   --qmp PATH       qemu QMP unix socket, passed through to the launcher.
                    Implied by --keep-alive; without either, qemu keeps
                    -monitor none and the launcher argv is unchanged.
+  --display MODE   auto (default) | spice | none. A SPICE display door for the
+                   guest, behind a per-run random password file. auto = spice
+                   only for a --keep-alive DESKTOP row (kubernetes.role none)
+                   whose launcher knows the display flags; a test run's qemu
+                   argv is unchanged. Env: DISPLAY_MODE.
+  --display-web    also run websockify/noVNC in front of a VNC unix socket, for
+                   a browser fallback (scale-to-fit only). Opt-in: VNC auth is
+                   8-char DES. Skipped with a WARN when the runner image has no
+                   websockify. Env: DISPLAY_WEB=1.
+  --display-host-port P / --display-web-port P
+                   loopback host ports the runner published the door and the
+                   browser fallback on; recorded verbatim, never bound here.
+                   0 = not published. Env: DISPLAY_HOST_PORT / DISPLAY_WEB_PORT.
 
 Mesh L2 (issue #48 phase 4; all default-off, all from the planner's identity
 file — this container never invents an identity):
@@ -205,6 +303,14 @@ file — this container never invents an identity):
                    (the L2 has no DHCP). Env: MESH_IP.
   --mesh-prefix-len N   prefix length for that address. Default: ${MESH_PREFIX_LEN}.
                    Env: MESH_PREFIX_LEN.
+
+Boot from a save (golden mode only; default-off):
+  --boot-save QCOW2  a STANDALONE save under /work (what --save-device or a mesh
+                   save wrote). The run overlay goes over the SAVE, which is never
+                   written; the kernel still comes from the golden --img. Needs the
+                   save's siblings <stem>.keys.img and <stem>.id_ed25519 (a mesh
+                   save writes both): the saved disk only opens with the login key
+                   it was provisioned with, so no fresh key or KEYS stick is made.
 EOF
 exit "${1:-0}"
 }
@@ -221,6 +327,7 @@ while [[ $# -gt 0 ]]; do
         --smp)      SMP="$2"; shift 2 ;;
         --timeout)  TIMEOUT="$2"; shift 2 ;;
         --assert-timeout) ASSERT_TIMEOUT="$2"; shift 2 ;;
+        --boot-stall-grace) BOOT_STALL_GRACE="$2"; shift 2 ;;
         --label)    LABEL="$2"; shift 2 ;;
         --keep)     KEEP=true; shift ;;
         --keep-alive)    KEEP_ALIVE=true; shift ;;
@@ -230,10 +337,15 @@ while [[ $# -gt 0 ]]; do
         --ssh-host-port) SSH_HOST_PORT="$2"; shift 2 ;;
         --container)     CONTAINER_NAME="$2"; shift 2 ;;
         --qmp)           QMP_SOCK="$2"; shift 2 ;;
+        --display)       DISPLAY_MODE="$2"; shift 2 ;;
+        --display-web)   DISPLAY_WEB=1; shift ;;
+        --display-host-port) DISPLAY_HOST_PORT="$2"; shift 2 ;;
+        --display-web-port)  DISPLAY_WEB_PORT="$2"; shift 2 ;;
         --mesh-net)      MESH_NET="$2"; shift 2 ;;
         --mesh-mac)      MESH_MAC="$2"; shift 2 ;;
         --mesh-ip)       MESH_IP="$2"; shift 2 ;;
         --mesh-prefix-len) MESH_PREFIX_LEN="$2"; shift 2 ;;
+        --boot-save)     BOOT_SAVE="$2"; shift 2 ;;
         -h|--help)  usage 0 ;;
         *)          echo "Unknown arg: $1" >&2; usage 1 ;;
     esac
@@ -281,6 +393,13 @@ reown() {
     chown -R "${HOST_UID}:${HOST_GID:-${HOST_UID}}" \
         "${RUN_DIR}" "${RESULT_DIR}" "${WORK}/images" \
         "${WORK}/.loop-mount.lock" 2>/dev/null || true
+    # ${WORK}/runs itself, NOT recursively. `mkdir -p "${RUN_DIR}"` above creates it
+    # root-owned on a first run, and the -R list hands back only this row's dir
+    # BELOW it, so the operator owned runs/<row> and still could not delete it from
+    # runs/ without sudo (seen 2026-11-10, a GUI-started rpi5/pki run). Not -R:
+    # sibling rows of concurrent containers live under runs/, and each hands back
+    # its own.
+    chown "${HOST_UID}:${HOST_GID:-${HOST_UID}}" "${WORK}/runs" 2>/dev/null || true
 }
 trap reown EXIT
 
@@ -345,6 +464,61 @@ json_str() {
         s="${s//"${c}"/${u}}"
     done
     printf '"%s"' "${s}"
+}
+
+# boot_stall_check CONSOLE NOW — called once per ssh-wait iteration. Returns 0 and
+# sets BOOT_STALL_REASON when the guest console already proves the ssh wait is
+# hopeless; returns 1 (keep waiting) otherwise. Two signals, both read from the
+# console FILE (grep's file argument, never a pipe: these logs are far past the
+# size at which `| grep -q` under pipefail turns a match into a failure):
+#   1. The guest's own verdict. /usr/libexec/udev-coldplug-guard prints
+#      "udev-coldplug-guard: FAIL" when udev's coldplug never reached udevd and
+#      the one in-guest re-trigger did not recover it. udev's rules never ran
+#      for those devices, so the image is not running as built and the row
+#      fails the moment that line appears. The verdict QUOTES the guest's line
+#      rather than describing the cost itself: only the guest knows which
+#      devices were lost (a lost NIC means no ssh, a lost card on a desktop
+#      means no seat0; a stuck card or PCI device alone need not stop ssh) and
+#      whether it has a seat rule (71-seat.rules, elogind) at all.
+#   2. A login prompt with no ssh behind it. getty is spawned after the default
+#      runlevel and sshd starts inside it, so once "<host> login:" is on the
+#      console init is over. If ssh still has not answered BOOT_STALL_GRACE
+#      seconds later the row fails, naming what the console shows. This one
+#      covers images built before the guard existed: on 2026-11-10 an x86
+#      display-door boot lost its coldplug, printed its login prompt at 12:20,
+#      and the runner waited out the full 2400s for an ssh that could not come.
+# "NetworkManager has started, but is inactive" is reported but is NOT a signal
+# on its own: OpenRC prints it whenever NM is merely slow to connect, and NM
+# promotes itself to started once a connection lands.
+# State (first time a login prompt was seen) lives in BOOT_STALL_LOGIN_AT, so call
+# this directly, never in $( ): a subshell would forget it every iteration.
+BOOT_STALL_REASON=""
+BOOT_STALL_LOGIN_AT=""
+boot_stall_check() {
+    local console="$1" now="$2"
+    local nm=no lost=no waited=0 guard_line=""
+    BOOT_STALL_REASON=""
+    [ -f "${console}" ] || return 1
+    if grep -aq 'udev-coldplug-guard: FAIL' "${console}"; then
+        # From the marker on (a serial console can glue a previous partial line
+        # and colour codes in front of it), CR dropped, bounded.
+        guard_line="$(grep -a -m1 'udev-coldplug-guard: FAIL' "${console}")"
+        guard_line="udev-coldplug-guard: FAIL${guard_line#*udev-coldplug-guard: FAIL}"
+        guard_line="${guard_line//$'\r'/}"
+        BOOT_STALL_REASON="udev coldplug never reached udevd and the in-guest re-trigger did not recover it, so udev never set up the devices the guest's line names (console: '${guard_line:0:400}')"
+        return 0
+    fi
+    [ "${BOOT_STALL_GRACE:-0}" -gt 0 ] || return 1
+    if [ -z "${BOOT_STALL_LOGIN_AT}" ]; then
+        grep -aqE '^[A-Za-z0-9._-]+ login:[[:space:]]*$' "${console}" || return 1
+        BOOT_STALL_LOGIN_AT="${now}"
+    fi
+    waited=$((now - BOOT_STALL_LOGIN_AT))
+    [ "${waited}" -ge "${BOOT_STALL_GRACE}" ] || return 1
+    grep -aq 'NetworkManager has started, but is inactive' "${console}" && nm=yes
+    grep -aq 'udev-coldplug-guard: LOST' "${console}" && lost=yes
+    BOOT_STALL_REASON="boot stalled: the guest console has shown a login prompt for ${waited}s (grace ${BOOT_STALL_GRACE}s) and ssh never answered (NetworkManager inactive: ${nm}; udev coldplug lost: ${lost}). On a desktop row this is the lost-coldplug signature: seat0 without devices, no X, no network"
+    return 0
 }
 
 # emit_result STATUS DETAIL [PASS] [FAIL] — one machine-readable row per run, so
@@ -445,6 +619,16 @@ write_device_record() {
             "${SSHKEY}" "${SSHKEY}.pub" 2>/dev/null || true
         chmod 600 "${SSHKEY}" 2>/dev/null || true
     fi
+    # The display password file, same reasoning and same moment: the record
+    # advertises its HOST path and a viewer on the host must be able to read it
+    # the instant the record says the door exists. 0600 to the operator — qemu
+    # already read it into its secret object at launch, and no other account
+    # has business with it. `:-` because this function is extracted and driven
+    # under `set -u` by verdict_test.sh with only the fields it names.
+    if [ -n "${HOST_UID}" ] && [ -n "${DISPLAY_SECRET:-}" ] && [ -f "${DISPLAY_SECRET}" ]; then
+        chown "${HOST_UID}:${HOST_GID:-${HOST_UID}}" "${DISPLAY_SECRET}" 2>/dev/null || true
+        chmod 600 "${DISPLAY_SECRET}" 2>/dev/null || true
+    fi
     # `|| warn` is load-bearing, not decoration. The prologue is `set -uo
     # pipefail` with no -e, so the call sites before the assertions run with
     # errexit OFF — but golden mode switches it ON right after the assertion
@@ -470,6 +654,12 @@ write_device_record() {
   "mesh_net": $(json_str "${MESH_NET:-}"),
   "mesh_mac": $(json_str "${MESH_MAC:-}"),
   "mesh_ip": $(json_str "${MESH_IP:-}"),
+  "boot_save": $(json_str "$(host_path "${BOOT_SAVE:-}")"),
+  "display_protocol": $(json_str "${DISPLAY_PROTOCOL:-}"),
+  "display_port": ${DISPLAY_HOST_PORT:-0},
+  "display_web_port": ${DISPLAY_WEB_PORT:-0},
+  "display_password_file": $(json_str "$(host_path "${DISPLAY_SECRET:-}")"),
+  "display_resize": $(json_str "${DISPLAY_RESIZE:-scale}"),
   "state": $(json_str "${state}"),
   "started_at": $(json_str "${STARTED_AT}")
 }
@@ -520,6 +710,8 @@ EOF
     || die "--timeout must be a whole number of seconds, got '${TIMEOUT}'"
 [[ "${ASSERT_TIMEOUT}" =~ ^[0-9]+$ ]] \
     || die "--assert-timeout must be a whole number of seconds, got '${ASSERT_TIMEOUT}'"
+[[ "${BOOT_STALL_GRACE}" =~ ^[0-9]+$ ]] \
+    || die "--boot-stall-grace must be a whole number of seconds, got '${BOOT_STALL_GRACE}'"
 
 # ssh_host_port is emitted as a BARE JSON number. Anything non-numeric makes the
 # whole record unparseable, and the Studio skips records it cannot parse — so a
@@ -536,6 +728,97 @@ EOF
 SSH_HOST_PORT=$((10#${SSH_HOST_PORT}))
 [ "${SSH_HOST_PORT}" -le 65535 ] \
     || die "--ssh-host-port must be 0-65535, got '${SSH_HOST_PORT}'"
+
+# ── Display door: inputs checked, helpers defined ───────────────────────────
+# Both ports are emitted as BARE JSON numbers in the device record, so they get
+# the same numeric + base-10 + range treatment as ssh_host_port above.
+case "${DISPLAY_MODE}" in
+    auto|spice|none) ;;
+    *) die "--display must be auto, spice or none, got '${DISPLAY_MODE}'" ;;
+esac
+case "${DISPLAY_WEB}" in 0|1) ;; *) die "DISPLAY_WEB must be 0 or 1, got '${DISPLAY_WEB}'" ;; esac
+case "${DISPLAY_RESIZE}" in
+    guest|scale) ;;
+    *) die "DISPLAY_RESIZE must be guest or scale, got '${DISPLAY_RESIZE}'" ;;
+esac
+for _dp in DISPLAY_HOST_PORT DISPLAY_WEB_PORT; do
+    [[ "${!_dp}" =~ ^[0-9]+$ ]] || die "${_dp} must be a whole number, got '${!_dp}'"
+    printf -v "${_dp}" '%d' "$((10#${!_dp}))"
+    [ "${!_dp}" -le 65535 ] || die "${_dp} must be 0-65535, got '${!_dp}'"
+done
+unset _dp
+
+# display_wanted — does THIS row get a display door? Reads the KEEP_ALIVE and
+# K8S_ROLE classification instead of repeating the role case (the desktop roles
+# are exactly the ones provision.json files under kubernetes.role "none"), so
+# the role vocabulary stays declared in ONE place.
+display_wanted() {
+    case "${DISPLAY_MODE:-auto}" in
+        none)  return 1 ;;
+        spice) return 0 ;;
+        auto)  ${KEEP_ALIVE:-false} && [ "${K8S_ROLE:-}" = "none" ] ;;
+        *)     return 1 ;;
+    esac
+}
+
+# launcher_supports_display FILE — the launcher's own argv loop ends in `Unknown
+# arg -> usage 1`, so handing it a flag it lacks is a dead row. The flags land in
+# a separate change; until it is on the mounted /src this probe keeps `auto` from
+# killing every desktop row, and `spice` says why it refused.
+launcher_supports_display() {
+    grep -q -- '--display-secret' "$1" 2>/dev/null \
+        && grep -q -- '--display-listen' "$1" 2>/dev/null
+}
+
+# make_display_secret FILE — 48 hex chars from /dev/urandom into FILE, created
+# under umask 077. 48 hex: under SPICE's 60-char ticket limit, no base64 '+'
+# (which has already broken one URL-embedded credential in this product), and
+# od|tr reads a fixed 24 bytes so there is no tr|head SIGPIPE under pipefail.
+# The value lives in a variable for one printf and is never echoed.
+make_display_secret() {
+    local f="$1" hex
+    hex="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+    [[ "${hex}" =~ ^[0-9a-f]{48}$ ]] || return 1
+    rm -f "${f}" 2>/dev/null || true
+    ( umask 077; printf '%s' "${hex}" > "${f}" ) || return 1
+    chmod 600 "${f}" 2>/dev/null || true
+    return 0
+}
+
+# display_launcher_args — the flags handed to launch-{pi,arm,x86}.sh when the
+# door is on. The launcher turns them into the qemu `-object secret` + `-spice
+# password-secret=` pair (never password=), the virtio display, the SPICE agent
+# channel and the usb tablet/keyboard. Non-Pi ARM boards also get --virt-dtb: a
+# board DTB cannot describe the `virt` machine's PCIe, so with it the virtio-gpu
+# would be invisible to the guest; without -dtb qemu generates the virt DTB.
+display_launcher_args() {
+    DISPLAY_ARGS=(--display spice
+                  --display-listen "${DISPLAY_LISTEN}"
+                  --spice-port "${DISPLAY_SPICE_PORT}"
+                  --display-secret "${DISPLAY_SECRET}")
+    [ -z "${VNC_SOCK:-}" ] || DISPLAY_ARGS+=(--vnc-socket "${VNC_SOCK}")
+    case "${PLATFORM}" in
+        rpi5|x86) ;;
+        *)        DISPLAY_ARGS+=(--virt-dtb) ;;
+    esac
+    return 0
+}
+
+# display_announce — the one line a human needs, and only paths: the password
+# VALUE never reaches stdout, launch.log, docker logs or the Studio log.
+display_announce() {
+    [ "${DISPLAY_PROTOCOL:-}" = "spice" ] || return 0
+    if [ "${DISPLAY_HOST_PORT}" -gt 0 ]; then
+        info "  display: spice on 127.0.0.1:${DISPLAY_HOST_PORT} (password in $(host_path "${DISPLAY_SECRET}"); resize: ${DISPLAY_RESIZE})"
+        info "           open: run-qemu-docker.sh --open-display ${LABEL}"
+    else
+        info "  display: spice on container port ${DISPLAY_SPICE_PORT} — NOT published (password in $(host_path "${DISPLAY_SECRET}"))"
+    fi
+    if [ "${DISPLAY_WEB_PORT}" -gt 0 ]; then
+        info "  browser: http://127.0.0.1:${DISPLAY_WEB_PORT}/vnc.html (noVNC, scale-to-fit; it asks for the password — VNC uses its first 8 characters)"
+    fi
+    return 0
+}
 
 # ── Mesh identity: all three parts, or none ─────────────────────────────────
 # Validated HERE, before anything is built or booted, and fail-closed in both
@@ -561,6 +844,18 @@ else
     [[ "${MESH_PREFIX_LEN}" =~ ^[0-9]+$ ]] \
         && [ "${MESH_PREFIX_LEN}" -ge 8 ] && [ "${MESH_PREFIX_LEN}" -le 30 ] \
         || die "--mesh-prefix-len must be 8..30, got '${MESH_PREFIX_LEN}'"
+fi
+# The rendezvous carries a preauth key, so it must be a plain directory under the
+# /work bind mount (shared by this fleet's containers, never the host's /tmp), and
+# it only means something on a shared L2.
+if [ -n "${MESH_RENDEZVOUS}" ]; then
+    [ -n "${MESH_NET}" ] || die "MESH_RENDEZVOUS makes no sense without --mesh-net"
+    case "${MESH_RENDEZVOUS}" in
+        /work/*) ;;
+        *) die "MESH_RENDEZVOUS must be under /work (got: ${MESH_RENDEZVOUS})" ;;
+    esac
+    case "${MESH_RENDEZVOUS}" in *..*) die "MESH_RENDEZVOUS must not contain '..' (got: ${MESH_RENDEZVOUS})" ;; esac
+    [[ "${MESH_JOIN_WAIT}" =~ ^[0-9]+$ ]] || die "MESH_JOIN_WAIT must be a number of seconds (got: ${MESH_JOIN_WAIT})"
 fi
 
 # ── Which logins will exist on the guest ────────────────────────────────────
@@ -596,6 +891,37 @@ EXTRA_USERS=("${_extra_ok[@]}")
 if ${KEEP_ALIVE} && [ "${MODE}" = "stage4" ]; then
     die "--keep-alive is golden-mode only (stage4 delegates its qemu to run-qemu-test.sh); re-run with --mode golden"
 fi
+
+# boot_save_siblings SAVE — the save's KEYS image, login key and KEYS dir, one per
+# line, in that order. ONE spelling of emulation_save.py's suffixes, shared by the
+# preflight below and boot_save_restore, so the two cannot disagree about which
+# file "the saved key" is.
+boot_save_siblings() {
+    local stem
+    stem="${1%.qcow2}"
+    printf '%s\n' "${stem}.keys.img" "${stem}.id_ed25519" "${stem}.keys"
+}
+
+# boot_save_check — refused HERE, before the image is resolved (a 20 GB
+# decompress can sit between here and the boot), for the same reason as the
+# stage4 check above. A no-op without --boot-save.
+boot_save_check() {
+    local sib=()
+    [ -n "${BOOT_SAVE}" ] || return 0
+    [ "${MODE}" = "golden" ] \
+        || die "--boot-save is golden-mode only (stage4 fabricates its own throwaway disk)"
+    case "${BOOT_SAVE}" in
+        "${WORK}"/*.qcow2) ;;
+        *) die "--boot-save must be a .qcow2 under ${WORK} (the only writable mount; saves live in ${WORK}/saves), got: ${BOOT_SAVE}" ;;
+    esac
+    case "${BOOT_SAVE}" in *..*) die "--boot-save must not contain '..' (got: ${BOOT_SAVE})" ;; esac
+    [ -f "${BOOT_SAVE}" ] || die "--boot-save ${BOOT_SAVE}: no such file"
+    mapfile -t sib < <(boot_save_siblings "${BOOT_SAVE}")
+    [ -s "${sib[0]}" ] || die "--boot-save: the saved KEYS stick ${sib[0]} is missing — boot-from-save needs a MESH save (core/emulation_save.py writes it); a bare --save-device copy has no stick, and the saved disk does not open with a fresh one"
+    [ -s "${sib[1]}" ] || die "--boot-save: the saved login key ${sib[1]} is missing — the saved disk's accounts only accept the key they were provisioned with"
+    return 0
+}
+boot_save_check
 
 # The three things only the CALLER can know. None is fatal — the record is still
 # written, and every field the caller did supply is still right — but each one
@@ -705,7 +1031,14 @@ info "image : ${IMG}"
 
 # ── stage4 mode: hand off to the pre-existing harness ───────────────────────
 if [ "${MODE}" = "stage4" ]; then
-    [ "${PLATFORM}" = "rpi5" ] || die "stage4 mode is aarch64/Pi-only (run-qemu-test.sh hardcodes qemu-system-aarch64); use --mode golden for ${PLATFORM}"
+    # rpi5-ONLY, and the reason is the LAYOUT, not the arch: run-qemu-test.sh
+    # fabricates a Pi disk (KERNEL_IMG_NAME=kernel_2712.img, RPI_BOOT FAT,
+    # config.txt/cmdline.txt) around the stage4. Frite is aarch64 too, but it
+    # boots extlinux + Image and ships no .img at all — its proof is
+    # tests/qemu/frite-emmc-install.sh on the HOST qemu-system-aarch64: the
+    # emulated eMMC target is QEMU's `emmc` device (>= 9.1), which this runner
+    # image's QEMU 7.2 does not have (it ships sd-card only).
+    [ "${PLATFORM}" = "rpi5" ] || die "stage4 mode is rpi5-only (run-qemu-test.sh fabricates a Pi kernel_2712.img/RPI_BOOT disk around the stage4). For frite run tests/qemu/frite-emmc-install.sh on the host QEMU (its eMMC target needs QEMU >= 9.1; this image has 7.2); use --mode golden for ${PLATFORM} otherwise"
     [ -n "${STAGE4}" ] || STAGE4="$(autodetect_stage4 || true)"
     [ -n "${STAGE4}" ] && [ -f "${STAGE4}" ] || die "no stage4 for ${ROLE} under ${ARTIFACTS}"
     info "stage4: ${STAGE4}"
@@ -905,6 +1238,102 @@ if [ "${MODE}" = "stage4" ]; then
 fi
 
 # ── golden mode ─────────────────────────────────────────────────────────────
+# ── Role facts shared by both boots (fresh KEYS payload, or a restored save) ──
+# Hoisted out of the payload block below (2026-11-09) because a boot-from-save
+# skips that block entirely but still needs both: HS_ENABLED gates the fleet
+# rendezvous publish after ssh, and the canonical ROLE is what the record says.
+# headscale is a ROLE-specific service: the builders link it into the default
+# runlevel ONLY for the identity/control roles — rpi5: pki|generic
+# (build-rpi5-stage4.sh:3842-3845) and x86: pki|omnibus (ROLE_HEADSCALE,
+# build-x86-host-stage4.sh:1239/1256) — and explicitly REMOVE the symlink for
+# every other role (build-rpi5-stage4.sh:3906-3908). A payload that says
+# enabled:true for EVERY role asserts a service the product deliberately does
+# not run on workers, which failed the headscale assertions on all four rpi5
+# rows (matrix triage 2026-08-13). Keep the payload role-accurate instead.
+HS_ENABLED=false
+case "${ROLE}" in
+    pki|generic|omnibus) HS_ENABLED=true ;;
+esac
+
+# ROLE is folded through the ONE vocabulary first (scripts/_roles-lib.sh), so an
+# older spelling reaching this harness (`be+gpu`, `full`, `edge_ai`) classifies as
+# the role it MEANS rather than falling into the worker default by accident.
+ROLE="$(hugmesh_role_canonicalize "${ROLE}" 2>/dev/null || printf '%s' "${ROLE}")"
+
+# boot_save_restore — the boot-from-save half of the identity (see BOOT_SAVE at
+# the top): copy the saved login key and KEYS stick into this run dir, and take
+# the guest's logins from the SAVED users.json, because those are the accounts
+# that exist on the saved disk — not whatever --extra-user says this time.
+boot_save_restore() {
+    local kimg key kdir names n want have sib=()
+    mapfile -t sib < <(boot_save_siblings "${BOOT_SAVE}")
+    kimg="${sib[0]}"; key="${sib[1]}"; kdir="${sib[2]}"
+    step "Restoring the saved login key + KEYS stick ($(basename "${kimg}"), $(basename "${key}"))"
+    SSHKEY="${RUN_DIR}/id_ed25519"
+    rm -f "${SSHKEY}" "${SSHKEY}.pub"
+    install -m 0600 "${key}" "${SSHKEY}" || die "could not copy the saved login key ${key}"
+    if [ -s "${key}.pub" ]; then
+        install -m 0644 "${key}.pub" "${SSHKEY}.pub" || die "could not copy ${key}.pub"
+    else
+        ssh-keygen -y -f "${SSHKEY}" > "${SSHKEY}.pub" || die "could not derive the public half of ${key}"
+    fi
+    KEYS_IMG="${RUN_DIR}/keys.img"
+    cp "${kimg}" "${KEYS_IMG}" || die "could not copy the saved KEYS stick ${kimg}"
+    # The payload dir too, so a re-save of this resumed device carries the SAME
+    # stick forward (emulation_save copies <run>/keys/ and <run>/keys.img).
+    KEYS_SRC="${RUN_DIR}/keys"; rm -rf "${KEYS_SRC}"
+    if [ -d "${kdir}" ]; then
+        cp -a "${kdir}" "${KEYS_SRC}" || die "could not copy the saved KEYS payload ${kdir}"
+    else
+        mkdir -p "${KEYS_SRC}"
+        MTOOLS_SKIP_CHECK=1 mcopy -s -n -i "${KEYS_IMG}" ::* "${KEYS_SRC}/" 2>/dev/null \
+            || warn "no ${kdir} and could not unpack ${kimg} — a re-save of this device will have no KEYS payload dir"
+    fi
+    # The logins: users[].name of the saved users.json, in order. The first one is
+    # the login this script itself uses (SSH_USER) — the golden payload always puts
+    # SSH_USER first, so a save made by this harness keeps "tester" there.
+    names=""
+    if [ -s "${KEYS_SRC}/users.json" ] && command -v jq >/dev/null 2>&1; then
+        names="$(jq -r '.users[]?.name // empty' "${KEYS_SRC}/users.json" 2>/dev/null || true)"
+    fi
+    if [ -n "${names}" ]; then
+        GUEST_USERS=()
+        while IFS= read -r n; do
+            [[ "${n}" =~ ^[a-z_][a-z0-9_-]*$ ]] || { warn "saved users.json: skipping login '${n}' (not a portable login name)"; continue; }
+            GUEST_USERS+=("${n}")
+        done <<< "${names}"
+        [ "${#GUEST_USERS[@]}" -gt 0 ] || die "the saved users.json names no usable login"
+        SSH_USER="${GUEST_USERS[0]}"
+        for want in "${EXTRA_USERS[@]}"; do
+            have=false
+            for n in "${GUEST_USERS[@]}"; do [ "${n}" = "${want}" ] && have=true; done
+            ${have} || warn "--extra-user ${want}: not on the SAVED disk (accounts are created at first boot only); the record lists only the saved logins"
+        done
+    else
+        warn "could not read the saved users.json (no ${KEYS_SRC}/users.json or no jq) — the record lists the requested logins, which may not all exist on the saved disk"
+    fi
+    # The mesh identity is baked into the saved disk: provision_network copied the
+    # stick's mesh0 profile, bound to a MAC, into the guest at first boot. A
+    # second NIC with a DIFFERENT MAC would come up with no address — a mesh member
+    # in name only — so a mismatch is refused, not booted.
+    if [ -n "${MESH_NET}" ]; then
+        local prof saved_mac
+        prof="${KEYS_SRC}/network/mesh0.nmconnection"
+        [ -s "${prof}" ] || die "--boot-save on a shared L2: the saved stick has no network/mesh0.nmconnection, so the saved guest has no address for the mesh NIC — save the device from a --mesh-net fleet, or boot it without --mesh-net"
+        saved_mac="$(sed -n 's/^mac-address=//p' "${prof}" | head -1 | tr 'A-F' 'a-f')"
+        [ "${saved_mac}" = "$(printf '%s' "${MESH_MAC}" | tr 'A-F' 'a-f')" ] \
+            || die "--boot-save: the saved disk's mesh profile is bound to MAC ${saved_mac:-<none>}, but this run hands the mesh NIC ${MESH_MAC} — replan with the SAME identity file the saved fleet used"
+    elif [ -s "${KEYS_SRC}/network/mesh0.nmconnection" ]; then
+        warn "the saved device was on a shared L2 (its stick carries a mesh0 profile) but this run has no --mesh-net: it boots with no mesh NIC and its tailnet peers will be unreachable"
+    fi
+    info "resumed: disk ${BOOT_SAVE} (read-only backing), logins ${GUEST_USERS[*]}"
+}
+
+if [ -n "${BOOT_SAVE}" ]; then
+    boot_save_restore
+else
+# ── Fresh identity (golden boot). Left at column 0 inside this `else` so the
+# golden payload below reads exactly as it did before boot-from-save existed. ──
 # Build the throwaway login key + the FAT32 KEYS disk the first-boot
 # keys-provision engine consumes. Payload shape mirrors run-qemu-test.sh so the
 # SAME assertions.sh applies to both modes.
@@ -981,18 +1410,81 @@ cat > "${KEYS_SRC}/users.json" <<EOF
 }
 EOF
 
-# headscale is a ROLE-specific service: the builders link it into the default
-# runlevel ONLY for the identity/control roles — rpi5: pki|generic
-# (build-rpi5-stage4.sh:3842-3845) and x86: pki|omnibus (ROLE_HEADSCALE,
-# build-x86-host-stage4.sh:1239/1256) — and explicitly REMOVE the symlink for
-# every other role (build-rpi5-stage4.sh:3906-3908). A payload that says
-# enabled:true for EVERY role asserts a service the product deliberately does
-# not run on workers, which failed the headscale assertions on all four rpi5
-# rows (matrix triage 2026-08-13). Keep the payload role-accurate instead.
-HS_ENABLED=false
-case "${ROLE}" in
-    pki|generic|omnibus) HS_ENABLED=true ;;
-esac
+# ── TEST-ONLY sudo for the harness's own logins (governed client desktops) ──
+# The "sudo": true / "sudo_nopasswd": true above is not enough on a client
+# desktop that is desktop-governance-GOVERNED (a cloud/mesh laptop, desktop or
+# chromebook with SSO on). There provision_users() drops `wheel` and suppresses
+# the static /etc/sudoers.d/10-<name> grant, and provision_desktop_governance()
+# comments out `%wheel` and neutralises any standing sudoers.d grant, because on
+# a real device sudo comes ONLY from the IdP's desktop-sudo claim. That is the
+# product working as designed. The harness, though, streams assertions.sh in
+# through `ssh tester@guest 'sudo bash -s'`, so on such a row the guest answered
+# "sudo: a password is required" and the row came back FAIL 0/0 (2026-11-09
+# prover, x86 laptop-user, door2-container.log).
+#
+# The fix rides the KEYS payload's run[] hook, which provision.sh runs in
+# provision_run_hooks() AFTER provision_desktop_governance() (see main() there;
+# verdict_test.sh pins that order), so governance has already finished its
+# sweep when this file lands, and a re-provision re-runs the sweep and then this
+# hook again. The hook writes ONE drop-in, /etc/sudoers.d/zz-hugmesh-test-harness,
+# NOPASSWD for exactly the logins this script created (${GUEST_USERS[@]}: the
+# ssh user plus every validated --extra-user) and nobody else.
+#
+# Scope: this function exists only in this test entrypoint and the hook only on
+# the synthetic stick it builds. No production KEYS writer (scripts/gen-provision-
+# keys.sh, keys-template/, the Studio) emits it, and verdict_test.sh fails if the
+# drop-in's name ever appears in one. It does not weaken what assertions.sh
+# grades either: on a governed image that suite checks tester is NOT in wheel
+# and has no static /etc/sudoers.d/10-tester (the product's own rules), and it
+# never counts this drop-in, which is the harness's and not the image's.
+HARNESS_SUDO_HOOK="hooks/zz-hugmesh-test-harness-sudo.sh"
+# write_harness_sudo_hook KEYS_DIR USER... — write the run[] hook; returns 1 on a bad name.
+write_harness_sudo_hook() {
+    local dir="$1" u names=""
+    shift
+    for u in "$@"; do
+        [[ "${u}" =~ ^[a-z_][a-z0-9_-]*$ ]] || return 1
+        names+="${names:+ }${u}"
+    done
+    [ -n "${names}" ] || return 1
+    mkdir -p "${dir}/hooks"
+    {
+        printf '#!/bin/sh\n'
+        printf '# TEST-ONLY: written by tests/qemu/docker-entrypoint.sh onto a SYNTHETIC KEYS\n'
+        printf '# stick. Never part of a production KEYS payload.\n'
+        printf 'HARNESS_USERS="%s"\n' "${names}"
+        cat <<'HOOK'
+set -eu
+# HUGMESH_TEST_SUDOERS_DIR exists for tests/qemu/verdict_test.sh, which runs this
+# hook through provision.sh's real provision_run_hooks without root.
+d="${HUGMESH_TEST_SUDOERS_DIR:-/etc/sudoers.d}"
+f="${d}/zz-hugmesh-test-harness"
+mkdir -p "${d}"
+# The temp name carries a '.', which sudo's #includedir skips, so a half-written
+# file is never live.
+tmp="${f}.tmp"
+umask 0337
+    {
+        echo "# TEST-ONLY (QEMU harness). Lets the harness's own logins run assertions.sh"
+        echo "# through 'sudo bash -s' on a desktop-governance-governed client image."
+        for u in ${HARNESS_USERS}; do
+            echo "${u} ALL=(ALL) NOPASSWD: ALL"
+        done
+    } > "${tmp}"
+chmod 0440 "${tmp}"
+if command -v visudo >/dev/null 2>&1 && ! visudo -cqf "${tmp}"; then
+    rm -f "${tmp}"
+    echo "zz-hugmesh-test-harness: visudo rejected the drop-in; not installed" >&2
+    exit 1
+fi
+mv -f "${tmp}" "${f}"
+echo "zz-hugmesh-test-harness: NOPASSWD sudo for ${HARNESS_USERS} (test payload only)"
+HOOK
+    } > "${dir}/${HARNESS_SUDO_HOOK}"
+    chmod 0755 "${dir}/${HARNESS_SUDO_HOOK}"
+}
+write_harness_sudo_hook "${KEYS_SRC}" "${GUEST_USERS[@]}" \
+    || die "could not write the harness sudo hook for: ${GUEST_USERS[*]}"
 
 # kubernetes.role, likewise ROLE-ACCURATE rather than a constant (2026-08-26).
 # Every row used to be handed "control-plane", so provision.sh's
@@ -1020,10 +1512,10 @@ esac
 #     (build-rpi5-stage4.sh:5184) and never joins a cluster (:3896-3897).
 # NOTE generic is a WORKER even though headscale runs on it — that is precisely
 # why this is a second case statement and not another arm of the one above.
-# ROLE is folded through the ONE vocabulary first (scripts/_roles-lib.sh), so an
-# older spelling reaching this harness (`be+gpu`, `full`, `edge_ai`) classifies as
-# the role it MEANS rather than falling into the worker default by accident.
-ROLE="$(hugmesh_role_canonicalize "${ROLE}" 2>/dev/null || printf '%s' "${ROLE}")"
+# ROLE was folded through the ONE vocabulary (scripts/_roles-lib.sh) before this
+# block (see "Role facts shared by both boots" above), so an older spelling
+# reaching this harness (`be+gpu`, `full`, `edge_ai`) classifies as the role it
+# MEANS rather than falling into the worker default by accident.
 K8S_ROLE="worker"
 case "${ROLE}" in
     pki)                                    K8S_ROLE="control-plane" ;;
@@ -1031,16 +1523,98 @@ case "${ROLE}" in
     desktop|laptop|chromebook|standalone-*) K8S_ROLE="none" ;;
 esac
 
+# ── The mesh client (tailscale), shaped like the PRODUCT's KEYS manifest ──────
+# This payload used to say "tailscale": { "enabled": false } for every row. The
+# product never does: keys-template/provision.json and every Studio-generated KEYS
+# stick (e.g. out/sessions/<id>/keys-{pki,backend,frontend}.rpi5/provision.json)
+# carry tailscale.enabled=true. provision_tailscale() honours the flag by DELETING
+# tailscaled from the default runlevel (specs/etc/keys-provision/provision.sh), so
+# the image's correct build-time link vanished at first boot and assertions.sh
+# graded every emulated node "/usr/sbin/tailscaled is installed but tailscaled is
+# MISSING from the default runlevel" — a harness defect reported as an image one
+# (2026-11-01 run, rpi5 pki/backend/frontend), and no emulated mesh could form.
+#
+# Now: enabled=true everywhere (provision_tailscale skips cleanly on an image with
+# no tailscaled binary), the product's role tags and routes as up_args, and a way
+# to actually JOIN —
+#   * a control row (headscale) declares the product's fleet user plus ONE
+#     preauth key, REUSABLE (hugmesh-generator#514: the control node's own
+#     self-join consumes a single-use key, leaving the workers nothing). With a
+#     shared L2 its server_url is its MESH address, the only one peers can dial
+#     (resolve_endpoint would otherwise pick the SLIRP 10.0.2.15 no peer reaches);
+#   * every other row on a fleet rendezvous waits for that control node's key
+#     and login_server and writes them onto its own stick.
+#
+# Which headscale policy that fleet runs (checked 2026-11-04 for PR #858, after a
+# proof run's worker showed peers=0 under the BOOTSTRAP policy and policy-sync
+# logged "MESH_ID empty" / "registry-pub.ed25519 ABSENT"): no stick written here
+# carries a device_registry block, a mesh id or a registry-pub.ed25519, and no
+# PRODUCT stick for a primary role does either. scripts/gen-provision-keys.sh
+# writes KEYS/device-registry/ only for role=mesh-extension, keys-template/
+# provision*.json carry no .mesh.id, and the rendered Layer-A policy also needs a
+# signed export fetched over mTLS from the in-cluster admin-bff
+# (gen-headscale-policy.sh fetch_export), which no first-boot fleet has. A real
+# pki/backend fleet therefore runs the baked bootstrap policy as well; this one
+# lacks nothing a real stick provides. Its acls[] equal the rendered template's
+# (specs/etc/headscale/policy.{bootstrap.hujson,hujson,hujson.tmpl} all grant only
+# tag:hugmesh -> 10.244.0.0/16:*, 10.96.0.0/12:*). No policy grants a node's own
+# 100.64 address, so fleet nodes are in each other's netmap only through those
+# routes, and assertions.sh grades exactly that (assert_mesh_client: "mesh
+# routes"). Follow-up, not changed here: kube-api.<base_domain> is published by
+# publish_cp_dns_record at the control node's TAILNET address, and :6443 there is
+# filtered under every shipped policy; the product reaches the API only because
+# provision_hosts pins cp_dns_name to the pki LAN IP from .nodes[] (this payload
+# has no .nodes[] and nothing here dials the API), so docs/SECURITY.md's "MagicDNS
+# then takes over" does not hold under the shipped ACL.
+TS_TAGS="tag:hugmesh"
+case "${ROLE}" in
+    pki|generic|omnibus)           TS_TAGS="tag:hugmesh,tag:pki" ;;
+    backend|backend-gpu|edge-ai)   TS_TAGS="tag:hugmesh,tag:be" ;;
+    frontend)                      TS_TAGS="tag:hugmesh,tag:fe" ;;
+esac
+TS_UP_ARGS="--advertise-tags=${TS_TAGS} --advertise-routes=10.244.0.0/16,10.96.0.0/12 --accept-routes --snat-subnet-routes=false --ssh"
+case "${ROLE}" in
+    desktop|laptop|chromebook|standalone-*) TS_UP_ARGS="--advertise-tags=${TS_TAGS} --accept-routes" ;;
+esac
+TS_LOGIN=""
+HS_EXTRA=""
+if [ "${HS_ENABLED}" = true ]; then
+    HS_EXTRA=', "users": ["hugmesh"], "preauthkeys": [ { "user": "hugmesh", "reusable": true, "ephemeral": false } ]'
+    [ -n "${MESH_NET}" ] && HS_EXTRA+=", \"server_url\": \"http://${MESH_IP}:8080\""
+elif [ -n "${MESH_RENDEZVOUS}" ]; then
+    # Bounded, interruptible wait for the control node's key. Interruptible
+    # because a `docker stop` during it must not burn the stop grace window.
+    step "Waiting up to ${MESH_JOIN_WAIT}s for the fleet's control node to publish a mesh key (${MESH_RENDEZVOUS})"
+    _mw_deadline=$((SECONDS + MESH_JOIN_WAIT))
+    while [ "${SECONDS}" -lt "${_mw_deadline}" ]; do
+        [ -s "${MESH_RENDEZVOUS}/authkey" ] && [ -s "${MESH_RENDEZVOUS}/login_server" ] && break
+        sleep 5 & wait $! 2>/dev/null || true
+    done
+    if [ -s "${MESH_RENDEZVOUS}/authkey" ] && [ -s "${MESH_RENDEZVOUS}/login_server" ]; then
+        mkdir -p "${KEYS_SRC}/tailscale"
+        install -m 0600 "${MESH_RENDEZVOUS}/authkey" "${KEYS_SRC}/tailscale/authkey"
+        TS_LOGIN="$(tr -d '[:space:]' < "${MESH_RENDEZVOUS}/login_server")"
+        [[ "${TS_LOGIN}" =~ ^http://[0-9.]+:[0-9]+$ ]] \
+            || { warn "ignoring a malformed login_server in ${MESH_RENDEZVOUS}: '${TS_LOGIN}'"; TS_LOGIN=""; rm -f "${KEYS_SRC}/tailscale/authkey"; }
+        [ -n "${TS_LOGIN}" ] && info "mesh   : joining the control node's tailnet at ${TS_LOGIN} (key from the fleet rendezvous)"
+    else
+        warn "no mesh key appeared in ${MESH_RENDEZVOUS} within ${MESH_JOIN_WAIT}s — this node boots with tailscaled but cannot join (is the fleet's control row up?)"
+    fi
+fi
+
 cat > "${KEYS_SRC}/provision.json" <<EOF
 {
   "version": 1,
   "hostname": "hugmesh-${ROLE}-qemu",
   "timezone": "UTC",
-  "headscale": { "enabled": ${HS_ENABLED}, "config_file": "headscale/config.yaml" },
-  "tailscale": { "enabled": false },
+  "headscale": { "enabled": ${HS_ENABLED}, "config_file": "headscale/config.yaml"${HS_EXTRA} },
+  "tailscale": { "enabled": true, "authkey_file": "tailscale/authkey", "login_server": "${TS_LOGIN}",
+                 "ssh": true, "mesh_routes": "10.244.0.0/16,10.96.0.0/12",
+                 "up_args": "${TS_UP_ARGS}" },
   "kubernetes": { "role": "${K8S_ROLE}", "bootstrap": false },
   "hugmesh": { "role": "${ROLE}", "cluster_domain": "hugmesh.local",
-               "gitops": { "enabled": false } }
+               "gitops": { "enabled": false } },
+  "run": ["${HARNESS_SUDO_HOOK}"]
 }
 EOF
 
@@ -1085,6 +1659,13 @@ fi
 KEYS_IMG="${RUN_DIR}/keys.img"
 bash "${QEMU_DIR}/make-test-keys.sh" "${KEYS_SRC}" "${KEYS_IMG}" 64 \
     || die "make-test-keys.sh failed"
+fi   # golden payload vs boot_save_restore
+
+# The disk the launcher boots. The golden ${IMG} stays resolved either way (the
+# kernel above came out of it, and the record names it); a boot-from-save hands
+# the launcher the SAVE, as qcow2, instead.
+LAUNCH_DISK=(--img "${IMG}")
+[ -z "${BOOT_SAVE}" ] || LAUNCH_DISK=(--img "${BOOT_SAVE}" --img-format qcow2)
 
 # ── Boot via the platform's own launcher (unmodified) ───────────────────────
 LAUNCH_RUN_DIR="${RUN_DIR}/launch"
@@ -1111,43 +1692,98 @@ if ${KEEP_ALIVE} && [ -z "${QMP_SOCK}" ]; then
     QMP_SOCK="${LAUNCH_RUN_DIR}/qmp.sock"
 fi
 
+# ── Display door: decide, mint the secret, build the launcher flags ─────────
+# Everything below is skipped — DISPLAY_ARGS stays empty and the launcher argv
+# is character-for-character what it was — unless this row gets a door.
+case "${PLATFORM}" in
+    rpi5) DISPLAY_LAUNCHER="${QEMU_DIR}/launch-pi.sh" ;;
+    x86)  DISPLAY_LAUNCHER="${QEMU_DIR}/launch-x86.sh" ;;
+    *)    DISPLAY_LAUNCHER="${QEMU_DIR}/launch-arm.sh" ;;
+esac
+if display_wanted; then
+    if ! launcher_supports_display "${DISPLAY_LAUNCHER}"; then
+        if [ "${DISPLAY_MODE}" = "spice" ]; then
+            die "--display spice: $(basename "${DISPLAY_LAUNCHER}") on the mounted /src does not know --display-secret/--display-listen (the launcher half of the display door is not in this tree)"
+        fi
+        warn "display: none — $(basename "${DISPLAY_LAUNCHER}") on /src lacks the display flags, so this desktop boots headless (serial + ssh only)"
+    else
+        DISPLAY_SECRET="${LAUNCH_RUN_DIR}/display.secret"
+        make_display_secret "${DISPLAY_SECRET}" \
+            || die "could not generate the display password file ${DISPLAY_SECRET}"
+        DISPLAY_PROTOCOL="spice"
+        if [ "${DISPLAY_WEB}" = "1" ]; then
+            if command -v websockify >/dev/null 2>&1 && [ -d /usr/share/novnc ] \
+               && grep -q -- '--vnc-socket' "${DISPLAY_LAUNCHER}" 2>/dev/null; then
+                VNC_SOCK="${LAUNCH_RUN_DIR}/vnc.sock"
+            else
+                warn "display-web: no websockify + /usr/share/novnc in this runner image (or the launcher lacks --vnc-socket) — no browser fallback; SPICE still works"
+                DISPLAY_WEB_PORT=0
+            fi
+        else
+            DISPLAY_WEB_PORT=0
+        fi
+        display_launcher_args
+    fi
+fi
+if [ "${DISPLAY_PROTOCOL}" != "spice" ]; then
+    # No door => the record must not advertise a port the runner published for
+    # one: a viewer pointed at it would meet a refused connection, not a desktop.
+    DISPLAY_HOST_PORT=0
+    DISPLAY_WEB_PORT=0
+fi
+
 step "Booting ${PLATFORM}/${ROLE} (mem=${MEM}M smp=${SMP})"
 case "${PLATFORM}" in
     rpi5)
         bash "${QEMU_DIR}/launch-pi.sh" \
-            --img "${IMG}" --kernel "${KERNEL}" --keys-img "${KEYS_IMG}" \
+            "${LAUNCH_DISK[@]}" --kernel "${KERNEL}" --keys-img "${KEYS_IMG}" \
             --run-dir "${LAUNCH_RUN_DIR}" --keep \
             --mem "${MEM}" --smp "${SMP}" \
             --ssh-port "${SSH_PORT}" --ui-port "${UI_PORT}" \
             --timeout "${TIMEOUT}" ${QMP_SOCK:+--qmp "${QMP_SOCK}"} \
-            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} 2>&1 | tee "${RUN_DIR}/launch.log"
+            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} \
+            "${DISPLAY_ARGS[@]}" 2>&1 | tee "${RUN_DIR}/launch.log"
         lrc=${PIPESTATUS[0]}
         ;;
     x86)
         # /dev/kvm is passed through when available; launch-x86.sh's accel=kvm:tcg
         # already degrades to TCG on its own if the device is absent/unusable.
         bash "${QEMU_DIR}/launch-x86.sh" \
-            --img "${IMG}" --keys-img "${KEYS_IMG}" \
+            "${LAUNCH_DISK[@]}" --keys-img "${KEYS_IMG}" \
             --run-dir "${LAUNCH_RUN_DIR}" --keep \
             --mem "${MEM}" --smp "${SMP}" \
             --ssh-port "${SSH_PORT}" --ui-port "${UI_PORT}" \
             --timeout "${TIMEOUT}" ${QMP_SOCK:+--qmp "${QMP_SOCK}"} \
-            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} 2>&1 | tee "${RUN_DIR}/launch.log"
+            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} \
+            "${DISPLAY_ARGS[@]}" 2>&1 | tee "${RUN_DIR}/launch.log"
         lrc=${PIPESTATUS[0]}
         ;;
     *)
         bash "${QEMU_DIR}/launch-arm.sh" \
             --platform "${PLATFORM}" ${BOARD:+--board "${BOARD}"} \
-            --img "${IMG}" --kernel "${KERNEL}" --keys-img "${KEYS_IMG}" \
+            "${LAUNCH_DISK[@]}" --kernel "${KERNEL}" --keys-img "${KEYS_IMG}" \
             --run-dir "${LAUNCH_RUN_DIR}" --keep \
             --mem "${MEM}" --smp "${SMP}" \
             --ssh-port "${SSH_PORT}" --ui-port "${UI_PORT}" \
             --timeout "${TIMEOUT}" ${QMP_SOCK:+--qmp "${QMP_SOCK}"} \
-            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} 2>&1 | tee "${RUN_DIR}/launch.log"
+            ${MESH_NET:+--mesh-net "${MESH_NET}"} ${MESH_MAC:+--mesh-mac "${MESH_MAC}"} \
+            "${DISPLAY_ARGS[@]}" 2>&1 | tee "${RUN_DIR}/launch.log"
         lrc=${PIPESTATUS[0]}
         ;;
 esac
 [ "${lrc}" -eq 0 ] || die "launcher exited ${lrc} (see ${RUN_DIR}/launch.log)"
+
+# The browser fallback: websockify bridges the container's :6080 (published by
+# the runner on loopback as DISPLAY_WEB_PORT) to qemu's VNC unix socket. It
+# connects to the socket per client, so it can start before the guest draws.
+# Its log holds client addresses only; the VNC password is in qemu's secret
+# object, never on this command line.
+if [ -n "${VNC_SOCK}" ]; then
+    websockify --web /usr/share/novnc "0.0.0.0:${DISPLAY_WEB_LISTEN_PORT}" \
+        --unix-target "${VNC_SOCK}" > "${LAUNCH_RUN_DIR}/websockify.log" 2>&1 &
+    WEBSOCKIFY_PID=$!
+    info "noVNC  : websockify on container port ${DISPLAY_WEB_LISTEN_PORT} -> ${VNC_SOCK}"
+fi
 
 # NB: this REPLACES the earlier `trap reown EXIT`, so it must call reown itself —
 # otherwise the run's artifacts stay root-owned on the host.
@@ -1161,6 +1797,7 @@ cleanup() {
         write_device_record stopped
     fi
     [ -f "${PIDFILE}" ] && kill "$(cat "${PIDFILE}")" 2>/dev/null || true
+    [ -n "${WEBSOCKIFY_PID}" ] && kill "${WEBSOCKIFY_PID}" 2>/dev/null || true
     ${KEEP} || rm -f "${RUN_DIR}"/launch/run.qcow2 2>/dev/null || true
     reown
 }
@@ -1176,6 +1813,10 @@ trap cleanup EXIT
 if ${KEEP_ALIVE}; then
     write_device_record booting
     info "device record (booting): ${DEVICE_JSON}"
+    # The door is open from this moment (qemu serves SPICE from launch, so the
+    # firmware and the boot splash are visible), which is why it is announced
+    # here and not when ssh answers.
+    display_announce
 fi
 
 # ── Wait for the guest, then assert ─────────────────────────────────────────
@@ -1218,6 +1859,15 @@ while [ "${SECONDS}" -lt "${deadline}" ]; do
         warn "QEMU exited early"; break
     fi
     if ssh "${SSH_OPTS[@]}" "${SSH_USER}@localhost" true 2>/dev/null; then up=true; break; fi
+    # Fail fast when the console already proves ssh cannot come (boot_stall_check):
+    # a lost udev coldplug used to cost the full ${TIMEOUT}s here.
+    if boot_stall_check "${CONSOLE}" "${SECONDS}"; then
+        warn "${BOOT_STALL_REASON}"
+        echo "----- last 80 lines of console -----"
+        tail -n 80 "${CONSOLE}" 2>/dev/null || true
+        emit_result FAIL "${BOOT_STALL_REASON}"
+        exit 1
+    fi
     # Background + wait, not a plain sleep: bash defers a trap until the
     # current FOREGROUND child returns, and 5s of deferral is half of docker
     # stop's grace window (see keepalive_wait below for the same pattern).
@@ -1247,6 +1897,39 @@ if ${KEEP_ALIVE}; then
         info "  ssh   : none — nothing was published (see the WARN above)"
     else
         info "  ssh   : -i $(host_path "${SSHKEY}") -p ${SSH_HOST_PORT} <login>@127.0.0.1"
+    fi
+fi
+
+# Mesh rendezvous, control side: publish this node's reusable preauth key and its
+# mesh-address login_server for the fleet's other rows (see MESH_RENDEZVOUS above).
+# keys-provision minted the key before sshd started, but a slow first boot is
+# retried for a while. The key is copied guest -> file with no echo: it never
+# appears in a log, and the files are 0600 and handed to the invoking user.
+if [ "${HS_ENABLED}" = true ] && [ -n "${MESH_RENDEZVOUS}" ]; then
+    mkdir -p "${MESH_RENDEZVOUS}"
+    _mr_ok=false
+    for _mr_try in $(seq 1 36); do
+        if ssh "${SSH_OPTS[@]}" "${SSH_USER}@localhost" \
+               'sudo cat /var/lib/headscale/preauthkeys/hugmesh.key' \
+               > "${MESH_RENDEZVOUS}/.authkey.part" 2>/dev/null \
+           && [ -s "${MESH_RENDEZVOUS}/.authkey.part" ] \
+           && [[ "$(tr -d '[:space:]' < "${MESH_RENDEZVOUS}/.authkey.part")" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            _mr_ok=true; break
+        fi
+        sleep 5 & wait $! 2>/dev/null || true
+    done
+    if ${_mr_ok}; then
+        chmod 0600 "${MESH_RENDEZVOUS}/.authkey.part"
+        printf 'http://%s:8080\n' "${MESH_IP}" > "${MESH_RENDEZVOUS}/.login_server.part"
+        [ -n "${HOST_UID}" ] && chown "${HOST_UID}:${HOST_GID:-${HOST_UID}}" \
+            "${MESH_RENDEZVOUS}" "${MESH_RENDEZVOUS}/.authkey.part" "${MESH_RENDEZVOUS}/.login_server.part" 2>/dev/null
+        # login_server LAST: a reader keys on both files, and each rename is atomic.
+        mv -f "${MESH_RENDEZVOUS}/.authkey.part" "${MESH_RENDEZVOUS}/authkey"
+        mv -f "${MESH_RENDEZVOUS}/.login_server.part" "${MESH_RENDEZVOUS}/login_server"
+        info "mesh   : published this control node's reusable preauth key + login_server http://${MESH_IP}:8080 for the fleet"
+    else
+        rm -f "${MESH_RENDEZVOUS}/.authkey.part"
+        warn "could not read /var/lib/headscale/preauthkeys/hugmesh.key from the guest — the fleet's other nodes cannot join this tailnet (see guest_var_log_keys-provision.log)"
     fi
 fi
 
@@ -1283,13 +1966,24 @@ if ${KEEP_ALIVE}; then write_device_record assertions; fi
 # always the last attempt's. ConnectTimeout is raised to 15s for this one ssh,
 # and it goes BEFORE ${SSH_OPTS[@]}: ssh keeps the FIRST value it obtains for
 # an option, so appended after the array it would silently lose to the 5.
+# A fleet's CONTROL row asserts minutes before its workers boot and join. Its
+# "mesh peers" check waits, bounded by this many seconds, for a fleet node to
+# register on its headscale and reach its netmap (assertions.sh assert_mesh_client);
+# every other row gets 0 (no wait). `sudo bash -s` drops the environment, so the
+# budget rides as the first line of the streamed script. 600 s sits inside the
+# 900 s assertion wall clock with the rest of the suite's own waits to spare, and
+# a worker on TCG aarch64 joins ~4-5 min after the control row answers ssh
+# (2026-11-04 proof run: control ssh 02:15, worker joined 02:18:58).
+ASSERT_PEER_WAIT=0
+if [ "${HS_ENABLED}" = true ] && [ -n "${MESH_RENDEZVOUS}" ]; then ASSERT_PEER_WAIT="${ASSERT_PEER_WAIT_FLEET:-600}"; fi
+[[ "${ASSERT_PEER_WAIT}" =~ ^[0-9]+$ ]] || ASSERT_PEER_WAIT=0
 set +e
 ASSERT_ATTEMPTS=0
 while :; do
     ASSERT_ATTEMPTS=$((ASSERT_ATTEMPTS + 1))
     timeout -k 30 "${ASSERT_TIMEOUT}" \
         ssh -o ConnectTimeout=15 "${SSH_OPTS[@]}" "${SSH_USER}@localhost" 'sudo bash -s' \
-        < <(cat "${QEMU_DIR}/../../scripts/_roles-lib.sh" "${QEMU_DIR}/assertions.sh") \
+        < <(printf 'HUGMESH_ASSERT_PEER_WAIT=%s\n' "${ASSERT_PEER_WAIT}"; cat "${QEMU_DIR}/../../scripts/_roles-lib.sh" "${QEMU_DIR}/assertions.sh") \
         2>&1 | tee "${RUN_DIR}/assertions.log"
     ARC=${PIPESTATUS[0]}
     [ "${ARC}" -eq 255 ] || break
@@ -1349,6 +2043,11 @@ done
 timeout -k 5 60 ssh "${SSH_OPTS[@]}" "${SSH_USER}@localhost" \
     'sudo rc-service headscale status 2>&1; echo "--- rc-update ---"; sudo rc-update show default 2>&1' \
     > "${RUN_DIR}/guest_headscale-status.txt" 2>/dev/null || true
+# The mesh client's own view (2026-11-04): joined or not, its tailnet address, and
+# which peers it sees — the first thing to read when a fleet does not form.
+timeout -k 5 60 ssh "${SSH_OPTS[@]}" "${SSH_USER}@localhost" \
+    'sudo rc-service tailscaled status 2>&1; echo "--- tailscale status ---"; sudo tailscale status 2>&1; echo "--- tailscale ip ---"; sudo tailscale ip -4 2>&1; echo "--- headscale nodes (control only) ---"; command -v headscale >/dev/null && sudo headscale nodes list 2>&1; echo "--- tor reconcile log ---"; sudo tail -n 40 /var/log/hugmesh-tor-reconcile.log 2>&1' \
+    > "${RUN_DIR}/guest_mesh-status.txt" 2>/dev/null || true
 # NetworkManager state: several boot-time failures (a guest that answers ssh on
 # the slirp NIC but never brings its provisioned connections up, or an rc
 # service stuck in 'starting') are only diagnosable from the NM/OpenRC side,
@@ -1430,6 +2129,20 @@ emit_assertion_verdict() {
         warn "${LABEL}: DEVICE TEST FAILED — assertion ssh could not hold a connection (rc=255)"
         emit_result FAIL "assertion ssh could not connect${note:- (ssh attempts: ${ASSERT_ATTEMPTS:-1})}" \
             "${PASSED:-0}" "${FAILED:-0}"
+    elif ! grep -q '== RESULT:' "${log}" 2>/dev/null; then
+        # A nonzero exit with NO verdict line: assertions.sh never got to grade
+        # anything, so "N assertions failed" would be a lie and the old spelling
+        # printed "? assertions failed" over a 0/0 row (2026-11-09 prover, x86
+        # laptop-user: the guest's sudo wanted a password, `sudo bash -s` died
+        # before the first line ran). Say the suite could not RUN, and name sudo
+        # when sudo is what refused, because that is a harness/provisioning
+        # problem on the guest, not a finding about the image under test.
+        local why="no RESULT line, rc=${ARC}"
+        if grep -qE '^sudo: (a terminal is required|a password is required|no tty present|.* is not in the sudoers file|.* is not allowed to run sudo)' "${log}" 2>/dev/null; then
+            why="sudo on the guest refused the harness user ${SSH_USER:-tester}, rc=${ARC}"
+        fi
+        warn "${LABEL}: DEVICE TEST FAILED — assertions could not run (${why})"
+        emit_result FAIL "assertions could not run (${why})${note}" "${PASSED:-0}" "${FAILED:-0}"
     else
         warn "${LABEL}: DEVICE TEST FAILED (${FAILED:-?} assertions failed)"
         emit_result FAIL "assertions failed${note}" "${PASSED:-0}" "${FAILED:-0}"

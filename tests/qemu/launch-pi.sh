@@ -52,6 +52,10 @@ RUN_DIR=""                     # scratch dir for the overlay/pidfile/console
 KERNEL_IMG_NAME="kernel_2712.img"
 ROOT_PART="/dev/vda2"          # PARTUUID image: p1=firmware/boot, p2=ext4 root
 OVERLAY_SIZE="16G"             # qcow2 overlay grows so growroot can expand
+# What --img IS. "raw" (default) is a golden build artifact; "qcow2" is a STANDALONE
+# save (run-qemu-docker.sh --save-device / core/emulation_save.py) booted again —
+# boot-from-save. Either way the per-run overlay below is the only file qemu writes.
+IMG_FORMAT="raw"
 MEM="2048"
 SMP="2"
 QEMU_CPU="cortex-a76"          # match the Pi 5 core; TCG, no KVM on this host
@@ -68,6 +72,7 @@ KEEP=false                     # keep RUN_DIR (and overlay) on exit
 FOREGROUND=false               # -nographic in the foreground instead of -daemonize
 EXTRA_APPEND=""                # extra kernel cmdline appended verbatim
 KEYS_IMG=""                    # optional FAT32 "KEYS" disk (provisioning tests)
+NO_EGRESS=false                # --no-egress: slirp restrict=on + every hostfwd on 127.0.0.1
 QMP_SOCK=""                    # optional QMP unix socket (--qmp); empty keeps -monitor none
 # ── Mesh (multi-node) L2 — issue #48, parity with launch-x86.sh, all default-off ─
 # --mesh-net attaches a SECOND virtio NIC on a shared QEMU socket L2 so several
@@ -80,6 +85,16 @@ QMP_SOCK=""                    # optional QMP unix socket (--qmp); empty keeps -
 MESH_NET=""                    # ADDR:PORT (mcast) | mcast=A:P | listen=H:P | connect=H:P
 MESH_MAC=""                    # explicit MAC for the mesh NIC (unique per node on the L2)
 MESH_ID=""                     # small node index 1..255 deriving the default MAC
+# ── Display door (opt-in) — all default-off ──────────────────────────────────
+# --display spice opens ONE door: SPICE over TCP on DISPLAY_LISTEN:SPICE_PORT,
+# protected by a per-run password that QEMU reads from a FILE as a secret OBJECT.
+# Never password= : that shows in `ps` and in the tee'd launch.log. Without
+# --display the QEMU argv stays byte-identical (tests/qemu/display_argv_test.sh).
+DISPLAY_MODE="none"            # none | spice
+DISPLAY_LISTEN="127.0.0.1"     # -spice addr=; 0.0.0.0 is only sane INSIDE the runner container
+SPICE_PORT=""                  # -spice port= (required with --display spice)
+DISPLAY_SECRET=""              # FILE holding the per-run password (required with --display spice)
+VNC_SOCK=""                    # optional -vnc unix:PATH browser (noVNC) fallback, same secret
 
 usage() {
 cat <<EOF
@@ -108,6 +123,11 @@ QEMU / guest:
       --root PART      root= device for the kernel cmdline. Default: ${ROOT_PART}
       --append STR     Extra kernel cmdline (appended verbatim).
       --overlay-size SZ  qcow2 overlay size (qemu-img resize). Default: ${OVERLAY_SIZE}
+      --img-format F   raw (default: a golden build .img) | qcow2 (a STANDALONE save
+                       from run-qemu-docker.sh --save-device, booted again). qcow2 puts
+                       the per-run overlay over the SAVE with -F qcow2, so the save is
+                       never written; it is not resized (it already carries the size
+                       the original run grew it to).
       --run-dir DIR    Scratch dir for overlay/pidfile/console. Default: <work>/qemu-run-pi
 
 Mesh (multi-node) networking — issue #48; all default-off:
@@ -121,6 +141,18 @@ Mesh (multi-node) networking — issue #48; all default-off:
       --mesh-id N      Node index 1..255 deriving the default MAC
                        52:54:00:6d:65:NN. Give --mesh-mac OR --mesh-id, not both.
 
+Display door (a window that RESIZES the guest; all default-off):
+      --display MODE   none (default) | spice. spice adds virtio-gpu-pci,edid=on,
+                       the vdagent virtserialport, qemu-xhci + usb-tablet +
+                       usb-kbd, and the SPICE server. Open it with remote-viewer.
+      --display-listen ADDR  -spice addr=. Default: ${DISPLAY_LISTEN} (0.0.0.0 is
+                       for the runner container's OWN netns only).
+      --spice-port N   -spice port= (required with --display spice).
+      --display-secret FILE  File holding the per-run password, handed to QEMU
+                       as a secret OBJECT (required; never on the command line).
+      --vnc-socket PATH  Also serve VNC on the unix socket PATH (noVNC browser
+                       fallback: scale-only, 8-char DES auth from the same file).
+
 Port forwards (host -> guest):
       --ssh-port PORT  host -> guest 22.   Default: ${SSH_PORT}
       --ui-port PORT   host -> guest 443.  Default: ${UI_PORT}
@@ -131,6 +163,9 @@ Port forwards (host -> guest):
 Lifecycle:
   -t, --timeout SEC    Boot/SSH wait budget (info only here). Default: ${TIMEOUT}
       --keys-img FILE  Attach a FAT32 "KEYS" disk (provisioning tests).
+      --no-egress      No network egress for the guest (slirp restrict=on) and every
+                       port forward bound to 127.0.0.1. Use it whenever the KEYS disk
+                       carries REAL keys or credentials.
       --qmp PATH       Listen for QMP on the unix socket PATH (pause/resume/reset/
                        powerdown of the running guest). Omitted => -monitor none.
       --foreground     Run -nographic attached to this terminal (no -daemonize).
@@ -150,6 +185,7 @@ while [[ $# -gt 0 ]]; do
         -w|--work-dir)     WORK_DIR="$2"; shift 2 ;;
         -r|--role)         ROLE="$2"; shift 2 ;;
         --img)             IMG="$2"; shift 2 ;;
+        --img-format)      IMG_FORMAT="$2"; shift 2 ;;
         --kernel)          KERNEL="$2"; shift 2 ;;
         --kernel-from-img) KERNEL="@from-img@"; shift ;;
         -m|--mem)          MEM="$2"; shift 2 ;;
@@ -167,10 +203,16 @@ while [[ $# -gt 0 ]]; do
         --hs-port)         HS_PORT="$2"; shift 2 ;;
         -t|--timeout)      TIMEOUT="$2"; shift 2 ;;
         --keys-img)        KEYS_IMG="$2"; shift 2 ;;
+        --no-egress)       NO_EGRESS=true; shift ;;
         --mesh-net)        MESH_NET="$2"; shift 2 ;;
         --mesh-mac)        MESH_MAC="$2"; shift 2 ;;
         --mesh-id)         MESH_ID="$2"; shift 2 ;;
         --qmp)             QMP_SOCK="$2"; shift 2 ;;
+        --display)         DISPLAY_MODE="$2"; shift 2 ;;
+        --display-listen)  DISPLAY_LISTEN="$2"; shift 2 ;;
+        --spice-port)      SPICE_PORT="$2"; shift 2 ;;
+        --display-secret)  DISPLAY_SECRET="$2"; shift 2 ;;
+        --vnc-socket)      VNC_SOCK="$2"; shift 2 ;;
         --foreground)      FOREGROUND=true; shift ;;
         --keep)            KEEP=true; shift ;;
         -h|--help)         usage 0 ;;
@@ -187,6 +229,15 @@ die()  { echo "${RED}[launch-pi] ERROR:${RST} $*" >&2; exit 1; }
 # ── Tool checks (arg-parse + autodetect stay usable without these) ──────────
 command -v qemu-system-aarch64 >/dev/null || die "missing qemu-system-aarch64"
 command -v qemu-img            >/dev/null || die "missing qemu-img"
+case "${IMG_FORMAT}" in
+    raw) ;;
+    # A save is only ever named explicitly: autodetect finds GOLDEN images, and a
+    # raw golden opened as qcow2 would fail at boot instead of here.
+    qcow2) [ -n "${IMG}" ] || die "--img-format qcow2 needs an explicit --img (the saved .qcow2); autodetect only finds golden images" ;;
+    *) die "--img-format must be raw or qcow2, got '${IMG_FORMAT}'" ;;
+esac
+[ "${IMG_FORMAT}" = raw ] || [ "${KERNEL}" != "@from-img@" ] \
+    || die "--kernel-from-img reads the boot partition of a RAW image; with --img-format qcow2 pass --kernel (the kernel of the golden image this save came from)"
 
 # ── Resolve the .img (shared autodetect) ────────────────────────────────────
 autodetect_img() {
@@ -426,10 +477,27 @@ info "run dir: ${RUN_DIR}"
 
 # ── Per-run qcow2 overlay (keeps the golden .img pristine) ───────────────────
 mkdir -p "${RUN_DIR}"
+# The overlay is DELETED and recreated just below, so --img must never be this
+# run's own overlay path — with --img-format qcow2 that would be the save itself.
+[ -z "${IMG}" ] || [ "$(readlink -m "${IMG}")" != "$(readlink -m "${OVERLAY}")" ] \
+    || die "--img ${IMG} is this run's own overlay path (${OVERLAY}); it would be deleted before boot — point --img at the save, and --run-dir somewhere else"
 rm -f "${OVERLAY}"
-step "Creating qcow2 overlay over the golden image (resized to ${OVERLAY_SIZE})"
-qemu-img create -f qcow2 -b "${IMG}" -F raw "${OVERLAY}" >/dev/null
-qemu-img resize "${OVERLAY}" "${OVERLAY_SIZE}" >/dev/null
+case "${IMG_FORMAT}" in
+    raw)
+        step "Creating qcow2 overlay over the golden image (resized to ${OVERLAY_SIZE})"
+        qemu-img create -f qcow2 -b "${IMG}" -F raw "${OVERLAY}" >/dev/null
+        qemu-img resize "${OVERLAY}" "${OVERLAY_SIZE}" >/dev/null ;;
+    qcow2)
+        # BOOT FROM A SAVE. The save is a standalone qcow2 (no backing file); it
+        # becomes the overlay's READ-ONLY backing, so every guest write lands in
+        # ${OVERLAY} and the save itself is never written — the same promise the
+        # golden gets. No resize: the save's virtual size IS the overlay size the
+        # original run grew it to, and qemu-img refuses to shrink without --shrink.
+        [ "$(head -c 4 "${IMG}" | od -An -tx1 | tr -d ' \n')" = "514649fb" ] \
+            || die "--img-format qcow2: ${IMG} is not a qcow2 image (no QFI magic) — pass the .qcow2 a save wrote"
+        step "Creating qcow2 overlay over the SAVED disk (read-only backing; the save is never written)"
+        qemu-img create -f qcow2 -b "${IMG}" -F qcow2 "${OVERLAY}" >/dev/null ;;
+esac
 
 cleanup() {
     [ -f "${PIDFILE}" ] && kill "$(cat "${PIDFILE}")" 2>/dev/null || true
@@ -444,12 +512,22 @@ lsm=lockdown,yama,selinux,bpf lockdown=integrity selinux=1 audit=1 cgroup_enable
 systemd.unified_cgroup_hierarchy=1 slab_nomerge init_on_alloc=1 randomize_kstack_offset=on"
 [ -n "${EXTRA_APPEND}" ] && CMDLINE="${CMDLINE} ${EXTRA_APPEND}"
 
+# --no-egress: the guest reaches NOTHING but its own forwards (slirp restrict=on:
+# no DNS answers, no outbound connections), and every forward is bound to
+# 127.0.0.1 instead of all host interfaces. For any boot whose KEYS disk carries
+# real keys or credentials: those must never reach the internet, and the guest's
+# ports must not be reachable from the LAN. Without the flag the argv is unchanged.
+HF_BIND=""
 HOSTFWD="user,id=net0"
-HOSTFWD+=",hostfwd=tcp::${SSH_PORT}-:22"
-HOSTFWD+=",hostfwd=tcp::${UI_PORT}-:443"
-HOSTFWD+=",hostfwd=tcp::${HTTP_PORT}-:80"
-HOSTFWD+=",hostfwd=tcp::${API_PORT}-:6443"
-HOSTFWD+=",hostfwd=tcp::${HS_PORT}-:8080"
+if ${NO_EGRESS}; then
+    HOSTFWD+=",restrict=on"
+    HF_BIND="127.0.0.1"
+fi
+HOSTFWD+=",hostfwd=tcp:${HF_BIND}:${SSH_PORT}-:22"
+HOSTFWD+=",hostfwd=tcp:${HF_BIND}:${UI_PORT}-:443"
+HOSTFWD+=",hostfwd=tcp:${HF_BIND}:${HTTP_PORT}-:80"
+HOSTFWD+=",hostfwd=tcp:${HF_BIND}:${API_PORT}-:6443"
+HOSTFWD+=",hostfwd=tcp:${HF_BIND}:${HS_PORT}-:8080"
 
 QEMU_ARGS=(
     -machine "${QEMU_MACHINE}" -cpu "${QEMU_CPU}" -smp "${SMP}" -m "${MEM}"
@@ -469,6 +547,58 @@ if [ -n "${KEYS_IMG}" ]; then
                 -device virtio-blk-pci,drive=keys)
     info "keys   : ${KEYS_IMG} (attached as a virtio KEYS disk)"
 fi
+# Optional display door. ONE door: SPICE over TCP on DISPLAY_LISTEN:SPICE_PORT,
+# protected by a per-run password that QEMU reads from DISPLAY_SECRET as a secret
+# OBJECT (-object secret,file=), so the password never appears in argv, ps, the
+# launch log or this script's output — only the file's PATH is printed. The
+# vdagent virtserialport is what lets remote-viewer / spicy RESIZE the guest to
+# the window (monitors-config); -vnc unix: is the opt-in browser (noVNC)
+# fallback, which only scales. The daemonized launch below keeps -display none:
+# SPICE/VNC are servers, not a local -display. x86 gets -vga none + virtio-vga
+# (VGA-compatible, so OVMF GOP and GRUB render too); aarch64 gets
+# virtio-gpu-pci,edid=on. Default-off: without --display the QEMU argv is
+# byte-identical to before these flags existed (tests/qemu/display_argv_test.sh).
+# Identical across launch-x86.sh / launch-arm.sh / launch-pi.sh apart from
+# DISPLAY_GPU_ARGS, which is the per-platform line right above the case.
+DISPLAY_GPU_ARGS=(-device virtio-gpu-pci,edid=on)
+case "${DISPLAY_MODE}" in
+    none)
+        [ -z "${SPICE_PORT}" ] && [ -z "${DISPLAY_SECRET}" ] && [ -z "${VNC_SOCK}" ] \
+            || die "--spice-port/--display-secret/--vnc-socket make no sense without --display spice"
+        ;;
+    spice)
+        [[ "${SPICE_PORT}" =~ ^[0-9]+$ ]] && [ "${SPICE_PORT}" -ge 1 ] && [ "${SPICE_PORT}" -le 65535 ] \
+            || die "--display spice needs --spice-port N (1..65535; got: '${SPICE_PORT}')"
+        [ -n "${DISPLAY_SECRET}" ] \
+            || die "--display spice needs --display-secret FILE (the per-run password lives in a file, never on the command line)"
+        [ -s "${DISPLAY_SECRET}" ] || die "--display-secret file is missing or empty: ${DISPLAY_SECRET}"
+        # spice-server's ticket is at most 60 bytes and QEMU 7.2 ignores the
+        # set-ticket return, so a longer file would leave the door with NO ticket
+        # and every connection refused, silently. Size only; the bytes are never read.
+        [ "$(wc -c < "${DISPLAY_SECRET}")" -le 60 ] \
+            || die "--display-secret file is longer than SPICE's 60-byte ticket limit: ${DISPLAY_SECRET}"
+        [ -n "${DISPLAY_LISTEN}" ] || die "--display-listen must not be empty"
+        QEMU_ARGS+=(-object "secret,id=hmdisp,file=${DISPLAY_SECRET},format=raw"
+                    -spice "port=${SPICE_PORT},addr=${DISPLAY_LISTEN},password-secret=hmdisp,agent-mouse=on"
+                    -device virtio-serial-pci
+                    -chardev spicevmc,id=vdagent,name=vdagent
+                    -device virtserialport,chardev=vdagent,name=com.redhat.spice.0
+                    -device qemu-xhci -device usb-tablet -device usb-kbd
+                    "${DISPLAY_GPU_ARGS[@]}")
+        info "display: spice on ${DISPLAY_LISTEN}:${SPICE_PORT} (password in ${DISPLAY_SECRET})"
+        if [ -n "${VNC_SOCK}" ]; then
+            mkdir -p "$(dirname "${VNC_SOCK}")" || die "cannot create the --vnc-socket dir for ${VNC_SOCK}"
+            # Same AF_UNIX sun_path limit as --qmp below: QEMU rejects longer paths
+            # and, daemonized, the error would only ever reach the launch log.
+            [ "${#VNC_SOCK}" -le 107 ] || die \
+                "--vnc-socket path is ${#VNC_SOCK} bytes; AF_UNIX allows at most 107: ${VNC_SOCK}"
+            QEMU_ARGS+=(-object "secret,id=hmvnc,file=${DISPLAY_SECRET},format=raw"
+                        -vnc "unix:${VNC_SOCK},password-secret=hmvnc")
+            info "display: vnc fallback on unix:${VNC_SOCK} (first 8 chars of the same password; scale-only)"
+        fi
+        ;;
+    *) die "--display must be none or spice (got: ${DISPLAY_MODE})" ;;
+esac
 # Optional shared mesh L2 (issue #48) — a SECOND virtio NIC on a QEMU socket
 # netdev so several emulated nodes form one broadcast domain (kubeadm init on one
 # node, kubeadm join from the others; tests/qemu/mesh-cluster.sh is the 3-node
@@ -489,6 +619,18 @@ else
         *:*) MESH_NETDEV="socket,id=mesh0,mcast=${MESH_NET}" ;;
         *)   die "--mesh-net wants ADDR:PORT (mcast) or mcast=A:P/listen=H:P/connect=H:P (got: ${MESH_NET})" ;;
     esac
+    # --no-egress keeps the mesh L2 on this host too: multicast on the loopback
+    # interface only, and a listen=/connect= peer only on 127.0.0.1. The default
+    # multicast form otherwise puts guest frames on the host's LAN.
+    if ${NO_EGRESS}; then
+        case "${MESH_NETDEV}" in
+            *,mcast=*,localaddr=127.0.0.1|*,mcast=*,localaddr=127.0.0.1,*) ;;
+            *,mcast=*,localaddr=*) die "--no-egress: --mesh-net multicast must use localaddr=127.0.0.1 (got: ${MESH_NET})" ;;
+            *,mcast=*) MESH_NETDEV="${MESH_NETDEV},localaddr=127.0.0.1" ;;
+            *,listen=127.0.0.1:*|*,connect=127.0.0.1:*) ;;
+            *) die "--no-egress: --mesh-net listen=/connect= must use 127.0.0.1 (got: ${MESH_NET})" ;;
+        esac
+    fi
     [ -n "${MESH_MAC}" ] && [ -n "${MESH_ID}" ] \
         && die "give --mesh-mac OR --mesh-id, not both"
     if [ -z "${MESH_MAC}" ]; then

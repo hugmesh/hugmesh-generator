@@ -15,8 +15,8 @@
 #      guard asserts post-olddefconfig;
 #   2) NO ARM/Pi-only symbol leaked into the x86 fragment (RP1/VC4/V3D/PL011/
 #      ARM64_*/CRYPTO_AES_ARM64_CE/NET_9P*);
-#   3) BTF stays OUT of BOTH fragments (eBPF CO-RE is a separate, toolchain-gated
-#      follow-up — adding it without dev-util/pahole breaks the build);
+#   3) the BTF block is complete or absent as a whole in BOTH fragments (its
+#      pairing with dev-util/pahole is test-btf-pahole-pairing.sh);
 #   4) the build guard in build-x86-host-stage4.sh (and its Pi mirror) greps the
 #      FULL load-bearing set (guard == fragment, NOT a subset — olddefconfig
 #      prunes per-leaf), so an olddefconfig prune of ANY required symbol FAILS
@@ -36,6 +36,23 @@ done
 P=0; F=0
 ok(){ echo "  PASS $*"; P=$((P+1)); }
 bad(){ echo "  FAIL $*"; F=$((F+1)); }
+
+# The x86 post-olddefconfig guard lives in scripts/_x86-kernel-asserts.sh: it moved out of
+# the builder's chroot heredoc so scripts/kernel-reconfig-x86.sh asserts an operator's
+# menuconfig edit with the SAME list. It is only the builder's guard while the builder
+# stages it into the sysroot and RUNS it after `make olddefconfig` — prove that first,
+# then read the guard from the file (or fail every guard check against the builder).
+X86_ASSERTS="${REPO}/scripts/_x86-kernel-asserts.sh"
+_olddef=$(grep -n '^make olddefconfig$' "${X86_BUILD}" | head -1 | cut -d: -f1)
+_call=$(grep -n '^bash /tmp/hm-x86-kernel-asserts\.sh "\${ROLE_K8S}"$' "${X86_BUILD}" | head -1 | cut -d: -f1)
+if [ -f "${X86_ASSERTS}" ] && [ -n "${_olddef}" ] && [ -n "${_call}" ] && [ "${_call}" -gt "${_olddef}" ] \
+   && grep -F 'scripts/_x86-kernel-asserts.sh" "${SYSROOT}/tmp/hm-x86-kernel-asserts.sh"' "${X86_BUILD}" >/dev/null; then
+    X86_GUARD="${X86_ASSERTS}"
+    ok "the x86 builder stages scripts/_x86-kernel-asserts.sh and runs it after olddefconfig (line ${_call} > ${_olddef})"
+else
+    X86_GUARD="${X86_BUILD}"
+    bad "the x86 builder does not run scripts/_x86-kernel-asserts.sh after olddefconfig (olddefconfig@${_olddef:-?} call@${_call:-?})"
+fi
 
 echo "== x86 kernel k8s-networking fragment lint =="
 
@@ -62,6 +79,7 @@ REQUIRED_NET=(
   CONFIG_NF_NAT_MASQUERADE
   CONFIG_NF_TABLES_IPV4
   CONFIG_NF_TABLES_IPV6
+  CONFIG_NF_TABLES_INET
   CONFIG_NFT_NAT
   CONFIG_NFT_MASQ
   CONFIG_NFT_CT
@@ -117,13 +135,22 @@ grep -q "^enable CONFIG_CRYPTO_AES_NI_INTEL\$" "${X86_FRAG}" \
     && ok "x86 AES path is CRYPTO_AES_NI_INTEL (ARM64 CE block cipher correctly excluded)" \
     || bad "x86 fragment lost CONFIG_CRYPTO_AES_NI_INTEL"
 
-# ── 3) BTF stays OUT of BOTH fragments (separate toolchain-gated follow-up) ────
+# ── 3) the BTF block is all-or-nothing in each fragment ───────────────────────
+# BTF used to be kept OUT of both fragments (no pahole). It is now built, but a HALF
+# block is the dangerous state: CONFIG_DEBUG_INFO_BTF without DEBUG_INFO (or the
+# DWARF choice) is dropped by olddefconfig with no message. The pairing with pahole
+# and the builders' guards is tests/scripts/test-btf-pahole-pairing.sh; this only
+# keeps a net-symbols edit from leaving a partial block behind.
 btf=0
 for f in "${X86_FRAG}" "${PI_FRAG}"; do
-    grep -qE "^enable (CONFIG_DEBUG_INFO_BTF|CONFIG_DEBUG_INFO_BTF_MODULES|CONFIG_DEBUG_INFO)\$" "${f}" \
-        && { bad "BTF/DEBUG_INFO enabled in ${f} — needs dev-util/pahole; must be a SEPARATE PR"; btf=$((btf+1)); }
+    n=0
+    for s in CONFIG_DEBUG_KERNEL CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT CONFIG_DEBUG_INFO_BTF CONFIG_DEBUG_INFO_BTF_MODULES; do
+        grep -qE "^enable ${s}\$" "${f}" && n=$((n+1))
+    done
+    { [ "${n}" -eq 0 ] || [ "${n}" -eq 4 ]; } \
+        || { bad "partial BTF block in ${f}: ${n} of 4 lines (DEBUG_KERNEL, DWARF choice, BTF, BTF_MODULES)"; btf=$((btf+1)); }
 done
-[ "${btf}" -eq 0 ] && ok "BTF/DEBUG_INFO absent from both fragments (eBPF CO-RE deferred to a pahole-gated follow-up)"
+[ "${btf}" -eq 0 ] && ok "the BTF block is complete or absent in both fragments"
 
 # ── 4) Each build guard greps the FULL load-bearing set (guard == fragment) ───
 # olddefconfig prunes per-LEAF, so a surviving parent does NOT protect a dropped
@@ -143,7 +170,7 @@ extract_guard(){
     awk '/for must in CONFIG_NETFILTER_XTABLES/{g=1} g{print} g&&/done/{exit}' "$1" \
         | tr -d '\\'
 }
-for build in "${X86_BUILD}" "${PI_BUILD}"; do
+for build in "${X86_GUARD}" "${PI_BUILD}"; do
     gmiss=0
     guard="$(extract_guard "${build}")"
     [ -n "${guard}" ] || { bad "$(basename "${build}") has no k8s-node-kernel 'for must in' guard loop"; gmiss=$((gmiss+1)); }
@@ -164,10 +191,10 @@ done
 # ── 5) Both guards are IDENTICAL in coverage (modulo escaping) ────────────────
 # Compare the SORTED set of CONFIG_ tokens each guard's `must in` list contains.
 guard_symbols(){ extract_guard "$1" | grep -oE 'CONFIG_[A-Z0-9_]+' | sort -u; }
-if diff <(guard_symbols "${X86_BUILD}") <(guard_symbols "${PI_BUILD}") >/dev/null; then
+if diff <(guard_symbols "${X86_GUARD}") <(guard_symbols "${PI_BUILD}") >/dev/null; then
     ok "x86 and Pi guards cover an IDENTICAL symbol set (modulo \${must}/\\\${must} escaping)"
 else
-    bad "x86 and Pi guard symbol sets DIFFER:"; diff <(guard_symbols "${X86_BUILD}") <(guard_symbols "${PI_BUILD}") | sed 's/^/    /'
+    bad "x86 and Pi guard symbol sets DIFFER:"; diff <(guard_symbols "${X86_GUARD}") <(guard_symbols "${PI_BUILD}") | sed 's/^/    /'
 fi
 
 echo "== RESULT: ${P} passed, ${F} failed =="

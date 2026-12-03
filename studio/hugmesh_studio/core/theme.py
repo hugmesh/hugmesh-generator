@@ -40,6 +40,7 @@ decoratively (borders, backgrounds, glow); it is never the text colour.
 """
 from __future__ import annotations
 
+import base64
 import re
 from collections.abc import Sequence
 
@@ -85,7 +86,9 @@ _NEUTRALS: dict[str, str] = {
     "--sd-mid-rgb": "58,58,58",
 }
 
-HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+# \Z, not $: with $ a colour followed by a newline still matches, and the newline would
+# reach a stylesheet (every caller uses .match)
+HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}\Z")
 
 
 # ── colour maths (pure) ─────────────────────────────────────────────────────────────
@@ -208,6 +211,103 @@ def soft_for_text(accent_hex: str, bg: str = SHELL_BG, target: float = 4.5) -> s
         if contrast_ratio(cand, bg) >= target:
             return cand
     return "#ffffff"
+
+
+# ── state tokens: solved against the theme's OWN surfaces ─────────────────────
+# The shell styles form-field edges, warnings, inline code and native widgets from
+# tokens (hugmesh-host-shell #169/#175) with dark-shell literals as fallbacks. A theme
+# that never sets them leaves those literals in force on EVERY ramp, and measured on a
+# live mesh across 38 presets x 4 ramps they failed only where the ramp is light:
+# warning #ffb74d 1.49:1, code #ff8ac4 2.03:1, hover edge #b4b4d0 1.74:1, and the
+# ramp-less --sd-success #4caf50 2.50:1 on morning. So every theme now carries its own
+# values, derived the one way this module derives everything: start from the brand
+# colour and move it the minimal step toward the readable pole until it clears.
+
+#: The hues the shell ships for these roles; a theme keeps the hue and only moves its
+#: lightness until it reads on that theme's surfaces.
+WARNING_BASE = "#ffb74d"
+CODE_BASE = "#ff8ac4"
+#: Form-field edges. WCAG 1.4.11 asks 3:1 of a component boundary; these clear 4.5:1
+#: because "I cannot see where the box is" was the reported failure, not a near miss.
+FIELD_EDGE_TARGET = 4.5
+#: The literals hugmesh-host-shell compiles as the unthemed fallbacks (styles.scss).
+DEFAULT_FIELD_BORDER = "#8a8aa8"
+DEFAULT_FIELD_BORDER_HOVER = "#b4b4d0"
+FIELD_EDGE_HOVER_TARGET = 7.0
+
+
+def is_light(bg: str) -> bool:
+    """Does black read better than white on ``bg``? The property every ramp-dependent
+    derivation actually turns on (a ramp's NAME is not)."""
+    return contrast_ratio("#000000", bg) > contrast_ratio("#ffffff", bg)
+
+
+def _toward(color: str, pole: str, surfaces: Sequence[str], target: float) -> str:
+    """Lerp ``color`` toward ``pole`` in 256 steps; the first step that clears ``target``
+    against EVERY surface, else the pole itself."""
+    r0, g0, b0 = _parse(color)
+    r1, g1, b1 = _parse(pole)
+    for i in range(0, 257):
+        t = i / 256.0
+        cand = _fmt((r0 + (r1 - r0) * t, g0 + (g1 - g0) * t, b0 + (b1 - b0) * t))
+        if all(contrast_ratio(cand, s) >= target for s in surfaces):
+            return cand
+    return pole
+
+
+def text_on(base: str, surfaces: Sequence[str], target: float = 4.5) -> str:
+    """``base`` moved the minimal step toward the readable pole (black on a light
+    surface, white on a dark one) until it reads as TEXT on every surface."""
+    pole = "#000000" if is_light(surfaces[0]) else "#ffffff"
+    return _toward(base, pole, surfaces, target)
+
+
+def state_tokens(tokens: dict[str, str]) -> dict[str, str]:
+    """The surface-dependent role tokens for a SETTLED token map (its ramp applied).
+
+    Call it after the neutrals are final: every value is a function of the map's own
+    ``--sd-bg-0`` / ``--sd-bg-1`` / ``--sd-text``. Also re-solves success/error (a ramp
+    that does not override them inherits the dark shell's) and refreshes their ``-rgb``
+    twins whenever a value moves."""
+    bg0 = tokens.get("--sd-bg-0", SHELL_BG)
+    bg1 = tokens.get("--sd-bg-1", _NEUTRALS["--sd-bg-1"])
+    text = tokens.get("--sd-text", _NEUTRALS["--sd-text"])
+    surfaces = (bg0, bg1)
+    edge = _toward(bg1, text, surfaces, FIELD_EDGE_TARGET)
+    out = {
+        # Fields: from the card surface toward the body text, so the edge is the
+        # theme's own neutral rather than a foreign grey.
+        "--sd-field-border": edge,
+        "--sd-field-border-hover": _toward(edge, text, surfaces, FIELD_EDGE_HOVER_TARGET),
+        "--sd-warning": text_on(WARNING_BASE, surfaces),
+        "--sd-code": text_on(CODE_BASE, surfaces),
+        # Native widgets (select popups, date pickers, scrollbars) follow the ramp.
+        "--sd-color-scheme": "light" if is_light(bg0) else "dark",
+    }
+    # Accent text (links, active nav) was solved against bg-0 only, and on CARDS (bg-1)
+    # it measured 4.13-4.38:1 in 164 of 304 preset x ramp pairs. Lift it the minimal
+    # step that clears both surfaces; a value that already does is left untouched.
+    if "--sd-accent-soft" in tokens:
+        out["--sd-accent-soft"] = text_on(tokens["--sd-accent-soft"], surfaces)
+    # Brand colours used AS TEXT (wordmark, headings): the -soft twins were solved for
+    # the dark shell only; on a light ramp a pastel primary read 2.2:1.
+    for name in ("--sd-primary-soft", "--sd-secondary-soft"):
+        if name in tokens:
+            out[name] = text_on(tokens[name], surfaces)
+    for name in ("--sd-success", "--sd-error"):
+        if name in tokens:
+            out[name] = text_on(tokens[name], surfaces)
+    # ALWAYS re-spell every -rgb twin from its colour's FINAL value. A ramp overrides
+    # colours without their twins (light kept success/error's dark 255,107,107, and
+    # every light ramp kept bg-0 10,10,18, charcoal 17,17,17 and surface 28,28,28), so
+    # rgba(var(--hug-charcoal-rgb), a) painted dark glass behind dark light-ramp text:
+    # the whole shell chrome was unreadable on afternoon/morning/light.
+    final = {**tokens, **out}
+    for name, value in final.items():
+        twin = f"{name}-rgb"
+        if twin in final and isinstance(value, str) and HEX_RE.match(value):
+            out[twin] = _rgb_triple(value)
+    return out
 
 
 def _rgb_triple(hex_str: str) -> str:
@@ -418,6 +518,10 @@ def derive(primary: str, secondary: str = "",
     # No new maths: --sd-accent IS secondary, so the correct value is the one already
     # computed for --sd-secondary-on. This only stops throwing it away.
     tokens["--sd-accent-on"] = on_color(secondary)
+    # Field edges, warning/code text and the native colour scheme for THIS map's
+    # surfaces (see state_tokens). Callers that then swap the neutrals for a ramp
+    # (theme_presets.compose_tokens) re-run it against the settled ramp.
+    tokens.update(state_tokens(tokens))
     if palette:
         tokens.update(palette_tokens(
             palette,
@@ -440,11 +544,111 @@ def default_tokens() -> dict[str, str]:
     tokens["--sd-accent"] = _DEFAULT_SECONDARY
     tokens["--sd-accent-soft"] = _DEFAULT_SECONDARY_SOFT
     tokens["--sd-accent-on"] = on_color(_DEFAULT_SECONDARY)
+    # Same key set as derive() (pinned by test_derive_key_set_is_exactly_the_default_key_set).
+    # On the dark shell every derived value equals the shell's compiled fallback except
+    # the field edges, where the shell ships hand-picked literals; pin those, so an
+    # unthemed page and the default theme draw the same edge.
+    tokens.update(state_tokens(tokens))
+    tokens["--sd-field-border"] = DEFAULT_FIELD_BORDER
+    tokens["--sd-field-border-hover"] = DEFAULT_FIELD_BORDER_HOVER
     return tokens
 
 
 # Font-family CSS values are appended to the token map by the caller (fonts.py), so the
 # colour and font halves ride the SAME single :root pipeline.
+
+
+# ── the writer's allow-list (hugmesh-generator#654, D19) ────────────────────────────
+#: The only property names css_root writes: the three custom-property families this
+#: pipeline owns. The stylesheet is served to every visitor of every page, so a bare
+#: property (``color``, ``background``) or a foreign custom property is refused as a
+#: build bug rather than shipped. Lowercase only: the --hug twin is spelt from the --sd
+#: name, and a mixed-case name would make two tokens of one.
+TOKEN_NAME_RE = re.compile(r"--(sd|hug|bs)-[a-z0-9][a-z0-9-]*")   # used with fullmatch: $ lets a trailing newline through
+
+#: The two web pictures (D6): look field -> token. The --hug twin is written by css_root
+#: like every other --sd token. These are the ONLY tokens whose value may hold ``url(``,
+#: and only a data: PNG or JPEG — never a remote address, never another type.
+PICTURE_TOKENS: dict[str, str] = {
+    "logo_image": "--sd-logo-image",
+    "login_bg_image": "--sd-login-bg-image",
+}
+_DATA_PICTURE_RE = re.compile(r"url\(data:image/(png|jpeg);base64,([A-Za-z0-9+/]{16,}={0,2})\)")
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# A CSS string literal as the tokenizer reads it (an escaped anything, or any char that
+# is not the quote or a backslash). Text INSIDE one is inert — 'url(https://x)' in a
+# header's content is just letters — so the url( rule reads the value with its strings
+# removed, exactly as the C-STYLE scenario judges the output.
+_CSS_STRING_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
+
+
+# What may never stand OUTSIDE a string literal in a token value. A custom property is
+# stored as raw text and re-parsed wherever var() lands it, so these are the ways a value
+# could stop being one value: a backslash (a CSS escape can spell ``url(`` — chromium was
+# seen fetching a remote picture from ``u\\72l(...)``), a comment opener (it can hide a
+# quote and so fool the string-stripping below), and the characters that end a
+# declaration or open a rule or an @-rule. Inside a string literal all of these are inert
+# text (a header saying "a; b" is legitimate), so they are looked for only after the
+# strings are removed.
+_VALUE_BANNED = ("\\", "/*", "*/", "{", "}", ";", "@", "<", ">")
+#: Functions that fetch a picture or another document by a string, with no ``url(``.
+_FETCH_FUNCTIONS = ("image-set(", "src(", "image(", "cross-fade(", "element(", "paint(")
+
+
+def _check_token(name: str, value: str) -> None:
+    """Refuse a declaration the allow-list does not cover. Raises ValueError with the
+    word a test or an operator looks for ('allow', 'url', 'control')."""
+    if not TOKEN_NAME_RE.fullmatch(name):
+        raise ValueError(f"property {name!r} is outside the writer's allow-list "
+                         f"(--sd-*, --hug-*, --bs-*)")
+    if "var(" in value:
+        raise ValueError(f"token {name} is not a literal: {value!r}")
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
+        raise ValueError(f"token {name} carries a raw control character: {value!r} "
+                         "(css_string escapes text; a raw one here is a bug)")
+    bare = _CSS_STRING_RE.sub("\ufffc", value).lower()    # strings out, one inert mark in
+    if "url(" in bare:
+        if name not in PICTURE_TOKENS.values():
+            raise ValueError(f"token {name} may not carry url(: only the picture tokens "
+                             f"({', '.join(PICTURE_TOKENS.values())}) may, and only a "
+                             f"data: PNG or JPEG")
+        m = _DATA_PICTURE_RE.fullmatch(value)
+        if not m:
+            raise ValueError(f"token {name}: url( is allowed only as one data: PNG or "
+                             f"JPEG made by the re-encoder, got {value[:60]!r}")
+        head = base64.b64decode(m.group(2)[:16])
+        is_png = head.startswith(_PNG_SIGNATURE)
+        is_jpeg = head.startswith(b"\xff\xd8\xff")
+        if (m.group(1) == "png" and not is_png) or (m.group(1) == "jpeg" and not is_jpeg):
+            raise ValueError(f"token {name}: the data: url( says image/{m.group(1)} but "
+                             "its bytes are not that picture")
+        return        # the whole value is that one picture; nothing else rides along
+    # A quote left after the strings are removed is an unterminated string, which would
+    # swallow whatever the stylesheet writes next.
+    if "'" in bare or '"' in bare:
+        raise ValueError(f"token {name} has an unterminated string: {value[:60]!r}")
+    for banned in _VALUE_BANNED:
+        if banned in bare:
+            raise ValueError(f"token {name} may not carry {banned!r} outside a string "
+                             f"(it could end the declaration or hide a url(): "
+                             f"{value[:60]!r})")
+    for fn in _FETCH_FUNCTIONS:
+        if fn in bare:
+            raise ValueError(f"token {name} may not carry {fn} (it can fetch a "
+                             f"picture; only the two picture tokens may, as a data: "
+                             f"URL): {value[:60]!r}")
+
+
+def picture_tokens(*, logo_uri: str = "", login_bg_uri: str = "") -> dict[str, str]:
+    """The picture tokens for the two web pictures — only the ones chosen (an all-empty
+    call returns ``{}`` so a look without pictures composes byte-identical css). Each
+    value is ``url(<data: URI>)``; css_root then checks it is a data: picture."""
+    out: dict[str, str] = {}
+    if logo_uri:
+        out[PICTURE_TOKENS["logo_image"]] = f"url({logo_uri})"
+    if login_bg_uri:
+        out[PICTURE_TOKENS["login_bg_image"]] = f"url({login_bg_uri})"
+    return out
 
 
 def css_root(tokens: dict[str, str], *, font_faces: str = "") -> str:
@@ -461,11 +665,12 @@ def css_root(tokens: dict[str, str], *, font_faces: str = "") -> str:
     Emits token TEXT only (the entrypoint interpolates it verbatim, zero colour maths),
     so every value must already be a literal — a ``var(`` in a value means a consumer
     re-derived something and is raised as a build bug, not shipped as a broken theme.
+    Every declaration passes :func:`_check_token` (D19): an allow-listed name, no raw
+    control character, and ``url(`` only for a data: picture on a picture token.
     """
     lines = [":root:root {"]
     for name, value in tokens.items():
-        if "var(" in value:
-            raise ValueError(f"token {name} is not a literal: {value!r}")
+        _check_token(name, value)
         lines.append(f"  {name}: {value};")
         # RUNTIME-CONTRACT BRIDGE: the fleet's UIs consume --hug-* (the rebrand
         # renamed the cross-repo contract — login-ui styles.scss calls --hug-*
@@ -723,31 +928,18 @@ CHROME_SIZES: dict[str, str] = {
     "tall": "6rem",
 }
 
-#: The page BACKGROUND EFFECT — the persistence anchor for hugmesh-host-shell PR #20's
-#: deferred vanta catalog. "gradient" is the shipped default (host-shell's theme-driven
-#: moving CSS gradient — PR #20's tier chain), so it emits NO token; "none" asks the
-#: shell to render a flat themed background; "vanta-<effect>" names an animated WebGL
-#: effect from the proven catalog (the four Vanta effects that render against the
-#: three.js 0.185 login-ui already ships). The vanta values are PLACEHOLDERS today:
-#: the loader lives only in hugmesh-login-ui and porting it to the host shell was
-#: deferred by PR #20 — the Studio therefore persists them but keeps them unselectable
-#: until the shell can render them. Emitted as ``--sd-bg-effect`` (PR #20's named
+#: The page BACKGROUND EFFECT. "gradient" is the shipped default (host-shell's
+#: theme-driven moving CSS gradient), so it emits NO token; "none" asks the shell to
+#: render a flat themed background; "vanta-<effect>" names an animated WebGL effect from
+#: the proven catalog (the four Vanta effects that render against the three.js 0.185
+#: that login-ui and the host shell both ship). All of them are selectable: the host
+#: shell (background.types.ts / background.component.ts) and login-ui both read
+#: ``--sd-bg-effect`` and start the effect, and either one degrades to the gradient
+#: where WebGL is missing. Emitted as ``--sd-bg-effect`` (host-shell PR #20's named
 #: contract: "emit the selection as a literal token (e.g. --sd-bg-effect: fog)").
 BG_EFFECT_DEFAULT = "gradient"
 VANTA_EFFECTS: tuple[str, ...] = ("vanta-fog", "vanta-waves", "vanta-net", "vanta-globe")
 BG_EFFECTS: tuple[str, ...] = (BG_EFFECT_DEFAULT, "none") + VANTA_EFFECTS
-
-#: Why the vanta rows cannot be picked yet. ONE definition, here, because both
-#: front ends must say the same thing and a copy in each is how they stopped:
-#: tui/themes.py named this and the GUI editor did not, so a GUI user could choose
-#: a vanta effect and be told nothing about why it would not render.
-#: test_tui_gui_parity.py pins the equality; importing from one place makes it hold
-#: by construction rather than by two authors remembering.
-VANTA_DEPENDENCY_NOTE = (
-    "Vanta effects need the three.js + vanta effect loader that today ships only "
-    "in hugmesh-login-ui; porting it to the host shell was deferred by "
-    "hugmesh-host-shell PR #20. The choice is already persisted by the theme "
-    "model, and these rows unlock once the login-ui loader lands in the shell.")
 
 
 def css_string(text: str) -> str:
@@ -756,10 +948,29 @@ def css_string(text: str) -> str:
     Same interpolation contract as DECOR_VARIANTS: the value lands verbatim in a
     ``content:`` declaration, so quotes/backslashes must be escaped and newlines become
     the CSS ``\\A`` escape — an unescaped quote would end the string early and drop the
-    whole declaration silently (the rgba() hazard, in string form)."""
-    escaped = text.replace("\\", "\\\\").replace("'", "\\'")
-    escaped = escaped.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\A ")
-    return f"'{escaped}'"
+    whole declaration silently (the rgba() hazard, in string form).
+
+    EVERY control character is escaped, not only CR and LF. The CSS tokenizer
+    normalises CR, FF and CRLF to LF before it sees the string, so a raw form feed
+    ended the string early too — and everything after it was parsed as further
+    declarations and rules: header text could add a rule, including a ``url(``
+    (hugmesh-generator#654, D19). The remaining C0/C1 controls are escaped as hex
+    (``\\1F ``) so no text reaches the parser unescaped; the trailing space is part of
+    the escape — without it ``\\1`` followed by ``F`` would read as one code point."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
+    out = []
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "'":
+            out.append("\\'")
+        elif ch == "\n":
+            out.append("\\A ")
+        elif ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F:
+            out.append(f"\\{ord(ch):X} ")
+        else:
+            out.append(ch)
+    return "'" + "".join(out) + "'"
 
 
 def chrome_tokens(*, header_hidden: bool = False, header_size: str = "",

@@ -20,6 +20,20 @@ SAY so — it prints them, read-only, with the scope they really have, where eac
 set and what it is doing right now, plus a legend naming all three scopes. Both halves
 of that issue: reachable from the same flow, and visibly not domain-scoped.
 
+ONE EXCEPTION, BY RULING (#582, decision 68 = A): above the services, right under the
+domain line (the GUI page's order, #647 — the one-row front door is laid out before the
+long catalogue so a short viewport cannot push it off screen), every domain but the
+mesh's own has a ‘Tor front door’ row (command ``t``) — scope "onion (per domain)",
+writing ``Domain.tor`` (never ``optional_services``) — and a one-line state saying which
+login its onion serves, whether Tor runs on this mesh at all, and what THIS route does
+with the choice (``core.domain_services.TOR_REACH`` — only the local docker mesh acts on
+it today). Same row, same words and same field as the GUI page's front-door table.
+
+THE SELECTION COLUMN IS CALLED WHAT THE GUI CALLS IT (#647): both tables head their
+on/off column ``selection``, the GUI header's word (the operator's, PR #646) in this
+face's lower case. ``SELECTION_HEADER`` is the one spelling here and
+studio/tests/test_domain_services_selection_column.py pins it against the live page.
+
 HONESTY: the selection does not yet reach the cluster — issue #496. The screen prints
 ``ENFORCEMENT_NOTE``, the same words the GUI page shows, because a required step that
 implies otherwise is worse than the menu it replaced.
@@ -41,16 +55,25 @@ where Enter and ``b`` go. Same catalogue, same recording, same gate.
 from __future__ import annotations
 
 from ..core.domain_services import (
-    DOMAIN_CATALOGUE, ENFORCEMENT_NOTE, OTHER_SCOPE_HEADERS, SCOPE_BINDS,
-    SCOPE_DOMAIN, SCOPE_IMAGE, SCOPE_LABELS, SCOPE_NODE, SCOPE_WHERE,
+    DOCKER_SERVICES_HELP, DOMAIN_CATALOGUE, ENFORCEMENT_NOTE, OTHER_SCOPE_HEADERS,
+    SCOPE_BINDS, route_shows_enforcement_note, scope_where,
+    SCOPE_DOMAIN, SCOPE_IMAGE, SCOPE_LABELS, SCOPE_NODE, SCOPE_ONION, SCOPE_WHERE,
+    TOR_OWN_DOMAIN_NOTE, TOR_ROW_DESC, TOR_ROW_LABEL,
     carried_over_slugs, describe, describe_carried_over, domain_names_for_services,
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
-    reviewed_names,
+    reviewed_names, tor_row_state,
 )
-from . import model
+from ..core import plain_words
+from ..core import golive_ready, golive_tokens
+from . import brand_step, model
 
 __all__ = ["DomainServicesScreen", "service_table", "other_scope_table",
-           "scope_legend"]
+           "scope_legend", "front_door_table", "TOR_COMMAND", "SELECTION_HEADER"]
+
+#: The header of the column that says whether a row is ticked — the GUI page's
+#: "Selection" (``gui/pages/domain_services._HEADERS``), lower-cased like every other
+#: header on this face. The GUI owns the word; a parity test keeps the two alike.
+SELECTION_HEADER = "selection"
 
 
 class _OwnDomainView:
@@ -99,30 +122,58 @@ def service_table(domain) -> tuple[list[str], list[list[str]]]:
     does. Every row here is domain-scoped by construction; the column exists so the
     read-only table below reads as "and these are not"."""
     chosen = set(normalise_slugs(getattr(domain, "optional_services", None)))
-    offered = list(DOMAIN_CATALOGUE) + carried_over_slugs(
-        getattr(domain, "optional_services", None))
+    offered = _offered(domain)
     rows = []
     for i, slug in enumerate(offered, 1):
         note = (describe(slug) if slug in DOMAIN_CATALOGUE
                 else describe_carried_over(slug))
         rows.append([str(i), "on" if slug in chosen else "-", slug,
                      SCOPE_LABELS[SCOPE_DOMAIN], note])
-    return (["#", "on", "service", "scope", "what it does for this domain"], rows)
+    return (["#", SELECTION_HEADER, "service", "scope",
+             "what it does for this domain"], rows)
 
 
-def other_scope_table(cfg, entries=()) -> tuple[list[str], list[list[str]]]:
+#: The front door's command — a letter, never a number, so the service rows' numbers
+#: (catalogue + carried-over slugs) never shift under it.
+TOR_COMMAND = "t"
+
+
+def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[str]]]:
+    """(headers, rows) for the domain's FRONT DOOR (#582, decision 68 = A): its own Tor
+    onion, the ONE infra slug with a per-domain spelling, scoped "onion (per domain)"
+    and written to ``Domain.tor`` — never to ``optional_services``. The GUI page's own
+    table, same row, same words. ``own`` = the mesh's own domain, whose front door is
+    the primary onion: data, never a toggle (no command)."""
+    if own:
+        row = ["", "", TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_OWN_DOMAIN_NOTE]
+    else:
+        row = [TOR_COMMAND, "on" if getattr(domain, "tor", False) else "-",
+               TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_ROW_DESC]
+    return (["cmd", SELECTION_HEADER, "front door", "scope",
+             "what it does for this domain"], [row])
+
+
+def _offered(domain) -> list[str]:
+    """The numbered SERVICE rows, in order."""
+    return list(DOMAIN_CATALOGUE) + carried_over_slugs(
+        getattr(domain, "optional_services", None))
+
+
+def other_scope_table(cfg, entries=(), route: str = "image"
+                      ) -> tuple[list[str], list[list[str]]]:
     """(headers, rows) for the choices this step SHOWS but does not own (#497) — the
     GUI page's read-only table, same data, same source."""
     return (list(OTHER_SCOPE_HEADERS),
             [[slug, SCOPE_LABELS[scope], where, state or "off"]
-             for slug, scope, where, state in other_scope_rows(cfg, entries)])
+             for slug, scope, where, state in other_scope_rows(cfg, entries,
+                                                               route=route)])
 
 
-def scope_legend() -> list[str]:
+def scope_legend(route: str = "image") -> list[str]:
     """One line per scope: where it is chosen, and what it binds. Built from core so a
     wording change cannot leave a stale sentence behind on either face."""
-    return [f"{SCOPE_LABELS[k]}: set {SCOPE_WHERE[k]}, binds {SCOPE_BINDS[k]}"
-            for k in (SCOPE_DOMAIN, SCOPE_IMAGE, SCOPE_NODE)]
+    return [f"{SCOPE_LABELS[k]}: set {scope_where(k, route)}, binds {SCOPE_BINDS[k]}"
+            for k in (SCOPE_DOMAIN, SCOPE_ONION, SCOPE_IMAGE, SCOPE_NODE)]
 
 
 class DomainServicesScreen:
@@ -132,20 +183,44 @@ class DomainServicesScreen:
     title = "Domain services"
 
     def __init__(self, cfg_of=None, on_continue=None, on_back=None,
-                 lane_note: str = ""):
+                 lane_note: str = "", brand_session_of=None, route: str = "image"):
         self.index = 0
+        #: the Brand settings sections (#654, D9). ``brand_session_of(j)`` gives the
+        #: superbrand session of this host, or None when the host has none: then the
+        #: screen is exactly what it was. ``section`` is the numbered section on
+        #: screen; Services (3) is the one the step opens on, so every command that
+        #: worked before still does.
+        self._brand_session_of = brand_session_of
+        self.route = route
+        self.section = brand_step.SECTION_SERVICES
+        self._look_text = None
         self._cfg_of = cfg_of
         self._on_continue = on_continue
         self._on_back = on_back
         #: one sentence on what THIS host's lane does with the selection (the local
         #: docker mesh: recorded, not what picks the compose profiles).
         self.lane_note = lane_note
+        #: the domain whose "Go live when ready" API key the NEXT line is (#1201), or
+        #: "" — while set, the line is hidden (secret_input) and goes to _feed_key only.
+        self._awaiting_key = ""
 
     def cfg(self, j):
         """The object this walk reads and records onto (see the module doc)."""
         return self._cfg_of(j) if self._cfg_of else j.cfg
 
     def _continue(self, j) -> None:
+        # leaving the step is where the brand record is written (an untouched session
+        # writes nothing): the section on screen may hold an uncommitted look first
+        view = self._brand(j) if self.domains(j) else None
+        if view is not None:
+            if self.section == brand_step.SECTION_LOOK:
+                view.commit_look()
+            # a client image (cloud) writes no brand record: the rows are written in
+            # place, and the record file is the mesh's (the window's rule)
+            problems = ([] if view.client_image()
+                        else view.session.commit(save=True))
+            if problems:
+                j.status = view.session.message or problems[0]
         if self._on_continue:
             self._on_continue(j)
         else:
@@ -168,6 +243,7 @@ class DomainServicesScreen:
         done = reviewed_names(self.cfg(j))
         pending = [i for i, d in enumerate(doms) if d.name not in done]
         self.index = pending[0] if pending else 0
+        self.section = brand_step.SECTION_SERVICES
         self._mark(j)
 
     def _mark(self, j) -> None:
@@ -180,6 +256,60 @@ class DomainServicesScreen:
         cfg = self.cfg(j)
         record_reviewed(cfg, reviewed_names(cfg) | {d.name})
 
+    # ── the Brand settings sections (#654, D9) ───────────────────────────────────
+    def _brand(self, j):
+        """The BrandView of the domain on screen, or None when this host has no
+        superbrand session (the screen is then exactly what it was)."""
+        if self._brand_session_of is None:
+            return None
+        session = self._brand_session_of(j)
+        d = self.current(j)
+        if session is None or d is None:
+            return None
+        return brand_step.brand_view(session, d.name, own=d.name == _own_name(self.cfg(j)))
+
+    def _section_lines(self, j, view) -> list[str]:
+        """Every section but Services as text (Services is the screen below)."""
+        n = self.section
+        if n == brand_step.SECTION_IDENTITY:
+            out = brand_step.identity_lines(view)
+        elif n == brand_step.SECTION_USERS:
+            out = brand_step.people_lines(view)
+        elif n == brand_step.SECTION_LOOK:
+            out = brand_step.look_section_lines(view, self.route)
+            if self._look_editable(view):
+                out = [f"{brand_step.SECTION_LOOK}. Look — " + view.label(),
+                       ""] + self._look(view).lines()
+        else:
+            out = brand_step.ways_lines(view)
+        return out
+
+    def _look_editable(self, view) -> bool:
+        """A brand's own look shows on the Docker mesh only (D18); the mesh's OWN look
+        (row 0, the superbrand's) shows on every route and is chosen only here."""
+        return (view.look_model() is not None
+                and (view.own
+                     or self.route in brand_step.brand_look.PATHS_WITH_OWN_LOOK))
+
+    def _look(self, view):
+        from .themes import LookText
+        m = view.look_model()
+        if self._look_text is None or self._look_text.model is not m:
+            self._look_text = LookText(
+                m, path=self.route,
+                generator_dir=getattr(getattr(view.session, "host", None),
+                                      "generator_dir", "") or "")
+        return self._look_text
+
+    def _open_section(self, j, view, n: int) -> None:
+        if n not in dict(brand_step.SECTIONS):
+            j.status = f"no such section: {n} (1 to {len(brand_step.SECTIONS)})"
+            return
+        if self.section == brand_step.SECTION_LOOK:
+            view.commit_look()
+        self.section = n
+        self._look_text = None
+
     # ── rendering ───────────────────────────────────────────────────────────────
     def lines(self, j) -> list[str]:
         doms = self.domains(j)
@@ -190,15 +320,69 @@ class DomainServicesScreen:
         cfg = self.cfg(j)
         done = reviewed_names(cfg)
         own = " (this mesh's own domain)" if d.name == _own_name(cfg) else ""
-        out = [f"{d.name}{own} — domain {self.index + 1} of {len(doms)}",
-               "The services THIS domain provides. They ride the mesh manifest as "
-               "per-domain provisioning input; they do not change which services the "
-               "image bakes.",
-               "",
-               ENFORCEMENT_NOTE,
-               ""]
-        if self.lane_note:
-            out += [self.lane_note, ""]
+        is_own = bool(own)
+        out = [f"{d.name}{own} — domain {self.index + 1} of {len(doms)}", ""]
+        view = self._brand(j)
+        if view is not None:
+            row = (f"the {plain_words.term('superbrand')}'s own row" if view.own
+                   else f"one brand under the {plain_words.term('superbrand')}")
+            out += ["Brand settings: " + "   ".join(brand_step.section_menu(self.section)),
+                    f"  (type ‘open N’ to switch section; n and p move between brands; "
+                    f"this is {row})", ""]
+            if self.section != brand_step.SECTION_SERVICES:
+                out += self._section_lines(j, view)
+                out += ["", "commands: open N=another section · n=next brand · "
+                        "p=previous brand"
+                        + (" · look commands as listed"
+                           if self.section == brand_step.SECTION_LOOK
+                           and self._look_editable(view) else "")
+                        + (" · signin … as listed"
+                           if self.section == brand_step.SECTION_IDENTITY
+                           and not (view.own and view.signin_refusal()) else "")
+                        + (" · add/remove/accounts/create as listed"
+                           if self.section == brand_step.SECTION_USERS else "")
+                        + (" · tor/vpn/egress … as listed"
+                           if self.section == brand_step.SECTION_WAYS
+                           and not (view.own and view.own_way_refusal("tor")
+                                    and view.own_way_refusal("egress")) else "")
+                        + " · Enter=continue"]
+                return out
+        # The front door FIRST, right under the domain line — the GUI page's order
+        # (its front-door table sits above the long services catalogue so a short
+        # viewport cannot push it below the fold, #647), kept alike here by decision
+        # 71 = A: same screen, same order, on both faces.
+        headers, rows = front_door_table(d, own=is_own)
+        out += model.format_table(headers, rows)
+        # the front door's live state — which login its onion serves, whether Tor
+        # runs on this mesh at all (unknowable on a host with no ImageConfig), and
+        # what this route does with the choice.
+        scope_cfg = cfg if self._cfg_of is None else None
+        out.append(f"{TOR_ROW_LABEL}: "
+                   + tor_row_state(d, scope_cfg, self._entries(j), _own_name(cfg),
+                                   walked=cfg, domains=doms))
+        # "Go live when ready" (#1201): the GUI's row under the front door, same words
+        # (core.golive_ready.state_line); image builds of a mesh only.
+        glr = golive_ready.applies(cfg, self.route)
+        if glr:
+            prov = golive_ready.get(cfg, d.name)
+            out.append(f"{golive_ready.ROW_LABEL}: "
+                       + golive_ready.state_line(d.name, prov))
+            out.append("  providers: " + ", ".join(
+                f"{v or 'off'} ({lbl})" for v, lbl in golive_ready.choices()))
+        out.append("")
+        if (getattr(cfg, "mode", "") or "") == "cloud":
+            # a Mesh desktop client: no cluster, no manifest — the window's line
+            out += [brand_step.CLIENT_SERVICES_NOTE, ""]
+        else:
+            if route_shows_enforcement_note(self.route):
+                out += [ENFORCEMENT_NOTE, ""]
+            if self.lane_note:
+                out += [self.lane_note, ""]
+            out += [DOCKER_SERVICES_HELP if not route_shows_enforcement_note(self.route)
+                    else "The services THIS domain provides. They ride the mesh manifest "
+                         "as per-domain provisioning input; they do not change which "
+                         "services the image bakes.",
+                    ""]
         headers, rows = service_table(d)
         out += model.format_table(headers, rows)
         out.append("")
@@ -211,7 +395,14 @@ class DomainServicesScreen:
         else:
             out.append(f"All {len(doms)} domain"
                        f"{'s' if len(doms) != 1 else ''} configured.")
-        out.append("commands: NUMBER=toggle that service · n=next domain · "
+        out.append("commands: NUMBER=toggle that service · "
+                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · ")
+                   + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
+                      + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
+                         if golive_tokens.needs_token(golive_ready.get(cfg, d.name))
+                         else "")
+                      if glr else "")
+                   + "n=next domain · "
                    "p=previous domain · "
                    + ("b=back · " if self._on_back else "") + "Enter=continue")
         out.append("")
@@ -222,11 +413,10 @@ class DomainServicesScreen:
                    "domain):")
         # the mesh-wide state column reads an ImageConfig; a host walking something
         # else (the local docker mesh) has none, and the column reads "off".
-        scope_cfg = cfg if self._cfg_of is None else None
-        headers, rows = other_scope_table(scope_cfg, self._entries(j))
+        headers, rows = other_scope_table(scope_cfg, self._entries(j), route=self.route)
         out += model.format_table(headers, rows)
         out.append("")
-        out += scope_legend()
+        out += scope_legend(self.route)
         return out
 
     @staticmethod
@@ -236,11 +426,33 @@ class DomainServicesScreen:
         wl = getattr(j, "worklist", None)
         return list(getattr(wl, "entries", None) or ())
 
+    def secret_input(self, j) -> bool:  # noqa: ARG002
+        """True while the next line is a "Go live when ready" API key (#1201): the
+        urwid face masks it, the plain face reads it with getpass."""
+        return bool(self._awaiting_key)
+
     def prompt(self, j) -> str:  # noqa: ARG002
+        if self._awaiting_key:
+            return f"API key for {self._awaiting_key} (hidden; not echoed)> "
         return "domain-services> "
+
+    def _feed_key(self, j, line: str) -> None:
+        """The hidden line after ``key``. The mode ends here whatever happens, and the
+        line is never repeated back."""
+        name, self._awaiting_key = self._awaiting_key, ""
+        if not line.strip():
+            j.status = f"{name}: API key unchanged (nothing typed)"
+            return
+        problem = golive_tokens.store().set(name, line)
+        j.status = (f"{name}: API key not kept — {problem}" if problem else
+                    f"{name}: API key entered (held in memory only; it goes onto the "
+                    "edge nodes' KEYS sticks)")
 
     # ── input ───────────────────────────────────────────────────────────────────
     def feed(self, j, line: str) -> None:
+        if self._awaiting_key:
+            self._feed_key(j, line)
+            return
         line = line.strip()
         if line == "":
             self._continue(j)
@@ -253,13 +465,102 @@ class DomainServicesScreen:
         if not doms:
             self._continue(j)
             return
+        view = self._brand(j)
+        if view is not None:
+            word, _, arg = verb.partition(" ")
+            names = brand_step.SECTION_WORDS
+            if word == "open" and arg.strip().isdigit():
+                self._open_section(j, view, int(arg))
+                return
+            if word in names and not arg:
+                self._open_section(j, view, names[word])
+                return
+            if self.section == brand_step.SECTION_LOOK and verb not in ("n", "p"):
+                if self._look_editable(view):
+                    self._look(view).feed(line)
+                    view.commit_look()
+                else:
+                    j.status = ("Not editable on this route. "
+                                + brand_step.brand_look.DOCKER_ONLY_SENTENCE)
+                return
+            if self.section == brand_step.SECTION_USERS and verb not in ("n", "p"):
+                # the domain's people (the window's Users tab controls)
+                j.status = brand_step.feed_people(view, line)
+                return
+            if self.section == brand_step.SECTION_IDENTITY and verb not in ("n", "p"):
+                # the domain's own sign-in (the window's Identity tab controls)
+                j.status = brand_step.feed_identity(view, line)
+                return
+            if (self.section == brand_step.SECTION_WAYS
+                    and verb == brand_step.WAYS_GO_LIVE_COMMAND
+                    and not view.client_image()):
+                # the window's 'Set up ways to reach this brand' button: the Go-Live
+                # screen over this one, with this domain picked; b on its first
+                # step comes back here
+                from .golive import GoLiveScreen
+                screen = GoLiveScreen()
+                j.open_overlay(screen)
+                screen.opts.domain = view.name.strip().lower()
+                return
+            if self.section == brand_step.SECTION_WAYS and verb not in ("n", "p"):
+                # its Tor address, VPN and egress (the window's Ways tab controls)
+                j.status = brand_step.feed_ways(view, line)
+                return
+            if self.section != brand_step.SECTION_SERVICES and verb not in ("n", "p"):
+                j.status = ("Nothing to change in this section here — see the line "
+                            "under it for where it is changed.")
+                return
         if verb in ("n", "p"):
+            if view is not None and self.section == brand_step.SECTION_LOOK:
+                view.commit_look()
             self.index = max(0, min(len(doms) - 1,
                                     self.index + (1 if verb == "n" else -1)))
+            self.section = brand_step.SECTION_SERVICES
+            self._look_text = None
             self._mark(j)
             return
         d = self.current(j)
-        offered = list(DOMAIN_CATALOGUE) + carried_over_slugs(d.optional_services)
+        word, _, arg = verb.partition(" ")
+        if word in (golive_ready.GO_COMMAND, golive_ready.KEY_COMMAND):
+            cfg = self.cfg(j)
+            if not golive_ready.applies(cfg, self.route):
+                j.status = (f"{golive_ready.ROW_LABEL} is set on an image build of a "
+                            "mesh; this route does not bake it")
+                return
+            if word == golive_ready.KEY_COMMAND:
+                prov = golive_ready.get(cfg, d.name)
+                if not golive_tokens.needs_token(prov):
+                    j.status = (f"{d.name}: no API key to enter — "
+                                + ("go live when ready is off" if not prov else
+                                   f"{prov} needs none"))
+                    return
+                self._awaiting_key = d.name
+                j.status = f"type the {golive_ready.config.GO_LIVE_TOKEN_PROMPTS[prov]} (hidden)"
+                return
+            try:
+                prov = golive_ready.parse_provider(arg)
+                golive_ready.set_provider(cfg, d.name, prov)
+            except ValueError as e:
+                j.status = f"{d.name}: {e}"
+                return
+            j.status = (f"{d.name}: {golive_ready.ROW_LABEL} -> "
+                        + (prov or "off")
+                        + (f" — now type {golive_ready.KEY_COMMAND} to enter its API key"
+                           if golive_tokens.needs_token(prov)
+                           and not golive_tokens.store().has(d.name) else ""))
+            return
+        if verb == TOR_COMMAND:
+            # the Tor front door (#582): Domain.tor, never optional_services. The
+            # mesh's own domain has none to toggle — its front door is the primary
+            # onion (the GUI page shows that row as data, too).
+            if d.name == _own_name(self.cfg(j)):
+                j.status = (f"{d.name} is this mesh's own domain — its front door is "
+                            "the mesh's own onion; nothing to toggle")
+                return
+            d.tor = not bool(getattr(d, "tor", False))
+            j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
+            return
+        offered = _offered(d)
         try:
             n = int(line)
         except ValueError:

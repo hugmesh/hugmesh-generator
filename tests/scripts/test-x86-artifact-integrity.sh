@@ -132,7 +132,12 @@ fi
 seal_ln=$(grep -n 'refusing to seal an .img' "${BUILDER}" | head -1 | cut -d: -f1)
 mkimg_ln=$(grep -n 'Building GRUB-EFI core image' "${BUILDER}" | head -1 | cut -d: -f1)
 gate_ln=$(grep -n '^# ── DISK-INITRAMFS GATE' "${BUILDER}" | head -1 | cut -d: -f1)
-dracut_ln=$(grep -n 'WARN: dracut (disk initramfs) failed' "${BUILDER}" | head -1 | cut -d: -f1)
+# The dracut step lives in scripts/_x86-kernel-install.sh (shared with the kernel
+# reconfiguration path); the builder line that RUNS it is the kernel phase's dracut step.
+dracut_ln=""
+if grep -F 'WARN: dracut (disk initramfs) failed' "${REPO}/scripts/_x86-kernel-install.sh" >/dev/null 2>&1; then
+  dracut_ln=$(grep -n '^bash /tmp/hm-x86-kernel-install\.sh ' "${BUILDER}" | head -1 | cut -d: -f1)
+fi
 sb_ln=$(grep -n '^# ── Secure Boot: org signing-key generation' "${BUILDER}" | head -1 | cut -d: -f1)
 if [ -n "${seal_ln}" ] && [ -n "${mkimg_ln}" ] && [ "${seal_ln}" -lt "${mkimg_ln}" ]; then
   ok "seal gate (${seal_ln}) runs before grub-mkimage (${mkimg_ln})"
@@ -534,8 +539,12 @@ if [ -n "${mp_ln}" ] && [ -n "${wipe_ln}" ] && [ "${mp_ln}" -lt "${wipe_ln}" ]; 
 else
   bad "cleanup can rm -rf through a still-attached scratch bind (mp=${mp_ln:-missing} wipe=${wipe_ln:-missing})"
 fi
-grep -q '_stale_mounts="$(findmnt -rn -o TARGET' "${BUILDER}" \
-  && ok "fresh-start wipe refuses a sysroot with attached mounts (pipefail-safe capture)" \
+# Since #659 the listing comes from scripts/_builder-resume-lib.sh (the kernel's
+# own mount table, symlinks and escapes resolved) instead of `findmnt -rn -o
+# TARGET`; the property pinned is unchanged: captured into a variable, never
+# piped into `grep -q`, and checked before the wipe on both branches.
+grep -q -F '_stale_mounts="$(hmr_stale_mounts "${SYSROOT}")"' "${BUILDER}" \
+  && ok "fresh-start wipe refuses a sysroot with attached mounts (listing captured from hmr_stale_mounts, pipefail-safe)" \
   || bad "the fresh-start rm -rf no longer checks for attached mounts"
 
 echo

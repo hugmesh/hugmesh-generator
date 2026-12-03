@@ -7,6 +7,8 @@ established ``from ..wizard import _file_picker, _row`` import.
 from __future__ import annotations
 
 from ..qt import Qt, QtWidgets
+from ...core.device_catalog import STATUS_BADGE_TEXT
+from ..styles import muted
 
 
 class NoWheelComboBox(QtWidgets.QComboBox):
@@ -170,6 +172,20 @@ def label_finish_as_exit(page) -> None:
     page.setButtonText(QtWidgets.QWizard.WizardButton.FinishButton, EXIT_BUTTON_TEXT)
 
 
+def page_intro(text: str) -> QtWidgets.QLabel:
+    """The muted, word-wrapped explanation at the top of a step's body.
+
+    The wizard header shows TWO lines of subtitle and clips the rest mid-sentence, with
+    no ellipsis, scroll bar or tooltip: Qt's ModernStyle header is sized for exactly
+    two (QWizardHeader::setup). So a step's subtitle stays one or two short sentences,
+    and what else it has to say goes here, in the body, which wraps and scrolls
+    (GUI-14 — tests/test_wizard.py measures every subtitle in the real header)."""
+    lab = QtWidgets.QLabel(text)
+    lab.setWordWrap(True)
+    lab.setStyleSheet(muted())
+    return lab
+
+
 def _row(label, widget):
     w = QtWidgets.QWidget()
     h = QtWidgets.QHBoxLayout(w)
@@ -190,12 +206,42 @@ def _row(label, widget):
 # Device-catalog status badges (shared by RolePage's device browser and the mesh
 # WorklistPage group rows): (badge text, color). SUPPORTED carries no badge —
 # buildability is the default claim; the non-default statuses must be explicit (#351).
+# The badge WORDS are core.device_catalog.STATUS_BADGE_TEXT (the TUI and the CLI print
+# the same ones); only the colour is a GUI decision.
 _STATUS_BADGES = {
-    "supported": ("", ""),
-    "experimental": ("EXPERIMENTAL — hardware validation pending; fail-loud preflight",
-                     "#a65d00"),
-    "unsupported": ("NOT BUILDABLE", "#777777"),
+    "supported": (STATUS_BADGE_TEXT["supported"], ""),
+    "experimental": (STATUS_BADGE_TEXT["experimental"], "#a65d00"),
+    "unsupported": (STATUS_BADGE_TEXT["unsupported"], "#777777"),
 }
+
+
+def add_refused_items(combo, refused) -> None:
+    """Append each REFUSED choice to ``combo`` greyed out, with its reason.
+
+    ``refused`` maps a value to the reason it is not offered. The item is listed so
+    the reader learns the option exists and why it is unavailable, but it cannot be
+    picked, because picking it would only buy a build that exits non-zero."""
+    for value, reason in refused.items():
+        combo.addItem(f"{value} (not offered)", value)
+        idx = combo.count() - 1
+        item = combo.model().item(idx)
+        item.setEnabled(False)
+        item.setToolTip(reason)
+
+
+def offered_index(combo, value) -> int:
+    """The index of ``value`` in ``combo`` when it is an ENABLED item, else 0.
+
+    A saved config may name a choice that is no longer offered (one shown greyed by
+    add_refused_items). Restoring it would select the greyed row and emit it, so it
+    falls back to the first entry, the builder default, instead."""
+    i = combo.findData(value)
+    if i < 0:
+        return 0
+    item = combo.model().item(i)
+    if item is not None and not item.isEnabled():
+        return 0
+    return i
 
 
 def status_badge(status):

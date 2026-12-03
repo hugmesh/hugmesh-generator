@@ -19,7 +19,10 @@ PARITY RULES (what the tests pin):
   pages where a Qt binding exists);
 * committing a mode mirrors ``gui/pages/mode.py::validatePage`` — same transient
   side-flow flags, same config resets — so a config walked through the TUI and one
-  walked through the GUI serialize identically for equivalent picks.
+  walked through the GUI serialize identically for equivalent picks;
+* a plain Enter on the mode menu takes the card the GUI's Mode step has CHECKED —
+  the mode the configuration already holds (``mode_enter_choice``, the twin of
+  ``ModePage.initializePage``), so a REDO walked with Enter keeps what it loaded.
 
 Every screen follows one small protocol (``enter/lines/prompt/feed``) so BOTH
 faces — the plain numbered prompts and the urwid renderer — drive exactly the
@@ -32,27 +35,40 @@ canonical order end to end, finishing with a saveable config.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import dataclasses
+import io
 import os
 
 from ..core.config import (
-    IDP_CHOICES, IDP_LABELS, MODE_DEFAULT_ROLE, MODE_SKIPPED_PAGES, ROLE_CHOICES,
-    UNAFFILIATED_ROLE, VAULT_FIELDS, WIZARD_PAGE_SLUGS,
+    SECRET_FIELDS, SIGNIN_HANDLES_NOT_APPLIED, scope_violations, user_signin_handle_warnings,
+    IDP_CHOICES, IDP_LABELS, MODE_DEFAULT_ROLE, MODE_SKIPPED_PAGES, PERSON_ROLE_CHOICES,
+    ROLE_CHOICES, UNAFFILIATED_ROLE, USER_GRANT_CHOICES, USER_ROLE_CHOICES, VAULT_FIELDS,
+    WIZARD_PAGE_SLUGS,
     ImageConfig, ca_cert_error, derive_hostname, describe_ca_cert,
-    enter_mesh_defaults, vault_field_error,
+    enter_mesh_defaults, normalize_user_roles, vault_field_error,
 )
 from ..core.domain_services import (ACTION_IMAGE_BUILD, gate_reason,
                                     services_page_applies)
-from ..core.validate import validate_domain_name
+from ..core import device_catalog, pki_lan, plain_words, platform_info
+from ..core import plain_words, platform_info
+from ..core.json_files import load_problem
+from ..core.desktop_spec import step_applies as desktop_step_applies
+from ..core.validate import USERNAME_RULE, validate_domain_name, validate_username
+from ..core import roles as role_vocab
 from ..core.worklist import (
     WorklistConfig, WorklistEntry, derived_hostname, duplicate_hostnames, entry_id,
-    resolve_hostname,
+    load_any, person_problem, ram_problem, resolve_hostname, synthesize, takes_person,
+    takes_ram,
 )
+from ..core.worklist_driver import WorklistDriver
+from .local_ai import OPEN_COMMAND as _LOCAL_AI_COMMAND, LocalAIScreen as _LocalAIScreen
 
 __all__ = [
     "PAGE_ORDER", "SIDE_FLOW_SLUGS", "WELCOME_CHOICES", "WELCOME_TARGET",
     "MODE_CHOICES", "MODE_DEFAULT_CHOICE", "PENDING_NOTE", "Journey",
-    "README_GETTING_STARTED", "VAULT_COMMANDS",
+    "README_GETTING_STARTED", "VAULT_COMMANDS", "LOAD_COMMAND", "mode_enter_choice",
 ]
 
 #: The canonical page order — the GUI's OWN tuple, consumed rather than copied so
@@ -69,6 +85,11 @@ SIDE_FLOW_SLUGS = ("localmesh", "phone", "quest", "deploy", "e2e", "qemu",
 #: The README's getting-started section — the same link the GUI welcome explainer
 #: carries (rendered as selectable text here; a terminal has no anchor to click).
 README_GETTING_STARTED = "https://github.com/hugmesh/hugmesh-generator#quick-start"
+
+#: The command word that opens a saved configuration file — the sessions page's
+#: "Load config…" button as a typed line (``load PATH``). The welcome screen takes it
+#: and so does the previous-builds review, on both faces.
+LOAD_COMMAND = "load"
 
 #: The welcome screen's TWO journey entry points (issue #50 item 1 / GUI PR #67):
 #: (choice id, title, description) — ids and titles mirror gui/pages/welcome.py's
@@ -157,8 +178,30 @@ MODE_CHOICES: tuple[tuple[str, str, str], ...] = (
 )
 
 #: The no-pick default — BY ID, exactly the GUI's rule, so a reorder of the menu
-#: can never change which choice a plain Enter exercises.
+#: can never change which choice a plain Enter exercises. It is what a FRESH flow's
+#: Enter takes; a flow that already holds a mode keeps that one (mode_enter_choice).
 MODE_DEFAULT_CHOICE = "standalone"
+
+
+def mode_enter_choice(cfg) -> str:
+    """What a plain Enter on the mode menu commits: the mode the configuration ALREADY
+    holds — the ``*`` row. The GUI's rule, restated: ``ModePage.initializePage``
+    re-selects ``cfg.mode``'s card "otherwise the constructor's standalone default
+    would silently clobber it on the next validatePage", so Next keeps a loaded
+    configuration's mode.
+
+    Enter used to be :data:`MODE_DEFAULT_CHOICE` whatever the configuration held. That
+    was invisible while nothing could load one (``ImageConfig().mode`` IS the default,
+    so a fresh walk is unchanged), and became a trap the moment REDO could: Enter on
+    welcome, Enter here, and a redone mesh was committed as "standalone" — which drops
+    its worklist and clears its domains and users (commit_mode's standalone clears).
+    The QEMU screen's build-first arm already picks this way (tui/qemu.py).
+
+    ``cfg.mode`` is only ever an image mode; a value that is none of them (a hand-edited
+    record) falls back to the default, as the GUI leaves its default card checked when
+    it finds no card for the mode."""
+    return cfg.mode if cfg.mode in ROLE_CHOICES else MODE_DEFAULT_CHOICE
+
 
 #: The honesty stub for wizard steps not ported to the TUI yet.
 PENDING_NOTE = ("this step is not yet ported to the TUI — configure it in the "
@@ -182,7 +225,6 @@ _SIDE_FLOW_STUB = {
 _PENDING_STEPS = {
     "idp": "Identity provider",
     "hardware": "Hardware",
-    "network": "Network",
     "keyzip": "Admin key-zip",
     "home": "Home",
     "launch": "Launch",
@@ -219,12 +261,20 @@ class WelcomeScreen:
             out.append(f"     {desc}")
         out.append("")
         out.append("(Enter = Start building — the default)")
+        out.append(f"{LOAD_COMMAND} PATH opens a saved configuration — one image or a "
+                   "worklist, as Save config wrote it — and walks it.")
         return out
 
     def prompt(self, j: "Journey") -> str:  # noqa: ARG002
         return "welcome> "
 
     def feed(self, j: "Journey", line: str) -> None:
+        verb, _, arg = line.partition(" ")
+        if verb.lower() == LOAD_COMMAND:
+            why = j.load_config(arg)
+            if why:                 # a refusal; a load leaves its own message on status
+                j.status = why
+            return
         choice = "build" if line == "" else _pick_id(WELCOME_CHOICES, line)
         if choice is None:
             j.status = f"unrecognised choice: {line!r} (a NUMBER picks; q quits)"
@@ -260,15 +310,22 @@ class ModeScreen:
             out.append(f" {marker}{i:2d}. {label}")
             out.append(f"      {desc}")
         out.append("")
-        out.append(f"(Enter = {_mode_titles()[MODE_DEFAULT_CHOICE]} — the "
-                   "default, by id; * marks the loaded config's mode)")
+        keep = mode_enter_choice(j.cfg)
+        out.append(f"(Enter = {_mode_titles()[keep]} — " + (
+            "the default, by id; * marks the loaded config's mode)"
+            if keep == MODE_DEFAULT_CHOICE else
+            "keeps the loaded config's mode, marked *; a NUMBER picks another)"))
         return out
 
-    def prompt(self, j: "Journey") -> str:  # noqa: ARG002
-        return "mode> "
+    def prompt(self, j: "Journey") -> str:
+        # What Enter takes is said HERE as well as under the cards: the ten cards are
+        # taller than an 80x24 terminal, so the hint line under them (and the * of the
+        # last rows) is below the fold there. The prompt is on screen at every size, on
+        # both faces.
+        return f"mode (Enter={_mode_titles()[mode_enter_choice(j.cfg)]})> "
 
     def feed(self, j: "Journey", line: str) -> None:
-        mid = MODE_DEFAULT_CHOICE if line == "" else _pick_id(MODE_CHOICES, line)
+        mid = mode_enter_choice(j.cfg) if line == "" else _pick_id(MODE_CHOICES, line)
         if mid is None:
             j.status = f"unrecognised choice: {line!r} (a NUMBER picks; q quits)"
             return
@@ -317,6 +374,19 @@ class PendingStep:
         j.advance()
 
 
+class KeyZipPendingStep(PendingStep):
+    """The key-zip step is GUI-only, but whether local login is offered on this host is
+    not: show the same one-line reason the GUI and the command line show."""
+
+    def lines(self, j: "Journey") -> list[str]:
+        from ..core import local_login_agent
+        out = super().lines(j)
+        reason = local_login_agent.local_login_unavailable_reason()
+        if reason:
+            out += ["", reason]
+        return out
+
+
 class IdpScreen:
     """The mesh-node identity-provider step — Casdoor is pickable; the external
     providers need issuer/client-id plumbing the TUI has not ported, so they are
@@ -329,7 +399,9 @@ class IdpScreen:
         return None
 
     def lines(self, j: "Journey") -> list[str]:
-        out = ["Which identity provider will this mesh's nodes trust?", ""]
+        out = ["Which identity provider will this mesh's nodes trust?",
+               "(This is the default every domain inherits; a domain can choose its "
+               "own in section 1, Identity, of the Domain services step.)", ""]
         for i, idp in enumerate(IDP_CHOICES, 1):
             marker = "*" if j.cfg.idp == idp else " "
             out.append(f" {marker}{i}. {IDP_LABELS[idp]}")
@@ -510,7 +582,10 @@ class VaultScreen:
             if not arg:
                 j.status = "c needs the path of a PEM certificate file"
                 return
-            path = os.path.abspath(os.path.expanduser(arg))
+            # Explorer's "Copy as path" quotes come off first (native Windows only):
+            # abspath() of the quoted text was a path that cannot exist
+            path = os.path.abspath(os.path.expanduser(
+                platform_info.unquote_pasted_path(arg)))
             if path in cfg.base_ca_certs:
                 j.status = f"already listed: {os.path.basename(path)}"
                 return
@@ -538,39 +613,227 @@ class VaultScreen:
 
 
 class RoleScreen:
-    """The single-image role picker (standalone/cloud; mesh uses the worklist)."""
+    """The single-image step (standalone/cloud; mesh uses the worklist): the target
+    DEVICE, then the image type it runs — the TUI twin of gui/pages/role.py's
+    arch -> family -> device browser and its derived image-type list.
+
+    The role list is never the whole mode catalog: it is ``device_catalog.roles_for``
+    for the chosen device, exactly what RolePage shows. ``d`` opens the browse —
+    architecture, then family, then device — over EVERY catalog row, the refused ones
+    included: each row is numbered and labelled by ``device_catalog.device_row`` (the
+    words the GUI's Status column and ``--list-devices`` print), and picking a refused
+    row prints its refusal and writes nothing. Enter on the type list keeps the shown
+    device and type and commits both: role, platform and board together, from
+    ``config_axes`` — so a stale role can never pair with another device's builder."""
 
     slug = "role"
-    title = "Image role"
+    title = "Target machine & image type"
+    #: the browse levels, in order; "roles" is the type list the step opens on
+    VIEWS = ("roles", "arch", "family", "device")
+    BROWSE_KEY = "d"
+    BACK_KEY = "b"
 
-    def enter(self, j: "Journey") -> None:  # noqa: ARG002
-        return None
+    def __init__(self):
+        self.view = "roles"
+        self.device: str | None = None
+        self.arch: str | None = None
+        self.family: str | None = None
+        self._committed: str | None = None   # the exact device the last commit chose
 
-    def _choices(self, j: "Journey"):
-        return ROLE_CHOICES[j.cfg.mode]
+    # ── device resolution (RolePage.initializePage, mirrored) ──────────────────────
+    def _resolve_device(self, j: "Journey") -> str:
+        c = j.cfg
+        mode = c.mode if c.mode in ROLE_CHOICES else "standalone"
+        role_plats = next((plats for r, plats, _l in ROLE_CHOICES[mode]
+                           if r == c.role), ())
+        if role_plats:
+            machine = c.platform if c.platform in role_plats else role_plats[0]
+        else:
+            machine = next((p for _r, plats, _l in ROLE_CHOICES[mode] for p in plats),
+                           "x86")
+        try:
+            did = device_catalog.device_for_axes(
+                machine, c.board if c.platform == machine else "")
+        except ValueError:      # a stale/foreign board: the platform's own default
+            did = device_catalog.default_device_for_platform(machine)
+        # an experimental alias this step committed (the Pi 400 shares the Pi 4's
+        # axes) comes back as itself, so its label and caveat survive Back.
+        last = self._committed
+        if last is not None and last != did and device_catalog.selectable(last):
+            cat = device_catalog.load_catalog()
+            ldev, ddev = cat.device(last), cat.device(did)
+            if (ldev.builder_platform == ddev.builder_platform
+                    and ldev.builder_board == ddev.builder_board):
+                did = last
+        return did
+
+    def enter(self, j: "Journey") -> None:
+        self.view = "roles"
+        self.arch = self.family = None
+        self.device = self._resolve_device(j)
+
+    @staticmethod
+    def _mode(j: "Journey") -> str:
+        return j.cfg.mode if j.cfg.mode in ROLE_CHOICES else "standalone"
+
+    def _choices(self, j: "Journey") -> tuple[tuple[str, str], ...]:
+        if self.device is None:
+            return ()
+        return device_catalog.roles_for(self.device, self._mode(j))
+
+    def _shown_role(self, j: "Journey") -> str | None:
+        """The type Enter commits: the config's role when this device offers it, else
+        the device's first (RolePage._populate_roles' preference rule)."""
+        ids = [r for r, _l in self._choices(j)]
+        if not ids:
+            return None
+        return j.cfg.role if j.cfg.role in ids else ids[0]
+
+    # ── rendering ─────────────────────────────────────────────────────────────────
+    @staticmethod
+    def row_lines(row, number: int | None = None, current: bool = False) -> list[str]:
+        """One device row — ``device_catalog.row_text_lines``, the same lines
+        ``--list-devices`` prints for it."""
+        return device_catalog.row_text_lines(row, number, current)
+
+    def _browse(self, j: "Journey"):
+        return device_catalog.browse(self._mode(j))
+
+    def _families(self, j: "Journey"):
+        return next((fams for arch, fams in self._browse(j) if arch.id == self.arch), [])
+
+    def _rows(self, j: "Journey"):
+        return next((rows for fam, rows in self._families(j) if fam.id == self.family),
+                    [])
 
     def lines(self, j: "Journey") -> list[str]:
-        out = ["Pick the image role.", ""]
-        for i, (role, _platforms, label) in enumerate(self._choices(j), 1):
-            marker = "*" if j.cfg.role == role else " "
+        mode = self._mode(j)
+        if self.view == "arch":
+            out = [f"Pick the architecture ({mode} images). "
+                   f"{self.BACK_KEY} = back to the image types.", ""]
+            for i, (arch, fams) in enumerate(self._browse(j), 1):
+                rows = [r for _f, rs in fams for r in rs]
+                ok = sum(1 for r in rows if r.pickable)
+                out.append(f"  {i:2d}. {arch.label} — {_count(len(rows), 'device')}, "
+                           f"{ok} buildable as a {mode} image")
+            return out
+        if self.view == "family":
+            cat = device_catalog.load_catalog()
+            arch = next(a for a in cat.archs if a.id == self.arch)
+            out = [f"{arch.label}: pick the family. {self.BACK_KEY} = back.", ""]
+            for i, (fam, rows) in enumerate(self._families(j), 1):
+                out.append(f"  {i:2d}. {device_catalog.family_heading(fam.id)} "
+                           f"({_count(len(rows), 'device')})")
+            return out
+        if self.view == "device":
+            out = [f"{device_catalog.family_heading(self.family)}: pick the device. "
+                   f"{self.BACK_KEY} = back.",
+                   "Rows marked NOT BUILDABLE, or with no image on this path, are "
+                   "listed with the reason and cannot be picked.", ""]
+            for i, row in enumerate(self._rows(j), 1):
+                out += self.row_lines(row, i, current=(row.id == self.device))
+            return out
+        # the type list
+        out: list[str] = []
+        if self.device is not None:
+            row = device_catalog.device_row(self.device, mode)
+            out.append("Target device:")
+            out += self.row_lines(row)
+            out.append("")
+        out.append(f"({self.BROWSE_KEY} = browse every device: architecture, then "
+                   f"family, then device)")
+        out.append("")
+        choices = self._choices(j)
+        if not choices:
+            out.append("This device has no image on this path — "
+                       f"type {self.BROWSE_KEY} to pick another.")
+            return out
+        out.append("Pick the image type.")
+        shown = self._shown_role(j)
+        for i, (role, label) in enumerate(choices, 1):
+            marker = "*" if role == shown else " "
             out.append(f" {marker}{i:2d}. {label}")
         out.append("")
-        out.append(f"(Enter keeps {j.cfg.role!r})")
+        out.append(f"(Enter keeps {shown!r})")
         return out
 
     def prompt(self, j: "Journey") -> str:  # noqa: ARG002
-        return "role> "
+        return {"roles": "role> ", "arch": "arch> ", "family": "family> ",
+                "device": "device> "}[self.view]
+
+    # ── input ─────────────────────────────────────────────────────────────────────
+    def _back(self) -> None:
+        self.view = {"device": "family", "family": "arch", "arch": "roles"}.get(
+            self.view, "roles")
+
+    def pick_device(self, j: "Journey", device_id: str) -> bool:
+        """Choose ``device_id`` as the target (the browse's final pick). A refused row
+        — UNSUPPORTED, or no image type on this path — prints its refusal and changes
+        nothing. Returns whether the device was taken."""
+        row = device_catalog.device_row(device_id, self._mode(j))
+        if not row.pickable:
+            j.status = f"refused: {row.refusal}"
+            return False
+        self.device = device_id
+        self.view = "roles"
+        j.status = f"device: {row.label} ({row.board_axis})"
+        return True
 
     def feed(self, j: "Journey", line: str) -> None:
-        choices = self._choices(j)
-        if line != "":
-            idx = _index(line, len(choices))
+        if self.view != "roles":
+            if line == "" or line.lower() == self.BACK_KEY:
+                self._back()
+                return
+            if self.view == "arch":
+                browse = self._browse(j)
+                idx = _index(line, len(browse))
+                if idx is None:
+                    j.status = f"unrecognised choice: {line!r} (a NUMBER picks)"
+                    return
+                self.arch = browse[idx][0].id
+                self.view = "family"
+                return
+            if self.view == "family":
+                fams = self._families(j)
+                idx = _index(line, len(fams))
+                if idx is None:
+                    j.status = f"unrecognised choice: {line!r} (a NUMBER picks)"
+                    return
+                self.family = fams[idx][0].id
+                self.view = "device"
+                return
+            rows = self._rows(j)
+            idx = _index(line, len(rows))
             if idx is None:
                 j.status = f"unrecognised choice: {line!r} (a NUMBER picks)"
                 return
-            role, platforms, _label = choices[idx]
-            j.cfg.role = role
-            j.cfg.platform = platforms[0]
+            self.pick_device(j, rows[idx].id)
+            return
+        if line.lower() == self.BROWSE_KEY:
+            self.view = "arch"
+            return
+        choices = self._choices(j)
+        if self.device is None or not choices:
+            row = (device_catalog.device_row(self.device, self._mode(j))
+                   if self.device is not None else None)
+            j.status = ((f"refused: {row.refusal}" if row is not None and row.refusal
+                         else "refused: no device is chosen")
+                        + f" — type {self.BROWSE_KEY} to pick another device")
+            return
+        if line != "":
+            idx = _index(line, len(choices))
+            if idx is None:
+                j.status = (f"unrecognised choice: {line!r} (a NUMBER picks, "
+                            f"{self.BROWSE_KEY} browses devices)")
+                return
+            role = choices[idx][0]
+        else:
+            role = self._shown_role(j)
+        axes = device_catalog.config_axes(self.device)
+        j.cfg.role = role
+        j.cfg.platform = axes["platform"]
+        j.cfg.board = axes["board"]
+        self._committed = self.device
         # the ModePage/RolePage bundle_source rule: standalone bundles the
         # generator source EXCEPT the unaffiliated role (builder hard-conflict).
         if j.cfg.mode == "standalone":
@@ -602,6 +865,11 @@ class WorklistScreen:
     def __init__(self):
         self._rows: list[tuple[str, str, str]] = []   # (role, platform, label)
         self._checked: set[int] = set()
+        # row index -> the board RAM (GB) typed with `ram N GB` (the GUI's RAM column)
+        self._ram: dict[int, str] = {}
+        # row index -> (account name, roles) typed with `who N NAME [ROLE ...]`: the person
+        # who uses a checked desktop row (the GUI's who-uses-it popup and people table)
+        self._people: dict[int, tuple[str, list[str]]] = {}
 
     def enter(self, j: "Journey") -> None:
         allow = j.worklist_role_allow
@@ -615,6 +883,17 @@ class WorklistScreen:
                          if j.worklist is not None
                          and any(e.role == role and e.platform == _p
                                  for e in j.worklist.entries)}
+        prior = ({e.id: e for e in j.worklist.entries} if j.worklist is not None else {})
+        self._ram = {i: prior[entry_id(r, p)].ram_gb
+                     for i, (r, p, _l) in enumerate(self._rows)
+                     if entry_id(r, p) in prior and prior[entry_id(r, p)].ram_gb}
+        # a desktop row staying checked keeps the person it was given (a loaded config's, or
+        # an earlier pass through this screen)
+        self._people = {}
+        for i, (r, p, _l) in enumerate(self._rows):
+            kept = prior.get(entry_id(r, p))
+            if i in self._checked and takes_person(r) and kept is not None and kept.desktop_user:
+                self._people[i] = (kept.desktop_user, list(kept.desktop_user_roles))
 
     def lines(self, j: "Journey") -> list[str]:
         out = ["Pick every image this mesh build produces (a NUMBER toggles):", ""]
@@ -624,19 +903,120 @@ class WorklistScreen:
                           "cloud).")
         for i, (role, platform, label) in enumerate(self._rows, 1):
             mark = "x" if (i - 1) in self._checked else " "
-            out.append(f" [{mark}] {i:2d}. {role}.{platform} — {label}")
+            ram = self._ram.get(i - 1, "")
+            out.append(f" [{mark}] {i:2d}. {role}.{platform} — {label}"
+                       + (f"  [RAM {ram} GB]" if ram else "") + self._who_text(i - 1))
         out.append("")
-        out.append("(Enter = continue with the checked rows)")
+        out.append("(Enter = continue with the checked rows. `ram N GB` sets row N's "
+                   "board RAM — Raspberry Pi / Orange Pi node rows; omnibus needs "
+                   f"{role_vocab.min_ram_gb('omnibus')} or more, backend "
+                   f"{role_vocab.min_ram_gb('backend')}; `ram N -` clears it)")
+        if any(takes_person(role) for role, _p, _l in self._rows):
+            out.append("(A checked desktop is a person's device and needs its user named: "
+                       "`who N NAME [ROLE ...]` makes the account on the mesh's internal "
+                       "domain; `who N -` clears it)")
+            out.append(f"(ROLE: one tier of {'|'.join(PERSON_ROLE_CHOICES)} — user when "
+                       f"none is given — and any grants of {'|'.join(USER_GRANT_CHOICES)})")
         return out
+
+    def _who_text(self, idx: int) -> str:
+        """The person column of a checked desktop row: who uses it, or that nobody is named
+        yet (the GUI's people table, with its "double-click to set the user" placeholder)."""
+        role, _platform, _label = self._rows[idx]
+        if idx not in self._checked or not takes_person(role):
+            return ""
+        if idx not in self._people:
+            return f"  [user not named: who {idx + 1} NAME]"
+        user, roles = self._people[idx]
+        return f"  [used by {user} ({', '.join(roles)})]"
 
     def prompt(self, j: "Journey") -> str:  # noqa: ARG002
         return "worklist> "
 
+    def _feed_ram(self, j: "Journey", line: str) -> None:
+        parts = line.split()
+        idx = _index(parts[1], len(self._rows)) if len(parts) == 3 else None
+        if idx is None:
+            j.status = "usage: ram N GB (row N's board RAM), or ram N - to clear it"
+            return
+        role, platform, _label = self._rows[idx]
+        if not takes_ram(role, platform):
+            j.status = f"row {idx + 1} ({role}.{platform}) takes no board RAM"
+            return
+        value = "" if parts[2] == "-" else parts[2]
+        why = ram_problem(role, platform, value) if value else ""
+        if why:
+            j.status = f"refused: {why}"
+            return
+        if value:
+            self._ram[idx] = value
+        else:
+            self._ram.pop(idx, None)
+        j.status = f"row {idx + 1} {role}.{platform}: RAM {value + ' GB' if value else 'not stated'}"
+
+    def _feed_who(self, j: "Journey", line: str) -> None:
+        """``who N NAME [ROLE ...]``: the window's who-uses-it popup as a command. The
+        name is the allowlist every other surface uses (core.validate), the roles the
+        popup's vocabulary: ONE tier plus any grants, ``user`` when no tier is named."""
+        words = line.split()
+        idx = _index(words[1], len(self._rows)) if len(words) >= 3 else None
+        if idx is None or (words[2] == "-" and len(words) > 3):
+            j.status = ("usage: who N NAME [ROLE ...] (the person who uses desktop row N), "
+                        "or who N - to clear it")
+            return
+        role, platform, _label = self._rows[idx]
+        if not takes_person(role):
+            j.status = f"row {idx + 1} ({role}.{platform}) is a cluster node: it has no person"
+            return
+        if idx not in self._checked:
+            j.status = f"row {idx + 1} ({role}.{platform}) is not checked: type {idx + 1} first"
+            return
+        if words[2] == "-":
+            self._people.pop(idx, None)
+            j.status = f"row {idx + 1} {role}.{platform}: no user named"
+            return
+        try:
+            validate_username(words[2])
+        except ValueError:
+            j.status = f"refused: {words[2]!r} is not an account name — {USERNAME_RULE}"
+            return
+        try:
+            roles = _person_roles(words[3:])
+        except ValueError as exc:
+            j.status = f"refused: {exc}"
+            return
+        self._people[idx] = (words[2], roles)
+        j.status = f"row {idx + 1} {role}.{platform}: used by {words[2]} ({', '.join(roles)})"
+
     def feed(self, j: "Journey", line: str) -> None:
+        if line.startswith("ram ") or line == "ram":
+            self._feed_ram(j, line)
+            return
+        if line.startswith("who ") or line == "who":
+            self._feed_who(j, line)
+            return
         if line == "":
             if not self._checked:
                 j.status = "pick at least one row first (a NUMBER toggles)"
                 return
+            # the person rule, inline (the window's isComplete twin, which keeps Next
+            # disabled): a checked desktop names who uses it — the account and the image's
+            # --person-role both come from the name.
+            for i in sorted(self._checked):
+                role, _platform, _label = self._rows[i]
+                why = person_problem(role, self._people.get(i, ("", []))[0])
+                if why:
+                    j.status = f"row {i + 1}: {why} — type `who {i + 1} NAME`"
+                    return
+            # the RAM rule, inline (the GUI's ram_error twin): an omnibus row on a Pi /
+            # Orange Pi must say how much RAM its board has — the builder refuses it.
+            for i in sorted(self._checked):
+                role, platform, _label = self._rows[i]
+                why = ram_problem(role, platform, self._ram.get(i, ""))
+                if why:
+                    floor = role_vocab.min_ram_gb(role) or 8
+                    j.status = f"row {i + 1}: {why} — type `ram {i + 1} {floor}` (or more)"
+                    return
             # a row staying checked KEEPS everything it carries (#383): the System
             # step's hostname (issue #229), and board / flavor / desktop / encrypt_root
             # / package deltas / infra_services / the desktop person — the GUI
@@ -650,8 +1030,17 @@ class WorklistScreen:
                 if i not in self._checked:
                     continue
                 keep = prior.get(entry_id(role, platform))
-                entries.append(copy.deepcopy(keep) if keep is not None
-                               else WorklistEntry(role=role, platform=platform))
+                entry = (copy.deepcopy(keep) if keep is not None
+                         else WorklistEntry(role=role, platform=platform))
+                entry.ram_gb = self._ram.get(i, "")
+                if takes_person(role):
+                    # rebuilt through the constructor, which derives the tier from the set
+                    # (WorklistEntry.desktop_user_role: do not assign it afterwards)
+                    user, roles = self._people[i]
+                    entry = dataclasses.replace(entry, desktop_user=user,
+                                                desktop_user_roles=list(roles),
+                                                desktop_user_role="")
+                entries.append(entry)
             j.worklist = WorklistConfig(base=j.cfg, entries=entries)
             j.advance()
             return
@@ -661,6 +1050,7 @@ class WorklistScreen:
             return
         if idx in self._checked:
             self._checked.discard(idx)
+            self._people.pop(idx, None)        # an unchecked row's person is forgotten
         else:
             self._checked.add(idx)
 
@@ -832,11 +1222,19 @@ class UsersScreen:
         if j.cfg.users:
             # roles: the FULL set (issue #228), primary first — the GUI RoleCell's
             # checked boxes, joined; a one-role account renders exactly as before.
-            headers = ["#", "username", "domain", "roles", "registration"]
+            # the other sign-in handles (#1107): "google:<email> discord:<name>"
+            headers = ["#", "username", "domain", "roles", "registration",
+                       "other sign-ins"]
             rows = [[str(i), u.username, u.domain, ", ".join(u.roles),
-                     u.registration or "-"]
+                     u.registration or "-",
+                     " ".join(f"{p}:{h}" for p, h in
+                              (getattr(u, "signin_handles", None) or {}).items()) or "-"]
                     for i, u in enumerate(j.cfg.users, 1)]
             out += model.format_table(headers, rows)
+            if any(getattr(u, "signin_handles", None) for u in j.cfg.users):
+                out += ["", SIGNIN_HANDLES_NOT_APPLIED]
+            for u in j.cfg.users:
+                out += [w[:1].upper() + w[1:] + "." for w in user_signin_handle_warnings(u)]
         else:
             out.append("(no user accounts configured)")
         out.append("")
@@ -852,43 +1250,115 @@ class UsersScreen:
 
 
 class BrandingScreen:
-    """Branding assets are pending; the THEMES surface (#63) is real — a screen,
-    not a popup (TUI-appropriate), opened with ``t``."""
+    """Branding assets are pending; the SUPERBRAND step (#654, D8) is real: the
+    drop-down with ``Create a new superbrand`` first and the design, opened with ``s``
+    and offered where the window's Branding page offers it (a mesh; on an unaffiliated
+    image it says why there is nothing to choose).
+
+    The THEMES entry (``t``) is gone (2026-10-21, the operator: "the theme selection
+    should be there instead of where it is now"): a domain's look is chosen in section
+    3 (Look) of that domain's Brand settings on the Domain services step, and the mesh's
+    own look in its own domain's section 3 — the window's Look tab, the same model."""
 
     slug = "branding"
-    title = "Branding & Themes"
+    title = "Branding"
 
     def enter(self, j: "Journey") -> None:  # noqa: ARG002
         return None
 
-    def lines(self, j: "Journey") -> list[str]:  # noqa: ARG002
-        return ["Branding assets (logo/wallpaper/plymouth) are not yet ported "
-                "to the TUI — configure them in the GUI if you need them.",
-                "",
-                "  t. Themes — edit the web login theme (colours, header/footer, "
-                "background effect)",
-                "", "(Enter continues; t opens the Themes screen)"]
+    @staticmethod
+    def _superbrand_offered(j: "Journey") -> bool:
+        return getattr(j.cfg, "mode", "") == "mesh"
+
+    def lines(self, j: "Journey") -> list[str]:
+        out = ["Branding assets (logo/wallpaper/plymouth) are not yet ported "
+               "to the TUI — configure them in the GUI if you need them.",
+               ""]
+        if self._superbrand_offered(j):
+            sb = plain_words.term("superbrand")
+            out += [f"  s. {sb.capitalize()} — which {sb} governs this mesh: "
+                    f"‘Create a new {sb}’, or one you made before; design it",
+                    ""]
+        out += ["  The web sign-in look (themes, colours, header/footer) is chosen per "
+                "domain: section 3 (Look) of each domain's Brand settings on the Domain "
+                "services step; the mesh's own look is its own domain's.",
+                "", "(Enter continues"
+                + ("; s opens the Superbrand step)" if self._superbrand_offered(j)
+                   else ")")]
+        return out
 
     def prompt(self, j: "Journey") -> str:  # noqa: ARG002
         return "branding> "
 
     def feed(self, j: "Journey", line: str) -> None:
-        if line.strip().lower() == "t":
-            from .themes import ThemesScreen
-            j.open_overlay(ThemesScreen())
+        verb = line.strip().lower()
+        if verb == "s" and self._superbrand_offered(j):
+            from .superbrand_step import SuperbrandScreen
+            screen = SuperbrandScreen()
+            screen.enter(j)
+            j.open_overlay(screen)
             return
         j.advance()
 
 
+#: What the command preview shows where a plaintext secret would ride the argv
+#: (``--local-pass``, ``--luks-pass``, ``--user-password``, ``--root-password``): the
+#: GUI's own preview channel prints them as typed, and a terminal's scrollback is no
+#: place for that — the TUI keeps none of them on screen.
+SECRET_SHOWN = "<password: typed at build time, never saved>"
+
+
+def build_projection(j: "Journey") -> tuple[WorklistDriver, list[tuple[str, object]]]:
+    """What the GUI's build would dispatch for this walk, without dispatching it:
+    ``(driver, [(image id, its flat config), ...])``.
+
+    The SAME projection the window's Build step and ``--print-commands`` make: a mesh's
+    own worklist rows, else the one image wrapped as a one-row worklist (what the wizard
+    commits at Build time), each through ``worklist.materialize()`` so the platform and
+    role-class resolvers have run. The driver is a throwaway over the fleet preview's
+    host (a native root builder: the bare command, no sudo, no docker wrapper) and is
+    never run. ``materialize`` prints a one-shot resolver note to stderr, which a screen
+    the terminal UI owns must not write to, so it is read here and dropped (the window's
+    preview drops it too). Raises ValueError for a configuration that cannot be
+    assembled (an unknown platform, two images with one hostname, ...)."""
+    from .fleet import PREVIEW_HOST             # lazy: the Journey builds its screens the same way
+    wl = j.worklist if (j.cfg.mode == "mesh" and j.worklist is not None) \
+        else synthesize(j.cfg)
+    drv = WorklistDriver(j.generator_dir, wl, host=PREVIEW_HOST, backend="native")
+    with contextlib.redirect_stderr(io.StringIO()):
+        images = [(entry.id, cfg) for entry, cfg in drv.materialize()]
+    return drv, images
+
+
+def _secrets_hidden(cfg):
+    """A copy of ``cfg`` whose plaintext secrets (``config.SECRET_FIELDS``) read as
+    :data:`SECRET_SHOWN`, so a command built from it says a flag is there without
+    saying its value. The original is not touched."""
+    shown = copy.copy(cfg)
+    for name in SECRET_FIELDS:
+        if isinstance(getattr(shown, name, None), str) and getattr(shown, name):
+            setattr(shown, name, SECRET_SHOWN)
+    return shown
+
+
 class BuildScreen:
     """The end of the TUI walk: summary + save. The TUI does not RUN builds yet
-    (launch/progress are the GUI's), and says so instead of pretending."""
+    (launch/progress are the GUI's), and says so instead of pretending.
+
+    It is the twin of the window's Review step in what that step TELLS: the gates the
+    build will refuse over (the Domain services step's, the PKI LAN address, and the
+    FieldScope ones ``BuildDriver.preflight`` raises — ``config.scope_violations``, per
+    image), the notes that do not block, and — on ``c`` — the exact command each image
+    will run, for a native root builder, with every secret hidden."""
 
     slug = "build"
     title = "Build"
 
+    def __init__(self) -> None:
+        self._show_command = False
+
     def enter(self, j: "Journey") -> None:  # noqa: ARG002
-        return None
+        self._show_command = False
 
     def lines(self, j: "Journey") -> list[str]:
         cfg = j.cfg
@@ -923,13 +1393,72 @@ class BuildScreen:
             out.append("! the GUI build will refuse this configuration: " + refusal)
             out.append("  Walk the ‘Domain services’ step here (it gives every domain "
                        "its own page) before saving.")
+        # The pki LAN address (core/pki_lan.py): the GUI build's keys step refuses a
+        # mesh without it (WorklistDriver.preflight) — say so before the save.
+        pki_refusal = pki_lan.problem(cfg)
+        if pki_refusal:
+            out.append("")
+            out.append("! the GUI build will refuse this configuration: " + pki_refusal)
+            out.append("  Set it on the Network step here (ip ADDR, then fixed on).")
+        problems, command = self._image_lines(j)
+        out += problems
         out.append("")
         out.append("The TUI does not run builds yet — save this configuration "
                    "and build it in the GUI (python -m hugmesh_studio) or "
                    "headlessly (python -m hugmesh_studio --print-commands).")
+        if cfg.mode == "mesh":
+            # the GUI Build screen's "Save this mesh" strip (core/images_mesh.py): the
+            # mesh these images make, kept in the Saved meshes list as a draft
+            saved = getattr(j, "saved_mesh_id", "")
+            out.append("  saved mesh  " + (saved if saved else "not saved yet"))
+            out.append("")
+            out.append("commands: s PATH=save the config · c=show or hide the build "
+                       "command · m [NAME]=save this mesh to Saved meshes · q=finish")
+            return out + command
         out.append("")
-        out.append("commands: s PATH=save the config · q=finish")
-        return out
+        out.append("commands: s PATH=save the config · c=show or hide the build "
+                   "command · q=finish")
+        return out + command
+
+    def _image_lines(self, j: "Journey") -> tuple[list[str], list[str]]:
+        """``(problems, command)``: what the build of THIS configuration says about each
+        image, per :func:`build_projection`, and the command section ``c`` asked for.
+
+        The problems are whether a command can be assembled at all (the window's "Cannot
+        assemble this build") and the FieldScope refusals and notes
+        (``config.scope_violations`` — the same call, the same words, and the same
+        once-for-all-else-per-image grouping the window's problems pane uses). They sit
+        with the other refusals, above the commands line; the command section goes BELOW
+        it, so a long command pushes nothing the person needs off a short terminal."""
+        try:
+            drv, images = build_projection(j)
+        except ValueError as exc:
+            return ["", "! the GUI build cannot assemble this configuration: " + str(exc)], []
+        out: list[str] = []
+        commands: list[tuple[str, str]] = []
+        failed: list[tuple[str, list[str]]] = []
+        for iid, cfg in images:
+            try:
+                commands.append((iid, drv.command_string(_secrets_hidden(cfg))))
+            except ValueError as exc:
+                failed.append((iid, [str(exc)]))
+        for why in drv._aggregate_per_entry(failed):
+            out += ["", "! the GUI build cannot assemble this configuration: " + why]
+        pairs = [(iid, scope_violations(cfg)) for iid, cfg in images]
+        for refusal in drv._aggregate_per_entry([(i, v[0]) for i, v in pairs]):
+            out += ["", "! the GUI build will refuse this configuration: " + refusal]
+        for note in drv._aggregate_per_entry([(i, v[1]) for i, v in pairs]):
+            out += ["", "note: " + note]
+        shown: list[str] = []
+        if self._show_command and commands:
+            shown += ["", "The command each image runs (for a native root builder; a "
+                      "password, where one rides the command, is hidden):"]
+            for iid, cmd in commands:
+                shown += [f"  {iid}", f"    {cmd}"]
+            if j.cfg.mode == "mesh":
+                shown.append("  (A mesh build also generates each node's KEYS folder "
+                             "first; the GUI's Build step has the box for it.)")
+        return out, shown
 
     def prompt(self, j: "Journey") -> str:  # noqa: ARG002
         return "build> "
@@ -953,13 +1482,33 @@ class BuildScreen:
                 return
             j.status = f"saved to {path}" + ("".join(f"\n! {w}" for w in warnings))
             return
+        if verb.lower() == "m" and j.cfg.mode == "mesh":
+            from ..core import images_mesh
+            res = images_mesh.save(j.generator_dir, j.cfg, j.worklist,
+                                   label=arg.strip(),
+                                   record_id=getattr(j, "saved_mesh_id", "") or "")
+            if res.ok and res.record is not None:
+                j.saved_mesh_id = res.record.id
+            j.status = ("saved mesh: " if res.ok else "mesh not saved: ") + res.message
+            return
+        if verb.lower() == "c" and not arg.strip():
+            self._show_command = not self._show_command
+            return
         if line == "" or verb.lower() in ("q", "quit", "exit"):
             j.done = True
             return
-        j.status = "commands: s PATH=save the config · q=finish"
+        j.status = ("commands: s PATH=save the config · c=show or hide the build "
+                    "command · m [NAME]=save this mesh · q=finish"
+                    if j.cfg.mode == "mesh"
+                    else "commands: s PATH=save the config · c=show or hide the build "
+                         "command · q=finish")
 
 
 # ── the journey itself ──────────────────────────────────────────────────────────────
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def _pick_id(choices, line: str) -> str | None:
     idx = _index(line, len(choices))
     return None if idx is None else choices[idx][0]
@@ -973,6 +1522,34 @@ def _index(line: str, count: int) -> int | None:
     return n - 1 if 1 <= n <= count else None
 
 
+def _person_roles(words) -> list[str]:
+    """The account's roles a ``who`` line names, in the window's who-uses-it vocabulary:
+    ONE tier (``PERSON_ROLE_CHOICES`` — the one value ``--person-role`` bakes into the
+    image; ``user`` when none is named, as the popup's picker always holds one) plus any
+    grants (``USER_GRANT_CHOICES``), canonical order. Raises ValueError with the reason."""
+    given = [w.lower() for w in words]
+    for w in given:
+        if w not in USER_ROLE_CHOICES:
+            raise ValueError(f"unknown role {w!r}: a tier ({'|'.join(PERSON_ROLE_CHOICES)}) "
+                             f"and/or grants ({'|'.join(USER_GRANT_CHOICES)})")
+    tiers = [w for w in dict.fromkeys(given) if w in PERSON_ROLE_CHOICES]
+    if len(tiers) > 1:
+        raise ValueError(f"one tier only ({'|'.join(PERSON_ROLE_CHOICES)}), got "
+                         + ", ".join(tiers))
+    return normalize_user_roles(given if tiers else [*given, "user"])
+
+
+
+def _image_brand_session(j):
+    """The image route's superbrand session for the Domain services screen, with row 0's
+    writers told which worklist rows this flow builds (the egress VPN file is offered
+    only when every image can take it — the Network step's own rule)."""
+    from .superbrand_step import session_for
+    s = session_for(j, "image", j.cfg, j.generator_dir)
+    s.host.mesh_writes().entries = lambda: getattr(getattr(j, "worklist", None),
+                                                   "entries", None)
+    return s
+
 class Journey:
     """The face-independent journey state machine (see the module docstring)."""
 
@@ -985,6 +1562,9 @@ class Journey:
         from .localcloud import LocalCloudScreen
         from .localmesh import LocalMeshScreen
         from .meshemu import MeshEmuScreen
+        from .network_step import NetworkScreen
+        from .domain_ca_keys_step import DomainCAKeysScreen
+        from .desktop_step import DesktopScreen
         from .qemu import QemuScreen
         self.generator_dir = generator_dir
         self.cfg = cfg or ImageConfig()
@@ -1006,11 +1586,14 @@ class Journey:
                       "Add more domains beyond the internal Tailscale root "
                       "domain (public go-live domains this mesh serves)?",
                       "additional_domains"),
-            DomainsScreen(), DomainServicesScreen(),
+            NetworkScreen(), DomainsScreen(), DomainServicesScreen(
+                brand_session_of=_image_brand_session, route="image"),
+            DomainCAKeysScreen(),
             YesNoStep("users_choice", "User accounts",
                       "Configure user accounts for this mesh now?",
                       "configure_users"),
-            UsersScreen(), SystemScreen(), BrandingScreen(), VaultScreen(), BuildScreen(),
+            UsersScreen(), SystemScreen(), BrandingScreen(), VaultScreen(),
+            DesktopScreen(), BuildScreen(),
         ]
         self._screens = {s.slug: s for s in screens}
         # The two EXPERT entry points (#587, decision 71 = A): the GUI reaches its
@@ -1023,7 +1606,8 @@ class Journey:
         for slug, title in _SIDE_FLOW_STUB.items():
             self._screens[slug] = PendingSideFlow(slug, title)
         for slug, title in _PENDING_STEPS.items():
-            self._screens.setdefault(slug, PendingStep(slug, title))
+            step = KeyZipPendingStep if slug == "keyzip" else PendingStep
+            self._screens.setdefault(slug, step(slug, title))
         # "sessions" never renders as a journey screen (the face owns the review),
         # but the registry must still cover EVERY canonical slug — parity-pinned.
         self._screens.setdefault("sessions", PendingStep("sessions", "Sessions"))
@@ -1052,14 +1636,36 @@ class Journey:
     def prompt(self) -> str:
         return self.screen().prompt(self)
 
+    def secret_input(self) -> bool:
+        """True when the NEXT line is a secret (the NVD API key after ``nvd set``):
+        the urwid face masks its Edit, the plain face reads with getpass, and the
+        line goes straight to the screen — no global command (q, local-ai) sees it."""
+        fn = getattr(self.screen(), "secret_input", None)
+        return bool(fn(self)) if callable(fn) else False
+
     def feed(self, line: str) -> None:
         """One input line. Global: q quits the journey — EXCEPT on screens that
         declare ``wants_q`` (overlays and sub-state screens, where q means BACK
         and the screen handles it itself)."""
         self.status = ""
         self.effect = None
-        line = line.strip()
         screen = self.screen()
+        if self.secret_input():
+            screen.feed(self, line)
+            return
+        line = line.strip()
+        if line.lower() == _LOCAL_AI_COMMAND:
+            # global, like q: the Local AI screen opens over whatever screen this is, and
+            # q returns to exactly it (an overlay that was open stays open underneath).
+            # On the Local AI screen itself it is a re-read: never a second screen, and
+            # never the word "local-ai" sent to the model as a question.
+            if isinstance(screen, _LocalAIScreen):
+                screen.reopen()
+                return
+            ai = _LocalAIScreen(generator_dir=self.generator_dir)
+            ai._under = self.overlay
+            self.open_overlay(ai)
+            return
         if line.lower() in ("q", "quit", "exit") and not getattr(
                 screen, "wants_q", False):
             self.done = True
@@ -1072,6 +1678,58 @@ class Journey:
 
     def close_overlay(self) -> None:
         self.overlay = None
+
+    def load_config(self, path: str) -> str:
+        """Open a SAVED CONFIGURATION file — the twin of ``StudioWizard.load_config``
+        (the sessions page's "Load config…"): either a flat single-image config or a
+        worklist envelope, through the one loader both faces share
+        (``worklist.load_any``), so a file the Save config of either face wrote loads on
+        either. It lands on the first screen with every step pre-populated, like
+        :meth:`load_session`; the eventual save is a NEW configuration. Returns "" once
+        loaded (the outcome is on :attr:`status`), or why nothing was — SAID, never
+        raised, and a refusal changes nothing (the file is read before the journey is
+        touched)."""
+        path = (path or "").strip()
+        if not path:
+            return (f"{LOAD_COMMAND} needs the path of a saved configuration "
+                    "(a .json file written by Save config)")
+        path = os.path.abspath(os.path.expanduser(platform_info.unquote_pasted_path(path)))
+        try:
+            base, wl = load_any(path)
+        except Exception as exc:            # noqa: BLE001 — said, not raised (the GUI's rule)
+            return load_problem(path, exc)
+        self.cfg = base
+        self.worklist = wl
+        self.goto(PAGE_ORDER[0])
+        what = (f"a worklist of {len(wl.entries)} image(s)" if wl is not None
+                else f"a {base.mode} image ({base.role})")
+        self.status = (f"loaded {path}: {what} — Start building walks it: Enter on the "
+                       "mode menu keeps its mode (marked *)")
+        return ""
+
+    def load_session(self, s) -> str:
+        """REDO ("edit as new") — the twin of ``StudioWizard.load_session``: a session
+        record's configuration snapshot back into the journey (base + worklist), landing
+        on the first screen with every step pre-populated (Enter on the mode menu keeps
+        the loaded mode — ``mode_enter_choice``); the eventual save is a NEW
+        configuration. Returns "" once loaded, or why nothing was (a fleet run, a
+        snapshot that no longer loads — ``model.redo_refusal``); a refusal changes
+        nothing. The blanked secrets are said, as the GUI's Redo warns about them."""
+        from . import model
+        why = model.redo_refusal(s)
+        if why:
+            return why
+        wl = WorklistConfig.from_dict(s.config)
+        self.cfg = wl.base
+        self.worklist = wl
+        self.goto(PAGE_ORDER[0])
+        said = [f"loaded the configuration of session {s.id} "
+                f"({s.label or 'no label'}) — Start building walks it: Enter on the "
+                "mode menu keeps its mode (marked *)"]
+        said += [f"! {k.replace('_', '-')} was NOT saved (plaintext secret) — re-enter "
+                 "it before building from this config" for k in s.blanked_secrets]
+        self.status = "\n".join(said)
+        return ""
 
     # ── navigation ──────────────────────────────────────────────────────────────
     def goto(self, slug: str) -> None:
@@ -1109,6 +1767,10 @@ class Journey:
                 continue
             if slug == "users" and cfg.mode == "mesh" \
                     and not cfg.configure_users:
+                continue
+            # the Desktop step: walked exactly when the GUI page's applies_to says so
+            # (the SAME core predicate) — a build that makes no desktop skips it
+            if slug == "desktop" and not desktop_step_applies(cfg, self.worklist):
                 continue
             if slug in ("launch", "progress"):
                 continue

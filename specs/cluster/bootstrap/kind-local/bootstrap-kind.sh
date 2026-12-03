@@ -444,8 +444,10 @@ fi
 # ─────────────────────────────────────────────────────────────────────────
 # 1) kind cluster (idempotent)
 # ─────────────────────────────────────────────────────────────────────────
+KIND_REUSED=0
 if kind get clusters 2>/dev/null | grep -x "${CLUSTER_NAME}" >/dev/null; then
   log "kind cluster '${CLUSTER_NAME}' already exists — reusing it"
+  KIND_REUSED=1   # step 1a reads the halt record before anything is applied
 else
   log "Creating kind cluster '${CLUSTER_NAME}' (this checkout mounted read-only for the tokenless local sync path)"
   # The repo mount can only exist if it is declared at CREATE time, and its
@@ -470,6 +472,79 @@ kind export kubeconfig --name "${CLUSTER_NAME}" >/dev/null
 kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
 
 kubectl version >/dev/null 2>&1 || { echo "cluster not reachable after kind create/export" >&2; exit 1; }
+
+# ─────────────────────────────────────────────────────────────────────────
+# 1a) A HALTED CLUSTER IS NOT A REUSABLE ONE (hugmesh-generator#529).
+#
+# `make kind-halt` (scripts/kind-halt.sh) leaves the cluster UP and answering —
+# that is the point of it — so `kind get clusters` names it and the reuse branch
+# above takes it. But every Application has had its auto-sync removed and every
+# mesh Deployment/StatefulSet sits at 0 replicas, so nothing this script applies
+# can converge: the vault-0 wait further down is `|| true`, and the run walks on
+# into a pki chain that needs a Vault that is not there. Nothing said "halted";
+# the operator watched a long bring-up that quietly did not work.
+#
+# The halt record is the authority. kind-halt.sh writes it FIRST, before any
+# patch or scale, so a cluster that is halted — or half-halted by a cancelled
+# halt — carries it. This READS IT DIRECTLY and does not branch on
+# `kind-halt.sh status`'s exit code: that verb has its own census and its own
+# exit vocabulary, and a bring-up must not inherit either one's failure modes.
+#
+# THREE ANSWERS, and only one of them proceeds:
+#   * record present           -> REFUSE, naming `make kind-resume`.
+#   * record absent (NotFound) -> reuse, as before.
+#   * the read FAILED          -> REFUSE. An unreadable record is not an absent
+#                                 one; treating it as absent is exactly the
+#                                 conflation kind-halt.sh's own read_record was
+#                                 broken by once (its B2).
+# NotFound is classified by kubectl itself (`--ignore-not-found`: rc 0, no
+# output), not by grepping error prose — a prose match on "not found" would also
+# swallow `error: context "…" not found`, and fail open on it.
+#
+# Only on the REUSE path: a cluster this run just created cannot carry a record.
+# Placed after the reachability check so a stopped-node zombie keeps its own
+# "cluster not reachable" diagnosis. No override: `make kind-resume` is the way
+# past it, and `make kind-down` is the destructive alternative.
+# ─────────────────────────────────────────────────────────────────────────
+if [ "${KIND_REUSED}" = "1" ]; then
+  _halt_cm="${KIND_HALT_STATE_CONFIGMAP:-hugmesh-kind-halt}"   # same reader as scripts/kind-halt.sh
+  _halt_err="$(mktemp)"
+  _halt_out=""
+  _halt_rc=0
+  _halt_out="$(kubectl --context "kind-${CLUSTER_NAME}" -n "${ARGOCD_NS}" \
+                 get configmap "${_halt_cm}" --ignore-not-found -o name \
+                 --request-timeout=30s 2>"${_halt_err}")" || _halt_rc=$?
+  _halt_why="$(head -n 1 "${_halt_err}" | cut -c1-200)"
+  rm -f "${_halt_err}"
+  if [ "${_halt_rc}" -ne 0 ]; then
+    {
+      echo
+      echo "FATAL: could not read the halt record ${ARGOCD_NS}/${_halt_cm} on kind cluster '${CLUSTER_NAME}' (kubectl exit ${_halt_rc})."
+      echo "  ${_halt_why:-kubectl printed nothing on stderr}"
+      echo "  An unreadable record is NOT an absent one: if this cluster was halted with"
+      echo "  \`make kind-halt\`, its workloads are at 0 replicas and its Applications are"
+      echo "  suspended, and a bring-up over it cannot converge. Refusing rather than guessing."
+      echo "  Check:   make kind-halt-status"
+      echo "  Then, if it IS halted:   make kind-resume   and re-run   make kind-up"
+    } >&2
+    exit 1
+  fi
+  if [ -n "${_halt_out}" ]; then
+    {
+      echo
+      echo "FATAL: kind cluster '${CLUSTER_NAME}' is HALTED — ${ARGOCD_NS}/${_halt_cm} holds a halt record."
+      echo "  \`make kind-halt\` scaled every mesh workload to 0 and suspended ArgoCD auto-sync,"
+      echo "  so nothing this bring-up applies would converge (vault-0 would never schedule)."
+      echo "  Remedy:  make kind-resume      (restores the recorded replicas and auto-sync)"
+      echo "           then re-run  make kind-up"
+      echo "  Inspect: make kind-halt-status"
+      echo "  (\`make kind-down && make kind-up\` also works, but DESTROYS the cluster.)"
+    } >&2
+    exit 1
+  fi
+  log "no halt record (${ARGOCD_NS}/${_halt_cm}) — the reused cluster is not halted"
+  unset _halt_cm _halt_err _halt_out _halt_rc _halt_why
+fi
 
 # ─────────────────────────────────────────────────────────────────────────
 # 1b) EGRESS PREFLIGHT — can anything inside this node reach the outside?
@@ -563,6 +638,84 @@ EGRESSFAIL
     exit 1
   fi
   log "Egress preflight: the node can reach the internet over raw TCP"
+fi
+
+# ─────────────────────────────────────────────────────────────────────────
+# 1c) IN-NODE DNS PREFLIGHT — can the node's OWN resolver resolve a registry?
+#
+# hugmesh-generator#510 (child of #48). On 2026-09-09 argocd-repo-server sat in
+# ImagePullBackOff on quay.io/argoproj/argocd with
+#   dial tcp: lookup quay.io on 172.18.0.1:53: read udp ...: i/o timeout
+# The node's resolver timed out, and every ComparisonError and every
+# Init:ImagePullBackOff after it was downstream of that one fact. The bring-up
+# kept waiting on a cluster that could never pull anything.
+#
+# This runs AFTER the raw-TCP egress preflight above and is the complement of
+# it, not a duplicate: that probe deliberately avoids names (a host that lost its
+# netfilter tables still resolves through docker's host-netns resolver), this one
+# is a name lookup run INSIDE the node, so it uses the node's /etc/resolv.conf
+# and not the host's.
+#
+# FAILS CLOSED. The only way past it is SKIP_NODE_DNS_PREFLIGHT=1, and that
+# prints a banner on stderr every time it is used.
+#   NODE_DNS_PROBE_NAME      name to resolve (default quay.io: the registry whose
+#                            pull failed on 2026-09-09)
+#   NODE_DNS_PROBE_ATTEMPTS  tries before giving up (default 3)
+#   NODE_DNS_PROBE_SLEEP     seconds between tries (default 2)
+# ─────────────────────────────────────────────────────────────────────────
+if [ "${SKIP_NODE_DNS_PREFLIGHT:-0}" = "1" ]; then
+  {
+    echo
+    echo "  !! SKIP_NODE_DNS_PREFLIGHT=1 — the in-node DNS preflight is DISABLED for this run."
+    echo "  !! Nothing has checked that the kind node can resolve a registry name. If it"
+    echo "  !! cannot, image pulls will time out and the bring-up will look like"
+    echo "  !! ImagePullBackOff / ComparisonError downstream (hugmesh-generator#510)."
+    echo
+  } >&2
+else
+  _dns_node="${CLUSTER_NAME}-control-plane"
+  _dns_name="${NODE_DNS_PROBE_NAME:-quay.io}"
+  _dns_tries="${NODE_DNS_PROBE_ATTEMPTS:-3}"
+  _dns_ok=0
+  _dns_i=1
+  while [ "${_dns_i}" -le "${_dns_tries}" ]; do
+    if docker exec "${_dns_node}" timeout 20 getent hosts "${_dns_name}" >/dev/null 2>&1; then
+      _dns_ok=1; break
+    fi
+    if [ "${_dns_i}" -lt "${_dns_tries}" ]; then sleep "${NODE_DNS_PROBE_SLEEP:-2}"; fi
+    _dns_i=$((_dns_i + 1))
+  done
+  if [ "${_dns_ok}" -eq 0 ]; then
+    # `|| true`: this only builds the message, and under `set -euo pipefail` an
+    # unreadable resolv.conf must not kill the script before it can say why.
+    _dns_resolv="$(docker exec "${_dns_node}" cat /etc/resolv.conf 2>/dev/null \
+      | awk '$1 == "nameserver" { print $2 }' | paste -sd, - || true)"
+    cat >&2 <<DNSFAIL
+
+  ✗ The kind node cannot resolve '${_dns_name}' (${_dns_tries} attempt(s), run inside node '${_dns_node}').
+
+    The node's resolver is: ${_dns_resolv:-<could not read nameserver lines from /etc/resolv.conf in the node>}
+
+    Image pulls use the node's resolver, not the host's, so they will fail with
+      dial tcp: lookup ${_dns_name} on <resolver>:53: i/o timeout
+    and every ArgoCD Application and Init container behind them will follow.
+    This is the 2026-09-09 failure (hugmesh-generator#48 / #510).
+
+    Reproduce it by hand:
+      docker exec ${_dns_node} getent hosts ${_dns_name}
+      docker exec ${_dns_node} cat /etc/resolv.conf
+
+    Fix DNS for that resolver, then rebuild the cluster:
+      make kind-down && make kind-up
+
+    To proceed anyway (an air-gapped host with every image already loaded):
+      SKIP_NODE_DNS_PREFLIGHT=1 make kind-up
+    That prints a warning banner on every run.
+
+DNSFAIL
+    exit 1
+  fi
+  log "In-node DNS preflight: node '${_dns_node}' resolves '${_dns_name}'"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -854,6 +1007,86 @@ ensure_repo_access() {
   log "  repoURL -> ${REPO}"
   log "  targetRevision -> ${REV} (git daemon serves committed objects only: a dirty/mid-build tree syncs its last COMMIT — stale but consistent)"
 }
+# ── ArgoCD effects: say why one did not happen, and re-request one that never will ──
+# (hugmesh-generator#657, measured 2026-09-30 on a re-run of `make kind-up`.)
+#
+# The cluster keeps a COPY of the GitHub token in Secret devops/hugmesh-generator-repo.
+# `gh auth login` revokes the token it replaces, so a copy made earlier goes dead while a
+# bootstrap is waiting, and ArgoCD reports it ON THE APPLICATION (ComparisonError ...
+# "authentication required"), not as a failed hook pod. A gate that waits for an EFFECT
+# (pki_int issuing roles) then reports "the hook never succeeded" with no hook to read.
+# These three helpers keep that from reading as a mystery. They READ the Application and,
+# in one case, request a sync through the supported `operation` field; none recreates a
+# hook Job (the owner of that object is ArgoCD: see the pki gate's comment).
+#
+# Deliberately NOT `grep -q` on a pipe below: under `set -o pipefail` a -q match closes
+# the pipe, kubectl dies of SIGPIPE and a FOUND error reports 141. Plain grep drains.
+
+# argocd_credential_rejected: rc 0 when ANY Application reports the authentication
+# ComparisonError of #48 (the credential this cluster holds is dead), else rc 1.
+argocd_credential_rejected() {
+  kubectl -n "${ARGOCD_NS}" get applications --no-headers \
+       -o custom-columns='MSG:.status.conditions[*].message' 2>/dev/null \
+    | grep -Fi 'authentication required' >/dev/null
+}
+
+# require_working_repo_credential <what-is-about-to-wait>: stop BEFORE a long wait when the
+# credential is already dead, with the repair command, instead of burning the wait first.
+require_working_repo_credential() {
+  argocd_credential_rejected || return 0
+  # On a brand-new cluster the error can show for a moment while a just-registered token
+  # reaches the repo-server: only a rejection that PERSISTS stops the run.
+  sleep "${CRED_RECHECK_SLEEP:-10}"
+  argocd_credential_rejected || return 0
+  echo "FATAL: ArgoCD is rejecting the repo credential this cluster holds ('authentication required'), so ${1:-the next wait} cannot succeed." >&2
+  echo "       The cluster keeps a COPY of the token in Secret ${ARGOCD_NS}/hugmesh-generator-repo; every \`gh auth login\` revokes the token it replaced," >&2
+  echo "       which leaves that copy dead. Re-register a live one and re-run:" >&2
+  echo "         ARGOCD_REPO_TOKEN=\"\$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token)\" make kind-up" >&2
+  echo "       (or run from a full clone, where the tokenless local sync needs no token at all)." >&2
+  exit 1
+}
+
+# argocd_app_diagnosis <app>: print the Application's own conditions and last operation
+# (stdout; callers redirect), and say "expired repo credential" in those words when the
+# signature is present.
+argocd_app_diagnosis() {
+  local app="$1" sync phase msg conds
+  sync="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
+  phase="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.operationState.phase}' 2>/dev/null || true)"
+  msg="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.operationState.message}' 2>/dev/null || true)"
+  conds="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"; "}{end}' 2>/dev/null || true)"
+  echo "         Application ${app}: sync=${sync:-unknown}, last operation=${phase:-none}${msg:+ (${msg})}"
+  [ -z "${conds}" ] || echo "         conditions: ${conds}"
+  case "${conds}${msg}" in
+    *"authentication required"*|*"Invalid username or token"*)
+      echo "         => the repo credential this cluster holds has EXPIRED or was revoked (a \`gh auth login\` revokes the token it replaced)."
+      echo "            Repair: ARGOCD_REPO_TOKEN=\"\$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token)\" make kind-up" ;;
+  esac
+}
+
+# argocd_rerun_failed_sync <app>: a hook that failed once is never run again by a
+# re-bootstrap. ArgoCD starts no sync for an Application that is in sync, so when the
+# Application is Synced but its LAST operation is Failed/Error (a PostSync hook that ran
+# while Vault was not yet initialised), the effect it owns will never appear. Request ONE
+# sync through the supported `operation` field and say that it was done. rc 0 only when a
+# sync was requested; rc 1 when nothing needed doing (or an operation is already pending).
+argocd_rerun_failed_sync() {
+  local app="$1" sync phase pending rev
+  pending="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.operation}' 2>/dev/null || true)"
+  [ -z "${pending}" ] || return 1
+  sync="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
+  phase="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.operationState.phase}' 2>/dev/null || true)"
+  [ "${sync}" = "Synced" ] || return 1
+  case "${phase}" in Failed|Error) ;; *) return 1 ;; esac
+  rev="$(kubectl -n "${ARGOCD_NS}" get application "${app}" -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)"
+  [ -n "${rev}" ] || rev="${REV}"
+  log "Application ${app} is Synced but its last operation ${phase}: ArgoCD will not re-run its hook by itself, so requesting one sync (once)"
+  kubectl -n "${ARGOCD_NS}" patch application "${app}" --type merge \
+    -p "{\"operation\":{\"initiatedBy\":{\"username\":\"kind-up-rerun\"},\"sync\":{\"revision\":\"${rev}\",\"syncStrategy\":{\"hook\":{}}}}}" >/dev/null \
+    || { warn "could not request a sync of ${app}"; return 1; }
+  return 0
+}
+
 ensure_repo_access
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -1334,6 +1567,7 @@ wait_for_vault_pod() {
   echo "  Diagnose: kubectl -n ${ARGOCD_NS} get applications; kubectl -n vault get events --sort-by=.lastTimestamp | tail -20" >&2
   return 1
 }
+require_working_repo_credential "the wait for vault-0"
 wait_for_vault_pod || exit 1
 
 VEXEC=(kubectl -n vault exec vault-0 -c vault --)
@@ -1552,6 +1786,8 @@ unset GEN_TOKEN
 # survives ArgoCD deleting and recreating the hook mid-check, and is exactly the
 # precondition the KV seed below actually needs. Waiting on an actor you do not own is
 # a race; waiting on the effect is not.
+require_working_repo_credential "the wait for vault-pki-init's effect"
+argocd_rerun_failed_sync vault-pki || true
 log "Waiting for vault-pki-init's EFFECT (pki_int + issuing roles), not for the Job object"
 pki_ready() {
   local tok
@@ -1572,6 +1808,8 @@ until pki_ready; do
     echo "       read the POD by label instead of the job by name:" >&2
     echo "         kubectl -n vault logs -l job-name=vault-pki-init --tail=50" >&2
     echo "         kubectl -n devops get application vault-pki -o jsonpath='{.status.operationState.message}'" >&2
+    echo "       What the Application itself says:" >&2
+    argocd_app_diagnosis vault-pki >&2
     exit 1
   fi
   sleep 5
@@ -1667,18 +1905,19 @@ SHIM
   wait_job hugmesh-pki casdoor-init 1200 \
     || { warn "casdoor-init did not complete (evidence dumped above)"; exit 1; }
 
-  # Resolve/generate the shared e2e password BEFORE seed-accounts.sh runs (below)
-  # and BEFORE the test-seed-passwords Secret is created (further down): this
-  # kind lane, tests/stack/seed-e2e.sh (compose), and tests/qemu/seed-accounts.sh
-  # standalone (QEMU) are three SEPARATE processes that can each be first to need
-  # a password in a given run, and they must all land on the SAME value. Resolving
-  # it HERE, in this process, means the seed-accounts.sh subprocess below inherits
-  # it via plain env (E2E_PASSWORD is already exported) with no extra plumbing,
-  # and the Secret creation later in this same function sees the same value too.
+  # THIS IS WHERE A KIND RUN STARTS (tests/stack/e2e-password.sh, "WHERE A RUN
+  # STARTS"): mint a NEW shared e2e password BEFORE seed-accounts.sh runs (below)
+  # and BEFORE the test-seed-passwords Secret is created (further down), unless
+  # $E2E_PASSWORD is set (kept) or E2E_PASSWORD_KEEP=1 (reuse the file's value).
+  # Starting it HERE, in this process, means the seed-accounts.sh subprocess
+  # below inherits it via plain env (E2E_PASSWORD is exported) and does not
+  # rotate again, the apply hook reconciles every persona already in a
+  # persisted Casdoor to it (set-password), and the Secret creation later in
+  # this same function sees the same value too.
   # shellcheck source=../../../../tests/stack/e2e-password.sh
   . "${REPO_ROOT}/tests/stack/e2e-password.sh"
-  e2e_password_ensure \
-    || { warn "could not resolve/generate E2E_PASSWORD (see tests/stack/e2e-password.sh)"; exit 1; }
+  e2e_password_start_run \
+    || { warn "could not start this run's E2E_PASSWORD (see tests/stack/e2e-password.sh)"; exit 1; }
 
   log "Seeding e2e identities (seed-accounts.sh --roles) against the kind Casdoor"
   SEED_DIR="$(mktemp -d)"
@@ -1729,7 +1968,7 @@ SHIM
   # test-seed-passwords: the same deterministic-password Secret the in-cluster
   # test Jobs envFrom (optional). Host-side playwright reads the E2E_* env
   # directly, but create it anyway so a later in-cluster runner finds it.
-  # E2E_PASSWORD is the ACTUAL value e2e_password_ensure resolved/generated
+  # E2E_PASSWORD is the ACTUAL value e2e_password_start_run minted (or kept)
   # above (and seed-accounts.sh --roles just seeded into Casdoor with) — never
   # a literal, so this Secret cannot drift from what personas can really log in
   # with.

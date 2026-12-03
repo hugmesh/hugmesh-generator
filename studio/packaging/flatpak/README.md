@@ -6,14 +6,22 @@ builds it on a machine with **no sudo, no apt and no `flatpak-builder` package**
 | File | What it is |
 |---|---|
 | `org.hugmesh.ImageStudio.yml` | The manifest `flatpak-builder` builds. Its source is the whole of `studio/`, so it carries a skip list: without one a stale `build/lib` in a used checkout ships inside the Flatpak (measured). |
-| `python-deps.json` | PySide6 6.8.3 and `tzdata` as pinned wheels (a sha256 each, x86_64 and aarch64). Generated, then committed. The manifest's first module: without it nothing builds. |
+| `python-deps.json` | PySide6 6.11.2 and `tzdata` as pinned wheels (a sha256 each, x86_64 and aarch64). Generated, then committed. The manifest's first module: without it nothing builds. |
 | `org.hugmesh.ImageStudio.desktop`, `.metainfo.xml` | The launcher and the AppStream data. |
 | `../build-flatpak-local.sh` | Builds, exports, installs and smoke-tests the Flatpak locally. |
 | `.gitignore` | Keeps the output of a by-hand build in this directory out of git. |
 
 The release workflow (`.github/workflows/studio-release.yml`, job `flatpak`) builds the
-same manifest on a GitHub runner. `tests/test_flatpak_packaging_files.py` keeps the two
-and the files in this directory from drifting apart.
+same manifest on a GitHub runner, and its twin `flatpak-aarch64` builds it again on
+GitHub's hosted arm64 runner for the `-aarch64.flatpak` bundle (the manifest names no
+architecture; `python-deps.json` carries both wheel sets). `tests/test_flatpak_packaging_files.py`
+keeps the two and the files in this directory from drifting apart, and
+`tests/test_studio_release_signing.py` holds the aarch64 job to the x86_64 one's commands.
+The local script below builds for whatever `flatpak --default-arch` says, so on an ARM64
+host it produces the aarch64 bundle with no option; it has no `--arch` for cross-building
+(a flatpak sandbox cannot run another architecture's binaries through binfmt_misc unless
+the interpreter was registered with the `F` flag, and flatpak-builder would also need the
+aarch64 SDK).
 
 ## Build it here, with no sudo and no apt
 
@@ -79,14 +87,26 @@ its timestamp), so a checksum identifies one build, not the source it came from.
 
 `../../tests/test_flatpak_packaging_files.py` runs the script against a scripted fake
 `flatpak` as well, through all three smoke tests, and holds it to what this page says:
-every call goes to the private directory and none to `--system`, the Builder is granted
+every call goes to the private directory and none to `--system`, and every `flatpak`
+call that reads or changes an installation names `--user` before its first operand (the
+fake answers one that does not with exit 99 and the run fails; a second test reads every
+line of the script for the same rule, including the validator fallback and the re-run
+branches the first run never reaches), the Builder is granted
 that directory and runs with `flatpak-work/` as its working directory and no
 `--state-dir` (see below), the build uses the release workflow's flags, both validators
 run, the build output may not live inside the private directory, a second run against
-the same output directory is refused, and each smoke test refuses what it must: a
-`--print-specs` that prints nothing, blank lines or anything but JSON objects; a Qt check
-that does not report `qt-ok` with PySide6; an install with any of the five files missing
-or with no launcher exported. The test that the script never runs `sudo` or a package
+the same output directory is refused, a run with too little free space stops before it
+installs (14 GiB on a first run, 4 once the runtimes exist), a second run in the same
+directory skips the remote and the toolchain and uninstalls the old app first, the
+validators fall back to the Builder's copies when the host has none, the bundle is
+renamed from its `.partial` name and not copied, nothing in the user's home directory
+changes (a canary file is planted where flatpak keeps the user's own data), and each
+smoke test refuses what it must: a `--print-specs` that prints nothing, blank lines or
+anything but JSON objects; a Qt check that does not report `qt-ok` with PySide6 (the
+script's own python is RUN against a stub Qt, so a wrong binding, a wrong platform, an
+empty grab and a missing data file are each refused by that python and not only by the
+shell's `qt-ok` guard behind it); an install with any of the five files missing or with
+no launcher exported. The test that the script never runs `sudo` or a package
 manager is a static reading of the script, and it reads exactly the forms its own test
 pins: a command behind an environment assignment, a redirection, a prefix such as
 `env`, `timeout`, `coproc`, `busybox` or `unshare` (past the prefix options that take a
@@ -101,7 +121,10 @@ whole for process calls. What it cannot read (a sourced file, a shell or python 
 pipe, a file or a process substitution) it reports instead of passing. Anything else is
 outside it: a program named through a variable, an alias, a program in another language
 (`awk`, `perl`), a command run on another machine (`ssh`), a wrapper it does not know
-(`taskset`, `script`, ...). The test pins a sample of those as outside, expecting no
+(`taskset`, `script`, ...), and what a command does to files (`rm -rf` of the real
+flatpak directory, a write to `~/.bashrc`: the canary in the scripted run catches those
+only on the path that run takes). `pip`, `npm`, `cargo`, `apk` and the other
+package managers, and `nsenter`, are forbidden words like `apt`. The test pins a sample of those as outside, expecting no
 hit, so that the scanner's reach is written down rather than assumed. (Three mutation
 batteries drove this: the first showed each file-reading check could be lost with the
 suite still green; the second put `sudo` into the script's own two spellings and the
@@ -176,7 +199,7 @@ The script proves that route with one cheap command before the long build depend
 |---|---|---|
 | Tooling | `apt-get install flatpak-builder appstream desktop-file-utils` (needs root) | `org.flatpak.Builder` from flathub, into a private directory |
 | Where it builds | inside the checkout, in `studio/packaging/flatpak` | outside it, under `HUGMESH_STUDIO_FLATPAK_OUT` |
-| Validators, runtime, `flatpak build-bundle`, bundle name, checksum | as listed in the workflow | the same calls, the same names |
+| Validators, runtime, `flatpak build-bundle`, bundle name, checksum | as listed in the workflow | the same calls and names, except that the bundle is first written as `<name>.partial` and renamed when whole. `tests/test_flatpak_packaging_files.py` reads the workflow and compares them. |
 | Smoke test | `--print-specs` is not empty | `--print-specs` is JSON; Qt starts with PySide6; launcher and icons exist |
 | Runs when | on a tag or by hand, on GitHub | whenever you run it |
 
@@ -191,6 +214,18 @@ names it.
 
 ## What the packaged app can and cannot do
 
+Measured again on 2026-10-29 on the first `org.kde.Platform//6.11` build (flatpak
+1.18.4, this script, Builder and runtimes already in the private directory): exit 0 in
+238 s, all three smoke tests passing with `qt-ok binding=PySide6 qt=6.11.2
+platform=offscreen`, a 172,794,824-byte bundle; installed from that bundle into an
+empty directory with no remotes (43 s, see "Where the runtime comes from"), `--help`
+and `--print-specs` answered, and the real `StudioShell` window built and drew on the
+offscreen platform (736x736: title, the welcome page's heading, the wizard buttons and
+the dock with its tabs). The welcome page's body painted blank in that grab, and so did
+the 6.8 build's from 2026-10-22 taken the same way, so that is how the page grabs
+offscreen here and not something the runtime move changed. The 2026-09-30 measurements
+below are of the 6.8 build and were not repeated.
+
 Measured on the installed 1.0.0 bundle on 2026-09-30, on a host that has Docker.
 
 It works: the app starts; `--print-specs` prints its JSON; PySide6 6.8.3 loads and
@@ -199,15 +234,49 @@ page rendered to an image); the xcb and Wayland platform plugins both load all t
 libraries (they fail only at "no display", which is what a test with no display should
 see).
 
-It cannot build an image. Inside the sandbox `PATH` is `/app/bin:/usr/bin` and holds no
-`docker`, `kubectl`, `git` or `qemu`, and nothing in the Studio's code calls
-`flatpak-spawn --host`, so it detects no backend even though the host has Docker
-(`default_backend = 'none'`, `has_docker = False`) and the welcome page says "This
-machine can't build images yet ... Detected: OS=linux · x11 · no-docker". The permission
-that would allow it is granted and works (`flatpak-spawn --host which docker` finds
-`/usr/bin/docker` from inside); the application does not use it. Until the Studio wraps
-its host tools with `flatpak-spawn --host`, the Flatpak is a way to configure and
-preview a build, and a build still has to be run from a checkout.
+It could not build an image (up to 0.4.1). Inside the sandbox `PATH` is
+`/app/bin:/usr/bin` and holds no `docker`, `kubectl`, `git` or `qemu`, nothing in the
+Studio called `flatpak-spawn --host`, and the bundle carried none of the generator's
+scripts, so a fresh install stopped at "<home> is not a hugmesh-generator checkout" and,
+given a checkout, said "This machine can't build images yet" on a host running Docker.
+
+### Since the fix: the generator tree and the host route
+
+Two changes, measured on 2026-11-09 by running the changed Studio code inside the
+installed 0.4.1 Flatpak (`flatpak run --system --env=PYTHONPATH=<changed package>`)
+on a Gentoo host with Docker 29.9.0:
+
+* **The bundle carries the generator tree.** `studio/packaging/make_generator_seed.py`
+  writes a `git archive` of the whole repository at the release commit
+  (`generator-seed.tar.gz`, about 40 MB, 3254 files) and its per-file sha256 list
+  (`generator-seed.json`) into `studio/packaging/flatpak/generator-seed/`, which the
+  manifest installs to `/app/share/hugmesh-studio/`. The release workflow and
+  `build-flatpak-local.sh` both write it before `flatpak-builder` runs. On its first
+  start of a release the Studio places it in `~/.local/share/hugmesh-studio/generator`
+  (`core/managed_generator.py`; the real home, never `$XDG_DATA_HOME`, which the sandbox
+  redirects into `~/.var/app`). An upgrade replaces the release's files and deletes the
+  ones it dropped, and never touches a file the release did not ship (`out/`,
+  `keys-out/`, `tests/stack/.env`). An operator's own clone (`$HUGMESH_GENERATOR_DIR`,
+  the working directory, the folder picked in the GUI) still wins. Measured: placed in
+  1.1 s, and the resolved generator dir, `--self-check` and a `docker run -v
+  <managed copy>:/src` from inside the sandbox all worked.
+* **Host tools go through `flatpak-spawn --host`** (`core/flatpak_host.py`, installed
+  at start the way `core/no_console.py` is on Windows): docker, make, git, qemu,
+  kubectl and the generator's scripts run on the host, with the environment passed
+  through `--env-fd` (never on the host command line) and the working directory with
+  `--directory`; `shutil.which` answers from the host; `TMPDIR` points under the real
+  home because the sandbox's /tmp is not the host's. Measured: `detect()` reports
+  `Flatpak · Gentoo · docker · KVM`, `default_backend = 'docker'`.
+
+What stays unavailable from the Flatpak, and the Studio says so where it applies: the
+native (sudo) backend (the askpass helper lives inside the sandbox, and a signal sent to
+`flatpak-spawn` reaches only the first host process, measured), and writing an image to
+a device (no block device nodes, no losetup, no root). A `subprocess` timeout kills
+`flatpak-spawn` with SIGKILL, which cannot be forwarded, so a timed-out host command keeps
+running on the host. `hugmesh-studio --self-check [--json]` reports the state of all of it;
+the release workflow runs it inside the built bundle, and
+`tests/test_flatpak_generator_seed.py` fails a pull request in which the Studio names a
+generator path or make target the seed does not ship.
 
 It is large. The installed app is 675 MB, of which PySide6's wheels are 625 MB (real
 bytes, symlinks not counted twice), and the Python side loads *their* Qt
@@ -237,11 +306,19 @@ work="$(mktemp -d)" && cd "$work"
 python3 -m venv venv && venv/bin/pip install 'requirements-parser<1.0.0,>=0.11.0' packaging
 generator="$FLATPAK_USER_DIR/app/org.flatpak.Builder/x86_64/stable/active/files/bin/flatpak-pip-generator"
 FLATPAK_PIP_GENERATOR_ALLOW_RESTRICTED_MODULES=1 venv/bin/python "$generator" \
-    --runtime=org.kde.Sdk//6.8 \
+    --runtime=org.kde.Sdk//6.11 \
     --prefer-wheels=PySide6,PySide6-Addons,PySide6-Essentials,shiboken6 \
-    --output python-deps 'PySide6==6.8.3' tzdata
+    --output python-deps 'PySide6==6.11.2' tzdata
 cp python-deps.json /path/to/hugmesh-generator/studio/packaging/flatpak/
 ```
+
+The PySide6 version to name is the runtime's own Qt, read from the installed runtime
+and not from memory: `ls "$FLATPAK_USER_DIR"/runtime/org.kde.Platform/x86_64/<branch>/active/files/lib/x86_64-linux-gnu/libQt6Core.so.6.*`
+(6.11 carries `libQt6Core.so.6.11.2`, read 2026-10-29). PyPI must have that exact
+release for the SDK's Python (`flatpak run --command=python3 org.kde.Sdk//<branch> --version`;
+6.11's is 3.13, and the 6.11.2 wheels are `cp310-abi3`, `manylinux_2_34` against the
+runtime's glibc 2.42). If the newest runtime's Qt has no PySide6 release yet, stay on the
+newest branch that does and say so in the manifest.
 
 Set `TMPDIR` to somewhere with a few hundred MB free first: the generator downloads the
 wheels to compute their hashes. Then run `build-flatpak-local.sh` again and read the
@@ -249,12 +326,48 @@ smoke tests.
 
 ## Runtime version
 
-The manifest builds against `org.kde.Platform//6.8`. Flathub flags that branch
-end-of-life (checked 2026-09-30: it still installs; `6.10` and `6.11` are current).
+The manifest builds against `org.kde.Platform//6.11`: the newest KDE branch Flathub
+offers that it does not flag end-of-life. Read it, do not guess it:
+
+```bash
+export FLATPAK_USER_DIR=~/.hugmesh-wt-local/flatpak-studio    # the private directory
+flatpak remote-ls --user flathub --columns=ref | grep -E '^runtime/org\.kde\.(Platform|Sdk)/x86_64/'
+flatpak remote-info --user flathub org.kde.Platform//6.11 | grep -i end-of-life   # nothing = current
+```
+
+On 2026-10-29 that listed `6.10` and `6.11` (no `6.12`), with `6.8` and `6.9` answering
+"End-of-life: We strongly recommend moving to the latest stable version". The bundle
+published as `studio-v0.3.0-beta.1` was built on `6.8` before this move and still needs
+that branch (`docs/STUDIO-INSTALLERS.md` has the one-line install for it).
+
 The release workflow installs the same branch by name, so moving the manifest alone
 would make the job stop at a missing SDK. The test
 `test_runtime_branch_matches_what_the_release_workflow_installs` holds the two together:
-change the manifest, the workflow's install line and `python-deps.json` in one commit.
+change the manifest, the workflow's install line and `python-deps.json` in one commit
+(the recipe above), and the PySide6 pin with them
+(`test_pyside6_is_pinned_to_the_runtimes_qt_minor_release`).
+
+## Where the runtime comes from when a machine has none
+
+`flatpak build-bundle` is run with `--runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo`
+in both the workflow and the script, which writes a `RuntimeRepo` key into the bundle.
+Without it the published beta.1 bundle could not be installed on a host with no Flatpak
+remotes at all: `flatpak install --user ./hugmesh-studio-0.3.0-beta.1-x86_64.flatpak`
+stopped with "requires the runtime org.kde.Platform/x86_64/6.8 which was not found"
+(2026-10-29). With the key, `flatpak install` asks to add that remote to the
+installation the bundle is going into and pulls the runtime before the app. Measured
+the same day with flatpak 1.18.4 and the bundle this script built: into an empty
+private directory with no remotes, `flatpak install --user --noninteractive <bundle>`
+added `flathub`, installed `org.kde.Platform//6.11` (with its locale, the Adwaita style
+and the GL extensions) and the app in 43 s; `--help` and `--print-specs` then ran. The
+key is consulted on every install of the bundle, not only when the runtime is missing:
+with the runtime installed and `flathub` deleted, a non-interactive install added the
+remote again, and an interactive one that answered **n** failed with `Remote "flathub"
+not found`. The key can be read back with libflatpak
+(`Flatpak.BundleRef.new(Gio.File.new_for_path(bundle)).get_runtime_repo_url()`); the
+beta.1 bundle answers `None`. `test_release_bundle_names_where_its_runtime_comes_from`
+pins the workflow line and the scripted run pins the script's. What that means on a
+governed HugMesh desktop is in `docs/STUDIO-INSTALLERS.md`.
 
 ## Not verified
 

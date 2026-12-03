@@ -67,9 +67,13 @@ claims nothing — still hosts the entire surface on it.
 NEW on the bootstrap tab (the operator's other two asks):
   - BRAND — the GUI was strictly less capable than its own CLI: collect_bootstrap()
     never passed ``brand=``, pinning every GUI run to secret/hugmesh/ while
-    ``--brand`` worked fine. The picker lists the real brands/ catalog
-    (discover_brands) and stays editable; validate() DNS-label-gates the slug
-    exactly as gen-keystores.sh does.
+    ``--brand`` worked fine. Since #654 (D8) the brand box is the SUPERBRAND
+    DROP-DOWN (``brand_picker.BrandPicker``): ‘Create a new superbrand’ first and the
+    default, then this configuration's own superbrand, saved designs and the real
+    brands/*.conf profiles; choosing Create opens ``superbrand.SuperbrandStep`` (the
+    design) at the foot of this section. ``self.brand`` keeps the text surface over the
+    brand carrier the session writes; validate() DNS-label-gates the slug exactly as
+    gen-keystores.sh does.
   - SOURCE — where the buildable repo files come from: download/update all repos
     into ./.stack-src (the default; exactly what `make stack-up` has always done,
     now VISIBLE), or an existing tree (STACK_SRC=<dir> + STACK_NO_CLONE=1 so the
@@ -104,6 +108,7 @@ widgets in the same order, with no tab bar in front of them.
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import threading
@@ -115,12 +120,15 @@ from ..qt import Qt, QtCore, QtGui, QtWidgets, Signal
 from .. import console
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from ..flow_layout import flow_box
-from ...core import saved_meshes, vaults
-from ...core.config import IDP_CHOICES, IDP_LABELS, idp_effective_jwks
-from ...core.config import DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN, Domain
+from ...core import brand_look, mesh_controls, plain_words, platform_info, saved_meshes, vaults
+from ...core.config import (IDP_CHOICES, IDP_ISSUER_HINTS, IDP_JWKS_HINTS, IDP_LABELS,
+                            github_org_problem, idp_effective_jwks)
+from ...core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN,
+                            OPTIONAL_SERVICES_CHOICES, Domain)
 from ...core.domain_services import ACTION_MESH_START, gate_reason, record_reviewed
 from ...core.local_mesh_domains import (
-    DOMAIN_NAME_RE, LOCAL_MESH_REMEDY, SAVED_MESH_REMEDY, LocalMeshDomains,
+    DOCKER_SERVICES_NOTE, DOMAIN_NAME_RE, LOCAL_MESH_REMEDY, SAVED_MESH_REMEDY,
+    LocalMeshDomains,
     added_row_problems, bootstrap_domain_records, domains_from_bootstrap,
     own_idp_names, record_walk, reviewed_record_names)
 from ...core.e2e_catalogue import Catalogue, load_catalogue
@@ -128,7 +136,7 @@ from ...core.egress_conf import validate_egress_conf
 from ...core.local_mesh import LocalMeshConfig, LocalMeshNode
 from ...core.local_mesh_bootstrap import (
     LocalMeshBootstrap, LocalMeshBootstrapConfig, _parse_web_locales,
-    discover_brands)
+    MEMBER_DEFAULT_SERVICES)
 from ...core.local_mesh_stages import verb_phases
 from ...core.local_stack_node import (
     LocalStackNode,
@@ -139,23 +147,32 @@ from ...core.local_stack_node import (
 from ...core import mesh_monitor
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
-    describe as local_describe, kind_addon_slugs, local_groups, local_slugs)
+    describe as local_describe, domain_local_slugs, kind_addon_slugs, local_groups,
+    local_slugs, mesh_plane_slugs)
 from ...core.progress_parse import ProgressParser
 from ...core import credentials_truth
 from ...core import kind_seed
+from ...core import mesh_accounts
 from ...core.seeded_credentials import Roster, annotate, load_roster
 from ...core.instance import state_dir
 from ...core.stage_tracker import StageTracker
+from ...tui.localmesh import PUBLIC_NAME_HOME, sync_brand_session
+from ...tui.superbrand_step import CREATE_KEY, MeshWrites, session_for
 from ...core import e2e_environments
 from ._credentials_dialog import CredentialsDialog
 from .domain_services import DomainServicesWidget
-from .domains import DomainsTableWidget
-from ._mesh_monitor_widget import MeshMonitorProbe, MeshMonitorWidget, MeshScaleWorker
+from .domains import DomainsTableWidget, InternalDomainEntry
+from ._mesh_monitor_widget import (MeshDomainWorker, MeshMonitorProbe,
+                                   MeshMonitorWidget, MeshScaleWorker,
+                                   open_in_tor_browser)
 from ._add_user_dialog import AddUserDialog
-from ._saved_meshes_widget import SavedMeshProbe, SavedMeshesWidget
-from ._logintheme import LoginThemeGroup
+from ._code_folders_widget import CodeFoldersWidget
+from ._saved_meshes_widget import (SavedMeshProbe, SavedMeshesWidget,
+                                   native_windows_running_mesh)
 from ._scroll import scrollable
 from ._widgets import _row, collapsible, label_finish_as_exit, own_probe, probe_running
+from .brand_picker import BrandPicker
+from .superbrand import SuperbrandStep
 # The staged view is progress.py's, not a second one: importing its glyph palette and
 # its two formatters is what keeps a stage rendered here byte-identical to the same
 # stage rendered on the image-build screen. Re-declaring {"done": ("✓", "#188038"), …}
@@ -206,14 +223,6 @@ _DEVOPS_DOWN_CONFIRM_TEXT = (
     "Delete it?"
 )
 
-# Per-provider placeholder hints — the SAME endpoint shapes gui/pages/idp.py
-# carries (one picker, two frames: the node wizard page and this bootstrap tab).
-_IDP_ISSUER_HINTS = {
-    "entra": "https://login.microsoftonline.com/<tenant-id>/v2.0",
-    "aws": "https://cognito-idp.<region>.amazonaws.com/<user-pool-id>",
-    "oidc": "https://id.example.org (the token `iss` value, exactly)",
-}
-
 # ── the services table's column grid ────────────────────────────────────────────
 # Symbolic indices (network.py's rule): a test names the column it reads instead of
 # asserting on a magic number, and inserting a column stays one edit. MECH is this
@@ -233,32 +242,83 @@ def _grey_note(text: str) -> "QtWidgets.QLabel":
     return lbl
 
 
-#: What LoginThemeGroup.load() reads when a saved-mesh record carries no theme
-#: inputs: the shipped brand. Keys are ImageConfig's login_* names (the group's
-#: own load/commit contract) — ALL seventeen that commit() writes, because
-#: apply_bootstrap filters the record's form against this dict. Listing only
-#: the eight colour/font keys silently threw away the nine web-chrome inputs on
-#: every Load/Restore (header hidden, header/footer colours, background effect),
-#: derived a different login page, and then reported "every field applied".
-#: Chrome falls back inside load() itself, so "" / False are the shipped page.
-_THEME_FORM_DEFAULTS = {
-    "login_theme_preset": "", "login_theme_mode": "dark",
-    "login_primary_color": "", "login_secondary_color": "",
-    "login_font": "", "login_font_file": "",
-    "login_font_licence": "", "login_font_source": "",
-    "login_header_hidden": False, "login_header_size": "",
-    "login_header_bg": "", "login_header_text": "",
-    "login_footer_hidden": False, "login_footer_size": "",
-    "login_footer_bg": "", "login_footer_text": "",
-    "login_bg_effect": "",
-}
+class _StatusLine(QtWidgets.QLabel):
+    """The page's one status line, which can also be shown in a second place.
+
+    With the bottom panel, the status line sits on the panel's Mesh run tab while the
+    buttons that write to it sit on the Local mesh tab, so a refused press would say
+    why on a tab nobody is looking at. Every text this line gets is copied to its
+    mirrors (the line just above the Actions buttons), so the reason is written next
+    to the button that was pressed. A mirror shows itself only while the panel holds
+    the actions and there is something to say; see LocalMeshPage._sync_action_status.
+
+    The node probe writes through :meth:`set_probe`, never :meth:`setText`: its
+    "Status: …" line lands a few seconds after page entry and after every verb, and
+    as a plain setText it erased the WSL2 refusal or the verb's FAILED line (with
+    its saved-log path) before anyone read it. A probe line is shown UNDER the last
+    message instead, which stays until the next press writes a new one.
+    """
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self._mirrors: list = []
+        self.on_text = None                       # the page's hook, called after each set
+        self._held = text                         # the last message (not a probe line)
+
+    def add_mirror(self, label: "QtWidgets.QLabel") -> None:
+        self._mirrors.append(label)
+        label.setText(self.text())
+
+    def setText(self, text) -> None:              # noqa: N802 (Qt)
+        self._held = text
+        self._show(text)
+
+    def set_probe(self, text: str) -> None:
+        """The node-status line: below the held message, never instead of it."""
+        held = self._held
+        self._show(f"{held}\n{text}" if held else text)
+
+    def _show(self, text) -> None:
+        super().setText(text)
+        for m in self._mirrors:
+            try:
+                m.setText(text)
+            except RuntimeError:                  # a mirror deleted at teardown
+                pass
+        hook = self.on_text
+        if hook is not None:
+            try:
+                hook()
+            except Exception:                     # noqa: BLE001 — a status line never raises
+                pass
 
 
-_IDP_JWKS_HINTS = {
-    "entra": "empty = <issuer>/discovery/v2.0/keys",
-    "aws": "empty = <issuer>/.well-known/jwks.json",
-    "oidc": "empty = <issuer>/.well-known/jwks",
-}
+def _migrated_services(cfg: LocalMeshBootstrapConfig) -> LocalMeshBootstrapConfig:
+    """A copy of ``cfg`` whose domain services are on its domain rows: the domain
+    slugs of ``services`` move into the rows (``_migrate_domain_services``, the loader's
+    own migration), and a record with no selection but the legacy ``social`` flag (a
+    CLI-made record) gives Matrix to the mesh's own domain the same way. Mesh-plane
+    slugs and ``services is None`` ("no picker was used") are kept as they are."""
+    out = dataclasses.replace(cfg, domains=tuple(dict(r) for r in (cfg.domains or ())))
+    if out.services is None and out.social:
+        out.services = ("tuwunel",)
+        out._migrate_domain_services()
+        out.services = None if not out.services else out.services
+    else:
+        out._migrate_domain_services()
+    return out
+
+
+#: The Docker route's mesh-wide services step, renamed when the "Local services" pick
+#: was retired (2026-10-21): what is left on it is the mesh's own infrastructure.
+MESH_INFRA_TITLE = "The mesh's own infrastructure (chosen once for the whole mesh)"
+
+#: The Domains step's prod line while row 0 (the public apex) is blank. Shown on ENTRY
+#: and kept live as row 0 is typed (GUI-21): it used to be written only by the step's
+#: own Next, which then moved on, so nobody saw it until the plan's BLOCKERS.
+PROD_APEX_NOTE = ("A prod mesh needs its public apex domain in the first row — the "
+                  "minted issuer and superadmin align with it. The mesh cannot "
+                  "start without it.")
 
 
 class _StatusProbe(QtCore.QThread):
@@ -439,7 +499,10 @@ class _MeshWorker(QtCore.QThread):
 
                 ok, out = self._fn(_emit, self.cancel)
                 if not ok and emitted == 0 and out:
-                    for ln in str(out).splitlines():
+                    # A verb may return its reason as a LIST of lines (m2_bootstrap's
+                    # refusal does); str() of that printed a Python list repr.
+                    lines = out if isinstance(out, (list, tuple)) else [out]
+                    for ln in (s for item in lines for s in str(item).splitlines()):
                         self.line.emit(ln)
             else:
                 ok, out = self._fn()
@@ -528,7 +591,124 @@ class _StageRun:
         return max((self.t_end if self.t_end is not None else now) - self.t_start, 0.0)
 
 
+class _BrandId(QtCore.QObject):
+    """The brand id this page reads and writes as TEXT — what the editable ``Brand`` box
+    was (#654, D8). ``collect_bootstrap``, the plan, the saved-mesh round trip and
+    ``tests/test_local_mesh_source_axis.py`` all say ``self.brand.currentText()`` and
+    ``setCurrentText``; the drop-down that replaced the box keeps that surface so none of
+    them changes, and the value lives in ONE place, the page's brand carrier."""
+
+    currentTextChanged = Signal(str)
+
+    def __init__(self, page: "LocalMeshPage"):
+        super().__init__(page)
+        self._page = page
+
+    def currentText(self) -> str:
+        return self._page._brand_boot.brand
+
+    def setCurrentText(self, text: str) -> None:
+        self._page._set_brand_id(text)
+
+
+
+class _LocalMeshWrites(MeshWrites):
+    """Row 0 of the Docker route's Domain services step writes the mesh's own sign-in,
+    Tor and egress into THIS page's controls — the Identity provider fields, the Mesh
+    infrastructure step's ``tor`` and ``egress-vpn`` ticks and the egress provider file —
+    which are what the start collects (``collect_bootstrap``). One home: the step and
+    row 0 always show the same value. Programmatic ``setChecked`` fires no ``clicked``,
+    so no file dialog opens; the provider file is checked the way the tick's own
+    handler checks it (``validate_egress_conf``), inline."""
+
+    signin_refusal = tor_refusal = egress_refusal = ""
+    vpn_where = ("a local mesh joins its VPN only in production: the environment "
+                 "choice (test or production) on this route decides it")
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+
+    def signin(self):
+        p = self.page
+        idp = p.selected_idp()
+        ext = idp != "casdoor"
+        return (idp, p.idp_issuer.text().strip() if ext else "",
+                p.idp_client_id.text().strip() if ext else "",
+                p.idp_jwks.text().strip() if ext else "")
+
+    def set_signin(self, idp, issuer="", client_id="", jwks=""):
+        from ...tui.superbrand_step import _signin_problems
+        problems, vals = _signin_problems(idp, issuer, client_id, jwks)
+        if problems:
+            return problems
+        p = self.page
+        p.idp.setCurrentIndex(max(0, p.idp.findData(vals[0])))
+        p.idp_issuer.setText(vals[1])
+        p.idp_client_id.setText(vals[2])
+        p.idp_jwks.setText(vals[3])
+        return self._refresh()
+
+    def tor(self):
+        box = self.page.service_boxes.get("tor")
+        return bool(box is not None and box.isChecked())
+
+    def set_tor(self, on):
+        box = self.page.service_boxes.get("tor")
+        if box is None:
+            return ["this mesh has no Tor service to turn on"]
+        box.setChecked(bool(on))
+        return self._refresh()
+
+    def egress(self):
+        p = self.page
+        box = p.service_boxes.get("egress-vpn")
+        if box is not None and box.isChecked() and p._egress_vpn_conf:
+            return ("vpn", p._egress_vpn_conf)
+        return ("direct", "")
+
+    def set_egress(self, mode, conf=""):
+        from ...tui.superbrand_step import _egress_shape
+        problems = _egress_shape(mode, conf)
+        if problems:
+            return problems
+        p = self.page
+        box = p.service_boxes.get("egress-vpn")
+        if box is None:
+            return ["this mesh has no egress VPN service"]
+        if mode == "direct":
+            box.setChecked(False)
+            p._egress_vpn_conf = ""
+            p.egress_note.setVisible(False)
+            return self._refresh()
+        kind, err = validate_egress_conf(conf.strip())
+        if err:
+            return [err]
+        p._egress_vpn_conf = conf.strip()
+        box.setChecked(True)
+        p.egress_note.setStyleSheet("color: gray;")
+        p.egress_note.setText(
+            f"Egress VPN config: {os.path.basename(conf.strip())} ({kind}).")
+        p.egress_note.setVisible(True)
+        return self._refresh()
+
+    def _refresh(self):
+        refresh = getattr(self.page, "_refresh_plan", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:                   # noqa: BLE001 — a screen never raises
+                pass
+        return self._done()
+
 class LocalMeshPage(QtWidgets.QWizardPage):
+    #: The subtitle once the bottom panel holds the actions, the stages and the table.
+    #: Two lines at most — the wizard header clips the rest mid-sentence (GUI-14).
+    DOCKED_SUBTITLE = (
+        "Press 'Generate & start' on the panel's Local mesh tab (at the bottom) to bring "
+        "the mesh up; its Mesh run tab reports progress. Exit closes the Studio; the mesh "
+        "keeps running.")
+
     def __init__(self, wiz):
         super().__init__()
         self.wiz = wiz
@@ -541,6 +721,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # steps, and a saved-mesh Start on a flow that never opened the step, keep
         # passing the gate exactly as before).
         self.mesh_domains = LocalMeshDomains()
+        #: The parts the bottom panel (gui/_local_ai_dock.py) holds; see take_section.
+        self._docked: set = set()
+        self._dock_reveal = None
+        # THE BRAND CARRIER (#654, D8): the one bootstrap configuration the superbrand
+        # session (tui/superbrand_step.py) reads and writes, so the picker, the design
+        # and the text screens all drive one model. It holds only what the session owns:
+        # the brand id and the superbrand block. ``collect_bootstrap`` takes exactly
+        # those two from it and everything else from the page's own controls, so there
+        # is one writer for each field. REPLACED, never edited in place, when a saved
+        # mesh is applied (the session belongs to the configuration object it was made
+        # for).
+        self._brand_boot = LocalMeshBootstrapConfig()
+        self._brand_mounted = False
+        self._brand_busy = False
+        #: a central sign-in address a SAVED MESH carried (a choice, kept); every other
+        #: address is derived from the environment and the domain and re-derived
+        self._brand_explicit_signin = ""
+        self._brand_file_note = ""       # why the last record-file save was refused ("" = none)
         # THE CONTROLLER HANDLE. Every local-mesh step page (LocalMeshChoicePage and
         # the _LocalMeshStep subclasses at the bottom of this module) finds this page
         # here, and only at initializePage time — so the wizard may construct the steps
@@ -552,13 +750,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             wiz.localmesh_page = self
         except Exception:                    # noqa: BLE001 — read-only host shim
             pass
-        # Users added via the Add-user verb THIS session, as seeder specs
-        # ("name:ROLES:PW_ENV"). The FULL list rides every Add-user re-seed:
-        # apply-systems-roles.sh writes EXACT role member sets, so a spec that
-        # drops out of a later render loses its role memberships.
-        self._added_user_specs: list[str] = []
+        # a password the Add-user apply generated, for the status line once (never
+        # the log); cleared as soon as it is shown
+        self._add_user_secret = ""
         self._running = False
         self._running_label = ""
+        # Generate && start pressed from a page outside the local-mesh steps (the panel
+        # makes the button reachable from every page): the first press only arms it.
+        self._start_armed = 0
         # apply_bootstrap() in flight: _refresh_plan returns early so the plan
         # preview re-renders ONCE at the end, not once per setter (ask C).
         self._applying_bootstrap = False
@@ -570,11 +769,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "the running stack has not been checked yet — the readiness probe has "
             "not reported."]
         self.setTitle("Bring-up and monitor")
-        self.setSubTitle("Everything is chosen. Press 'Generate && start' to mint the "
-                         "credentials and bring the mesh up on THIS machine; the "
-                         "stages and the running-mesh table below report what happens. "
-                         "This is the end of this path: Exit closes the Studio; the "
-                         "mesh keeps running in Docker.")
+        # Two lines at most — the wizard header clips the rest mid-sentence (GUI-14).
+        self.setSubTitle("Press 'Generate && start' to bring the mesh up on THIS "
+                         "machine; the stages and table below report what happens. "
+                         "Exit closes the Studio; the mesh keeps running in Docker.")
         self.setFinalPage(True)
         # Pressing the final button here does nothing but close the Studio — no
         # build, no apply, no write, no state commit — so it says so (_widgets:
@@ -624,9 +822,13 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.run_view = QtWidgets.QWidget()
         run_lay = QtWidgets.QVBoxLayout(self.run_view)
         run_lay.setContentsMargins(0, 0, 0, 0)
-        self.status = QtWidgets.QLabel("")
+        self.status = _StatusLine("")
         self.status.setWordWrap(True)
         run_lay.addWidget(self.status)
+        # its copy above the Actions buttons (built earlier, in the bring-up section)
+        if getattr(self, "action_status", None) is not None:
+            self.status.add_mirror(self.action_status)
+        self.status.on_text = self._sync_action_status
 
         # ── STAGED VIEW: stage tree above, the SAME single log below ─────────────────
         # The flat scrolling log this replaces was the operator's complaint: an hour-long
@@ -777,6 +979,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # Run the gate ONCE now that every widget it touches exists, so
         # 'Generate & start' is armed (and carries its tooltip) from first paint.
         self._sync_boot_gate()
+        # …and the teardown verbs greyed with the WSL2 sentence on native Windows.
+        self._sync_native_windows_gate()
         # Saved meshes (ask C): the last `_mesh_up` the table was re-probed for —
         # a verb that changes what is on disk (stop, clean, start) flips it, and
         # that flip is what re-checks every row's "Restores as" off-thread.
@@ -813,6 +1017,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.take_section("bringup", self._body)
         self.take_section("run", self._body)
         self._hide_stepped_sections()
+        # the standalone dialog hosts every section on this page and has no Environment
+        # step to give the brand drop-down its session; a wizard's step does it itself
+        # and this repeat is cheap and safe
+        self.mount_brand()
         self._refresh_status()
         self._refresh_plan()
         # ENTERING THE PAGE MUST TELL YOU WHAT IS ALREADY RUNNING. The stage tree
@@ -828,6 +1036,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # The monitor adds NO probe here: its first snapshot rides _on_mesh_state's
         # slot, which keeps "entering the page returns immediately" provable.
         self._sync_monitor_gate()
+        # Arriving at the bring-up step opens the bottom panel on the actions, which now
+        # live there (a no-op without a panel).
+        if "actions" in self._docked:
+            self._reveal_in_dock("mesh")
 
     # ── section plumbing ────────────────────────────────────────────────────────
     def _stepped_sections(self) -> set:
@@ -858,7 +1070,79 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             if sec is not None and sec.parentWidget() is host:
                 sec.setVisible(False)
 
-    def take_section(self, key: str, layout) -> "QtWidgets.QWidget | None":
+    def _claimable(self, key: str) -> "QtWidgets.QWidget | None":
+        """The widget behind a claim key: a section, or one of the three parts the
+        bottom panel takes ("actions", "monitor", "run")."""
+        parts = {"run": getattr(self, "run_view", None),
+                 "actions": getattr(self, "actions_box", None),
+                 "monitor": getattr(self, "monitor_section", None)}
+        return parts[key] if key in parts else self.sections.get(key)
+
+    def docked_parts(self) -> tuple:
+        """The parts the bottom panel holds (empty without a panel)."""
+        return tuple(self._docked)
+
+    def _reveal_in_dock(self, tab: str) -> None:
+        """Ask the bottom panel to open on ``tab`` (no-op without a panel)."""
+        reveal = getattr(self, "_dock_reveal", None)
+        if reveal is not None:
+            try:
+                reveal(tab)
+            except Exception:                    # noqa: BLE001 — a panel must not break the page
+                pass
+
+    def _sync_action_status(self) -> None:
+        """Show the status line's copy above the Actions buttons while the panel holds
+        them and there is something to say; keep it in view in the panel's scroll."""
+        mirror = getattr(self, "action_status", None)
+        if mirror is None:
+            return
+        show = "actions" in self._docked and bool(mirror.text().strip())
+        mirror.setVisible(show)
+        if show and mirror.isVisible():
+            w = mirror.parentWidget()
+            while w is not None and not isinstance(w, QtWidgets.QScrollArea):
+                w = w.parentWidget()
+            if w is not None:
+                w.ensureWidgetVisible(mirror, 0, 0)
+
+    def _refuse(self, text: str) -> None:
+        """Say why a press did nothing, WHERE THE PERSON CAN SEE IT.
+
+        The text goes to the status line (and its copy above the Actions buttons). In a
+        Studio window both of those live in the bottom panel; when neither is on screen
+        (the panel is folded, or the press came from a page or another tab: a saved
+        mesh's Start on the review step, the join step's Start, a pod row's Open), the
+        panel opens on its Mesh run tab, where the status line is. Without a panel
+        (LocalMeshDialog) the status line is on this page and nothing else happens.
+        A verb that STARTS needs none of this: the panel opens on the run by itself."""
+        self.status.setText(text)
+        if "run" not in self._docked:
+            return
+        mirror = getattr(self, "action_status", None)
+        if self.status.isVisible() or (mirror is not None and mirror.isVisible()):
+            return
+        self._reveal_in_dock("run")
+
+    def attach_dock(self, reveal, tall=None) -> None:
+        """Called by the bottom panel once it holds this page's parts: ``reveal(tab)``
+        opens it on a tab, ``tall(on)`` lets it take most of the window while this
+        page (which then has nothing else to show) is on screen. Shows the note that
+        says where the parts went."""
+        self._dock_reveal = reveal
+        self._dock_tall = tall
+        self.dock_note.setVisible(bool(self._docked))
+        self._sync_action_status()
+        if self._docked and self.subTitle() != self.DOCKED_SUBTITLE:
+            self.setSubTitle(self.DOCKED_SUBTITLE)
+        if self._docked and not getattr(self, "_dock_stretch", False):
+            # the run view used to take this page's spare height (stretch 1); with it in
+            # the panel, a trailing stretch keeps the note at the top instead of floating
+            # in the middle of an empty page
+            self._body.addStretch(1)
+            self._dock_stretch = True
+
+    def take_section(self, key: str, layout, *, dock: bool = False) -> "QtWidgets.QWidget | None":
         """Move section ``key`` into ``layout`` and return it (None for an unknown key).
 
         Adding a widget to a layout re-parents it, so this IS the move — there is no
@@ -871,11 +1155,17 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         page adds one so its content sits at the top), and at the end otherwise (this
         page's own body, where the run view must stay last).
         """
-        w = self.run_view if key == "run" else self.sections.get(key)
+        w = self._claimable(key)
         if w is None:
             return None
         host = layout.parentWidget()
         if host is not None and w.parentWidget() is host:
+            return w
+        # THE BOTTOM PANEL'S CLAIM IS FINAL. Every page that used to claim the run view
+        # (this one, the join step, the review step) still calls take_section on every
+        # show; once the panel holds a part, those calls leave it where it is, or the
+        # panel would lose its log each time a page was shown.
+        if key in self._docked and not dock:
             return w
         idx = layout.count()
         for i in range(layout.count()):
@@ -884,7 +1174,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 break
         # stretch 1 for the run view only: the staged tree + log is the one block that
         # should absorb a step page's spare height.
-        layout.insertWidget(idx, w, 1 if key == "run" else 0)
+        layout.insertWidget(idx, w, 1 if key in ("run", "monitor") else 0)
+        if dock:
+            self._docked.add(key)
         # setParent() hides a widget; a section that has been moved must be shown
         # again. The blocks INSIDE it keep their own visibility (prod_group's
         # test/prod toggle, every Collapsible's fold) — those are children, untouched.
@@ -977,17 +1269,31 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         envcol.addWidget(self.env_prod)
         lay.addWidget(_row("Environment", self._wrap(envcol)))
 
-        # BRAND — the real catalog + an editable slug. Fixes the GUI-narrower-than-
-        # CLI bug: collect_bootstrap() used to omit brand=, pinning every GUI run to
-        # secret/hugmesh/ and the wrong <brand>-pki superadmin lookup.
-        self.brand = QtWidgets.QComboBox()
-        self.brand.setEditable(True)
-        self.brand.addItems(discover_brands(self.generator_dir))
-        self.brand.setToolTip(
-            "The Vault base path segment (secret/<brand>/) AND the profile selector "
-            "(brands/<brand>.conf, sourced by gen-cluster-secrets.sh when present). "
-            "Must be a DNS label — the same gate gen-keystores.sh applies.")
-        lay.addWidget(_row("Brand", self.brand))
+        # BRAND — the superbrand drop-down (#654, D8) where the editable slug box was.
+        # ‘Create a new superbrand’ is the first item and the default; then this
+        # configuration's own superbrand, the saved designs and the real brands/*.conf
+        # profiles (the old box's catalogue, discover_brands, is the profile half). The
+        # slug the old box fixed (collect_bootstrap() used to omit brand=, pinning every
+        # GUI run to secret/hugmesh/) is still collected: ``self.brand`` keeps the text
+        # surface and reads the carrier the picker writes. The design itself is the last
+        # block of this section, below.
+        self.brand = _BrandId(self)
+        self.brand_picker = BrandPicker()
+        sb = plain_words.term("superbrand")
+        self.brand_picker.setToolTip(
+            f"Which {sb} governs this mesh. A brand's id is also the Vault base "
+            "path segment (secret/<id>/) AND the profile selector (brands/<id>.conf, "
+            "sourced by gen-cluster-secrets.sh when present): it must be a DNS label — "
+            "the same gate gen-keystores.sh applies.")
+        lay.addWidget(self.brand_picker)
+        # one plain sentence when the drop-down or the design could not do what was asked
+        # (the page used to print a traceback to the terminal and carry on half-drawn)
+        self.brand_error = QtWidgets.QLabel("")
+        self.brand_error.setObjectName("brand_error")
+        self.brand_error.setWordWrap(True)
+        self.brand_error.setStyleSheet("color: #b00020;")
+        self.brand_error.setVisible(False)
+        lay.addWidget(self.brand_error)
         self.brand_note = QtWidgets.QLabel("")
         self.brand_note.setWordWrap(True)
         self.brand_note.setStyleSheet("color: gray;")
@@ -1003,6 +1309,27 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "The platform superadmin login to mint. Its password is generated fresh "
             "and written ONLY to the offline secrets bundle — never shown here.")
         lay.addWidget(_row("Superadmin", self.superadmin))
+
+        # ‘DESIGN YOUR SUPERBRAND’ (#654, D8): the design the drop-down's ‘Create a new
+        # superbrand’ opens, drawn under the rest of this section so the environment
+        # and the account stay where they always were. It is the same step the image
+        # route's Branding page hosts, over the session of THIS route. The design is
+        # shown only while one is open (a created superbrand, or ‘Change it’ on an
+        # existing one); an existing choice shows its read-only summary in the picker.
+        self.superbrand_design = SuperbrandStep(route="docker", with_picker=False)
+        lay.addWidget(self.superbrand_design)
+        self.brand_effect_note = QtWidgets.QLabel(
+            "What this saves: the design goes into the mesh's brand record and the plan on "
+            "the review step. Its look is chosen on the ‘Look’ tab of this mesh's own "
+            "domain (the ‘Domain services’ step), and that look is what this Docker "
+            "mesh's sign-in page shows.")
+        self.brand_effect_note.setObjectName("brand_effect_note")
+        self.brand_effect_note.setWordWrap(True)
+        self.brand_effect_note.setStyleSheet("color: gray;")
+        lay.addWidget(self.brand_effect_note)
+        self.brand_picker.designing_changed.connect(self.superbrand_design.refresh)
+        self.brand_picker.designing_changed.connect(self._brand_changed)
+        self.superbrand_design.changed.connect(self._brand_changed)
         lay.addStretch(1)
         return w
 
@@ -1012,20 +1339,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         self.domains_help = QtWidgets.QLabel(
-            "Row 0 is this mesh's OWN domain: on a test mesh the brand-default apex "
-            "(fixed — a test mesh publishes nothing), on a prod mesh the public apex, "
+            "The first row is this mesh's OWN domain: on a test mesh the brand-default "
+            "apex (fixed — a test mesh publishes nothing), on a prod mesh the public apex, "
             "typed here (it is what the minted issuer and superadmin align with; the "
             "Mesh overlay step shows it read-only). Add every OTHER domain this mesh "
-            "serves below. ‘Sign-in’ = which Casdoor serves that domain: Superdomain "
-            "(the mesh's central one) or Own (a Casdoor instance of its own is brought "
-            "up beside the central one — host ports 8001, 8002, … in row order). "
-            "‘Optional services’ is READ-ONLY here: every domain — this row 0 "
+            "serves below. ‘Sign-in’ = Superdomain (the mesh's central sign-in) or Own "
+            "(its own: by default a Casdoor of its own beside the central one — host "
+            "ports 8001, 8002, … in row order — or its own Entra, Cognito or OIDC "
+            "provider, chosen on the domain's Identity tab on the next step). "
+            "‘Optional services’ is READ-ONLY here: every domain — the first row "
             "included — gets its own page on the ‘Domain services’ step that follows, "
             "and a mesh start refuses while any domain here has never been through "
             "it, naming the domain.")
         self.domains_help.setWordWrap(True)
         self.domains_help.setStyleSheet("color: gray;")
         lay.addWidget(self.domains_help)
+        # the internal domain's own entry, above the table (prod only)
+        self.internal_entry = InternalDomainEntry()
+        lay.addWidget(self.internal_entry)
         self.domains_table = DomainsTableWidget(
             cfg=lambda: self.mesh_domains,
             own_name_editable=lambda: self.env_prod.isChecked())
@@ -1036,6 +1367,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.domains_note.setStyleSheet("color: #c62828;")
         self.domains_note.setVisible(False)
         lay.addWidget(self.domains_note)
+        #: the refusals the step's last Next found (``_commit_domains``); the prod
+        #: apex line is NOT stored — ``_render_domains_note`` reads it live
+        self._domains_problems: list[str] = []
         return w
 
     def _build_domain_services_section(self) -> QtWidgets.QWidget:
@@ -1049,10 +1383,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # says so rather than leaving the column looking broken.
         self.domain_services = DomainServicesWidget(
             scope_cfg=None, entries=None,
-            lane_note=("ON THIS LOCAL DOCKER MESH: the per-domain selection is "
-                       "recorded with the mesh (and shown in the plan) — it is NOT "
-                       "what decides which compose profiles come up; the mesh-wide "
-                       "‘Services’ step two steps on is."))
+            lane_note=DOCKER_SERVICES_NOTE,
+            # each domain's Brand settings tabs (Identity, Look, Services, Ways) over
+            # this route's superbrand session; row 0's Look tab is the mesh's own look
+            brand_session=self.brand_session, route="docker",
+            # the Ways tab's button opens the Go-Live wizard from this checkout
+            generator_dir=self.generator_dir)
         lay.addWidget(self.domain_services)
         return w
 
@@ -1065,6 +1401,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if self.env_prod.isChecked():
             return typed
         return typed or LocalMeshBootstrapConfig().resolved_domain()
+
+    def _internal_root_name(self) -> str:
+        """The internal root name the Domains step shows as the internal domain's own
+        entry: a PROD mesh only ("" on a test mesh, which publishes nothing). It is the
+        superbrand's internal root, which every node of the mesh joins; display only, so
+        nothing recorded or started changes."""
+        if not self.env_prod.isChecked():
+            return ""
+        s = self.brand_session()
+        if s is None:
+            return ""
+        try:
+            return s.sb.effective_internal_root()
+        except Exception:                       # noqa: BLE001 — called from a slot
+            return ""
+
+    def _refresh_internal_entry(self) -> None:
+        self.internal_entry.set_name(self._internal_root_name())
 
     def _seed_domains(self) -> None:
         """Enter the Domains step: make row 0 the mesh's own domain and fill the table.
@@ -1088,7 +1442,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # a renamed own domain is a domain nobody has reviewed under that name
             record_reviewed(md, md.domain_services_reviewed)
         self.domains_table.fill(md.domains, md.own_name)
-        self.domains_note.setVisible(False)
+        self._refresh_internal_entry()
+        # a fresh entry drops the last Next's refusals, but a blank prod apex is said
+        # NOW, not after a Next that moves on past it (GUI-21)
+        self._domains_problems = []
+        self._render_domains_note()
         # Once the Domains step owns the own domain, the overlay's field is a mirror.
         self.boot_domain.setReadOnly(True)
         self.boot_domain_note.setVisible(True)
@@ -1106,8 +1464,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         problems = added_row_problems([d.name for d in md.domains[1:]], md.own_name)
         own = (md.own_name or "").strip()
         if self.env_prod.isChecked() and own and not DOMAIN_NAME_RE.match(own):
-            problems.insert(0, f"row 0: not a domain name: {own!r} (lowercase "
-                               "dotted hostname, e.g. example.org)")
+            problems.insert(0, f"the first row: not a domain name: {own!r} "
+                               "(lowercase dotted hostname, e.g. example.org)")
         return problems
 
     def _commit_domains(self) -> bool:
@@ -1134,25 +1492,54 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         else:
             own = md.own_name or own
         prev = md.by_name(md.own_name) if md.own_name else None
+        # The own row's org comes from its CELL, like every added row's: the state
+        # is written only by the cell's focus-loss slot, and the Next shortcut or a
+        # programmatic next() never moves focus. The state is read only when the
+        # table has no own row to read. A non-slug stays out of the state (the
+        # refusal below names it); the cell keeps it for the operator to fix.
+        table = self.domains_table
+        if any(table.is_own_row(r) for r in range(table.table.rowCount())):
+            own_org = table.own_row_github_org()
+            if github_org_problem(own_org):
+                own_org = ""
+        else:
+            own_org = getattr(prev, "github_org", "") if prev else ""
         own_row = Domain(name=own, title="", idp=DOMAIN_IDP_SUPERDOMAIN,
-                         optional_services=list(prev.optional_services) if prev else [])
+                         optional_services=list(prev.optional_services) if prev else [],
+                         github_org=own_org)
+        for d in added:
+            if github_org_problem(getattr(d, "github_org", "")):
+                d.github_org = ""
         md.domains = [own_row] + added
         md.own_name = own
         record_reviewed(md, md.domain_services_reviewed)
-        blank = prod and not own
-        problems = self._domain_row_problems()
+        # a GitHub org that is not a slug is refused here, inline, with the sentence
+        # the image flow's DomainsPage.validatePage uses — it used to be accepted on
+        # this route and reach the saved record
+        problems = table.org_problems() + self._domain_row_problems()
+        self._domains_problems = list(problems)
+        self._render_domains_note()
+        self._refresh_plan()
+        return not problems
+
+    def _render_domains_note(self) -> None:
+        """The Domains step's inline note: the last Next's refusals, plus — on a prod
+        mesh whose row 0 is still blank — PROD_APEX_NOTE, read from the table as it is
+        NOW. READ-ONLY by design: it is the slot for every row-0 edit (itemChanged),
+        so it writes nothing to ``mesh_domains`` or ``boot_domain`` (only
+        ``_commit_domains`` does) and never opens a modal. Every caller fills the
+        table first, and ``fill`` always lays down a row 0, so "" here means a blank
+        apex, never a missing row. A note, not a refusal: Next stays enabled (the
+        bring-up's validate() is what refuses a blank apex, and the review step's
+        saved meshes stay reachable)."""
+        problems = list(self._domains_problems)
         lines = list(problems)
-        if blank:
-            lines.append(
-                "A prod mesh needs its public apex domain in row 0 — the minted "
-                "issuer and superadmin align with it. The mesh cannot start without "
-                "it.")
+        if self.env_prod.isChecked() and not self.domains_table.own_row_name():
+            lines.append(PROD_APEX_NOTE)
         if problems:
             lines.append("Fix or remove these rows to continue.")
         self.domains_note.setText("\n".join(lines))
         self.domains_note.setVisible(bool(lines))
-        self._refresh_plan()
-        return not problems
 
     def _build_source_section(self) -> QtWidgets.QWidget:
         w = QtWidgets.QWidget()
@@ -1220,6 +1607,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         why.setStyleSheet("color: gray;")
         sl.addWidget(why)
         lay.addWidget(src_box)
+        # CODE FOLDERS (#689): the git checkout behind every app of every domain, with
+        # a button to open it. It reads the cards above, so it sits on this step in
+        # BOTH frames (the stepped wizard claims the whole "source" section; the
+        # single-page dialog keeps it) with no section claim of its own.
+        self.code_folders = CodeFoldersWidget(self.generator_dir)
+        lay.addWidget(self.code_folders)
         lay.addStretch(1)
         return w
 
@@ -1236,8 +1629,19 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # and a choice-card group would state a mutual exclusion that does not exist.
         # The catalogue, the grouping, the descriptions and the shipped defaults all
         # come from core (local_services / config) — this loop builds widgets only.
-        svc_box = QtWidgets.QGroupBox("Services to run on this local mesh")
+        # THE MESH'S OWN INFRASTRUCTURE, NOT "LOCAL SERVICES" (2026-10-21). The
+        # operator: "The local services option doesn't make any sense, we should be
+        # using the per domain services configuration so please remove it." A
+        # domain's services (Matrix, the forums, the games, video, the character
+        # tools) are chosen on that domain's own page (the Domain services step) and
+        # the mesh runs every one any domain chose (LocalMeshBootstrapConfig.
+        # effective_services). What is left here is chosen ONCE for the whole mesh:
+        # Tor, Anubis, the wiki, the AI services and the egress VPN
+        # (local_services.mesh_plane_slugs), plus the read-only DevOps-lane rows.
+        svc_box = QtWidgets.QGroupBox(MESH_INFRA_TITLE)
+        svc_box.setObjectName("mesh_infra_box")
         svl = QtWidgets.QVBoxLayout(svc_box)
+        svl.addWidget(_grey_note(DOCKER_SERVICES_NOTE))
         svl.addWidget(_grey_note(
             "Two mechanisms you can tick, one list. COMPOSE PROFILE rows start or "
             "stop containers, so they take effect at bring-up and changing one later "
@@ -1277,7 +1681,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._svc_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         # The VPN conf backing the egress-vpn checkbox ("" = none picked yet).
         self._egress_vpn_conf = ""
-        for _title, _slugs in local_groups():
+        _per_domain = set(domain_local_slugs()) | set(OPTIONAL_SERVICES_CHOICES)
+        for _title, _all_slugs in local_groups():
+            # a slug a DOMAIN chooses is never a row here (it is on the domain's page)
+            _slugs = tuple(x for x in _all_slugs if x not in _per_domain)
+            if not _slugs:
+                continue
             gitem = QtWidgets.QTreeWidgetItem(self.services_table)
             gitem.setText(_LS_COL_NAME, _title)
             _gf = gitem.font(_LS_COL_NAME)
@@ -1341,7 +1750,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # Aliases of the very same widget — never a second checkbox that could disagree
         # with its row, which is exactly the "one service, two spellings" bug the node
         # wizard's services table was rebuilt to kill.
-        self.social = self.service_boxes["tuwunel"]
+        # ``social`` (the Matrix profile) is no longer a box on this page: Matrix is a
+        # domain's service now, and the profile comes up when any domain chose it
+        # (``domain_social``). ``with_tor`` stays: Tor is the mesh's own.
         self.with_tor = self.service_boxes["tor"]
         # egress-vpn status line: which conf backs the checkbox, or why it was
         # unchecked. Inline, never a message box (no-modal rule).
@@ -1366,15 +1777,29 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "login-ui image build fails loudly.")
         lay.addWidget(_row("Web login languages", self.web_locales))
 
-        # Web login THEME — the same shared group BrandingPage hosts (one
-        # implementation, two frames): this flow is terminal at this page, so
-        # BrandingPage is unreachable from it. Collapsed: a from-scratch bring-up
-        # usually starts with the shipped brand.
-        self.login_theme = LoginThemeGroup()
-        # "Themes", not "Web login theme" (#50 item 2): label-only rename — the
-        # persisted login_* config keys keep their names so old sessions load.
-        lay.addWidget(collapsible("Themes (colours, fonts + web chrome)",
-                                  self.login_theme, expanded=False))
+        # Default service roles for new members. A member with no service role cannot post on the
+        # forum or chat, so without this an admin has to grant each role to each person by hand.
+        # Off by default (nothing ticked). Only service roles are offered: never moderator/admin.
+        self.member_default_boxes = {}
+        mdr_box = QtWidgets.QGroupBox("Default roles for new members")
+        mdr_box.setToolTip(
+            "Service roles every NEW member receives on joining. Leave all unticked to keep "
+            "today's behaviour: new members get no service role and an admin grants each one. "
+            "Moderator and admin roles can never be given here. Admins can change this later "
+            "in the admin console under New member defaults.")
+        mdl = QtWidgets.QVBoxLayout(mdr_box)
+        for _svc in MEMBER_DEFAULT_SERVICES:
+            _cb = QtWidgets.QCheckBox(_svc)
+            _cb.setObjectName(f"member_default_{_svc}")
+            self.member_default_boxes[_svc] = _cb
+            mdl.addWidget(_cb)
+        lay.addWidget(mdr_box)
+
+        # NO THEME PANEL HERE ANY MORE (2026-10-21, the operator: "the theme selection
+        # should be there instead of where it is now" — in each domain's section). The
+        # look is edited on the Look tab of the mesh's own domain (row 0) on the
+        # Domain services step, over the superbrand session's look model; the start
+        # reads its stylesheet from there (``look_css_and_error``).
         return w
 
     def _build_idp_section(self) -> QtWidgets.QWidget:
@@ -1434,8 +1859,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # (_seed_domains flips it): one domain field the operator types, one place it
         # is shown again. A host with no steps (LocalMeshDialog) keeps it editable.
         self.boot_domain_note = QtWidgets.QLabel(
-            "Set on the ‘Domains’ step (row 0, this mesh's own domain); shown here "
-            "read-only so the overlay and the domains table can never disagree.")
+            "Set on the ‘Domains’ step (the first row, this mesh's own domain); shown "
+            "here read-only so the overlay and the domains table can never disagree.")
         self.boot_domain_note.setWordWrap(True)
         self.boot_domain_note.setStyleSheet("color: gray;")
         self.boot_domain_note.setVisible(False)
@@ -1447,6 +1872,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.boot_login_server = QtWidgets.QLineEdit()
         self.boot_login_server.setPlaceholderText("optional self-hosted headscale URL")
         pg.addWidget(_row("Login server", self.boot_login_server))
+        # Inline (never a modal), INSIDE the prod group so it hides with it: which of
+        # the two prod requirements is still empty (GUI-21 — Next used to walk past
+        # both with nothing said until the plan's BLOCKERS). Never echoes the key.
+        self.overlay_note = QtWidgets.QLabel("")
+        self.overlay_note.setWordWrap(True)
+        self.overlay_note.setStyleSheet("color: #c62828;")
+        self.overlay_note.setVisible(False)
+        pg.addWidget(self.overlay_note)
         lay.addWidget(self.prod_group)
         lay.addStretch(1)
         return w
@@ -1491,8 +1924,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                          expanded=False)
         self.saved_meshes.section = self.saved_section
         self.saved_meshes.start_requested.connect(self._start_saved)
+        self.saved_meshes.stop_requested.connect(self._stop_saved_own)
         self.saved_meshes.load_requested.connect(self._load_saved)
         self.saved_meshes.probe_needed.connect(self._probe_saved)
+        # THE CURRENT MESH (operator, 2026-10-21: "Saved meshes screen does not give
+        # anywhere to save the mesh we just started working on"): the strip at the top
+        # of the list reads this page's form, and its Save / Overwrite run through
+        # _save_current — no running mesh needed.
+        self.saved_meshes.current_provider = self._current_mesh_config
+        self.saved_meshes.save_requested.connect(self._on_save_requested)
         lay.addWidget(self.saved_section)
         return w
 
@@ -1572,8 +2012,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.copy_onion_btn = QtWidgets.QPushButton("Copy .onion address")
         self.copy_onion_btn.setToolTip(
             "Copy the local mesh's minted Tor .onion address to the clipboard (open "
-            "it in Tor Browser — a normal browser cannot reach a .onion). Enabled "
-            "only after a TOR=1 bring-up has published the address.")
+            "it in Tor Browser — a normal browser cannot reach a .onion). Before "
+            "tor has published an address, clicking explains how to get one.")
         self.copy_onion_btn.clicked.connect(self._copy_onion)
         brow.addWidget(self.copy_onion_btn)
         self.creds_btn = QtWidgets.QPushButton("Sign-in credentials")
@@ -1588,6 +2028,18 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "first (a few seconds), then opens.")
         self.creds_btn.clicked.connect(self._show_credentials)
         brow.addWidget(self.creds_btn)
+        # The ISSUING side of HugMesh tokens (core/mesh_token.py), for the admin of the
+        # mesh this page created: the dialog opens pre-filled from this page's brand
+        # and own domain, and does its process work (ssh-keygen, docker) off-thread.
+        self.issue_token_btn = QtWidgets.QPushButton("Issue a HugMesh token…")
+        self.issue_token_btn.setToolTip(
+            "Sign a HugMesh token that lets someone's tray join this mesh in one access "
+            "domain, as one role, with or without shell access. The pre-auth key it "
+            "carries is pasted, or minted in the mesh's running headscale container "
+            "when there is one. Signed with this Studio's issuer key for the mesh, "
+            "created on first use.")
+        self.issue_token_btn.clicked.connect(self._issue_token)
+        brow.addWidget(self.issue_token_btn)
         # Runs tests/e2e against the RUNNING stack. Enablement + tooltip are
         # owned by _sync_e2e_gate (test env + stack up + seeded — live probes,
         # never the form's un-applied selection).
@@ -1687,25 +2139,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "you how to start it rather than showing an empty list.")
         self.vaults_btn.clicked.connect(self._open_vaults)
         brow.addWidget(self.vaults_btn)
-        # ── save the RUNNING mesh (ask C) ─────────────────────────────────────
-        # Gated by _sync_saved_gate (this page's own `_mesh_up`, never a monitor
-        # snapshot): a record of a mesh that is not running would describe
-        # nothing. The copy-credentials box is OFF by default — the operator's
-        # own wording was "credential pointers" — and the consequence of leaving
-        # it off is stated in the table's "Restores as" column, not hidden.
-        self.save_mesh_btn = QtWidgets.QPushButton("Save this mesh")
+        # ── save the CURRENT mesh (ask C; 2026-10-21) ─────────────────────────
+        # Gated by _sync_saved_gate: only a running VERB greys it — a record is the
+        # configuration being worked on, running or not (the operator found nowhere
+        # to save a mesh they had just started on). The same save sits at the top of
+        # the Saved meshes list, with Save as / Overwrite. The copy-credentials box is
+        # OFF by default — the operator's own wording was "credential pointers" —
+        # and only offered while a mesh is up; the consequence of leaving it off is
+        # stated in the table's "Restores as" column, not hidden.
+        self.save_mesh_btn = QtWidgets.QPushButton("Save current mesh")
         self.save_mesh_btn.clicked.connect(self._save_mesh)
         brow.addWidget(self.save_mesh_btn)
         self.save_copy_creds = QtWidgets.QCheckBox(
             "Also copy its credential files into the record")
         self.save_copy_creds.setChecked(False)
-        self.save_copy_creds.setToolTip(
-            "OFF (default): the record keeps only POINTERS to .e2e-credentials and "
-            "keys-out/vault/secrets.json (paths, hashes, mtimes) — no password ever "
-            "enters the record. ON: both files are ALSO copied into the record's "
-            "own folder under the Studio state dir at 0600, which is what brings "
-            "the SAME accounts and passwords back after 'Stop && clean Docker' "
-            "(the next 'Generate && start' re-mints them otherwise).")
+        self.save_copy_creds.setToolTip(self._COPY_CREDS_TIP)
         brow.addWidget(self.save_copy_creds)
         # ── the DEVOPS lane (Kubernetes) ────────────────────────────────────
         # ArgoCD + the workload console are k8s CONTROLLERS — no compose profile
@@ -1763,21 +2211,60 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         brow.addWidget(self.devops_down_btn)
         self.add_user_btn = QtWidgets.QPushButton("Add user…")
         self.add_user_btn.setToolTip(
-            "Create a NEW named account on the RUNNING mesh (username, password, "
-            "roles) through that lane's OWN seeder — never a bespoke Casdoor call, "
-            "so the account is created by the machinery that created every other "
-            "persona. On the docker mesh that is the idempotent `make stack-seed` "
-            "with EXTRA_ROLE_USERS (registration stage 2 included); on the kind "
-            "lane it is seed-accounts.sh --roles + apply-systems-roles.sh against "
-            "the live Casdoor, exactly as bootstrap-kind.sh step 10 does, applied "
-            "through the `make view LANE=kind-svc` casdoor door. Either way the "
-            "identity is READ BACK from the mesh afterwards: the seeder's own exit "
-            "code is not evidence. A mesh must be up (it says plainly if not).")
+            "Create a NEW named account on the RUNNING mesh (username, email, "
+            "password, roles) straight through Casdoor's admin API: no e2e seeder, "
+            "and no other account is touched. On the docker mesh it goes to the "
+            "central sign-in with this checkout's Casdoor admin password; on the "
+            "kind lane through the `make view LANE=kind-svc` casdoor door with the "
+            "admin password from Vault. Either way the account and its roles are "
+            "READ BACK afterwards. A domain's own people are added on that "
+            "domain's Users tab (Brand settings). A mesh must be up (it says "
+            "plainly if not).")
         self.add_user_btn.clicked.connect(self._add_user)
         brow.addWidget(self.add_user_btn)
         # No trailing addStretch: a FlowLayout has no stretch concept, and a
         # spacer item would be wrapped as if it were another button.
-        lay.addWidget(brow_box)
+        # The status line's copy, ABOVE the buttons: in the bottom panel the status line
+        # itself is on the Mesh run tab, so a refused press says why HERE, next to the
+        # button (hidden when there is no panel: the status line is on this page then).
+        self.action_status = QtWidgets.QLabel("")
+        self.action_status.setObjectName("actionStatus")
+        self.action_status.setWordWrap(True)
+        self.action_status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.action_status.setVisible(False)
+        actions_part = QtWidgets.QWidget()
+        _ap = QtWidgets.QVBoxLayout(actions_part)
+        _ap.setContentsMargins(0, 0, 0, 0)
+        _ap.setSpacing(4)
+        _ap.addWidget(self.action_status)
+        _ap.addWidget(brow_box)
+        lay.addWidget(actions_part)
+        # THE BOTTOM PANEL (operator ask 2026-10-21). In a Studio window this Actions box,
+        # the running-mesh monitor and the run view are claimed by the panel docked at
+        # the bottom of the window (gui/_local_ai_dock.py, take_section(..., dock=True)),
+        # so they can be opened on ANY page, or in a window of their own, and a verb
+        # keeps running whatever page is on screen. A host with no panel (the standalone
+        # LocalMeshDialog, a bare wizard) keeps all three here, exactly as before.
+        # The local AI agent card that used to sit here (#695) moved to that panel too:
+        # the operator asked for it out of the build phase.
+        self.actions_box = actions_part
+        self.dock_note = QtWidgets.QWidget()
+        _dn = QtWidgets.QHBoxLayout(self.dock_note)
+        _dn.setContentsMargins(0, 0, 0, 0)
+        self.dock_note_label = _grey_note(
+            "The actions, the running mesh (pods and containers) and the run log are in "
+            "the panel at the bottom of this window. It stays there on every page, and "
+            "it can open in a window of its own. A verb you start keeps running whatever "
+            "page you are on.")
+        self.dock_note_btn = QtWidgets.QPushButton("Show the panel")
+        self.dock_note_btn.setToolTip("Open the bottom panel on its Local mesh tab.")
+        self.dock_note_btn.clicked.connect(lambda: self._reveal_in_dock("mesh"))
+        self.dock_note_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        _dn.addWidget(self.dock_note_label, 1, Qt.AlignmentFlag.AlignTop)
+        _dn.addWidget(self.dock_note_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.dock_note.setVisible(False)
+        lay.addWidget(self.dock_note)
 
         # ── RUNNING-MESH MONITOR (operator ask, 2026-09-01): every pod and container
         # of BOTH lanes, its addresses, and an Open button only where the browser may
@@ -1810,6 +2297,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # bring-up is worse than either.
         self.monitor.halt_requested.connect(self._devops_halt)
         self.monitor.resume_requested.connect(self._devops_resume)
+        # Per-domain Start / Stop / Restart / Logs and every onion's own Open
+        # (2026-10-21). Off-thread and one at a time, like the scale above.
+        self.monitor.domain_action_requested.connect(self._domain_action)
+        self.monitor.onion_open_requested.connect(self._open_onion)
         #: Which row's scale is in flight ("" when none) — what _on_scale_done forgets.
         self._scaling_key = ""
         lay.addWidget(self.monitor_section)
@@ -1837,10 +2328,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         for _svc_box in self.service_boxes.values():
             _svc_box.toggled.connect(self._refresh_plan)
         self.web_locales.textChanged.connect(self._refresh_plan)
-        self.login_theme.primary.textChanged.connect(self._refresh_plan)
-        self.login_theme.secondary.textChanged.connect(self._refresh_plan)
-        self.login_theme.font_preset.currentIndexChanged.connect(self._refresh_plan)
-        self.login_theme.font_file.textChanged.connect(self._refresh_plan)
+        for _cb in self.member_default_boxes.values():
+            _cb.toggled.connect(self._refresh_plan)
+        # a look edit on a domain's Look tab (row 0's is the mesh's own look): written
+        # onto the carrier like a design edit, then the plan follows
+        self.domain_services.brand_tabs.look_changed.connect(self._look_tab_changed)
         self.idp.currentIndexChanged.connect(self._refresh_plan)
         self.idp_issuer.textChanged.connect(self._refresh_plan)
         self.idp_client_id.textChanged.connect(self._refresh_plan)
@@ -1848,6 +2340,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.boot_domain.textChanged.connect(self._refresh_plan)
         self.boot_auth_key.textChanged.connect(self._refresh_plan)
         self.boot_login_server.textChanged.connect(self._refresh_plan)
+        # the Domains step's prod-apex line follows row 0 as it is typed (GUI-21); the
+        # slot is read-only (_render_domains_note). The env is switched on the step
+        # BEFORE, and entering this one re-seeds row 0 and re-renders the note.
+        self.domains_table.table.itemChanged.connect(
+            lambda _item: self._render_domains_note())
 
     @staticmethod
     def _wrap(inner_layout) -> QtWidgets.QWidget:
@@ -1922,8 +2419,22 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # the FOLD STATE survives the visit, so a section the operator left open
         # must get its 10 s refresh back or it freezes on the page-entry read while
         # its own tooltip still promises "refreshed every 10 s".
-        self._monitor_timer.stop()
+        # Not when the bottom panel holds the monitor: it is on screen on every page
+        # then, and _on_monitor_tick reads the TABLE's visibility, not this page's.
+        if "monitor" not in self._docked:
+            self._monitor_timer.stop()
+        self._set_dock_tall(False)
         super().hideEvent(event)
+
+    def _set_dock_tall(self, on: bool) -> None:
+        """While this page is on screen and the panel holds its parts, the page itself
+        shows only a note, so the panel may take most of the window (no-op otherwise)."""
+        tall = getattr(self, "_dock_tall", None)
+        if tall is not None and self._docked:
+            try:
+                tall(bool(on))
+            except Exception:                    # noqa: BLE001 — a panel must not break the page
+                pass
 
     def _reclaim_sections(self) -> None:
         """Take back what THIS page shows: the bring-up block and the run view.
@@ -1945,6 +2456,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # body would silently lose to this one (later def wins, no error anywhere), so
         # the section reclaim is a call from here rather than its own override.
         self._reclaim_sections()
+        self._set_dock_tall(True)
         # The twin of hideEvent's stop (mesh_emulation.py:500-513 is the in-repo
         # precedent). Nothing else restarts the timer — _on_monitor_toggled only
         # fires on an actual fold change — so without this a revisited page shows a
@@ -1966,8 +2478,199 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # BEFORE its `clicked` handler could open the conf dialog. The pending
         # conf-less moment is covered by bootstrap.validate()'s blocking problem
         # (shown in the plan) and _enforce_egress_conf at the real exits.
+        # The MESH-PLANE slugs only: a domain's services are on its rows now
+        # (effective_services is the union), so this never names one.
         return tuple(s for s in local_slugs()
-                     if self.service_boxes[s].isChecked())
+                     if s in self.service_boxes and self.service_boxes[s].isChecked())
+
+    def domain_social(self) -> bool:
+        """Whether any domain of this mesh chose Matrix (``tuwunel``), the service
+        behind the ``social`` compose profile. Matrix is a domain's service since the
+        "Local services" pick was retired; the mesh runs it when any domain chose it."""
+        return any("tuwunel" in (d.optional_services or ())
+                   for d in (self.mesh_domains.domains or ()))
+
+    # ── the superbrand drop-down and its design (#654, D8) ───────────────────────
+    def _brand_sync_in(self) -> None:
+        """Copy onto the carrier what the record also says and the page alone owns: the
+        environment, the typed domain and the Tor selection (the record reads them to
+        derive its public name, its central sign-in and its Tor way), and refresh the
+        session's cached copies of the two that are derived, so a design made on a test
+        mesh and saved after the person switched to prod says the prod name."""
+        c = self._brand_boot
+        c.env = "prod" if self.env_prod.isChecked() else "test"
+        c.cluster_domain = self.boot_domain.text().strip()
+        c.with_tor = self.with_tor.isChecked()
+        c.services = self.collect_services()
+        s = self.superbrand_design.session
+        if s is not None:
+            sync_brand_session(s, c, explicit_signin=self._brand_explicit_signin)
+
+    def _superbrand_block(self) -> dict:
+        """The designed superbrand block ``collect_bootstrap`` hands the bring-up: the
+        session's block without the things this page derives from its own controls.
+        A Tor choice would be a second statement of the Tor tick (and the start refuses
+        a record that contradicts the tick); a DERIVED sign-in address would go stale
+        the day the environment or the domain changes. A sign-in address a saved mesh
+        carried as its own choice is kept."""
+        block = dict(self._brand_boot.superbrand or {})
+        ways = {k: v for k, v in (block.get("ways") or {}).items() if k != "tor"}
+        if ways:
+            block["ways"] = ways
+        else:
+            block.pop("ways", None)
+        if not self._brand_explicit_signin:
+            block.pop("central_signin", None)       # derived: re-derived by whoever reads it
+        return block
+
+    def _fix_design_widgets(self) -> None:
+        """Put back what this route fixes about the design after the session redrew it
+        (every refresh re-enables its boxes). The public-name box is read-only: the
+        mesh's public name has ONE editing home, the Domains step's first row (a test
+        mesh has none), and a second box would be a setting editable in two places that
+        could disagree. The sentence about what a design saves shows under an open one."""
+        box = self.superbrand_design.fields["public_name"]
+        box.setEnabled(False)
+        box.setText("")
+        box.setPlaceholderText(PUBLIC_NAME_HOME)
+        box.setToolTip(f"The public name is {PUBLIC_NAME_HOME}.")
+        # the sentence about what a design saves belongs under an OPEN design only
+        s = self.superbrand_design.session
+        self.brand_effect_note.setVisible(bool(s is not None and s.designing))
+
+    def mount_brand(self) -> None:
+        """Give the drop-down and the design their session. Called whenever a step
+        claims the Environment section (and by the standalone dialog's page), so the
+        session always describes the page as it is now; cheap and safe to repeat."""
+        try:
+            self._brand_sync_in()
+            session = session_for(self, "docker", (self._brand_boot, self.mesh_domains),
+                                  self.generator_dir)
+            self._brand_busy = True
+            try:
+                if self.brand_picker.session is not session:
+                    self.brand_picker.set_session(session)
+                    self.superbrand_design.set_session(session)
+                else:
+                    self.brand_picker.refresh()
+                    self.superbrand_design.refresh()
+                self._fix_design_widgets()
+                self._brand_mounted = True
+            finally:
+                self._brand_busy = False
+            self._refresh_brand_note()
+            self._brand_ok()
+        except Exception:                       # noqa: BLE001 — never raise out of a slot
+            self._brand_swallow("mount_brand")
+
+    def _refresh_brand_note(self) -> None:
+        """The note about a picked profile that has no brands/<id>.conf. It is redrawn
+        whenever the pick can have changed (the plan refresh, the step mounting, the
+        drop-down or the design changing), not only with the plan: a note drawn before
+        the session existed would otherwise stay under the default Create."""
+        brand = self.brand.currentText().strip()
+        sess = self.superbrand_design.session
+        # About a profile the person PICKED. Under ‘Create a new superbrand’ (the default)
+        # nothing was picked, and a brand being designed has no profile file by
+        # definition: the sentence there read as a warning about something they did not
+        # choose.
+        creating = sess is not None and sess.choice == CREATE_KEY
+        # read the file, not self.boot: that object is built from the LAST plan refresh
+        # and may still hold the brand from before this pick
+        has_conf = os.path.isfile(os.path.join(self.generator_dir, "brands", f"{brand}.conf"))
+        self.brand_note.setText(
+            "" if creating or has_conf or not brand
+            else f"No brands/{brand}.conf — runs with built-in defaults "
+                 f"(profile presets stay unset).")
+        self.brand_note.setVisible(bool(self.brand_note.text()))
+
+    def _brand_changed(self, *_args) -> None:
+        """The picker or the design changed the session: write it onto the carrier (the
+        session refuses a record that cannot be saved and says why inline) and let the
+        plan and the brand note follow."""
+        if self._brand_busy or self.superbrand_design.session is None:
+            return
+        try:
+            self._brand_sync_in()
+            step = self.superbrand_design
+            problems = step.session.commit()
+            # a refusal is added to the step's note, never wiped by a good commit: the
+            # design that just refused an id (and put its sentence there) commits the
+            # id it fell back to without a problem
+            if problems:
+                step.note.setStyleSheet("color: #b00020;")
+                step.note.setText(problems[0])
+                step.note.setVisible(True)
+            self._fix_design_widgets()
+            self.brand.currentTextChanged.emit(self._brand_boot.brand)
+            self._refresh_brand_note()
+            self._brand_ok()
+        except Exception:                       # noqa: BLE001
+            self._brand_swallow("_brand_changed")
+
+    def leave_brand(self) -> bool:
+        """Leave the step (Next or Back), or reach the review: write the design onto the
+        carrier and the record file. NEVER blocks: a refusal is shown inline by the
+        design and the start refuses downstream; a page that refused its own Next would
+        strand a person who cannot see why. An untouched session writes nothing."""
+        if not self._brand_mounted or self.superbrand_design.session is None:
+            return True
+        try:
+            self._brand_sync_in()
+            problems = self.superbrand_design.commit(save=True)
+            self.brand.currentTextChanged.emit(self._brand_boot.brand)
+            self._brand_ok()
+            # The design's own note sits under the drop-down, on a step the person has
+            # just left. A refusal is also said on the plan they read before starting
+            # (and here, for when they come back), so a record file that was not
+            # written is never silent.
+            sentence = ((self.superbrand_design.session.message or problems[0])
+                        if problems else "")
+            self._brand_file_note = sentence
+            if sentence:
+                self.brand_error.setText(sentence)
+                self.brand_error.setVisible(True)
+        except Exception:                       # noqa: BLE001
+            self._brand_swallow("leave_brand")
+        return True
+
+    def _set_brand_id(self, text: str) -> None:
+        """``self.brand.setCurrentText``: the text surface the old box had."""
+        block = dict(self._brand_boot.superbrand or {})
+        if not self._brand_explicit_signin:
+            block.pop("central_signin", None)       # the carrier's one is derived
+        self._adopt_brand(text, block)
+
+    def _adopt_brand(self, brand: str, block: dict | None) -> None:
+        """Make ``brand`` and the designed ``block`` this page's brand (a typed slug, a
+        saved mesh applied). The carrier is REPLACED, not edited: the session belongs
+        to the configuration object it was made for, so a new carrier gets a new
+        session, which selects what the saved mesh carried."""
+        brand = (brand or "").strip()
+        self._brand_explicit_signin = str((block or {}).get("central_signin") or "")
+        self._brand_boot = dataclasses.replace(
+            self._brand_boot, brand=brand, superbrand=dict(block or {}))
+        if self._brand_mounted:
+            self.mount_brand()
+        self.brand.currentTextChanged.emit(brand)
+
+    def _brand_swallow(self, where: str) -> None:
+        """A slot must never raise (PyQt6 aborts the process), so the failure is written
+        to the terminal for whoever debugs it AND said once on the page, where the person
+        is looking: they are never left with a half-drawn step and no word."""
+        import sys
+        import traceback
+        print(f"localmesh: swallowed exception in {where}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        self.brand_error.setText(
+            f"The {plain_words.term('superbrand')} step could not be drawn or saved just "
+            "now, and nothing was changed by that. Go back one step and forward again; if "
+            "it comes back, the details are in the terminal.")
+        self.brand_error.setVisible(True)
+
+    def _brand_ok(self) -> None:
+        self.brand_error.setText("")
+        self.brand_error.setVisible(False)
 
     def collect_bootstrap(self) -> LocalMeshBootstrapConfig:
         """BOOTSTRAP-tab widgets -> LocalMeshBootstrapConfig — EVERY operator-visible
@@ -1980,9 +2683,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             env=("prod" if self.env_prod.isChecked() else "test"),
             superadmin_username=self.superadmin.text().strip() or "superadmin",
             # social/with_tor stay because they are what LocalStackNode turns into
-            # SOCIAL=/TOR=; they read the SAME two widgets the services table hosts,
-            # so they can never disagree with the selection below.
-            social=self.social.isChecked(),
+            # SOCIAL=/TOR= on a record with no selection. ``with_tor`` reads the Tor box
+            # the infrastructure table hosts; ``social`` says whether any DOMAIN chose
+            # Matrix (the per-domain choice is what runs, effective_services), so
+            # neither can disagree with what the mesh starts.
+            social=self.domain_social(),
             with_tor=self.with_tor.isChecked(),
             services=self.collect_services(),
             egress_vpn_conf=self._egress_vpn_conf,
@@ -1990,13 +2695,22 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             auth_key=self.boot_auth_key.text().strip(),
             login_server=self.boot_login_server.text().strip(),
             brand=self.brand.currentText().strip(),
+            # the design's block, from the carrier the superbrand session writes (the one
+            # writer of this field, so a design cannot be lost the way ``brand`` once was)
+            superbrand=self._superbrand_block(),
             source_mode=("existing" if self.src_existing.isChecked() else "clone"),
             source_dir=self.src_dir.text().strip(),
             web_locales=_parse_web_locales(self.web_locales.text()),
-            # "" on invalid input, with the reason in error_text() — the verb
-            # handlers refuse to launch on it, so a typo can never silently ship
+            member_default_roles=tuple(k for k, cb in self.member_default_boxes.items() if cb.isChecked()),
+            # The mesh's own look (row 0's Look tab, the superbrand's look model):
+            # "" on an invalid look, with the reason in look_css_and_error() — the
+            # verb handlers refuse to launch on it, so a typo can never silently ship
             # an unthemed stack the operator believed was themed.
-            login_theme_css=self.login_theme.compose_css(),
+            login_theme_css=self.look_css_and_error()[0],
+            # the WHOLE look that stylesheet is made from: a domain with a look of its
+            # own is composed over it on the front door (core/look_serving), so it
+            # keeps the mesh's header, footer, pictures and font
+            login_look=self._mesh_look_record(),
             # I6.6 identity provider — casdoor default carries EMPTY endpoint
             # fields (byte-identical env); validate() fail-closes the combinations.
             idp=self.selected_idp(),
@@ -2025,13 +2739,127 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             domain_services_reviewed=reviewed_record_names(self.mesh_domains, records),
         )
 
+    # ── the mesh's own look (row 0's Look tab) ──────────────────────────────────────
+    def brand_session(self):
+        """The superbrand session of this route (``tui.superbrand_step.session_for``):
+        the same object the drop-down, the design and every domain's tabs drive. None
+        only if it cannot be made, which no slot may raise over."""
+        try:
+            s = session_for(self, "docker", (self._brand_boot, self.mesh_domains),
+                            self.generator_dir)
+            # what a domain that inherits reads: this page's own sign-in, environment
+            # and egress controls as they stand NOW (the carrier holds only the brand)
+            s.host.mesh_of = self._mesh_now
+            # row 0 edits the mesh's own sign-in, Tor and egress IN THIS PAGE'S
+            # CONTROLS: they are the one home of those values on this route
+            w = self.__dict__.get("_row0_writes")
+            if w is None:
+                w = self._row0_writes = _LocalMeshWrites(self)
+            s.host.writes = w
+            return s
+        except Exception:                       # noqa: BLE001 — called from slots
+            return None
+
+    def _mesh_now(self) -> LocalMeshBootstrapConfig:
+        """The mesh-wide values the per-domain tabs inherit from — sign-in, environment,
+        the mesh's own infrastructure and its egress file — read off this page's
+        controls without the rest of ``collect_bootstrap``."""
+        idp = self.selected_idp()
+        ext = idp != "casdoor"
+        return LocalMeshBootstrapConfig(
+            env=("prod" if self.env_prod.isChecked() else "test"),
+            services=self.collect_services(), egress_vpn_conf=self._egress_vpn_conf,
+            cluster_domain=self.boot_domain.text().strip(), idp=idp,
+            idp_issuer=self.idp_issuer.text().strip() if ext else "",
+            idp_client_id=self.idp_client_id.text().strip() if ext else "",
+            idp_jwks=self.idp_jwks.text().strip() if ext else "",
+            # whether the mesh's VPN container attaches (production + a key): what a
+            # domain's own VPN choice is compared with on its Ways tab (reach_apply)
+            auth_key=self.boot_auth_key.text().strip())
+
+    def mesh_look(self):
+        """The mesh's own look model (``brand_look.Look``, design mode): what row 0's
+        Look tab edits and what the start turns into the sign-in page's stylesheet."""
+        s = self.brand_session()
+        return s.look if s is not None else None
+
+    def look_css_and_error(self) -> tuple[str, str]:
+        """``(stylesheet, why it cannot be made)``. The stylesheet is "" when the look
+        deviates from nothing (the shipped page) or cannot be made; the reason is ""
+        unless it cannot. Never raises."""
+        look = self.mesh_look()
+        if look is None:
+            return "", ""
+        try:
+            needs = look.requirements()
+            if needs:
+                return "", needs[0]
+            return look.css(), ""
+        except brand_look.LookError as exc:
+            return "", str(exc)
+        except Exception as exc:                # noqa: BLE001
+            return "", f"the look could not be turned into a stylesheet: {exc}"
+
+    def _mesh_look_record(self) -> dict:
+        """The mesh's whole look as its record holds it ({} when there is none or it
+        cannot be made, the same cases ``look_css_and_error`` gives no stylesheet).
+        Never raises."""
+        css, why = self.look_css_and_error()
+        if not css or why:
+            return {}
+        try:
+            look = self.mesh_look()
+            return dict(look.record()) if look is not None else {}
+        except Exception:                       # noqa: BLE001 — called from slots
+            return {}
+
+    def _look_tab_changed(self) -> None:
+        """A Look tab edit: the same write a design edit makes (the session commits
+        its superbrand block onto the carrier), then the plan. Never raises."""
+        try:
+            if self.superbrand_design.session is not self.brand_session():
+                self.mount_brand()
+            self._brand_changed()
+            self._refresh_plan()
+        except Exception:                       # noqa: BLE001 — a slot must not raise
+            self._brand_swallow("_look_tab_changed")
+
     def theme_form(self) -> dict:
-        """The Themes group's INPUTS (colours, preset, mode, font, chrome) — what a
-        saved-mesh record needs to re-populate widgets whose config field is
-        DERIVED: ``login_theme_css`` is their output and is not invertible."""
-        ns = types.SimpleNamespace()
-        self.login_theme.commit(ns)
-        return dict(vars(ns))
+        """The look's INPUTS — what a saved-mesh record needs to re-populate the look
+        whose config field is DERIVED (``login_theme_css`` is its output and is not
+        invertible): the seventeen ``login_*`` values every older record carries, plus
+        ``look``, the whole look as the brand record writes it."""
+        look = self.mesh_look()
+        eff = look.effective() if look is not None else brand_look.effective_look({})
+        form = {attr: eff[f] for f, attr in brand_look.LOGIN_THEME_ATTRS.items()}
+        if look is not None:
+            form["look"] = dict(look.record())
+        return form
+
+    def _apply_look_form(self, cfg: LocalMeshBootstrapConfig, form: dict | None,
+                         missing: list[str]) -> None:
+        """Put a saved record's look into the session's look model. A form with
+        ``look`` gives the whole look; an older form's ``login_*`` inputs are laid over
+        the superbrand block's own look; no form but a stylesheet cannot be inverted,
+        so the look stays as the record's superbrand block says and the field is
+        reported."""
+        look_in = None
+        if form and isinstance(form.get("look"), dict):
+            look_in = dict(form["look"])
+        elif form:
+            ns = dict(brand_look.LOGIN_THEME_FORM_DEFAULTS)
+            ns.update({k: v for k, v in form.items() if k in ns})
+            from_form = brand_look.look_from_cfg(types.SimpleNamespace(**ns))
+            look_in = dict((cfg.superbrand or {}).get("look") or {})
+            look_in.update({f: from_form[f] for f in brand_look.LOGIN_THEME_FIELDS})
+        elif cfg.login_theme_css.strip():
+            missing.append("login_theme_css")
+        s = self.brand_session()
+        if look_in is None or s is None:
+            return
+        s.look.own = brand_look.normalise(look_in)
+        s.look.armed = None
+        s.touched = True
 
     def apply_bootstrap(self, cfg: LocalMeshBootstrapConfig,
                         form: dict | None = None) -> list[str]:
@@ -2049,7 +2877,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._applying_bootstrap = True
         try:
             (self.env_prod if cfg.env == "prod" else self.env_test).setChecked(True)
-            self.brand.setCurrentText(cfg.brand)
+            # the id AND the designed block: the picker then shows what the saved mesh
+            # carried (a design as the current superbrand, a profile as itself)
+            self._adopt_brand(cfg.brand, cfg.superbrand)
             if cfg.source_mode == "existing":
                 self.src_existing.setChecked(True)
             else:
@@ -2059,9 +2889,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                     and not os.path.isdir(cfg.source_dir)):
                 missing.append("source_dir")
             self.superadmin.setText(cfg.superadmin_username or "superadmin")
-            # The two legacy booleans first (a CLI-made record with no picker),
-            # then the explicit selection — which is authoritative — wins.
-            self.social.setChecked(bool(cfg.social))
+            # A record's DOMAIN services belong on its domain rows (the retired
+            # "Local services" pick, 2026-10-21): a selection that still names them in
+            # ``services``, and a CLI-made record's legacy Matrix flag, move onto the
+            # rows here exactly as LocalMeshBootstrapConfig.from_dict moves a saved
+            # one — so the mesh starts what the record started, said once. Done on a
+            # COPY: the caller's record object is not this page's to change.
+            cfg = _migrated_services(cfg)
+            # The legacy Tor boolean first (a CLI-made record with no picker), then the
+            # explicit selection — which is authoritative — wins.
             self.with_tor.setChecked(bool(cfg.with_tor))
             if cfg.services is None:
                 missing.append("services")
@@ -2089,15 +2925,13 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                         f"{os.path.basename(cfg.egress_vpn_conf)} ({kind}).")
                 self.egress_note.setVisible(True)
             self.web_locales.setText(", ".join(cfg.web_locales))
-            # THEME: the record's `form` carries the group's inputs; without them a
-            # non-empty derived css cannot be reproduced, so the group is reset to
-            # the shipped brand and the field is reported rather than half-applied.
-            theme_ns = dict(_THEME_FORM_DEFAULTS)
-            if form:
-                theme_ns.update({k: v for k, v in form.items() if k in theme_ns})
-            elif cfg.login_theme_css.strip():
-                missing.append("login_theme_css")
-            self.login_theme.load(types.SimpleNamespace(**theme_ns))
+            for _svc, _cb in self.member_default_boxes.items():
+                _cb.setChecked(_svc in cfg.member_default_roles)
+            # THE LOOK: the record's `form` carries its inputs; without them a
+            # non-empty derived css cannot be reproduced, so the look stays what the
+            # record's superbrand block says and the field is reported rather than
+            # half-applied.
+            self._apply_look_form(cfg, form, missing)
             idx = self.idp.findData(cfg.idp if cfg.idp in IDP_CHOICES else "casdoor")
             self.idp.setCurrentIndex(max(0, idx))
             self.idp_issuer.setText(cfg.idp_issuer)
@@ -2146,13 +2980,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         md.own_name = loaded.own_name
         md.domain_services_reviewed = list(loaded.domain_services_reviewed)
         self.domains_table.fill(md.domains, md.own_name)
+        self._refresh_internal_entry()
         # The stepper's working copy belongs to the rows it was seeded from. The rows
         # were just REPLACED under it, so re-seed it from them: otherwise the next
         # time the Domain services step records (Next or Back out of it) it writes
         # the old walk's ticks over the loaded ones and rebuilds the reviewed markers
         # from the old walk, un-reviewing every loaded row.
         self.domain_services.reload(md)
-        self.domains_note.setVisible(False)
+        self._domains_problems = []
+        self._render_domains_note()
         self.boot_domain.setReadOnly(True)
         self.boot_domain_note.setVisible(True)
 
@@ -2192,19 +3028,25 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # NOTHING. "I pressed Start and nothing happened" is then the only
             # symptom, with no line in the log and no status text to work from.
             busy = self._running_label or "a previous step"
-            self.status.setText(
+            self._refuse(
                 f"Still running: {busy}. One verb at a time — its output is in the "
                 f"log below. Wait for it to finish"
                 + (", or press Cancel to stop it."
                    if self.cancel_btn.isVisible() else ".")
             )
             return
+        if probe_running(self, "_domain_worker"):
+            self._refuse(
+                "Still running: a domain's Start/Stop/Restart in the running-mesh "
+                "table. One action at a time on this mesh — wait for its result on "
+                "that table's status line, then press again.")
+            return
         if probe_running(self, "_scale_worker"):
             # The mirror of _scale_monitor's verb guard (issue #341): a verb that
             # rewrites the compose project or the cluster while a `--scale` / `kubectl
             # scale` is still running races it for the same container set. Said out
             # loud for the same reason the guard above is.
-            self.status.setText(
+            self._refuse(
                 "Still running: a Replicas change in the running-mesh table. One "
                 "action at a time on this mesh — wait for its result on that table's "
                 "status line, then press again.")
@@ -2284,8 +3126,16 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             safe = "".join(c if (c.isalnum() or c in "-_") else "-"
                            for c in (run.label or "verb")).strip("-") or "verb"
             path = os.path.join(d, f"{stamp}-{safe}-{'ok' if ok else 'FAILED'}.log")
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            os.fchmod(fd, 0o600)    # a pre-existing file keeps its old mode otherwise
+            # O_BINARY (Windows only): a text-mode fd under the text-mode wrapper below
+            # turned every line ending into \r\r\n.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                         | getattr(os, "O_BINARY", 0), 0o600)
+            # A pre-existing file keeps its old mode otherwise. os.fchmod does not
+            # exist on Windows before Python 3.13: calling it unguarded raised
+            # AttributeError AFTER os.open had created the file, so every MSI user's
+            # run log was a 0-byte *-FAILED.log and the run's output was lost.
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
                 fh.write(f"# {run.label} — {'succeeded' if ok else 'FAILED'}\n")
                 fh.write("# %d line(s) retained (the pane's ring buffer keeps the last "
@@ -2321,7 +3171,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # run's filename, a perfect misattribution chain.
             self._drain_lines()
         if ok:
-            self.status.setText("Done." + (f"  Log: {saved}" if saved else ""))
+            self.status.setText("Done." + (f"  Log: {saved}" if saved else "")
+                                + (getattr(self, "_add_user_secret", "") or ""))
+            self._add_user_secret = ""
         else:
             self.status.setText(
                 ("FAILED — see the log below; a copy is saved at " + saved)
@@ -2330,6 +3182,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._tick.stop()          # unconditionally: an idle page must own no clock
         self._settle_run(ok)
         self._refresh_status()
+        try:
+            self._refresh_code_folders()    # the verb may have created the checkouts
+        except Exception:                   # noqa: BLE001 — never skip the re-read below
+            pass
         # A verb is the one thing that CHANGES whether a mesh is up (start, stop,
         # clean), so re-read the real state rather than inferring it from the
         # verb's exit code — a partially-failed bring-up leaves containers behind
@@ -2346,7 +3202,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # in two suites that never asked for a monitor.
         self._monitor_stale = True
         # …and the SAVED-MESH table with it. _sync_saved_gate (from
-        # _set_verbs_enabled above) re-gates the 'Save this mesh' button, but the
+        # _set_verbs_enabled above) re-gates the 'Save current mesh' button, but the
         # table's own rows are read from things a verb changes and it does not
         # touch: 'Clean mesh' drops the data volumes a record's Start needs,
         # 'Restore (reseed)' rewrites the credentials file a record hashed, and a
@@ -2584,8 +3440,27 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # boot_start_btn carries its own "why am I disabled?" tooltip, so route it
         # through the one gate rather than the blanket loop above.
         self._sync_boot_gate()
+        self._sync_native_windows_gate()
         self._sync_e2e_gate()
         self._sync_saved_gate()
+
+    def _sync_native_windows_gate(self):
+        """Grey the `make` teardown verbs on NATIVE Windows (the MSI), with the WSL2
+        sentence as the reason. Their core verbs refuse there anyway (stack-halt,
+        stack-clean, stack-m2-bootstrap, kind-down are all bash recipes), so an armed
+        button only led to a refusal — and for the two destructive ones, to a
+        "remove everything?" confirmation first. A mesh this Studio can SEE on the
+        Docker engine was started somewhere that can run those recipes (the Studio
+        inside WSL2, for one), and is stopped there. A no-op anywhere else, so Linux
+        and WSL keep the gates above."""
+        stack = LocalMeshBootstrap.teardown_refusal()
+        if not stack:
+            return
+        lane = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        for b, why in ((self.boot_down_btn, stack), (self.boot_clean_btn, stack),
+                       (self.m2_btn, stack), (self.devops_down_btn, lane)):
+            b.setEnabled(False)
+            b.setToolTip(f"Disabled: {why}")
 
     # ── JOIN handlers ────────────────────────────────────────────────────────────
     def _refresh_status(self):
@@ -2602,14 +3477,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         Stop is left exactly as it was. Rendering "stopped" while the probe is still out
         would be a claim about the mesh that nothing has established."""
         if not probe_running(self, "_node_probe"):   # in flight = its answer is coming
-            self.status.setText("Status: checking…")
+            self.status.set_probe("Status: checking…")
             probe = own_probe(self, "_node_probe", _StatusProbe(self.node, parent=self))
             probe.result.connect(self._on_node_status)
             probe.start()
         self._sync_e2e_gate()
 
     def _on_node_status(self, running: bool, detail: str):
-        self.status.setText(f"Status: {'running' if running else 'stopped'} ({detail})")
+        self.status.set_probe(f"Status: {'running' if running else 'stopped'} ({detail})")
         if not self._running:
             self.stop_btn.setEnabled(running)
 
@@ -2617,7 +3492,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.node = LocalMeshNode(self.generator_dir, self.collect())
         ok, why = self.node.available()
         if not ok:
-            self.status.setText(f"Cannot start: {why}")
+            self._refuse(f"Cannot start: {why}")
             return
         self._note("[local-mesh] docker compose up -d …")
         self._launch("Starting the mesh node", self.node.start)
@@ -2636,11 +3511,47 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._selected, self._selected_stage = -1, None
 
     # ── BOOTSTRAP handlers ───────────────────────────────────────────────────────
+    def _refresh_code_folders(self):
+        """Re-read the Code folders block from the current source choice and Domains
+        table. Called from _refresh_plan AND when a verb finishes: 'Generate & start'
+        runs make stack-clone, which creates the very folders this block reported as
+        'not downloaded yet', and no form control changes when it does."""
+        self.code_folders.refresh(self.boot.cfg.source_mode, self.boot.cfg.source_dir,
+                                  self.mesh_domains.domains,
+                                  own_name=self._own_domain_name(),
+                                  record_id=getattr(self, "_loaded_record_id", "") or "")
+
+    def _render_overlay_note(self) -> None:
+        """The Mesh overlay step's inline note: which of the two prod requirements
+        (the public apex, the auth key) is still empty, and where it is set. Hidden
+        on a test mesh and once both are given. A note, not a refusal — the same
+        rule as the Domains step's (``_render_domains_note``). It reads only whether
+        the key is EMPTY; the key itself is never put in the text."""
+        if not self.env_prod.isChecked():
+            self.overlay_note.setVisible(False)
+            return
+        missing = []
+        if not self.boot_domain.text().strip():
+            missing.append(
+                "its public apex domain — "
+                + ("set it in row 0 on the ‘Domains’ step (Back)"
+                   if self.boot_domain.isReadOnly() else "type it in Domain above"))
+        if not self.boot_auth_key.text().strip():
+            missing.append("a tailnet/headscale auth key in Auth key above — it "
+                           "attaches the mesh overlay")
+        if missing:
+            self.overlay_note.setText(
+                "A prod mesh needs " + "; and ".join(missing) + ". The mesh cannot "
+                "start without " + ("it" if len(missing) == 1 else "them")
+                + " (the plan on the next step lists the same blockers).")
+        self.overlay_note.setVisible(bool(missing))
+
     def _refresh_plan(self):
         if getattr(self, "_applying_bootstrap", False):
             return                      # apply_bootstrap refreshes once at its end
         prod = self.env_prod.isChecked()
         self.prod_group.setVisible(prod)
+        self._render_overlay_note()
         self.src_dir.setEnabled(self.src_existing.isChecked())
         self.src_browse.setEnabled(self.src_existing.isChecked())
         # IdP endpoint fields enabled IFF an external provider is picked (casdoor
@@ -2649,10 +3560,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         for w in (self.idp_issuer, self.idp_client_id, self.idp_jwks):
             w.setEnabled(ext)
         self.idp_issuer.setPlaceholderText(
-            _IDP_ISSUER_HINTS.get(self.selected_idp(), "") if ext
+            IDP_ISSUER_HINTS.get(self.selected_idp(), "") if ext
             else "built-in Casdoor — nothing to configure")
         self.idp_jwks.setPlaceholderText(
-            _IDP_JWKS_HINTS.get(self.selected_idp(), "") if ext else "")
+            IDP_JWKS_HINTS.get(self.selected_idp(), "") if ext else "")
         self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
         # live, never-rounded-up coverage for the existing-tree mode
         if self.src_existing.isChecked():
@@ -2669,12 +3580,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 self.src_coverage.setText(f"{total} of {total} build contexts found.")
         else:
             self.src_coverage.setText("")
-        self.brand_note.setText(
-            "" if self.boot.brand_has_conf() or not self.brand.currentText().strip()
-            else f"No brands/{self.brand.currentText().strip()}.conf — runs with "
-                 f"built-in defaults (profile presets stay unset).")
-        self.plan_view.setPlainText(self.boot.plan())
+        # The code-folder rows follow the same source choice and the Domains table
+        # (every path that changes either already lands here). Cheap: the widget
+        # rebuilds only when the map differs.
+        self._refresh_code_folders()
+        self._refresh_brand_note()
+        plan = self.boot.plan()
+        note = getattr(self, "_brand_file_note", "")
+        if note:
+            plan += f"\n\nBRAND RECORD: {note}\n"
+        self.plan_view.setPlainText(plan)
         self._sync_boot_gate()
+        # the Saved meshes strip shows the mesh being worked on: keep it in step
+        saved = getattr(self, "saved_meshes", None)
+        if saved is not None:
+            saved.update_current()
 
     def _probe_mesh_state(self):
         """Kick off the off-thread stack probe (see _StatusProbe). Re-entrant-safe:
@@ -2689,7 +3609,23 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
     def _on_mesh_state(self, running: bool, detail: str):
         self._mesh_up = running
-        if running:
+        refusal = LocalMeshBootstrap.teardown_refusal() if running else ""
+        if running and platform_info.blocker_kind(refusal) == "darwin":
+            # A Mac missing Homebrew's GNU tools: Stop is refused too, but nothing
+            # about it is Windows'. Say what clears it, here.
+            from ...core.macos_host import BREW_INSTALL
+            self._mesh_state_label.setText(
+                f"Mesh state: RUNNING — {detail}. This Mac cannot stop it yet (Stop "
+                f"runs `make` and bash scripts that need the GNU tools): run "
+                f"`{BREW_INSTALL}`, restart the Studio, then stop it.")
+        elif running and refusal:
+            # Native Windows: this Studio can neither start nor stop it (both are
+            # bash recipes), so "stop it first" would advise a press it refuses.
+            self._mesh_state_label.setText(
+                f"Mesh state: RUNNING — {detail}. The Windows build of the Studio "
+                f"cannot stop it (Stop runs `make` and bash scripts); stop it where it "
+                f"was started, such as the Studio inside WSL2.")
+        elif running:
             self._mesh_state_label.setText(
                 f"Mesh state: RUNNING — {detail}. 'Generate && start' would bring up "
                 f"a second time over the live stack; stop it first if you want a "
@@ -2812,18 +3748,17 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         form's markers for the record's names ONLY while the form holds this very
         record (``Load into the form`` sets ``_loaded_record_id``) — that is the
         remedy the refusal names: load it, walk the named domains, start it again.
-        A draft's walk of some other mesh's rows never counts. The image flow's
-        half (``wiz.cfg`` — a superadmin Domains table loaded on the Sessions
-        screen) is gated exactly as ``_bootstrap_up`` gates it."""
+        A draft's walk of some other mesh's rows never counts. Neither does the
+        image flow's table (``wiz.cfg`` — a superadmin Domains table loaded on the
+        Sessions screen): the record's config is what runs, so rows of an unrelated
+        image-flow draft must not refuse it (#631 section 3). ``_bootstrap_up``,
+        which starts the FORM's config, still gates that table."""
         md = domains_from_bootstrap(cfg)
-        if md is not None:
-            extra = self._saved_walk_extras(rec, md)
-            md.domain_services_reviewed = list(md.domain_services_reviewed) + extra
-            refusal = gate_reason(md, ACTION_MESH_START, remedy=SAVED_MESH_REMEDY)
-            if refusal:
-                return refusal
-        wcfg = getattr(getattr(self, "wiz", None), "cfg", None)
-        return "" if wcfg is None else gate_reason(wcfg, ACTION_MESH_START)
+        if md is None:
+            return ""
+        extra = self._saved_walk_extras(rec, md)
+        md.domain_services_reviewed = list(md.domain_services_reviewed) + extra
+        return gate_reason(md, ACTION_MESH_START, remedy=SAVED_MESH_REMEDY)
 
     def _saved_walk_extras(self, rec, md: LocalMeshDomains | None) -> list[str]:
         """The record's domains (``md`` — ``domains_from_bootstrap`` of its config)
@@ -2863,6 +3798,48 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         return (f" The service configuration walked for {named} could NOT be written "
                 "into the saved record, so the next Start will ask for it again.")
 
+    def _on_flow_page(self) -> bool:
+        """True when the wizard is showing one of the local-mesh steps (or there is no
+        wizard page to ask: the standalone dialog)."""
+        try:
+            page = self.wiz.currentPage()
+        except Exception:                        # noqa: BLE001 — a shim with no pages
+            return True
+        return page is None or isinstance(page, (LocalMeshPage, _LocalMeshStep))
+
+    def _start_confirmed(self) -> bool:
+        """THE SECOND PRESS. With the bottom panel, Generate && start can be pressed on
+        any page, the Welcome page included, before a single local-mesh step was seen;
+        one press would then start a mesh on settings nobody looked at. Off the
+        local-mesh steps the first press only arms the button (its text and the line
+        above it say so) and a second press within 15 seconds starts. No dialog."""
+        if "actions" not in self._docked or self._on_flow_page() or self._start_armed:
+            self._disarm_start()
+            return True
+        self._arm_seq = getattr(self, "_arm_seq", 0) + 1
+        self._start_armed = token = self._arm_seq
+        try:
+            where = self.wiz.currentPage().title() or "this"
+        except Exception:                        # noqa: BLE001
+            where = "this"
+        self.boot_start_btn.setText("Press again to start")
+        self._refuse(
+            f"You are on the ‘{where}’ page, not on the local-mesh steps: Generate & "
+            "start would use the mesh settings exactly as they are now, without your "
+            "review. Press it again within 15 seconds to start anyway, or walk the "
+            "local-mesh steps first.")
+        QtCore.QTimer.singleShot(15000, lambda: self._disarm_start(token))
+        return False
+
+    def _disarm_start(self, token: int = 0) -> None:
+        if not self._start_armed or (token and token != self._start_armed):
+            return
+        self._start_armed = 0
+        try:
+            self.boot_start_btn.setText("Generate && start")
+        except RuntimeError:                     # the page went away first
+            pass
+
     def _bootstrap_up(self):
         # THE PER-DOMAIN SERVICES GATE (#494/#495), on the docker/local-mesh half of
         # the operator's ask ("before building or starting a mesh in docker or nodes").
@@ -2884,23 +3861,27 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # this is the backstop for any other way they got here (the TUI's words, one
         # helper) — and only then the services gate, which is about the rows that
         # can: fixing a row may change which domains still need their page.
+        if not self._start_confirmed():
+            return
         row_problems = self._domain_row_problems()
         if row_problems:
-            self.status.setText("Cannot start: domains: " + "; ".join(row_problems)
+            self._refuse("Cannot start: domains: " + "; ".join(row_problems)
                                 + " — fix them on the ‘Domains’ step.")
             return
         refusal = self._domain_services_refusal()
         if refusal:
-            self.status.setText(refusal)
+            self._refuse(refusal)
             return
         self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
-        if self.login_theme.error_text():
-            self.status.setText(
-                "Cannot start: themes: " + self.login_theme.error_text())
+        look_error = self.look_css_and_error()[1]
+        if look_error:
+            self._refuse(
+                "Cannot start: the look (the ‘Look’ tab of this mesh's own domain): "
+                + look_error)
             return
         problems = self.boot.validate()
         if problems:
-            self.status.setText("Cannot start: " + "; ".join(problems))
+            self._refuse("Cannot start: " + "; ".join(problems))
             return
         for warn in self.boot.warnings():
             self._note(f"WARNING: {warn}")
@@ -2912,12 +3893,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                      stream=True, cancellable=True, verb="up")
 
     def _bootstrap_down(self):
+        # On native Windows down() refuses anyway: say so here, as a refusal, rather
+        # than as a "Stopping the stack" run that can only fail.
+        blocker = LocalMeshBootstrap.teardown_refusal()
+        if blocker:
+            self._refuse(blocker)
+            return
         self._launch("Stopping the stack", self.boot.down)
 
     def _bootstrap_clean(self):
         """Stop AND reclaim disk. Destructive and slow to undo (the next start is a
         cold build), so it confirms first — and the confirmation says exactly what
         is removed and what is NOT, rather than a generic 'are you sure?'."""
+        # On native Windows clean() refuses anyway: say so BEFORE asking the operator
+        # to confirm a removal that can never run.
+        blocker = LocalMeshBootstrap.teardown_refusal()
+        if blocker:
+            self._refuse(blocker)
+            return
         if QtWidgets.QMessageBox.question(
                 self, "Stop and clean Docker?",
                 "This stops the local mesh and then REMOVES:\n"
@@ -2947,14 +3940,18 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         BEFORE the operator commits. Runs off-thread (docker probes can block)."""
         self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
         boot = self.boot
+        # On native Windows the one problem is the WSL2 sentence (available() says it
+        # first), and 'Build maven prereqs (m2)' refuses there too — so no m2 advice.
+        native_windows = bool(LocalMeshBootstrap.teardown_refusal())
 
         def probe():
             problems = boot.preflight()
             if problems:
                 return False, ["[readiness] NOT ready:",
                                *(f"  - {p}" for p in problems),
-                               "[readiness] fix the above; 'Build maven prereqs "
-                               "(m2)' covers the maven-registry one."]
+                               *(() if native_windows else (
+                                   "[readiness] fix the above; 'Build maven prereqs "
+                                   "(m2)' covers the maven-registry one.",))]
             return True, ["[readiness] READY — docker daemon, buildx, disk "
                           "headroom and maven prerequisites all check out."]
 
@@ -2964,6 +3961,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         """The cold-build prerequisite, from the GUI: streams `make
         stack-m2-bootstrap` (org-private maven artifacts built from source into
         the local registry container)."""
+        blocker = LocalMeshBootstrap.teardown_refusal()
+        if blocker:
+            # a bash recipe: refused on native Windows before anything is announced
+            self._refuse(blocker)
+            return
         self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
         boot = self.boot
         self._note("[m2-bootstrap] building the private maven artifacts from "
@@ -3041,9 +4043,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     def _devops_install_tools(self):
         """Install the lane's missing CLIs (user-local, checksum-verified)."""
         node = self.boot._stack_node()
+        blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        if blocker:
+            # A refusal, not a launched verb that FAILS: nothing here can install
+            # its way past it.
+            self._refuse(blocker)
+            return
         need = node.devops_available()
         if not need:
-            self.status.setText("DevOps prerequisites are already installed.")
+            self._refuse("DevOps prerequisites are already installed.")
             return
         self._note("[devops] installing the DevOps lane's prerequisites into "
                    "out/tools/bin (user-local, checksum-verified) …")
@@ -3065,7 +4073,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         node = self.boot._stack_node()
         problems = node.devops_available()
         if problems:
-            self.status.setText("Cannot start the DevOps lane: "
+            self._refuse("Cannot start the DevOps lane: "
                                 + "; ".join(problems))
             return
         self._note("[devops] creating the local Kubernetes cluster and "
@@ -3084,6 +4092,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         non-destructive `Halt DevOps lane`, because most of the time that is what
         the operator actually wants and its absence is why this button was being
         pressed at all (#356)."""
+        # On native Windows kind-down refuses anyway: say so BEFORE asking the
+        # operator to confirm a deletion that can never run.
+        blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        if blocker:
+            self._refuse(blocker)
+            return
         cluster = kind_cluster_name()
         answer = confirm_devops_down(
             self, _DEVOPS_DOWN_CONFIRM_TITLE,
@@ -3118,6 +4132,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         cluster ended up halted with no record of how to put it back.) The note below
         says so, because an operator deciding whether to press Cancel should not have
         to infer it."""
+        blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        if blocker:
+            self._refuse(blocker)       # before the note promising what Halt does
+            return
         node = self.boot._stack_node()
         self._note("[devops] halting the DevOps lane: suspending ArgoCD auto-sync "
                    "and scaling the mesh workloads to 0. NOTHING is deleted — the "
@@ -3133,6 +4151,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     def _devops_resume(self):
         """`make kind-resume` — put back exactly what the halt recorded. Never
         "everything": an Application suspended for another reason stays suspended."""
+        blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+        if blocker:
+            self._refuse(blocker)
+            return
         node = self.boot._stack_node()
         self._note("[devops] resuming the DevOps lane: restoring the replica counts "
                    "and the auto-sync the halt recorded (anything suspended for "
@@ -3144,42 +4166,62 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
     # ── saved meshes (ask C): save / probe / start / load ─────────────────────
     def _sync_saved_gate(self):
-        """The ONE writer for 'Save this mesh' and the saved-meshes table's gate,
-        driven by this page's own tri-state ``_mesh_up`` — deliberately NOT by any
-        monitor snapshot (that would couple two lanes for one boolean). Called
-        from the tail of _set_verbs_enabled, which owns the greyed-with-a-reason
-        idiom, and once at construction."""
+        """The ONE writer for 'Save current mesh' (the Actions row), its copy box and
+        the saved-meshes table's gate. Saving no longer waits for a RUNNING mesh
+        (operator, 2026-10-21: "Saved meshes screen does not give anywhere to save the
+        mesh we just started working on"): a record is the configuration being worked
+        on, so only a running VERB greys it. The copy box still needs a mesh that is
+        up — the credential files on disk belong to whatever mesh last ran, and copying
+        them into a record of a mesh that never ran would promise passwords it never
+        had. Driven by this page's own tri-state ``_mesh_up`` — deliberately NOT by
+        any monitor snapshot. Called from the tail of _set_verbs_enabled and once at
+        construction."""
         up = self._mesh_up
         idle = not self._running
-        on = idle and up is True
-        self.save_mesh_btn.setEnabled(on)
-        self.save_copy_creds.setEnabled(on)
+        self.save_mesh_btn.setEnabled(idle)
+        self.save_copy_creds.setEnabled(idle and up is True)
         if not idle:
             tip = "Disabled while a verb is running — wait for it to finish, or Cancel."
-        elif up is None:
-            tip = "Checking whether a local mesh is running…"
-        elif up is False:
-            tip = ("Disabled — no local mesh is running; there is nothing to save. "
-                   "(Checked on entry; re-checked after every verb.)")
         else:
-            tip = ("Record the RUNNING mesh so it can be started or restored from "
-                   "the 'Saved meshes' table instead of generated from scratch: "
-                   "THIS PAGE'S configuration (the only knob a running mesh can be "
-                   "read back for is its env, which is cross-checked and reported "
-                   "when it disagrees), the env it exports, the overlay text, the "
-                   "per-repo source HEADs, the doors, the superadmin/operator "
-                   "usernames and the accounts this Studio added (names and roles), "
-                   "credential POINTERS (paths, hashes — never a password) and an "
-                   "INVENTORY of its data volumes. The volumes' contents are NOT "
+            tip = ("Record the mesh being worked on — THIS PAGE'S configuration, every "
+                   "domain's look, sign-in, services and VPN/egress choices included — "
+                   "so it can be loaded, started or restored from the 'Saved meshes' "
+                   "list instead of set up from scratch. It does not need the mesh to "
+                   "be running. When one is up, its env is cross-checked and a "
+                   "disagreement is reported; the env it exports, the overlay text, the "
+                   "per-repo source HEADs, the doors, the superadmin/operator usernames "
+                   "and the accounts this Studio added (names and roles), credential "
+                   "POINTERS (paths, hashes — never a password) and an INVENTORY of its "
+                   "data volumes are recorded too. The volumes' contents are NOT "
                    "saved: multi-GB, a consistent copy needs the stack halted, "
                    "'Stop mesh' keeps them anyway, and casdoor-pg is an identity "
-                   "database. Runs off-thread; the mesh is not touched.")
+                   "database. Runs off-thread; nothing is started or stopped.\n\n"
+                   "The NAME comes from the 'Save as' box in 'Saved meshes and the "
+                   "plan' (the review step), or is derived when that box is blank; the "
+                   "status line says which name was used.")
         self.save_mesh_btn.setToolTip(tip)
+        if not idle:
+            copy_tip = tip
+        elif up is True:
+            copy_tip = self._COPY_CREDS_TIP
+        else:
+            copy_tip = ("Only while a local mesh is running: the credential files on "
+                        "disk belong to whatever mesh last ran, so a record of a mesh "
+                        "that is not up keeps POINTERS to them, never copies.")
+        self.save_copy_creds.setToolTip(copy_tip)
         self.saved_meshes.set_context(mesh_up=up, busy=not idle)
         if idle and up is not None and up != self._saved_last_up:
             # a verb changed what is on disk — re-check every row's plan
             self._saved_last_up = up
             self._probe_saved(self.saved_meshes.records())
+
+    _COPY_CREDS_TIP = (
+        "OFF (default): the record keeps only POINTERS to .e2e-credentials and "
+        "keys-out/vault/secrets.json (paths, hashes, mtimes) — no password ever "
+        "enters the record. ON: both files are ALSO copied into the record's "
+        "own folder under the Studio state dir at 0600, which is what brings "
+        "the SAME accounts and passwords back after 'Stop && clean Docker' "
+        "(the next 'Generate && start' re-mints them otherwise).")
 
     def _probe_saved(self, records):
         """Kick off the off-thread per-record probe (docker volumes/images/ps + a
@@ -3206,43 +4248,137 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if pending:
             self._probe_saved(pending)
 
+    def _current_mesh_config(self) -> dict:
+        """The Saved meshes strip's view of the mesh being worked on: this page's
+        form, as a record would store it (auth key blanked)."""
+        return saved_meshes.config_for_record(self.collect_bootstrap())
+
+    def _kind_lane_running(self) -> bool | None:
+        """The DevOps (kind) lane's tri-state as the monitor last read it — recorded in
+        a saved mesh, never probed for it (None = not read yet)."""
+        snap = getattr(self, "_monitor", None)
+        kind = getattr(snap, "kind", None) if snap is not None else None
+        running = getattr(kind, "running", None)
+        return None if running is None else bool(running)
+
     def _save_mesh(self):
-        """Record the running mesh — through _launch, so it inherits the busy
-        guard, the staged view, the run log and the buttons' re-arm. The capture
-        is docker + git + two sha256s and runs on the worker; nothing here touches
-        the mesh. No credential VALUE reaches a log line: the worker prints the
-        record id and path, and whether files were copied or only pointed at."""
-        if self._mesh_up is not True:
-            self.status.setText("Nothing to save: no local mesh is running "
-                                "(checked on entry and after every verb).")
+        """The Actions row's 'Save current mesh': a NEW record of the mesh being worked
+        on, named from the Saved meshes 'Save as' box (derived when blank). The copy
+        box applies only while a mesh is up (see _sync_saved_gate)."""
+        label = self.saved_meshes.name_edit.text().strip()
+        if label and saved_meshes.label_owner(label, self.saved_meshes.records()):
+            self._refuse(f"A saved mesh is already called ‘{label}’ — pick "
+                         "another name in the Saved meshes 'Save as' box, or "
+                         "overwrite that record from the Saved meshes list.")
             return
-        boot = self.boot
+        typed = bool(label)
+        if not label:
+            label = saved_meshes.unique_label(
+                saved_meshes.derived_label_of(self._current_mesh_config()),
+                self.saved_meshes.records())
+        copy = bool(self.save_copy_creds.isChecked() and self._mesh_up is True)
+        # This button sits on the bring-up step, where the Saved meshes list and its
+        # Save as box cannot be seen: say in the run log where the name came from.
+        self._note(f"[mesh-save] the record is named ‘{label}’ — "
+                   + ("typed in the 'Save as' box under 'Saved meshes and the plan'"
+                      if typed else
+                      "derived, because the 'Save as' box under 'Saved meshes and the "
+                      "plan' is blank")
+                   + "; it can be renamed there with Overwrite selected.")
+        self._save_current(None, label, copy=copy)
+
+    def _on_save_requested(self, target, label: str):
+        """The Saved meshes strip asked: a new record (target None) or an overwrite of
+        ``target`` (already confirmed there by its second click). Pointers only —
+        the copy box lives with the Actions row and is not visible from this list."""
+        self._save_current(target, label, copy=False)
+
+    def _save_current(self, target, label: str, *, copy: bool = False):
+        """Record the mesh being worked on — through _launch, so it inherits the busy
+        guard, the staged view, the run log and the buttons' re-arm. The capture is
+        docker + git + two sha256s and runs on the worker; nothing here touches the
+        mesh, and nothing needs to be running. No credential VALUE reaches a log line:
+        the worker prints the record id and path, and whether files were copied or
+        only pointed at.
+
+        ``target`` is a record to OVERWRITE (its id, place and created stamp are kept;
+        credential copies it kept are removed when this save keeps pointers only), or
+        None for a new record. The configuration is read from the form NOW, not from
+        whatever the last plan refresh left in ``self.boot``."""
+        if self._running:
+            self._refuse(f"Still running: {self._running_label or 'a verb'}. "
+                         "Wait for it to finish, or Cancel.")
+            return
+        try:
+            cfg = self.collect_bootstrap()
+        except Exception as e:                       # noqa: BLE001 — say it, inline
+            self._refuse(f"Cannot save: the form could not be read ({e}).")
+            return
+        boot = self.boot = LocalMeshBootstrap(self.generator_dir, cfg)
         node = boot._stack_node()
         gen = self.generator_dir
-        copy = self.save_copy_creds.isChecked()
-        users = list(self._added_user_specs)
+        # the accounts the Add-user verb created this session, read back (name and
+        # roles; the record never holds a password), in the record's spec shape
+        users = [f"{n}:{','.join(r)}:" for n, r in self._added_users_ok]
         form = self.theme_form()
+        kind_up = self._kind_lane_running()
+        mesh_up = self._mesh_up
+        # The record the form holds (loaded, or saved from it last): this save is a
+        # later state of THAT mesh, so its older records stop keeping domain code
+        # copies this mesh no longer has (saved_meshes.lineage_of).
+        # Only when the Saved meshes box says so: the form may have been edited into
+        # a different mesh, and the person unticks it then (code-folders skeptic 2).
+        follows = str(getattr(self, "_loaded_record_id", "") or "")
+        if not self.saved_meshes.follows_wanted(follows):
+            follows = ""
+        # A configuration that will not start yet is still worth keeping (that is
+        # the point of saving a mesh being worked on) — the problems are SAID with
+        # the save, never a reason to refuse it.
+        try:
+            problems = list(boot.validate())
+        except Exception as e:                       # noqa: BLE001 — a note only
+            problems = [f"could not be checked ({type(e).__name__}: {e})"]
+        look_err = self.look_css_and_error()[1]
+        if look_err:
+            problems.append("the look (the ‘Look’ tab of this mesh's own domain): "
+                            + look_err)
 
         # filled by the worker, read by _on_saved_captured on the GUI thread (the
         # done signal is what orders the two) — the disagreement belongs ON SCREEN,
         # under the table, not only in the run log the operator has to scroll back.
-        outcome: dict = {}
+        outcome: dict = {"problems": problems}
 
         def capture(on_line, cancel):
-            rec = saved_meshes.capture(gen, boot.cfg, node, boot,
-                                       copy_credentials=copy, extra_users=users,
-                                       form=form)
+            rec = saved_meshes.capture(gen, cfg, node, boot,
+                                       label=label, copy_credentials=copy,
+                                       extra_users=users, form=form,
+                                       overwrite=target, kind_running=kind_up,
+                                       follows=follows)
             path = saved_meshes.save(rec)
             if not path:
                 on_line("[mesh-save] FAILED: the record could not be written under "
                         f"{saved_meshes.meshes_dir()} (is the Studio state dir "
-                        "writable?). The mesh is untouched.")
+                        "writable?). Nothing else was touched.")
                 return False, []
-            on_line(f"[mesh-save] saved '{rec.label}' as {rec.id} -> {path}")
+            dropped = (saved_meshes.drop_unreferenced_copies(rec)
+                       if target is not None else False)
+            outcome["id"], outcome["label"] = rec.id, rec.label
+            verb = "overwrote" if target is not None else "saved"
+            on_line(f"[mesh-save] {verb} '{rec.label}' as {rec.id} -> {path}")
+            if dropped:
+                on_line("[mesh-save] the credential copies the replaced record kept "
+                        "were removed — this record keeps pointers only")
+            running = [n for n, up in (("Docker mesh", mesh_up is True),
+                                       ("DevOps lane", kind_up is True)) if up]
+            on_line("[mesh-save] running at save time: "
+                    + (", ".join(running) if running else
+                       "nothing — the record is the configuration as worked on"))
             on_line(f"[mesh-save] {rec.volume_count()} data volume(s) inventoried, "
                     "not copied; credential files "
                     + ("copied into the record's folder at 0600" if copy else
                        "recorded as pointers only (paths, hashes, mtimes)"))
+            on_line(f"[mesh-save] {len(rec.domain_lines()) or 1} domain(s) recorded "
+                    "with their look, sign-in, services and VPN/egress choices")
             # The record is built from THIS PAGE's configuration; the one knob that
             # can be read back off a running mesh is its env. When the two disagree
             # the record does not describe the mesh that is up, and a restore from
@@ -3259,7 +4395,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return True, []
 
         before = self.worker
-        self._note("[mesh-save] recording the running mesh …")
+        self._note("[mesh-save] recording the mesh being worked on …"
+                   if target is None else
+                   f"[mesh-save] overwriting '{target.label or target.id}' with the "
+                   "mesh being worked on …")
         self._launch("Saving mesh", capture, stream=True, cancellable=False, verb="")
         if self.worker is not None and self.worker is not before:
             # after _verb_done (connected first): the table re-scans the disk
@@ -3267,10 +4406,33 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 lambda ok, out=outcome: self._on_saved_captured(ok, out))
 
     def _on_saved_captured(self, _ok: bool, outcome: dict | None = None):
+        outcome = outcome or {}
+        if outcome.get("id"):
+            self.saved_meshes.mark_current(str(outcome["id"]))
+            self.saved_meshes.name_edit.clear()
+            # The form now IS this record, as after a Load: its own copies are not
+            # "kept because a saved mesh still uses them" (code-folders skeptic 2 —
+            # a Save used to make the person's own mesh block its own clean-up), and a
+            # Domain services walk from here on counts for this record's Start.
+            self._loaded_record_id = str(outcome["id"])
+            try:
+                self._refresh_code_folders()
+            except Exception:                    # noqa: BLE001 — a slot must not raise
+                pass
         self.saved_meshes.refresh()
-        warning = str((outcome or {}).get("warning") or "")
+        notes: list[str] = []
+        if outcome.get("id"):
+            notes.append(f"Saved ‘{outcome.get('label') or outcome['id']}’.")
+
+            problems = [str(p) for p in (outcome.get("problems") or [])]
+            if problems:
+                notes.append("It will not start until this is fixed: "
+                             + "; ".join(problems))
+        warning = str(outcome.get("warning") or "")
         if warning:
-            self.saved_meshes.set_note(warning)
+            notes.append(warning)
+        if notes:
+            self.saved_meshes.set_note(" ".join(notes))
 
     _NOT_APPLIED_WHY = {
         "auth_key": "auth key (never stored — re-enter it for a prod mesh)",
@@ -3281,8 +4443,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         "source_dir": "source tree (the recorded directory no longer exists)",
         "egress_vpn_conf": "egress VPN config (the file moved or is invalid — the "
                            "egress-vpn row was unticked)",
-        "login_theme_css": "theme (the record carries only the derived CSS — the "
-                           "Themes group was reset to the shipped brand)",
+        "login_theme_css": "look (the record carries only the derived stylesheet — "
+                           "the look stays what the record's brand says)",
         "out_dir": "out_dir (this page has no control for it)",
         "node_name": "node_name (this page has no control for it)",
     }
@@ -3301,6 +4463,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # services step from here on counts for this record's Start (the saved-mesh
         # refusal's remedy — _saved_domain_services_refusal)
         self._loaded_record_id = rec.id
+        # the strip at the top of the list now compares the form against THIS record
+        self.saved_meshes.mark_current(rec.id)
         self.saved_meshes.set_note(self._not_applied_text(rec, missing))
 
     def _start_saved(self, rec, mode: str):
@@ -3313,13 +4477,29 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         mint-and-seed ladder neither walks, and staging against it would render a
         ladder that never completes."""
         if self._running:
-            self.status.setText(f"Still running: {self._running_label or 'a verb'}. "
+            self._refuse(f"Still running: {self._running_label or 'a verb'}. "
                                 "Wait for it to finish, or Cancel.")
             return
+        own_project = saved_meshes.is_own_project(rec)
         if self._mesh_up is True:
-            self.status.setText("A local mesh is running — stop it first. Starting "
-                                "a saved mesh over a live one would bring up a "
-                                "second stack on the same compose project.")
+            self._refuse(
+                native_windows_running_mesh() or (
+                f"This checkout's mesh ({vaults.DEFAULT_PROJECT}) is running — stop "
+                f"it first. '{rec.label or rec.id}' runs as its own compose project "
+                f"{saved_meshes.record_project(rec)}, but it publishes the same "
+                "fixed ports (Casdoor's 8000), so the two cannot run at once."
+                if own_project else
+                "A local mesh is running — stop it first. Starting "
+                "a saved mesh over a live one would bring up a "
+                "second stack on the same compose project."))
+            return
+        if own_project:
+            # A mesh with its OWN compose project (the node-image flow's
+            # hugmesh-img-<id>): driven through for_record — its project, its ports,
+            # its worktree — and never through this page's form or `self.boot`,
+            # which drive this checkout's hugmesh-local. A worktree or ports that are
+            # gone refuse here with one sentence; nothing falls back to the checkout.
+            self._start_own_project_saved(rec, mode)
             return
         # THE PER-DOMAIN SERVICES GATE (#494/#495), SECOND DOOR. Saved meshes ->
         # Start/Restore brings a docker mesh up on the same compose project
@@ -3336,7 +4516,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         cfg = LocalMeshBootstrapConfig.from_dict(rec.config)
         refusal = self._saved_domain_services_refusal(rec, cfg)
         if refusal:
-            self.status.setText(refusal)
+            self._refuse(refusal)
             return
         # The gate passed on the form's walk of some of the record's domains: write
         # that walk INTO the record before the record is applied back over the form
@@ -3344,6 +4524,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         extras = self._saved_walk_extras(rec, domains_from_bootstrap(cfg))
         healed = self._heal_saved_record(rec, cfg, extras) if extras else ""
         missing = self.apply_bootstrap(cfg, form=rec.form)
+        # the form now holds THIS record, as after a Load: a later save follows it
+        # and a Domain services walk counts for it (it used to keep whichever record
+        # was loaded or saved before, so a save after Start followed the wrong one)
+        self._loaded_record_id = rec.id
+        self.saved_meshes.mark_current(rec.id)
         self.saved_meshes.set_note(self._not_applied_text(rec, missing) + healed)
         # The RECORD's config is what runs — never the form's re-collection,
         # which would turn a CLI-made record's services=None (profile defaults)
@@ -3353,13 +4538,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # from the form: a prod restore needs the auth key the operator typed.
         cfg.auth_key = self.boot_auth_key.text().strip()
         self.boot = LocalMeshBootstrap(self.generator_dir, cfg)
-        if self.login_theme.error_text():
-            self.status.setText("Cannot start the saved mesh: themes: "
-                                + self.login_theme.error_text())
+        look_error = self.look_css_and_error()[1]
+        if look_error:
+            self._refuse("Cannot start the saved mesh: the look (the ‘Look’ "
+                         "tab of this mesh's own domain): " + look_error)
             return
         problems = self.boot.validate()
         if problems:
-            self.status.setText("Cannot start the saved mesh: " + "; ".join(problems))
+            self._refuse("Cannot start the saved mesh: " + "; ".join(problems))
             return
         boot = self.boot
         label = rec.label or rec.id
@@ -3377,6 +4563,60 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                          lambda on_line, cancel: boot.restore(
                              rec, on_line=on_line, cancel=cancel),
                          stream=True, cancellable=True, verb="")
+
+    def _start_own_project_saved(self, rec, mode: str) -> None:
+        """Start/Restore of a saved mesh with its own compose project (see
+        :meth:`_start_saved`). The form, ``self.boot`` and ``_loaded_record_id`` are
+        left alone: this page's verbs keep driving the checkout's mesh."""
+        cfg = LocalMeshBootstrapConfig.from_dict(rec.config)
+        refusal = self._saved_domain_services_refusal(rec, cfg)
+        if refusal:
+            self._refuse(refusal)
+            return
+        boot = LocalMeshBootstrap.for_record(self.generator_dir, rec)
+        if boot.lane_refusal:
+            self._refuse("Cannot start the saved mesh: " + boot.lane_refusal)
+            return
+        problems = boot.validate()
+        if problems:
+            self._refuse("Cannot start the saved mesh: " + "; ".join(problems))
+            return
+        label = rec.label or rec.id
+        where = f"compose project {boot.project}, worktree {boot.generator_dir}"
+        if mode == saved_meshes.MODE_START:
+            self._note(f"[saved-mesh] starting '{label}' ({where}) — reattaching its "
+                       "data volumes; nothing is re-minted or re-seeded …")
+            self._launch(f"Starting saved mesh {label}",
+                         lambda on_line, cancel: boot.start_saved(
+                             rec, on_line=on_line, cancel=cancel),
+                         stream=True, cancellable=True, verb="")
+        else:
+            self._note(f"[saved-mesh] restoring '{label}' ({where}) — bringing it up "
+                       "and seeding it again; credentials are NOT re-minted …")
+            self._launch(f"Restoring saved mesh {label}",
+                         lambda on_line, cancel: boot.restore(
+                             rec, on_line=on_line, cancel=cancel),
+                         stream=True, cancellable=True, verb="")
+
+    def _stop_saved_own(self, rec) -> None:
+        """Saved meshes -> Stop of a mesh started beside a node-image build (PR #937
+        round 4): the ONE stop path the CLI ``images_mesh stop <id>`` and
+        ``for_record(...).down()`` share (:meth:`.images_mesh.AlongsideMesh.stop`) —
+        its worktree's ``make stack-halt``, or by compose project label when that
+        worktree is gone. Never this page's ``self.boot`` (the checkout's mesh), never
+        the tailnet overlay; volumes are kept. The row re-probes when it ends."""
+        from ...core import images_mesh
+        label = rec.label or rec.id
+        refusal = (images_mesh.foreign_record_refusal(rec)
+                   or images_mesh.label_stop_refusal(saved_meshes.record_project(rec))
+                   or LocalMeshBootstrap.teardown_refusal())
+        if refusal:
+            self._refuse(f"Cannot stop '{label}': {refusal}")
+            return
+        lane = images_mesh.AlongsideMesh(self.generator_dir, rec)
+        self._note(f"[saved-mesh] stopping '{label}' (compose project {lane.project}) — "
+                   "its data volumes are kept; this checkout's mesh is not touched …")
+        self._launch(f"Stopping saved mesh {label}", lane.stop, verb="")
 
     def _open_vaults(self):
         """Open the Vaults & managed-volumes manager.
@@ -3407,7 +4647,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         A probe already in flight is left alone rather than stacking `npx` processes.
         """
         if probe_running(self, "_e2e_cat_probe"):
-            self.status.setText("Still enumerating the e2e suite — one moment.")
+            self._refuse("Still enumerating the e2e suite — one moment.")
             return
         self.status.setText(
             "Enumerating the e2e suite (asking Playwright for the spec list; this "
@@ -3466,7 +4706,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         env_id = self.e2e_environment()
         problems = node.e2e_ready(env_id)
         if problems:
-            self.status.setText("Cannot run e2e: " + "; ".join(problems))
+            self._refuse("Cannot run e2e: " + "; ".join(problems))
             self._sync_e2e_gate()
             return
         plan = e2e_environments.plan(env_id)
@@ -3518,7 +4758,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         try:
             plan = e2e_environments.plan(env_id)
         except ValueError as exc:
-            self.status.setText(str(exc))
+            self._refuse(str(exc))
             return
         self.status.setText(
             "e2e target: %s — the run will be launched as %s=%s make %s. "
@@ -3666,8 +4906,13 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 errors=(f"no stack node to ask: {type(e).__name__}: {e}",))
             self._sync_monitor_gate()
             return True
+        # The Studio's own per-domain choices name the domain of rows no label
+        # names (a service only one domain chose); a config that cannot be read
+        # gives empty hints and the rows fall back to their labels.
+        hints = mesh_monitor.domain_hints(getattr(self.boot, "cfg", None))
         probe = own_probe(self, "_monitor_probe",
-                          _MonitorProbe(self.generator_dir, node, parent=self))
+                          _MonitorProbe(self.generator_dir, node, parent=self,
+                                        hints=hints))
         probe.result.connect(self._on_monitor)
         # own_probe connected its release FIRST, so by this slot the attribute is
         # clear and a follow-up read can start.
@@ -3715,7 +4960,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             self._monitor_timer.stop()
 
     def _on_monitor_tick(self):
-        if not (self.isVisible() and self.monitor_section.is_expanded()):
+        # The TABLE must be on screen, wherever it is: on this page (where that means
+        # this page is shown and the section unfolded) or in the bottom panel, which is
+        # on screen while the person is on any other page.
+        if not (self.monitor.isVisible() and self.monitor_section.is_expanded()):
             return
         if self._running:
             self._sync_monitor_gate()           # the note says "paused"
@@ -3746,6 +4994,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         nothing on the table says a verb is running.
         """
         if probe_running(self, "_scale_worker"):
+            return
+        if probe_running(self, "_domain_worker"):
+            self.monitor.set_scale_status(
+                "Not scaled: a domain's Start/Stop/Restart is still running — wait "
+                "for its result here, then press Apply again.")
             return
         if self._running:
             busy = self._running_label or "a previous step"
@@ -3786,12 +5039,60 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.monitor.set_scale_busy(False, text)
         self._refresh_monitor("post-scale")
 
+    def _domain_action(self, domain: str, verb: str) -> None:
+        """A press on the monitor's per-domain strip: ONE Start / Stop / Restart /
+        Logs off the GUI thread. Refused, inline, while a page verb or a scale runs —
+        all three act on the same containers."""
+        if probe_running(self, "_domain_worker"):
+            return
+        if self._running:
+            busy = self._running_label or "a previous step"
+            self.monitor.set_scale_status(
+                f"Not run: {busy} is still running. One action at a time on this "
+                f"mesh — wait for it to finish, then press again.")
+            return
+        if probe_running(self, "_scale_worker"):
+            self.monitor.set_scale_status(
+                "Not run: a Replicas change is still running — wait for its result "
+                "here, then press again.")
+            return
+        snap = self._monitor
+        if snap is None:
+            self.monitor.set_scale_status("Nothing has been read yet — press Refresh.")
+            return
+        try:
+            node = self.boot._stack_node()
+        except Exception as e:                  # a bad config, not a crash
+            self.monitor.set_scale_status(f"Cannot run: {type(e).__name__}: {e}")
+            return
+        self.monitor.set_domain_busy(
+            True, f"{mesh_controls.VERB_WORDS.get(verb, verb)} {domain}…")
+        worker = own_probe(self, "_domain_worker",
+                           MeshDomainWorker(self.generator_dir, node, snap.units,
+                                            domain, verb))
+        worker.done.connect(self._on_domain_done)
+        worker.start()
+
+    def _on_domain_done(self, res) -> None:
+        self.monitor.set_domain_busy(False, res.text)
+        if getattr(res, "verb", "") == "logs":
+            self.monitor.show_logs(f"Logs — {getattr(res, 'domain', '')}", res.logs)
+        else:
+            self._refresh_monitor("post-domain-action")
+
+    def _open_onion(self, url: str) -> None:
+        """An onion row's 'Open in Tor Browser'. Never openUrl: a normal browser
+        cannot reach a .onion, and handing one to it leaks the address to a resolver."""
+        why = open_in_tor_browser(url)
+        self.monitor.set_scale_status(f"Not opened: {why}" if why
+                                      else f"Opened {url} in Tor Browser.")
+
     def _open_door(self, url: str):
         """A row's Open button. The URL was gated twice already (core + widget); a
         third refusal here is belt-and-braces, and the status line says why."""
         why = mesh_monitor.unsafe_door_reason(url)
         if why:
-            self.status.setText(f"Not opened: {why}")
+            self._refuse(f"Not opened: {why}")
             return
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
 
@@ -3826,6 +5127,23 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                      lambda on_line, cancel: node._make(
                          "view-stop", timeout=60, on_line=on_line, cancel=cancel),
                      stream=True)
+
+    def issue_token_prefill(self) -> dict:
+        """What the "Issue a HugMesh token…" dialog opens with: the mesh named after
+        this page's brand (when that is a valid mesh name), the mesh's own domain as
+        the Domains step shows it, and the overlay's login server when one is typed."""
+        from ..mesh_token_issue_dialog import valid_mesh_name
+        brand = (self.brand.currentText() or "").strip().lower()
+        return {"mesh": brand if valid_mesh_name(brand) else "",
+                "domain": self._own_domain_name(),
+                "login_server": self.boot_login_server.text().strip()}
+
+    def _issue_token(self):
+        """Button-driven modal (never from validatePage/itemChanged); held on self so
+        the wrapper is not collected while the dialog is up."""
+        from ..mesh_token_issue_dialog import IssueTokenDialog
+        self._issue_token_dialog = IssueTokenDialog(self, **self.issue_token_prefill())
+        self._issue_token_dialog.exec()
 
     def _show_credentials(self):
         """Probe first, modal from the SLOT (_on_credentials) — never inline.
@@ -3874,63 +5192,65 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     def _add_user(self):
         """Add ONE named user to the RUNNING mesh — on EITHER lane (#540).
 
-        The dialog is the same on both: username, roles, password. What differs is
-        the APPLY, because the two lanes seed differently and neither may be driven
-        with the other's seeder:
+        The dialog is the same on both: username, email, password, roles. The APPLY is
+        ``core.mesh_accounts`` on both — Casdoor's admin API, never the e2e seeder
+        (2026-11-19, the operator: "adding users should work without the e2e
+        scripts"). What differs is the door and the admin password:
 
-          * COMPOSE — re-run the idempotent seeder with EXTRA_ROLE_USERS appended
-            (``make stack-seed``, seed-accounts.sh's additive door);
-          * KIND — render with ``seed-accounts.sh --roles`` and apply
-            ``roles/apply-systems-roles.sh`` against the live Casdoor, which is what
-            bootstrap-kind.sh step 10 does (``core/kind_seed``).
+          * COMPOSE — the central Casdoor on loopback, signed in with this checkout's
+            ``CASDOOR_ADMIN_PASSWORD`` (``tests/stack/.env``); the account is the mesh's
+            own domain's (a domain's own people are added on its Users tab);
+          * KIND — the ``casdoor`` view door, with the admin password from Vault
+            (``core/kind_seed``), read back from the cluster's own database.
 
-        Neither is a bespoke Casdoor call: the account is created by exactly the
-        machinery that created every other persona on its lane. The FULL spec list
-        is re-rendered in both cases, because apply-systems-roles.sh sets each
-        role's members to EXACTLY the rendered list — a single-user render would
-        wipe every other persona's memberships.
-
-        The lane is decided in the WORKER (``stack.status()`` is blocking), never
-        here."""
+        One account is created and added to its roles; no other account is touched,
+        so nothing has to be re-rendered. A generated password is shown once on the
+        status line and never written to the log. The lane is decided in the WORKER
+        (``stack.status()`` is blocking), never here."""
         dlg = AddUserDialog(self.generator_dir, parent=self)
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
-        spec, pw_env, password = dlg.result_spec()
-        uname = spec.split(":", 1)[0]
-        self._added_user_specs = [s for s in self._added_user_specs
-                                  if s.split(":", 1)[0] != uname]
-        self._added_user_specs.append(spec)
-        env = {"EXTRA_ROLE_USERS": " ".join(self._added_user_specs)}
-        if password:
-            env[pw_env] = password          # env-only — never argv, never logged
+        uname, roles, password, email = dlg.result_values()
         stack = self.boot._stack_node()
-        roles = tuple(r for r in spec.split(":")[1].split(",") if r) \
-            if spec.count(":") >= 2 else ()
+        self._add_user_secret = ""
 
-        def _seed(on_line, cancel):
+        def _create(on_line, cancel):           # noqa: ARG001 — one bounded apply
             try:
                 compose_up = bool(stack.status().running)
             except Exception:               # docker absent: not a compose mesh
                 compose_up = False
             if compose_up:
-                ok, msg = stack.seed(env, on_line=on_line, cancel=cancel)
+                own = (getattr(self.boot.cfg, "cluster_domain", "") or "").strip()
+                target, why = mesh_accounts.target_for(own, None, self.generator_dir,
+                                                       own=True)
+                out = mesh_accounts.create_account(
+                    target, self.generator_dir, uname, password, roles, email=email,
+                    on_line=on_line)
+                ok, msg, generated = out.ok, out.message, out.password
+                granted = tuple(out.accounts[0].roles) if out.ok else ()
             else:
-                ok, msg = self._add_user_kind(uname, roles, pw_env, password,
-                                              stack, on_line)
+                ok, msg, generated, granted = self._add_user_kind(
+                    uname, roles, password, email, on_line)
+            on_line(f"[add-user] {msg}")
             if ok:
                 # Runs on the worker thread; a plain list swap under the GIL, read
                 # on the GUI thread only at the next credentials press. Name and
-                # roles ONLY — the password went to the seeder's env and is gone.
+                # roles ONLY — the password is in the GUI's status line once, at most.
                 self._added_users_ok = [u for u in self._added_users_ok
-                                        if u[0] != uname] + [(uname, roles)]
-            return ok, msg
+                                        if u[0] != uname] + [(uname, granted)]
+                if generated:
+                    self._add_user_secret = (
+                        f"  {uname}'s password, shown this once (not kept anywhere): "
+                        f"{generated}")
+            return ok, ("" if ok else msg)
 
-        self._note(f"[add-user] re-seeding with '{uname}' appended (idempotent; "
-                   "existing personas re-applied unchanged) …")
-        self._launch(f"Adding user {uname}", _seed, stream=True, cancellable=True)
+        self._note(f"[add-user] creating '{uname}' through Casdoor's admin API (no "
+                   "seeder; no other account is touched) …")
+        self._launch(f"Adding user {uname}", _create, stream=True, cancellable=False)
 
-    def _add_user_kind(self, uname, roles, pw_env, password, stack, on_line):
+    def _add_user_kind(self, uname, roles, password, email, on_line):
         """The kind-lane apply. Runs on the WORKER thread (blocking by contract).
+        Returns (ok, message, generated password, granted roles).
 
         Refuses rather than guessing when no kind cluster is there either: "the
         casdoor door is not up" would be a true sentence about the wrong problem."""
@@ -3941,16 +5261,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 "No mesh is running to add a user to: the compose stack is down and "
                 + (f"there is no kind cluster named {cluster}." if up is False else
                    "docker did not answer about the kind cluster.")
-                + " Start one first.")
-        try:
-            env = stack._build_env(write_overlays=False)      # an add READS the env
-        except Exception:
-            env = None
+                + " Start one first."), "", ()
         outcome = kind_seed.add_user_kind(
-            generator_dir=self.generator_dir, cluster=cluster,
-            specs=self._added_user_specs, username=uname, roles=roles,
-            password=password, password_env=pw_env, env=env, on_line=on_line)
-        return outcome.ok, outcome.message
+            generator_dir=self.generator_dir, cluster=cluster, username=uname,
+            roles=roles, password=password, email=email, on_line=on_line)
+        return outcome.ok, outcome.message, outcome.password, outcome.granted
 
     def _copy_onion(self):
         """Copy the published .onion address to the clipboard. A normal browser
@@ -3960,8 +5275,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if not url:
             QtWidgets.QMessageBox.information(
                 self, "No .onion yet",
-                "No Tor .onion has been published. Bring the mesh up with "
-                "'Expose the mesh as a Tor v3 .onion' ticked (TOR=1) and wait ~30s "
+                "No Tor .onion has been published. On the Services step, tick "
+                "\"On\" for the \"tor\" row, bring the mesh up, and wait ~30s "
                 "for tor to publish the address.")
             return
         QtWidgets.QApplication.clipboard().setText(url)
@@ -4004,6 +5319,8 @@ class _LocalMeshStep(QtWidgets.QWizardPage):
     SECTION = ""
     TITLE = ""
     SUBTITLE = ""
+    #: The subtitle once the bottom panel holds the run view ("" = SUBTITLE still true).
+    DOCKED_SUBTITLE = ""
 
     def __init__(self, wiz):
         super().__init__()
@@ -4063,6 +5380,10 @@ class _LocalMeshStep(QtWidgets.QWizardPage):
         if ctl is None:
             return
         ctl.take_section(self.SECTION, self._lay)
+        if self.DOCKED_SUBTITLE:
+            want = self.DOCKED_SUBTITLE if "run" in ctl.docked_parts() else self.SUBTITLE
+            if self.subTitle() != want:        # setting it re-shows the page: only on change
+                self.setSubTitle(want)
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -4093,10 +5414,14 @@ class LocalMeshJoinPage(_LocalMeshStep):
 
     SECTION = "join"
     TITLE = "Join an existing mesh with a key"
+    # Two lines at most, both of them — the wizard header clips the rest (GUI-14).
     SUBTITLE = ("Run a HugMesh mesh node on THIS machine in Docker with a "
                 "tailnet/headscale auth key — no server hardware, no image build. "
-                "This is the end of this path: Exit closes the Studio; the node keeps "
-                "running in Docker.")
+                "Exit closes the Studio; the node keeps running.")
+    DOCKED_SUBTITLE = (
+        "Run a mesh node on THIS machine in Docker with a tailnet auth key; its output "
+        "is on the panel's Mesh run tab, at the bottom. Exit closes the Studio; the node "
+        "keeps running.")
 
     def __init__(self, wiz):
         super().__init__(wiz)
@@ -4122,14 +5447,40 @@ class LocalMeshJoinPage(_LocalMeshStep):
         if ctl is None:
             return
         ctl._refresh_status()
+        # The node's status line and its log are in the bottom panel: open it there.
+        if "run" in ctl.docked_parts():
+            ctl._reveal_in_dock("run")
 
 
 class LocalMeshEnvPage(_LocalMeshStep):
     SECTION = "env"
     TITLE = "Environment and brand"
     SUBTITLE = ("Where this mesh lives and whose name it carries: a LAN-only test "
-                "mesh or a public prod one, the brand whose Vault path and profile it "
-                "uses, and the superadmin account the bring-up mints.")
+                f"mesh or a public prod one, the {plain_words.term('superbrand')} that "
+                "governs it, and the superadmin the bring-up mints.")
+
+    def initializePage(self):
+        super().initializePage()
+        ctl = self.ctl
+        if ctl is not None:
+            ctl.mount_brand()
+
+    def showEvent(self, ev):
+        """Back into this step fires no initializePage, and the drop-down must describe
+        the page as it is now (the environment and the domain may have changed)."""
+        super().showEvent(ev)
+        ctl = self.ctl
+        if ctl is not None:
+            ctl.mount_brand()
+
+    def validatePage(self):
+        ctl = self.ctl
+        return True if ctl is None else ctl.leave_brand()
+
+    def cleanupPage(self):
+        ctl = self.ctl
+        if ctl is not None:
+            ctl.leave_brand()
 
 
 class LocalMeshDomainsPage(_LocalMeshStep):
@@ -4137,10 +5488,11 @@ class LocalMeshDomainsPage(_LocalMeshStep):
 
     SECTION = "domains"
     TITLE = "Domains"
-    SUBTITLE = ("Every domain this mesh serves, its own domain first. Each one gets "
-                "its own service page on the next step, and the mesh will not start "
-                "while any domain here has never been through it. A row whose sign-in "
-                "is ‘Own’ brings up a Casdoor of its own beside the central one.")
+    # Two lines at most — the wizard header clips the rest mid-sentence (GUI-14). What
+    # ‘Own’ sign-in means is the help above the table.
+    SUBTITLE = ("Every domain this mesh serves, its own domain first. Each gets its own "
+                "service page on the next step, and the mesh will not start until every "
+                "domain has been through it.")
 
     def initializePage(self):
         super().initializePage()
@@ -4174,11 +5526,15 @@ class LocalMeshDomainServicesPage(_LocalMeshStep):
 
     SECTION = "domain_services"
     TITLE = "Domain services"
-    SUBTITLE = ("Which optional services each domain provides, one domain per page — "
-                "this mesh's own domain first. The ‘not domain-scoped’ table below "
-                "lists the choices that bind the whole mesh instead; on this route "
-                "they are made on the ‘Services’ step two steps on, so its state "
-                "column is empty here.")
+    # Two lines at the wizard's default size: the subtitle area holds no more, and the
+    # longer sentence this replaced was cut off mid-way (#647, looked at). Short enough
+    # to stay two lines at a 13.5 pt face too (what a forced font DPI of 144 gives a
+    # 9 pt face; measured at the 736 px wide window an 800x800 screen clamps the wizard
+    # to, where the earlier 177-character sentence wrapped to three). The rest of what
+    # it said is on the page itself (the lane note above the tables, and the ‘not
+    # domain-scoped’ table's own heading).
+    SUBTITLE = ("Each domain's settings and services, one domain per page, this "
+                "mesh's own first. What you tick here is what the mesh runs.")
 
     def initializePage(self):
         super().initializePage()
@@ -4190,6 +5546,8 @@ class LocalMeshDomainServicesPage(_LocalMeshStep):
         ctl = self.ctl
         if ctl is not None:
             ctl.domain_services.record(ctl.mesh_domains)
+            # the brands (the Domains rows) are final here: save the record with them
+            ctl.leave_brand()
             ctl._refresh_plan()
         return True
 
@@ -4208,19 +5566,23 @@ class LocalMeshSourcePage(_LocalMeshStep):
 
 
 class LocalMeshServicesPage(_LocalMeshStep):
+    """The mesh's own infrastructure (Tor, Anubis, the wiki, the AI services, the egress
+    VPN) and its web login languages. The mesh-wide "Local services" pick that used to
+    be this step was retired on 2026-10-21: a domain's services are chosen on its own
+    page, and the look of every domain on its page's Look tab."""
     SECTION = "services"
-    TITLE = "Services"
-    SUBTITLE = ("Which services this mesh runs, and how its web login looks. A row "
-                "the local docker stack has no mechanism for is greyed with the "
-                "reason instead of offered as a toggle that would change nothing.")
+    TITLE = "Mesh infrastructure"
+    SUBTITLE = ("What runs once for the whole mesh: Tor, Anubis, the wiki, the AI "
+                "services and the egress VPN. Each domain's own services are on its "
+                "page.")
 
 
 class LocalMeshIdpPage(_LocalMeshStep):
     SECTION = "idp"
     TITLE = "Identity provider"
-    SUBTITLE = ("Who signs users in. Casdoor is built in and needs nothing; an "
-                "external OIDC provider is threaded into the stack env, and the note "
-                "on this step says exactly how far that goes on a local stack.")
+    SUBTITLE = ("Who signs users in: the default every domain inherits (a domain can "
+                "choose its own on its Identity tab). Casdoor is built in and needs "
+                "nothing.")
 
 
 class LocalMeshOverlayPage(_LocalMeshStep):
@@ -4252,9 +5614,14 @@ class LocalMeshReviewPage(_LocalMeshStep):
 
     SECTION = "review"
     TITLE = "Saved meshes and the plan"
-    SUBTITLE = ("What a bring-up will generate and start, and the meshes already "
-                "saved on this machine. The plan itself is read-only; a saved row's "
-                "Start or Restore does run docker, and its output appears below.")
+    # Two lines at most, both of them — the wizard header clips the rest (GUI-14).
+    SUBTITLE = ("What a bring-up will generate and start, and the meshes saved on this "
+                "machine. The plan is read-only; a saved row's Start or Restore runs "
+                "docker, with its output below.")
+    DOCKED_SUBTITLE = (
+        "What a bring-up will generate and start, and the meshes saved on this machine. "
+        "The plan is read-only; a saved row's Start or Restore runs docker (output: the "
+        "panel's Mesh run tab).")
 
     def _claim(self) -> None:
         # THE RUN SURFACE COMES WITH THE TABLE. The saved-mesh rows are not a preview:
@@ -4282,6 +5649,7 @@ class LocalMeshReviewPage(_LocalMeshStep):
         # Re-render the plan from the four steps behind this one, then answer "what is
         # already running?" and re-read the saved rows. Both probes are off-thread and
         # re-entrant-safe (probe_running), so arriving here twice starts no second one.
+        ctl.leave_brand()
         ctl._refresh_plan()
         ctl._probe_mesh_state()
         ctl.saved_meshes.refresh()

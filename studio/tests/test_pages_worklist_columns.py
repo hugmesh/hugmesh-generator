@@ -21,7 +21,7 @@ pytest.importorskip("hugmesh_studio.gui.qt",
 
 from hugmesh_studio.core.platform_info import HostInfo            # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod               # noqa: E402
-from hugmesh_studio.gui.qt import QtCore, QtWidgets               # noqa: E402
+from hugmesh_studio.gui.qt import QtCore, QtGui, QtWidgets        # noqa: E402
 from hugmesh_studio.gui.wizard import medium_size                 # noqa: E402
 from hugmesh_studio.gui.pages.worklist import (                   # noqa: E402
     WorklistPage, _COL_CHECK, _COL_BOARD, _COL_ENC, _COL_FLAVOR, _COL_NOTES,
@@ -107,28 +107,65 @@ def test_check_column_auto_sizes_to_contents(page):
     assert hdr.minimumSectionSize() <= 24
 
 
+def _combos_in(tree, col):
+    """Every setItemWidget() combo in column ``col``, over the whole tree."""
+    found = []
+    it = QtWidgets.QTreeWidgetItemIterator(tree)
+    while it.value():
+        w = tree.itemWidget(it.value(), col)
+        if isinstance(w, QtWidgets.QComboBox):
+            found.append(w)
+        it += 1
+    return found
+
+
 def test_widget_columns_are_not_resize_to_contents(page):
-    """THE TRAP. _COL_BOARD/_COL_FLAVOR/_COL_ENC are filled with setItemWidget() combos,
-    so the ITEM TEXT is empty and sizeHintForColumn() reports 0 for them. Giving these
-    ResizeToContents would collapse them to ~0 and HIDE the combos — trading the reported
-    bug for a worse one. They must keep explicit, non-zero widths."""
-    tree, hdr = page.tree, page.tree.header()
-    for col, name in ((_COL_BOARD, "board"), (_COL_FLAVOR, "flavor"), (_COL_ENC, "enc")):
+    """THE TRAP. _COL_BOARD/_COL_RAM/_COL_FLAVOR/_COL_ENC are filled with setItemWidget()
+    combos. When this page was written, sizeHintForColumn() measured 0 for them and
+    ResizeToContents collapsed the column and HID the combos; on Qt 6.11 it measures the
+    combos' LONGEST item instead and would push the row off-screen. So they keep
+    explicit, non-zero widths — and those widths must hold what each column carries."""
+    from hugmesh_studio.gui.pages.worklist import _COL_RAM
+    hdr = page.tree.header()
+    for col, name in ((_COL_BOARD, "board"), (_COL_RAM, "ram"), (_COL_FLAVOR, "flavor"),
+                      (_COL_ENC, "enc")):
         assert hdr.sectionResizeMode(col) != \
             QtWidgets.QHeaderView.ResizeMode.ResizeToContents, (
             f"{name} column is ResizeToContents, but its cells hold setItemWidget() "
-            f"combos with no item text — it would collapse to ~0 and hide the combos")
+            f"combos: it would collapse (or widen to the combos' longest item)")
         assert hdr.sectionSize(col) >= 60, f"{name} column too narrow for its combo"
-    # the trap is real, not hypothetical: the item text really does measure 0
-    assert tree.sizeHintForColumn(_COL_FLAVOR) == 0
+
+
+def test_combo_columns_hold_their_widest_combo_and_their_header(page):
+    """A combo column narrower than its widest combo cuts that combo's text where the
+    operator reads it ("orange-pi-5-plus", the RAM column's "choose…"), and one narrower
+    than its header cuts the header ("Flavor/Desktop"). Measured with this run's own
+    style and font, so a wider font (DejaVu Sans on a CI runner) is checked too. The
+    Encryption column is not measured here: its jetson cell is GUI-29's (#1011)."""
+    from hugmesh_studio.gui.pages.worklist import _COL_RAM
+    tree, hdr = page.tree, page.tree.header()
+    for col, name in ((_COL_BOARD, "board"), (_COL_RAM, "ram"), (_COL_FLAVOR, "flavor")):
+        combos = _combos_in(tree, col)
+        assert combos, f"no {name} combo on the worklist: nothing would be measured"
+        widest = max(combos, key=lambda c: c.sizeHint().width())
+        assert hdr.sectionSize(col) >= widest.sizeHint().width(), (
+            f"{name} column is {hdr.sectionSize(col)}px; its combo showing "
+            f"{widest.currentText()!r} wants {widest.sizeHint().width()}px")
+        assert hdr.sectionSize(col) >= hdr.sectionSizeHint(col), (
+            f"{name} column is {hdr.sectionSize(col)}px; its header label wants "
+            f"{hdr.sectionSizeHint(col)}px")
 
 
 def test_notes_absorbs_the_slack(page):
     """Notes stretches, replacing the accidental stretchLastSection outcome that handed
-    Notes 452px while Role starved at 100 despite needing 391."""
+    Notes 452px while Role starved at 100 despite needing 391. Sitting AT the 100px a
+    Stretch section stops at means the other columns already overflow the viewport (the
+    RAM column did that, by 42px, and this read exactly 100)."""
     hdr = page.tree.header()
     assert hdr.sectionResizeMode(_COL_NOTES) == QtWidgets.QHeaderView.ResizeMode.Stretch
-    assert hdr.sectionSize(_COL_NOTES) > 100
+    assert hdr.sectionSize(_COL_NOTES) > 100, (
+        f"Notes has {hdr.sectionSize(_COL_NOTES)}px at the default size: the other "
+        "columns ate its room (a new column takes its width from the others)")
 
 
 def test_every_column_is_reachable_at_the_default_size(page):
@@ -138,3 +175,74 @@ def test_every_column_is_reachable_at_the_default_size(page):
     right = hdr.sectionViewportPosition(last) + hdr.sectionSize(last)
     assert right <= tree.viewport().width() + 1, (
         f"columns overflow the viewport: right edge {right} > {tree.viewport().width()}")
+
+
+# ── GUI-29: a jetson row's Encryption cell ──────────────────────────────────────────
+
+
+def _jetson_enc_cells(page):
+    """(entry id, row item, Encryption-cell widget) for every jetson row."""
+    return [(rid, item, page.tree.itemWidget(item, _COL_ENC))
+            for rid, item in page.rows.items() if rid.endswith(".jetson")]
+
+
+def _combo_text_room(combo) -> int:
+    """The width the combo's style gives its current text: the edit field, inside the
+    frame and left of the arrow. Text wider than this is cut where the operator reads it."""
+    opt = QtWidgets.QStyleOptionComboBox()
+    opt.initFrom(combo)
+    opt.editable = combo.isEditable()
+    opt.frame = combo.hasFrame()
+    opt.currentText = combo.currentText()
+    return combo.style().subControlRect(
+        QtWidgets.QStyle.ComplexControl.CC_ComboBox, opt,
+        QtWidgets.QStyle.SubControl.SC_ComboBoxEditField, combo).width()
+
+
+@pytest.mark.parametrize("size", [None, (942, 552)], ids=["default", "942x552"])
+def test_jetson_encryption_cell_fits_and_says_why(page, size):
+    """GUI-29: the jetson Encryption cell read "off — jetson cannot encrypt" in a 90 px
+    column, so the screen showed "off — jetson" and never the part that says why. The
+    cell must show its whole value, and the reason must still be on the cell (its
+    tooltip) and in the row's Notes, whose whole text is that cell's tooltip."""
+    if size is not None:
+        page.wizard().resize(*size)
+        QtWidgets.QApplication.processEvents()
+    cells = _jetson_enc_cells(page)
+    assert cells, "no jetson rows on the worklist: nothing below would be checked"
+    for rid, item, combo in cells:
+        assert combo is not None and not combo.isEnabled(), (
+            f"{rid}: the jetson Encryption cell is a fixed, disabled display")
+        assert page._enc_combos[rid] is None, f"{rid}: jetson must not emit a choice"
+        text = combo.currentText()
+        need = combo.fontMetrics().horizontalAdvance(text)
+        room = _combo_text_room(combo)
+        assert need <= room, (
+            f"{rid}: Encryption cell text {text!r} needs {need}px, the combo shows "
+            f"{room}px of it")
+        assert combo.sizeHint().width() <= combo.width(), (
+            f"{rid}: the Encryption cell wants {combo.sizeHint().width()}px, the column "
+            f"gives it {combo.width()}px")
+        for where, tip in (("combo", combo.toolTip()), ("cell", item.toolTip(_COL_ENC))):
+            assert "jetson cannot encrypt" in tip and "boot+root" in tip, (
+                f"{rid}: the {where} tooltip must carry the reason, got {tip!r}")
+        notes = item.text(_COL_NOTES)
+        assert "no root encryption" in notes and "jetson" in notes, notes
+        assert item.toolTip(_COL_NOTES) == notes, (
+            f"{rid}: the Notes cell elides at the netbook size; its tooltip must be the "
+            "whole text")
+
+
+def test_jetson_encryption_reason_shows_on_hover(page):
+    """A disabled widget still answers a tooltip request: hovering the greyed cell shows
+    the reason (the request is sent the way the platform sends a hover)."""
+    _rid, _item, combo = _jetson_enc_cells(page)[0]
+    QtWidgets.QToolTip.hideText()
+    pos = combo.rect().center()
+    QtWidgets.QApplication.sendEvent(combo, QtGui.QHelpEvent(
+        QtCore.QEvent.Type.ToolTip, pos, combo.mapToGlobal(pos)))
+    QtWidgets.QApplication.processEvents()
+    try:
+        assert "jetson cannot encrypt" in QtWidgets.QToolTip.text()
+    finally:
+        QtWidgets.QToolTip.hideText()

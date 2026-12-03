@@ -1,0 +1,17 @@
+[Unit]
+Description=Join the HugMesh mesh as an extension node (admin login, then kubeadm join)
+After=tailscaled.service containerd.service
+Requires=tailscaled.service containerd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/hugmesh-extension/extension-node.sh join
+# the device-code prompt must reach `docker logs`
+StandardOutput=journal+console
+StandardError=journal+console
+# a refused or failed join powers the container off: nothing half-joined keeps running
+ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" = success ] || systemctl poweroff'
+
+[Install]
+WantedBy=multi-user.target

@@ -11,8 +11,9 @@ builds never answered "what does this domain provide". The choice now has its ow
 the build/mesh-start gate requires; this cell REPORTS what that step recorded. It is a
 MIRROR, not a store — ``validatePage`` takes each row's slugs from ``cfg`` by name and
 falls back to the cell only for a row ``cfg`` does not know yet, because
-``collect_all()`` re-enters itself through ``BuildPage._preview`` and would otherwise
-make this page the last writer and discard the step's whole recording. This table
+``collect_all()`` re-runs this page's ``validatePage`` AFTER the services step (every
+Review-page preview does, through ``BuildPage._preview``) and would otherwise make this
+page a later writer and discard the step's whole recording. This table
 remains the sole writer of WHICH domains exist and of every other column. Those slugs are provisioning INPUT only — nothing in this repo reads
 ``domains[].optional_services`` back, they do not change which services the image bakes,
 and #496 is why they do not yet decide what the cluster runs either.
@@ -28,8 +29,10 @@ the header — every mesh node joins it, it is never a table row and never attac
 
 The mesh-only 'Sign-in' column (issue #47) is each row's ``Domain.idp``: superdomain
 (the mesh's central Casdoor — the default, today's behavior) vs own (this domain runs
-its OWN Casdoor instance). It reaches provisioning via the mesh manifest and the local
-compose lane via core/own_casdoor.py; an untouched/hidden combo always collects the
+its OWN Casdoor instance). The local compose lane stands it up (core/own_casdoor.py);
+on an image it rides the mesh manifest and nothing reads it yet (the casdoor-domains
+element writer is not built — docs/DOMAIN-IDP.md), and the tooltips say so; an
+untouched/hidden combo always collects the
 superdomain default, so pre-#47 flows and manifests are byte-identical.
 
 The mesh-only 'Base CA' column (issue #335) is the per-domain half of the Vault
@@ -73,13 +76,19 @@ services mirror and the own-row rules are one implementation.
 """
 from __future__ import annotations
 
+import copy
+import html
 import os
 
-from ..qt import Qt, QtWidgets
+from ..qt import Qt, QtCore, QtWidgets
 from ..styles import WARN, muted
-from ...core.config import (CLIENT_CA_INHERITANCE_NOTE, DOMAIN_IDP_OWN,
-                            DOMAIN_IDP_SUPERDOMAIN, Domain, image_class,
+from ...core import plain_words
+from ...core.config import (CLIENT_CA_INHERITANCE_NOTE, DOMAIN_FIELDS, DOMAIN_IDP_OWN,
+                            DOMAIN_IDP_SUPERDOMAIN, GITHUB_ORG_RE,
+                            OWN_SIGNIN_NOT_APPLIED_ON_IMAGE, Domain,
+                            github_org_problem, image_class, set_domain_signin,
                             superadmin_plane_applies)
+from ...core.local_mesh_domains import added_row_problems
 from ...core.domain_services import (implicit_own_domain, normalise_slugs,
                                      reviewed_names, services_summary, split_services)
 
@@ -90,6 +99,21 @@ _COL_IDP = 4
 # The per-domain base-CA column (issue #335) is APPENDED for the same reason — every
 # earlier index, _COL_IDP included, keeps the position its tests already pin.
 _COL_CA = 5
+# The per-domain GitHub org column (the Go-Live "Export to GitHub org" step) is
+# APPENDED for the same reason. It is a STORE cell (the row's ``Domain.github_org``),
+# editable on the own row too: the own domain is the one most worth exporting, and
+# both hosts have a field for it (ImageConfig.cluster_domain_github_org / the
+# local-mesh own Domain row).
+_COL_ORG = 6
+#: The org cell's placeholder — says what the field is, never a real org. Short on
+#: purpose: the cell is narrow at the table's default width and a longer text was
+#: drawn elided ("none (not export…"); the tooltip carries the explanation.
+_ORG_PLACEHOLDER = "none"
+_ORG_TIP = ("The GitHub organisation this domain's repositories are exported to by "
+            "the Go-Live wizard's ‘Export to GitHub org’ step. An org SLUG only "
+            "(letters, digits, single hyphens, at most 39) — never a token: the "
+            "export signs in with your own `gh auth login` when it runs. Empty = "
+            "this domain takes no part in that step, which is the default.")
 #: The combo's "this domain names no base CA" row. Its DATA is the empty string, which
 #: is what ``cfg.domain_ca`` stores for "absent" — so the default row and a missing
 #: key are the same fact, and an untouched table writes an empty dict.
@@ -117,8 +141,11 @@ _IDP_ITEMS = (
      "Sign-in via the mesh's central Casdoor on the superdomain — today's "
      "behavior, nothing extra to run."),
     (DOMAIN_IDP_OWN, "Own Casdoor",
-     "This domain runs its OWN Casdoor instance, provisioned just for it "
-     "(its users sign in against that instance, not the mesh's central one)."),
+     "This domain has its OWN sign-in: by default a Casdoor instance of its own; its "
+     "own Azure Entra ID, AWS Cognito or OIDC provider instead is chosen on the "
+     "domain's Identity tab (Domain services step). Applied on the Docker mesh only: "
+     "a built image and a Fleet build keep the choice without applying it yet, so "
+     "there the domain still signs in through the mesh (docs/DOMAIN-IDP.md)."),
 )
 
 
@@ -168,6 +195,29 @@ class _BaseCaCombo(QtWidgets.QComboBox):
     def selected_ca(self) -> str:
         """The chosen certificate PATH, or "" for None."""
         return self.currentData() or ""
+
+
+class _OrgCell(QtWidgets.QLineEdit):
+    """Per-row GitHub org cell: the row's ``Domain.github_org``. A validator keeps
+    the typed text to GitHub's slug alphabet (a trailing hyphen is an in-progress
+    state the validator allows, ``github_org_problem`` refuses it on Next); tests
+    read/write the value through :meth:`selected_org` / ``setText``."""
+
+    def __init__(self, selected: str = ""):
+        super().__init__()
+        self.setPlaceholderText(_ORG_PLACEHOLDER)
+        self.setToolTip(_ORG_TIP)
+        self.setClearButtonEnabled(True)
+        self.setMaxLength(39)
+        from ..qt import QtCore, QtGui
+        self.setValidator(QtGui.QRegularExpressionValidator(
+            QtCore.QRegularExpression(r"[A-Za-z0-9-]{0,39}"), self))
+        self.setText((selected or "").strip())
+
+    def selected_org(self) -> str:
+        """The typed org slug, trimmed and lower-cased (GitHub logins are
+        case-insensitive; one spelling keeps the rename map and the plan stable)."""
+        return self.text().strip().lower()
 
 
 class _AppliesToButton(QtWidgets.QToolButton):
@@ -273,6 +323,220 @@ class _ServicesCell(QtWidgets.QLabel):
         return list(self._slugs)
 
 
+class _OwnCellLabel(QtWidgets.QLabel):
+    """One of the own row's read-only cells (‘Applies to’, ‘Sign-in’, ‘Base CA’).
+
+    When its column is narrower than the text it draws the text ELIDED, ending in ‘…’,
+    instead of cutting it off mid-word with nothing to say so (GUI-22: "All images
+    (this me", "Superdomain Casd"). The whole text is always in the tooltip, ahead of
+    the own-row explanation. :meth:`sizeHint` stays the WHOLE text's width, because it
+    is what the table's column fit asks for; only :meth:`text` is the elided one, the
+    convention of the other elided labels here (``_lookeditor.ElidedLabel``)."""
+
+    def __init__(self, text: str, tip: str = ""):
+        super().__init__()
+        self._full = text
+        self.setToolTip(f"{text}\n\n{tip}" if tip else text)
+        self._elide()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def sizeHint(self):  # noqa: N802 (Qt override)
+        m = self.contentsMargins()
+        return QtCore.QSize(
+            self.fontMetrics().horizontalAdvance(self._full) + m.left() + m.right()
+            + 2 * self.margin(), super().sizeHint().height())
+
+    def minimumSizeHint(self):  # noqa: N802 (Qt override)
+        return QtCore.QSize(self.fontMetrics().horizontalAdvance("…"),
+                            super().minimumSizeHint().height())
+
+    def _elide(self) -> None:
+        width = self.contentsRect().width() - 2 * self.margin()
+        shown = (self._full if self.fontMetrics().horizontalAdvance(self._full) <= width
+                 else self.fontMetrics().elidedText(
+                     self._full, Qt.TextElideMode.ElideRight, max(0, width)))
+        if shown != super().text():
+            super().setText(shown)
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        self._elide()
+
+
+#: The columns that give width back when the viewport is narrower than every column's
+#: content, in the order they give it (see :class:`_DomainsGrid`). Title gives first,
+#: down to ``_TITLE_FLOOR_CHARS`` average characters (a title wraps; it was 70 px, about
+#: ten, for its whole life); then the cells that can draw less than their text — the
+#: services summary wraps, the own row's labels elide, the combos elide — in proportion
+#: to how far each is over its header; the domain name (its item text elides) last.
+#: GitHub org is in no group: it never gives, so it stays whole and in the viewport.
+_FIT_GIVE_ORDER = ((_COL_TITLE,), (_COL_SERVICES, _COL_APPLIES, _COL_IDP, _COL_CA),
+                   (_COL_NAME,))
+_TITLE_FLOOR_CHARS = 10
+#: The columns whose cells are ITEMS the operator may type in, and the room such a
+#: column is asked for — in average characters — while one of its cells can be typed
+#: in: a domain name (every added row's, and the own row's on a prod local mesh, where
+#: it is the public apex) and a title. The fit measures a column by its text, and a
+#: cell nobody has typed in yet has none: left to that, the apex cell was fitted down
+#: to its header, 52 px (GUI-22 round 2). Fourteen characters is about the 100 px Qt's
+#: default section gave the Domain column before the fit — which it is never under
+#: either, see :meth:`_DomainsGrid.typing_room` — and ten is Title's floor.
+_TYPING_CHARS = {_COL_NAME: 14, _COL_TITLE: _TITLE_FLOOR_CHARS}
+#: Breathing room past a header's or a cell's own size hint, so no text sits flush
+#: against the grid line (the cell is the section less that line).
+_FIT_PAD = 4
+
+
+class _DomainsGrid(QtWidgets.QTableWidget):
+    """The domains table, its column widths FITTED to the viewport (GUI-22).
+
+    It used to leave every column at Qt's 100 px default and stretch the LAST one, so
+    the GitHub org cell spread over 570-770 px while the own row's ‘Applies to’ and
+    ‘Sign-in’ texts (195 and 252 px) were cut at 99 px and the ‘Optional services’
+    header was elided. Now each shown column is given what its header and its widest
+    cell ask for. A viewport wider than that gives the surplus to Title; a narrower one
+    takes it back in ``_FIT_GIVE_ORDER``, never below a column's header (so no header
+    is elided) and never from GitHub org (#647: a control nobody can scroll to is not
+    there). Only when even those floors do not fit does a horizontal scrollbar appear.
+
+    A column the operator TYPES in (``_TYPING_CHARS``) is asked for its typing room
+    however short or empty its text is: the cell a name goes into is not fitted to the
+    text it does not have yet. That room is width like any other, though: Domain gives
+    it back LAST, and only once every other column is at its floor, rather than push
+    the org cell out of the viewport.
+
+    The fit re-runs — coalesced on a zero-length timer — whenever what it measures
+    changes: the viewport is resized, a row is inserted or removed, an item's data
+    changes (a name typed into a cell and committed, or written by the host), a cell
+    widget is set, a column is shown or hidden, the font or style changes. A host that
+    changes a cell WIDGET's text in place calls :meth:`schedule_fit` itself."""
+
+    def __init__(self, rows: int, columns: int):
+        super().__init__(rows, columns)
+        self._fit_timer = QtCore.QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.setInterval(0)
+        self._fit_timer.timeout.connect(self.fit_columns)
+        self.horizontalHeader().setStretchLastSection(False)
+        self.model().rowsInserted.connect(self.schedule_fit)
+        self.model().rowsRemoved.connect(self.schedule_fit)
+        # an ITEM's text is part of what the fit measures: a name typed into a cell and
+        # committed, or written by the host (a loaded record), re-fits like a new row
+        self.model().dataChanged.connect(self.schedule_fit)
+
+    def schedule_fit(self, *_args) -> None:
+        timer = getattr(self, "_fit_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def setCellWidget(self, row, column, widget):  # noqa: N802 (Qt override)
+        super().setCellWidget(row, column, widget)
+        self.schedule_fit()
+
+    def setColumnHidden(self, column, hide):  # noqa: N802 (Qt override)
+        super().setColumnHidden(column, hide)
+        self.schedule_fit()
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt override: the VIEWPORT's resize)
+        super().resizeEvent(event)
+        self.schedule_fit()
+
+    def changeEvent(self, event):  # noqa: N802 (Qt override)
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.Type.FontChange,
+                            QtCore.QEvent.Type.StyleChange):
+            self.schedule_fit()
+
+    def header_need(self, column: int) -> int:
+        """The width at which ``column``'s header is drawn whole."""
+        return self.horizontalHeader().sectionSizeHint(column) + _FIT_PAD
+
+    def cell_margin(self) -> int:
+        """How much narrower than its cell the view draws a cell WIDGET: the style's
+        item-text margins, which ``QStyledItemDelegate.updateEditorGeometry`` takes
+        off both sides (none in Fusion, 3 px a side in Breeze). The grid line is
+        already in ``sizeHintForColumn``."""
+        opt = QtWidgets.QStyleOptionViewItem()
+        self.initViewItemOption(opt)
+        opt.rect = QtCore.QRect(0, 0, 1000, 30)
+        text = self.style().subElementRect(
+            QtWidgets.QStyle.SubElement.SE_ItemViewItemText, opt, self)
+        return max(0, opt.rect.width() - text.width())
+
+    def typing_room(self, column: int) -> int:
+        """The least width ``column`` is asked for while one of its cells can be TYPED
+        in, however short or empty the text in it is; 0 for a column nobody types in
+        (a column of cell widgets, or one whose every item is read-only)."""
+        chars = _TYPING_CHARS.get(column)
+        if chars is None or not any(
+                item is not None and bool(item.flags() & Qt.ItemFlag.ItemIsEditable)
+                for item in (self.item(r, column) for r in range(self.rowCount()))):
+            return 0
+        room = self.fontMetrics().averageCharWidth() * chars
+        if column == _COL_NAME:
+            # ...and never under what the cell had before the fit: Qt's default section
+            room = max(room, self.horizontalHeader().defaultSectionSize())
+        return room
+
+    def column_need(self, column: int) -> int:
+        """The width at which ``column``'s header and every cell are drawn whole, and
+        a cell that is typed in has its typing room."""
+        return max(self.header_need(column), self.typing_room(column),
+                   self.sizeHintForColumn(column) + self.cell_margin() + _FIT_PAD)
+
+    def _floor(self, column: int) -> int:
+        if column == _COL_TITLE:
+            return max(self.header_need(column),
+                       self.fontMetrics().averageCharWidth() * _TITLE_FLOOR_CHARS)
+        return self.header_need(column)
+
+    def fit_widths(self, room: int) -> dict:
+        """``{column: width}`` for the shown columns in a viewport ``room`` px wide."""
+        hh = self.horizontalHeader()
+        width = {c: self.column_need(c) for c in range(self.columnCount())
+                 if not hh.isSectionHidden(c)}
+        over = sum(width.values()) - room
+        for group in _FIT_GIVE_ORDER:
+            if over <= 0:
+                break
+            slack = {c: max(0, width[c] - self._floor(c)) for c in group if c in width}
+            total = sum(slack.values())
+            if total <= 0:
+                continue
+            take = min(over, total)
+            for c, s in slack.items():
+                # its share, rounded up, but never more than is still over
+                give = min(s, -(-take * s // total), over)
+                width[c] -= give
+                over -= give
+        if over < 0:
+            stretch = _COL_TITLE if _COL_TITLE in width else max(width, default=None)
+            if stretch is not None:
+                width[stretch] -= over
+        return width
+
+    def fit_columns(self) -> None:
+        try:
+            hh = self.horizontalHeader()
+            for c, w in self.fit_widths(self.viewport().width()).items():
+                if hh.sectionSize(c) != w:
+                    hh.resizeSection(c, w)
+        except Exception:                       # noqa: BLE001 — PyQt6 qFatal guard
+            import sys
+            import traceback
+            print("domains: swallowed exception in fit_columns", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+
+
+#: The row fields the table has a cell for (or reads from the services step by name).
+#: Every other field is carried over from the config's row, by the field list.
+_ROW_FIELDS_WITH_CELL = ("name", "title", "optional_services", "images", "idp", "tor",
+                         "github_org")
+_ROW_FIELDS_NO_CELL = tuple(f for f in DOMAIN_FIELDS if f not in _ROW_FIELDS_WITH_CELL)
+
+
 class DomainsTableBody:
     """The domains TABLE — columns, cell widgets, row rules — as a plain-Python mixin.
 
@@ -298,10 +562,11 @@ class DomainsTableBody:
         # the choice is made on the 'Domain services' step, one page per domain, which
         # is the step the build/mesh-start gate requires. 'Applies to' fills Domain.images
         # (mesh only; hidden in cloud where the single image attaches implicitly).
-        self.table = QtWidgets.QTableWidget(0, 6)
+        self.table = _DomainsGrid(0, 7)
         self.table.setHorizontalHeaderLabels(
             ["Domain", "Title", "Optional services", "Applies to", "Sign-in",
-             "Base CA"])
+             "Base CA", "GitHub org"])
+        self.table.horizontalHeaderItem(_COL_ORG).setToolTip(_ORG_TIP)
         title_hdr = self.table.horizontalHeaderItem(_COL_TITLE)
         title_hdr.setToolTip(
             "This domain's display name. Written to the mesh manifest "
@@ -326,9 +591,10 @@ class DomainsTableBody:
         idp_hdr.setToolTip(
             "Which Casdoor serves this domain's sign-in. Superdomain = "
             "the mesh's one central Casdoor (default — today's behavior). Own = a "
-            "Casdoor instance provisioned for this domain alone; reaches cluster "
-            "provisioning via the mesh manifest, and the local compose lane stands "
-            "it up next to the central one.")
+            "Casdoor instance for this domain alone: the Docker mesh stands it up next "
+            "to the central one. A built image and a Fleet build keep the choice "
+            "without applying it yet (nothing on them stands that Casdoor up), so "
+            "there the domain signs in through the mesh (docs/DOMAIN-IDP.md).")
         ca_hdr = self.table.horizontalHeaderItem(_COL_CA)
         ca_hdr.setToolTip(
             "Which of the certificate authorities from the Secrets store step this "
@@ -337,12 +603,24 @@ class DomainsTableBody:
             "provisioning input today — it records the intent with the domain. Add "
             "the PEM files on the Secrets store step (later in this wizard); until "
             "you have, every row here offers only ‘None’.")
-        self.table.horizontalHeader().setStretchLastSection(True)
+        # SEVEN columns have to fit the wizard's default width (measured: a 679 px
+        # table viewport), and the appended GitHub org column must end inside it — at
+        # Qt's 100 px default each it ended at 700, reachable only by a horizontal
+        # scroll nobody makes (#647: a control a person cannot see is not there). The
+        # widths are FITTED to the viewport by _DomainsGrid (GUI-22): each column gets
+        # what its header and cells need, the surplus goes to Title rather than to the
+        # org cell, and a narrow viewport takes width back from the columns that can
+        # draw less than their text (the own row's labels elide) — never from the org
+        # column, whose cell keeps room for "exampleorg" whole.
         # A host with no worklist (the local docker mesh) hides Applies-to; one with
         # no Secrets-store step hides Base CA — the column would offer one answer
         # ("None") and name a step the route does not have.
         self.table.setColumnHidden(_COL_APPLIES, not with_applies)
         self.table.setColumnHidden(_COL_CA, not with_ca)
+        # Live, like the org cell's _on_org_edited: a bad or duplicate NAME is said
+        # inline as the operator types it, not only on Next (#631 section 2 added the
+        # check there; this closes the same gap for the name cell).
+        self.table.itemChanged.connect(self._on_name_cell_changed)
         lay.addWidget(self.table)
         btns = QtWidgets.QHBoxLayout()
         add = QtWidgets.QPushButton("Add domain")
@@ -357,6 +635,19 @@ class DomainsTableBody:
         self.row_note.setStyleSheet(f"color: {WARN};")
         self.row_note.setVisible(False)
         lay.addWidget(self.row_note)
+        # THE BRANDS' SUMMARIES (#654, D9): one read-only line per brand under the table —
+        # a line per row rather than a seventh column, because the table's columns are an
+        # interface other pages and tests index (the base-CA column is appended last and
+        # the count is pinned). It says, for each brand, how it signs in, how much of its
+        # look is its own and how it is reached, and where each is changed. Hidden on a
+        # host with no brand record on offer.
+        self.summary_box = QtWidgets.QLabel("")
+        self.summary_box.setObjectName("brands_summary")
+        self.summary_box.setWordWrap(True)
+        self.summary_box.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_box.setStyleSheet(muted())
+        self.summary_box.setVisible(False)
+        lay.addWidget(self.summary_box)
 
     # ── host hooks ────────────────────────────────────────────────────────────────
     def _cfg(self):
@@ -379,12 +670,18 @@ class DomainsTableBody:
         IS the public apex the operator must name."""
         return False
 
+    def _brand_session(self):
+        """The superbrand session of this host (``tui.superbrand_step.BrandSession``),
+        or None when the host offers no brand record: the Brand summary column is then
+        hidden."""
+        return None
+
     # ── rows ──────────────────────────────────────────────────────────────────────
     def _reviewed(self) -> set[str]:
         return reviewed_names(self._cfg())
 
     def _add(self, name="", title="", services="", images=None,
-             idp=DOMAIN_IDP_SUPERDOMAIN, base_ca=""):
+             idp=DOMAIN_IDP_SUPERDOMAIN, base_ca="", github_org=""):
         r = self.table.rowCount()
         self.table.insertRow(r)
         self.table.setItem(r, _COL_NAME, QtWidgets.QTableWidgetItem(name))
@@ -394,12 +691,86 @@ class DomainsTableBody:
             _ServicesCell(services, reviewed=(name in self._reviewed())))
         self.table.setCellWidget(r, _COL_APPLIES,
                                  _AppliesToButton(self._entries(), images or []))
-        self.table.setCellWidget(r, _COL_IDP, _IdpCombo(idp))
+        combo = _IdpCombo(idp)
+        self.table.setCellWidget(r, _COL_IDP, combo)
         self.table.setCellWidget(r, _COL_CA, _BaseCaCombo(self._certs(), base_ca))
+        self._set_org_cell(r, github_org)
+        # the summary line states the sign-in the cell shows NOW, not the one last saved
+        combo.currentIndexChanged.connect(lambda *_a: self._refresh_summary_cells())
+        self._refresh_summary_cells()
+
+    def _set_org_cell(self, r: int, github_org: str = "") -> None:
+        cell = _OrgCell(github_org)
+        cell.editingFinished.connect(self._on_org_edited)
+        self.table.setCellWidget(r, _COL_ORG, cell)
+
+    def _on_org_edited(self) -> None:
+        """An org cell lost focus: say INLINE (never a modal) when it is not a slug,
+        and clear the note once it is. The authoritative refusal is on Next
+        (``org_problems``); this is the same sentence, earlier."""
+        problems = self.org_problems()
+        self.row_note.setText("\n".join(problems))
+        self.row_note.setVisible(bool(problems))
+        # the own row's org is written through to a host whose own row IS a Domain
+        # row (the local-mesh state); the image flow has no such row and its page
+        # writes cfg.cluster_domain_github_org on Next instead
+        cfg = self._cfg()
+        own = self.own_row_name()
+        row = cfg.by_name(own) if (cfg is not None and own
+                                   and hasattr(cfg, "by_name")) else None
+        if row is not None and not github_org_problem(self.own_row_github_org()):
+            row.github_org = self.own_row_github_org()
+
+    def _on_name_cell_changed(self, item) -> None:
+        """A NAME cell edited (table ``itemChanged``): say INLINE (never a modal) when
+        the added rows now collide or are not domain names, live — the same check
+        ``validatePage`` makes on Next (#631 section 2), surfaced as the operator types
+        instead of only once they try to leave. Overwrites ``row_note`` exactly like
+        ``_on_org_edited`` does; the authoritative refusal on Next always re-runs this."""
+        if item.column() != _COL_NAME:
+            return
+        names = []
+        for r in range(self.table.rowCount()):
+            if self.is_own_row(r):
+                continue
+            it = self.table.item(r, _COL_NAME)
+            names.append(it.text() if it else "")
+        problems = added_row_problems(names, self.own_row_name())
+        self.row_note.setText("\n".join(problems))
+        self.row_note.setVisible(bool(problems))
+
+    def row_github_org(self, r: int) -> str:
+        cell = self.table.cellWidget(r, _COL_ORG)
+        return cell.selected_org() if isinstance(cell, _OrgCell) else ""
+
+    def own_row_github_org(self) -> str:
+        """The own row's typed org slug ("" when none, or no own row)."""
+        for r in range(self.table.rowCount()):
+            if self.is_own_row(r):
+                return self.row_github_org(r)
+        return ""
+
+    def org_problems(self) -> list[str]:
+        """Why the typed org cells cannot be recorded, one line per bad row; [] when
+        every cell is empty or a slug. The words are ``config.github_org_problem``'s
+        — the same sentence the TUI's ``o`` command and the config loader use."""
+        out: list[str] = []
+        for r in range(self.table.rowCount()):
+            cell = self.table.cellWidget(r, _COL_ORG)
+            if not isinstance(cell, _OrgCell):
+                continue
+            problem = github_org_problem(cell.text())
+            if problem:
+                item = self.table.item(r, _COL_NAME)
+                name = item.text().strip() if item else ""
+                # numbered as the table numbers it: the vertical header counts from 1
+                out.append(f"row {r + 1} ({name or 'unnamed'}): {problem}")
+        return out
 
     def _add_own(self, name: str, title: str = "", services=None,
-                 reviewed: bool = False) -> None:
-        """Insert the mesh's OWN domain as display-only row 0 (see the class doc)."""
+                 reviewed: bool = False, github_org: str = "") -> None:
+        """Insert the mesh's OWN domain as display-only row 0 (see the class doc).
+        Its GitHub org cell is the one EDITABLE cell: the own domain's export org."""
         self.table.insertRow(0)
         item = QtWidgets.QTableWidgetItem(name)
         item.setData(Qt.ItemDataRole.UserRole, _OWN_ROW)
@@ -415,10 +786,11 @@ class DomainsTableBody:
                                  _ServicesCell(services, reviewed=reviewed))
         for col, text in ((_COL_APPLIES, _OWN_APPLIES), (_COL_IDP, _OWN_IDP),
                           (_COL_CA, _OWN_CA)):
-            lab = QtWidgets.QLabel(text)
+            lab = _OwnCellLabel(text, _OWN_TIP)
             lab.setStyleSheet(muted())
-            lab.setToolTip(_OWN_TIP)
             self.table.setCellWidget(0, col, lab)
+        self._set_org_cell(0, github_org)
+        self._refresh_summary_cells()
 
     def is_own_row(self, r: int) -> bool:
         item = self.table.item(r, _COL_NAME)
@@ -449,8 +821,8 @@ class DomainsTableBody:
                 continue
             self.table.removeRow(idx)
         self.row_note.setText(
-            "Row 0 is this mesh's own domain — it is always served and cannot be "
-            "removed here." if refused else "")
+            "The first row is this mesh's own domain — it is always served and cannot "
+            "be removed here." if refused else "")
         self.row_note.setVisible(refused)
 
     def _refresh_applies_to(self):
@@ -498,9 +870,59 @@ class DomainsTableBody:
             dom = by_name.get(name)
             if dom is not None:
                 cell.set_slugs(dom.optional_services, reviewed=(name in done))
+                # the sign-in too: the Domain services step's Identity tab writes it
+                # (own provider included), and a stale cell would flip it back on Next
+                combo = self.table.cellWidget(r, _COL_IDP)
+                if isinstance(combo, _IdpCombo):
+                    want = combo.findData(dom.idp or DOMAIN_IDP_SUPERDOMAIN)
+                    if want >= 0 and want != combo.currentIndex():
+                        combo.blockSignals(True)
+                        combo.setCurrentIndex(want)
+                        combo.blockSignals(False)
+                    # an own row on Entra must not read as "Own Casdoor" in the table
+                    prov = str((getattr(dom, "idp_settings", None) or {}).get(
+                        "provider") or "")
+                    combo.setToolTip(
+                        f"Its own provider ({prov}), chosen on its Identity tab"
+                        if prov and prov != "casdoor" else "")
             elif self.is_own_row(r):
                 cell.set_slugs(getattr(cfg, "cluster_domain_services", None),
                                reviewed=(name in done))
+        # a summary's text changed in place: the column it sits in may need more room
+        self.table.schedule_fit()
+        self._refresh_summary_cells()
+
+    def brand_summaries(self) -> list[tuple[str, str]]:
+        """``(domain, one read-only line)`` for every row, in table order ([] when the
+        host offers no brand record). The sign-in is the one the cell shows NOW: the
+        table is its editing home and it has not been committed yet."""
+        session = self._brand_session()
+        if session is None:
+            return []
+        from ...tui.brand_step import summary_line
+        out = []
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, _COL_NAME)
+            name = item.text().strip() if item else ""
+            idp_cell = self.table.cellWidget(r, _COL_IDP)
+            idp = idp_cell.selected_idp() if isinstance(idp_cell, _IdpCombo) else None
+            out.append((name, summary_line(session, name, own=self.is_own_row(r), idp=idp)))
+        return out
+
+    def _refresh_summary_cells(self) -> None:
+        """Re-read the read-only summaries under the table (never raises)."""
+        try:
+            lines = self.brand_summaries()
+            self.summary_box.setVisible(bool(lines))
+            self.summary_box.setText(
+                f"<b>Brands</b> under the {plain_words.term('superbrand')} (read-only)<br>" + "<br>".join(
+                f"&nbsp;&nbsp;{html.escape(n or '(unnamed)')} — {html.escape(t)}"
+                for n, t in lines) if lines else "")
+        except Exception:                       # noqa: BLE001 — PyQt6 qFatal guard
+            import sys
+            import traceback
+            print("domains: swallowed exception in _refresh_summary_cells", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
 
     def rows(self) -> "tuple[list[Domain], dict[str, str]]":
         """The table's ADDED domains as ``Domain`` rows (never the own row), plus the
@@ -511,6 +933,19 @@ class DomainsTableBody:
         recorded = {(getattr(d, "name", "") or "").strip(): list(d.optional_services)
                     for d in (getattr(cfg, "domains", None) or [])
                     if (getattr(d, "name", "") or "").strip()}
+        # The Tor front door (#582) is written by the services step too, and has no
+        # cell here at all — so it is carried BY NAME exactly like the services, or a
+        # Next through this table would silently drop every domain's onion.
+        recorded_tor = {(getattr(d, "name", "") or "").strip(): bool(getattr(d, "tor", False))
+                        for d in (getattr(cfg, "domains", None) or [])
+                        if (getattr(d, "name", "") or "").strip()}
+        # Every OTHER field of a brand row (its id, look, ways and sign-in port: the
+        # brand record, #654) has no cell here and is carried BY NAME from the config's
+        # row, by the field list — the table used to rebuild a row from its cells and a
+        # Next through it erased them.
+        recorded_row = {(getattr(d, "name", "") or "").strip(): d
+                        for d in (getattr(cfg, "domains", None) or [])
+                        if (getattr(d, "name", "") or "").strip()}
         out: list[Domain] = []
         base_ca: dict[str, str] = {}
         for r in range(self.table.rowCount()):
@@ -534,8 +969,20 @@ class DomainsTableBody:
             ca = ca_combo.selected_ca() if isinstance(ca_combo, _BaseCaCombo) else ""
             if ca:
                 base_ca[name] = ca
-            out.append(Domain(name=name, title=title or name,
-                              optional_services=services, images=images, idp=idp))
+            row = Domain(name=name, title=title or name,
+                         optional_services=services, images=images, idp=idp,
+                         tor=recorded_tor.get(name, False),
+                         github_org=self.row_github_org(r))
+            kept = recorded_row.get(name)
+            if kept is not None:
+                for f in _ROW_FIELDS_NO_CELL:
+                    setattr(row, f, copy.deepcopy(getattr(kept, f)))
+                if (kept.idp or DOMAIN_IDP_SUPERDOMAIN) != idp:
+                    # the cell flipped the sign-in: the one writer clears what the old
+                    # choice carried (an own provider's settings, its Casdoor port), so
+                    # a superdomain row never keeps settings it would never read
+                    set_domain_signin(row, idp)
+            out.append(row)
         return out, base_ca
 
 
@@ -558,13 +1005,13 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         #: ``pages/domain_services.py``, for the same reason.
         self._cfg_seen = None
         self.setTitle("Domains & their services")
+        # Two lines at most: the wizard header clips the rest mid-sentence (GUI-14 — the
+        # longer subtitle stopped at "…with a generated random"). What it went on to
+        # say is the body's: the table help (services are read-only here, picked per
+        # domain on the next step) and the default-admin note under the table.
         self.setSubTitle(
             "Every domain this mesh serves: its own domain first, then the OTHER "
-            "domains you add. Which optional services each one provides is picked on "
-            "the next step, which gives every domain its own page; this table SHOWS "
-            "what is recorded. "
-            "Every domain you add here is given its own default admin with a "
-            "generated random password (surfaced on the next, Users, step).")
+            "domains you add. Each one's optional services are picked on the next step.")
         lay = QtWidgets.QVBoxLayout(self)
         # read-only header naming the Tailscale root domain (spec 5): all mesh nodes
         # join it, it is never a table row and is never attachable.
@@ -575,9 +1022,9 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # STEP 5 clarity: what the two editable columns are FOR (the 'Applies to' column
         # is mesh-only and hidden in cloud — see initializePage).
         self.table_help = QtWidgets.QLabel(
-            "Row 0 is this mesh's OWN domain (the cluster domain from the Network "
-            "step): always served, never removable, its services picked on the next "
-            "step like every other domain's. "
+            "The first row is this mesh's OWN domain (the cluster domain from the "
+            "Network step): always served, never removable, its services picked on the "
+            "next step like every other domain's. "
             "‘Title’ = this domain's display name, read by cluster provisioning from "
             "the mesh manifest — it is not shown anywhere on a cloud build. ‘Optional "
             "services’ = the per-domain service slugs this domain provides, READ-ONLY "
@@ -590,7 +1037,8 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
             "services you chose on the services step. ‘Applies to’ = which built node images the domain attaches "
             "to. ‘Sign-in’ = which Casdoor serves this domain's login: Superdomain "
             "(its users sign in via the mesh's central Casdoor — the default) or Own "
-            "(this domain runs its own Casdoor instance, provisioned just for it). "
+            "(this domain runs its own Casdoor instance). "
+            + OWN_SIGNIN_NOT_APPLIED_ON_IMAGE + " "
             "‘Base CA’ = which certificate authority from the Secrets store step this "
             "domain chains to; it is recorded with your config and consumed by nothing "
             "yet, and the list it offers is the one you fill in on that later step.")
@@ -606,6 +1054,13 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         self.client_ca_note.setVisible(False)
         lay.addWidget(self.client_ca_note)
         self._init_table(lay)
+        # #631 section 2: why Next refused — rows that cannot be a domain. Inline and
+        # red, never a modal (a modal in validatePage hangs every headless walk).
+        self.row_note = QtWidgets.QLabel("")
+        self.row_note.setWordWrap(True)
+        self.row_note.setStyleSheet("color: #c62828;")
+        self.row_note.setVisible(False)
+        lay.addWidget(self.row_note)
         # STEP 6 surfacing: each domain gets a default admin whose credentials are
         # generated + presented at provisioning — not entered or stored here.
         self.admin_note = QtWidgets.QLabel(
@@ -625,6 +1080,15 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # keeps the work to the one that lands here. Rebuilding combos only — no
         # dialog, no cfg write, nothing page validation can reach.
         wiz.currentIdChanged.connect(self._on_page_changed)
+
+    def _brand_session(self):
+        """The image route's superbrand session — on a mesh only."""
+        from ...tui.superbrand_step import session_for
+        cfg = getattr(self.wiz, "cfg", None)
+        if cfg is None or getattr(cfg, "mode", "") != "mesh":
+            return None
+        return session_for(self.wiz, "image", cfg,
+                           getattr(self.wiz, "generator_dir", "") or "")
 
     def _on_page_changed(self, _page_id=None):
         if self.wiz.currentPage() is self:
@@ -688,6 +1152,9 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # provisions no domains). A hidden combo still collects its untouched "None",
         # which is the absent-key default — leaves the output unchanged either way.
         self.table.setColumnHidden(_COL_CA, c.mode != "mesh")
+        # the export org is a MESH concept too (a cloud client exports no repositories),
+        # so it hides in cloud like Sign-in; a hidden cell still collects its "".
+        self.table.setColumnHidden(_COL_ORG, c.mode != "mesh")
         self.client_ca_note.setVisible(c.mode == "cloud")
         # Row 0 is derived state, so it is re-derived on EVERY forward entry, not
         # only when the table is empty (#494 fix round): a same-object Back (no
@@ -705,10 +1172,12 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
             own = implicit_own_domain(c)
             if own:
                 self._add_own(own, c.brand_title, c.cluster_domain_services,
-                              reviewed=(own in reviewed_names(c)))
+                              reviewed=(own in reviewed_names(c)),
+                              github_org=c.cluster_domain_github_org)
             for d in c.domains:
                 self._add(d.name, d.title, list(d.optional_services), d.images,
-                          d.idp, (c.domain_ca or {}).get(d.name, ""))
+                          d.idp, (c.domain_ca or {}).get(d.name, ""),
+                          github_org=d.github_org)
             # default prefill (spec 4): seed row 0 with the cluster domain so a fresh
             # cloud superadmin starts from a valid PRIMARY domain (table position =
             # first --domains element). Scoped to CLOUD: in mesh the own domain is the
@@ -738,6 +1207,9 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         Only row 0 is touched (it carries no operator input — every cell is a
         fact); the ADDED rows, and so every in-progress edit, are left alone."""
         own = implicit_own_domain(c)
+        # the own row's org cell is operator input (the one editable cell on it):
+        # carried across the redraw rather than reset to the config's last write
+        typed_org = self.own_row_github_org()
         for r in range(self.table.rowCount() - 1, -1, -1):
             if self.is_own_row(r):
                 self.table.removeRow(r)
@@ -746,7 +1218,8 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # drawing the own row too would list the same domain twice (PR #595 skeptics).
         if own and not self._added_row_named(own):
             self._add_own(own, c.brand_title, c.cluster_domain_services,
-                          reviewed=(own in reviewed_names(c)))
+                          reviewed=(own in reviewed_names(c)),
+                          github_org=typed_org or c.cluster_domain_github_org)
 
     def forget_rows(self) -> None:
         """Drop the table: the configuration's domain rows were REPLACED under this
@@ -781,11 +1254,14 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         (``_refresh_services_cells``), so on a forward walk they still hold the
         pre-step slugs. And this validatePage does NOT run only when the operator
         leaves this page: ``collect_all()`` re-runs every visited page's validatePage,
-        ``BuildPage._preview`` calls ``collect_all()``, and ``BuildPage.validatePage``
-        calls ``_preview`` — so collect_all re-enters itself and the LAST writer in
-        one Build->Launch transition is this method, hundreds of times over. Reading
-        the cached cell back would therefore discard the operator's whole selection
-        somewhere they never look, while the gate still passed because the reviewed
+        and the Review page calls it on arrival and (through ``BuildPage._preview``)
+        on every option edit, "Refresh preview" and Continue — so this method runs
+        again AFTER the services step, long after the operator left this page. (It
+        used to run hundreds of times per Continue, because collect_all re-entered
+        itself through ``BuildPage.validatePage``; collect_all is one pass now, and
+        this rule never depended on the count.) Reading the cached cell back would
+        therefore discard the operator's whole selection somewhere they never look,
+        while the gate still passed because the reviewed
         marker survives: the required page satisfied, its answer thrown away.
 
         So the slugs come from ``cfg`` BY NAME whenever that domain is still there,
@@ -796,8 +1272,20 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         ``domains`` row, so an untouched mesh flow still emits none."""
         if self.wiz.cfg is not self._cfg_seen:
             return True                     # no table for THIS config yet: write nothing
+        # A GitHub org that is not a slug is refused HERE, inline (never a modal):
+        # the config loader fails loudly on one, so writing it would save a config
+        # that cannot be opened again. The rows are left as typed.
+        problems = self.org_problems()
+        self.row_note.setText("\n".join(problems))
+        self.row_note.setVisible(bool(problems))
+        if problems:
+            return False
         out, base_ca = self.rows()
         self.wiz.cfg.domains = out
+        # the own domain's export org — the one editable cell of row 0 (hidden in
+        # cloud, where the cell is untouched and collects "")
+        if not self.table.isColumnHidden(_COL_ORG):
+            self.wiz.cfg.cluster_domain_github_org = self.own_row_github_org()
         # REBUILT from the table, never merged into what was there: a renamed or
         # deleted domain must not leave a stranded entry, and an untouched table
         # (every picker on None) leaves the empty dict the native default already is —
@@ -816,7 +1304,92 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # be displaying the pre-step text if the operator navigates back here without
         # a page change firing.
         self._refresh_services_cells()
-        return True
+        # #631 section 2: the rows are RECORDED either way (above), so a Back keeps
+        # what was typed; what is refused is LEAVING the step with a row that cannot be
+        # a domain — the three cases the local-mesh Domains step and the TUI already
+        # refuse, in the same words (``added_row_problems``). The own domain is the
+        # display-only row 0 of a mesh table; a cloud table has none (its row 0 IS the
+        # primary ``--domains`` element, so it may carry the cluster domain's name).
+        # ``collect_all()`` ignores this return value, so the re-runs cannot be blocked.
+        problems = added_row_problems([d.name for d in out], self.own_row_name())
+        self.row_note.setText(
+            "\n".join(problems + ["Fix or remove these rows to continue."])
+            if problems else "")
+        self.row_note.setVisible(bool(problems))
+        return not problems
+
+
+#: What the internal domain's entry says it IS, in the words the table's own cells use
+#: for the facts that do not apply to it. Kept as module text so the entry, its tooltip
+#: and the tests read one source.
+INTERNAL_ENTRY_TITLE = "Internal domain"
+INTERNAL_ENTRY_ROLE = ("The {plain} every node of this mesh joins under on its own "
+                       "network. It starts first and is never public.")
+INTERNAL_ENTRY_SERVICES = ("Services: the mesh's own infrastructure (Tor, the egress "
+                           "VPN, Anubis, the AI services, the wiki) — chosen once for the "
+                           "whole mesh on the Services step. It has no service page of "
+                           "its own.")
+INTERNAL_ENTRY_SIGNIN = ("Sign-in: none. It is not a domain you serve, so it has no "
+                         "sign-in, no certificate authority choice and no export "
+                         "organisation. The table below lists the domains you do serve.")
+
+
+class InternalDomainEntry(QtWidgets.QFrame):
+    """The mesh's INTERNAL domain as an entry of its own, above the Domains table.
+
+    On a prod mesh the table's first row is the public apex the operator types, and the
+    internal root name every node joins under on the mesh's own network had no place on
+    the page at all: the mesh's own infrastructure (chosen once for the whole mesh) read
+    as that apex's services, next to the services of the domains added below it. This
+    entry names the internal domain, says it starts first, and says its services are the
+    mesh's infrastructure, so the table beneath is only the domains the mesh SERVES.
+
+    Display only, and deliberately NOT a table row: the table's rows are numbered and
+    the Domains/Domain-services sentences, the saved-mesh record and the gate are built
+    on its first row being the mesh's own (public) domain. Nothing here is ever
+    collected, so it changes no manifest, argv or record. Hidden while it has no name
+    (a test mesh, which publishes nothing and keeps the table alone)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("internal_domain_entry")
+        self.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        lay = QtWidgets.QVBoxLayout(self)
+        head = QtWidgets.QHBoxLayout()
+        self.title = QtWidgets.QLabel(f"<b>{INTERNAL_ENTRY_TITLE}</b>")
+        self.name = QtWidgets.QLabel("")
+        self.name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        head.addWidget(self.title)
+        head.addWidget(self.name)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.role = QtWidgets.QLabel(
+            INTERNAL_ENTRY_ROLE.format(plain=plain_words.term("internal_root")))
+        self.services = QtWidgets.QLabel(INTERNAL_ENTRY_SERVICES)
+        self.signin = QtWidgets.QLabel(INTERNAL_ENTRY_SIGNIN)
+        for lab in (self.role, self.services, self.signin):
+            lab.setWordWrap(True)
+            lab.setStyleSheet(muted())
+            lay.addWidget(lab)
+        self.setToolTip(_INTERNAL_TIP)
+        self._shown = ""
+        self.setVisible(False)
+
+    def set_name(self, name: str) -> None:
+        """Show the entry for ``name`` (bold, selectable), or hide it for ""."""
+        self._shown = (name or "").strip()
+        self.name.setText(f"<b>{html.escape(self._shown)}</b>" if self._shown else "")
+        self.setVisible(bool(self._shown))
+
+    def shown_name(self) -> str:
+        """The name the entry was last given ("" when it is hidden)."""
+        return self._shown
+
+
+_INTERNAL_TIP = ("This mesh's INTERNAL domain: the root name every node joins under on "
+                 "its own network. It is not listed in the table below, which holds the "
+                 "domains the mesh serves — its own (public) domain first, then the "
+                 "ones you add.")
 
 
 class DomainsTableWidget(QtWidgets.QWidget, DomainsTableBody):
@@ -829,10 +1402,13 @@ class DomainsTableWidget(QtWidgets.QWidget, DomainsTableBody):
     No worklist and no Secrets-store step on that route, so Applies-to and Base CA
     are hidden rather than offered with one legal answer."""
 
-    def __init__(self, cfg, own_name_editable=None, parent=None):
+    def __init__(self, cfg, own_name_editable=None, brand_session=None, parent=None):
         super().__init__(parent)
         self._cfg_fn = cfg
         self._own_editable_fn = own_name_editable
+        #: a callable returning the host's superbrand session (or None): without one
+        #: the Brand summary column stays hidden (the table is what it always was)
+        self._brand_session_fn = brand_session
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._init_table(lay, with_applies=False, with_ca=False)
@@ -842,6 +1418,15 @@ class DomainsTableWidget(QtWidgets.QWidget, DomainsTableBody):
 
     def _own_name_editable(self) -> bool:
         return bool(self._own_editable_fn()) if self._own_editable_fn else False
+
+    def _brand_session(self):
+        return self._brand_session_fn() if self._brand_session_fn else None
+
+    def set_brand_session(self, brand_session) -> None:
+        """Give a host that built this table without a session (the Docker route's
+        step) its superbrand session after the fact; the summary column appears."""
+        self._brand_session_fn = brand_session
+        self._refresh_summary_cells()
 
     def fill(self, domains, own_name: str, own_title: str = "") -> None:
         """Rebuild the table from ``domains`` (Domain rows; the one named
@@ -859,10 +1444,12 @@ class DomainsTableWidget(QtWidgets.QWidget, DomainsTableBody):
                    and (domains[0].name or "").strip() == own_name else None)
         if own_row is not None:
             self._add_own(own_name, own_row.title or own_title, own_row.optional_services,
-                          reviewed=(own_name in done))
+                          reviewed=(own_name in done),
+                          github_org=getattr(own_row, "github_org", ""))
         else:
             self._add_own(own_name, own_title, None, reviewed=(own_name in done))
         for d in domains:
             if d is own_row:
                 continue
-            self._add(d.name, d.title, list(d.optional_services), [], d.idp)
+            self._add(d.name, d.title, list(d.optional_services), [], d.idp,
+                      github_org=getattr(d, "github_org", ""))

@@ -47,9 +47,12 @@ all --print-plan — harness-only dry-run flag (this suite's own probe channel)
 all --help — usage text, not an image option
 all --no-grow — pure alias of '--grow none' (the fielded spelling)
 x86 --nvidia — pure alias of '--gpu-driver nvidia' (the fielded matrix spelling)
+x86 --pretend-only — the Desktop step's emerge --pretend check, not an image option: core/desktop_pretend.py appends it to its own throwaway run (own --build-subdir), never to a build
 x86 --nvidia-driver — back-compat open|proprietary alias of --gpu-driver
 x86 --skip-mesh — alias posture; the Studio emits the explicit --no-tailscale pair
 x86 --skip-sso — alias posture; the Studio emits the explicit --no-sso pair
+x86 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
+rpi5 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
 rpi5 --both — pure alias of '--img --iso' (both fielded individually)
 rpi5 --user-password — deprecated no-op on this builder (warn+ignore; x86-only field by design)
 rpi5 --root-password — deprecated no-op on this builder (warn+ignore; x86-only field by design)
@@ -62,6 +65,11 @@ frite --target — host-side cross-toolchain plumbing, deliberately not a GUI kn
 frite --role — undocumented marker-only escape hatch (no real role axis on this builder)
 frite --live — pure alias of '--flavor live' (the fielded axis)
 frite --installer — pure alias of '--flavor installer' (the fielded axis)
+frite --with-tailscale — x86 MESH_FORCED parity (--standalone --with-tailscale = a local-login desktop on a tailnet with no mesh association); the Studio's `tailscale` field is x86-only in PLATFORM_FIELD_SUPPORT, so widening it to frite is a Studio follow-up, not a builder gap
+frite --with-mesh — alias of --with-tailscale (same arm)
+frite --no-tailscale — the explicit OFF twin of --with-tailscale (x86 parity); same Studio follow-up
+frite --no-mesh — alias of --no-tailscale (same arm)
+frite --medium-iso — build-phase opt-in that ADDS the legacy ISO9660 twin next to the raw .img media for a consumer that explicitly wants one; it never changes the bootable artifact, so it is not an ImageConfig field (same class as --no-kernel-cache)
 jetson --user-password — deprecated no-op on this builder (warn+ignore)
 jetson --root-password — deprecated no-op on this builder (warn+ignore)
 jetson --specs-dir — host-side build plumbing, deliberately not a GUI knob
@@ -69,6 +77,9 @@ jetson --target — host-side cross-toolchain plumbing, deliberately not a GUI k
 jetson --standalone — parsed then HARD-BLOCKED platform-wide (single boot+root partition); the Studio raises pre-emission by the same contract
 jetson --encrypt-root — parsed then HARD-BLOCKED platform-wide (see --standalone); the Studio raises pre-emission
 jetson --luks-pass — only meaningful with the hard-blocked --encrypt-root; Studio emission is unreachable on this platform by the same contract
+jetson --optional-services — the optional-services selection (2026-11-12: jetson now gates its baked cluster tree with gate_optional_services, which needs the flag to be told what to keep), CLI-first on Jetson: the Studio's services fields emit --optional-services/--exclude-services for x86 + rpi5 only (config.py _services_args; PLATFORM_FIELD_SUPPORT has no jetson), so a Studio Jetson build gets the builder default (akkoma tuwunel phpbb, plus edge-ai on the edge-ai and omnibus roles). Fielding it on Jetson is a Studio follow-up. Pinned by tests/scripts/test-selected-services-only.sh A4 and tests/scripts/test-akkoma-image-pin.sh [defaults]
+jetson --all-services — the optional-services selection (2026-11-12: jetson now gates its baked cluster tree with gate_optional_services, which needs the flag to be told what to keep), CLI-first on Jetson: the Studio's services fields emit --optional-services/--exclude-services for x86 + rpi5 only (config.py _services_args; PLATFORM_FIELD_SUPPORT has no jetson), so a Studio Jetson build gets the builder default (akkoma tuwunel phpbb, plus edge-ai on the edge-ai and omnibus roles). Fielding it on Jetson is a Studio follow-up. Pinned by tests/scripts/test-selected-services-only.sh A4 and tests/scripts/test-akkoma-image-pin.sh [defaults]
+jetson --exclude-services — the optional-services selection (2026-11-12: jetson now gates its baked cluster tree with gate_optional_services, which needs the flag to be told what to keep), CLI-first on Jetson: the Studio's services fields emit --optional-services/--exclude-services for x86 + rpi5 only (config.py _services_args; PLATFORM_FIELD_SUPPORT has no jetson), so a Studio Jetson build gets the builder default (akkoma tuwunel phpbb, plus edge-ai on the edge-ai and omnibus roles). Fielding it on Jetson is a Studio follow-up. Pinned by tests/scripts/test-selected-services-only.sh A4 and tests/scripts/test-akkoma-image-pin.sh [defaults]
 orangepi5 --user-password — deprecated no-op on this builder (warn+ignore)
 orangepi5 --root-password — deprecated no-op on this builder (warn+ignore)
 orangepi5 --specs-dir — host-side build plumbing, deliberately not a GUI knob
@@ -125,8 +136,40 @@ orangepi3-lts --distdir — host-side build plumbing (shared READ-ONLY distfiles
 orangepi4-lts --distdir — host-side build plumbing (shared READ-ONLY distfiles cache path); NOT a GUI knob on ARM (same class as --specs-dir)
 all --shared-assets — host-side build plumbing (the fleet's SHARED asset root: stage3 seed cache + distfiles + per-board binpkg pool). NOT an ImageConfig field on purpose: it never changes the ARTIFACT, only where the build reuses work from, and it must be derived from the WORK DIR (a Studio session's work dir is <out>/sessions/<id>, so a config-level value would be stale the moment the session changes). It IS emitted on every Studio-dispatched build — by BuildDriver._shared_assets_args, which is the same channel -w/-j ride, so it shows up in the command preview. See scripts/_shared-assets-lib.sh
 all --no-shared-assets — build-phase ESCAPE HATCH (same class as --allow-missing-packages): opt out of the shared asset root and fall back to a private per-BUILD_ROOT seed/distfiles/pkgdir. Deliberately not a GUI checkbox — an operator who wants to give up fleet reuse (or who is working around a busy pool) types it on the command line; BuildDriver exposes it as driver state (shared_assets="") for the same reason
+x86 --from-step — dispatch-time choice, not a config field: the Progress page's per-stage rerun icon (core/rerun_step.py) adds it to the session's extra_flags for one rerun of that session, and every Restart drops it again. A saved config must never carry it (a fresh build has no earlier run to continue, and the builder refuses one)
 all --no-kernel-cache — build-phase ESCAPE HATCH (same class as --no-shared-assets): opt out of the signed-kernel artifact cache under <shared-root>/kernel and always recompile + re-sign the kernel. NOT an ImageConfig field: it cannot change the ARTIFACT, only whether an identical kernel is rebuilt — the cache key already pins board + kernel version + config digest + signing-key fingerprint, so a hit is by construction the kernel this build would have produced. No GUI checkbox for the same reason --no-shared-assets has none. See scripts/_kernel-cache-lib.sh
 all --no-emerge-plan — build-phase ESCAPE HATCH (same class as --no-kernel-cache): skip the read-only --pretend plan-preview pass (scripts/_emerge-plan-lib.sh) that emits the resolved package list before each multi-package emerge so the Studio can show what WILL be installed up front. It cannot change the ARTIFACT — only whether one extra dependency resolution per planned section is spent on the preview — so it is deliberately not an ImageConfig field; an operator trading the up-front list for wall time types it on the command line. See docs/EMERGE-PLAN-PREVIEW.md
+all --local-pass-file — driver-provided at DISPATCH (same channel as -w/-j): BuildDriver.run/iter_run stage the Login Password to a private 0600 file and swap the argv's --local-pass PASS for --local-pass-file PATH (build_driver._swap_local_pass), so the plaintext is never on the process list or in docker inspect. Not an ImageConfig field: the path exists only for that one run. The TUI (scripts/build-menu.sh) passes it the same way
+all --domain-idp — per-domain IdP choice (#47/#509), image-CLI spelling for a hand-run build. NOT an ImageConfig argv field on purpose: the Studio carries it as Domain.idp and writes it into the mesh manifest's domains[] (config.mesh_manifest, worklist_driver), so BuildDriver.to_cli_args never emits it. Pinned on all ten builders by tests/scripts/test-domain-idp-flag.sh
+x86 --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+rpi5 --no-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+rpi5 --with-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+rpi5 --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+frite --no-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+frite --with-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+frite --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+jetson --no-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+jetson --with-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+jetson --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+orangepi5 --no-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+orangepi5 --with-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+orangepi5 --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+orangepi4-lts --no-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+orangepi4-lts --with-sso — greeter SSO sign-in toggle (docs/DESKTOP-LOGIN-SSO.md), CLI-first on ARM: the Studio's sso field is x86-only in emission (FIELD_SCOPE sso=_X86), the builder's own default (ON for a mesh desktop, OFF for --standalone) is what a Studio build gets, and fielding it on ARM is a Studio follow-up. Pinned on every desktop builder by tests/scripts/test-desktop-sso-bake.sh
+orangepi4-lts --sso-issuer — greeter SSO IdP override (docs/DESKTOP-LOGIN-SSO.md), CLI-first: without it the builder derives https://id.<cluster domain>, which is what a Studio build gets; fielding an explicit issuer is a Studio follow-up, and an admin can set it on the device at runtime (sso-greeter configure --issuer). Pinned by tests/scripts/test-desktop-sso-bake.sh
+rpi5 --with-tailscale — keep the tailnet client on a --standalone ARM desktop (docs/DESKTOP-LOGIN-SSO.md situation 2: on a tailnet, never mesh-associated), CLI-first: the Studio's tailscale field reaches ARM only as --skip-mesh when it is OFF (config.py: the arm builders had no --with-tailscale), so a Studio standalone ARM build keeps today's no-tailnet default; emitting it for a standalone ARM build with the field ON is a Studio follow-up. Pinned (executed --print-plan + plants) by tests/scripts/test-desktop-sso-bake.sh
+frite --with-tailscale — keep the tailnet client on a --standalone ARM desktop (docs/DESKTOP-LOGIN-SSO.md situation 2: on a tailnet, never mesh-associated), CLI-first: the Studio's tailscale field reaches ARM only as --skip-mesh when it is OFF (config.py: the arm builders had no --with-tailscale), so a Studio standalone ARM build keeps today's no-tailnet default; emitting it for a standalone ARM build with the field ON is a Studio follow-up. Pinned (executed --print-plan + plants) by tests/scripts/test-desktop-sso-bake.sh
+jetson --with-tailscale — keep the tailnet client on a --standalone ARM desktop (docs/DESKTOP-LOGIN-SSO.md situation 2: on a tailnet, never mesh-associated), CLI-first: the Studio's tailscale field reaches ARM only as --skip-mesh when it is OFF (config.py: the arm builders had no --with-tailscale), so a Studio standalone ARM build keeps today's no-tailnet default; emitting it for a standalone ARM build with the field ON is a Studio follow-up. Pinned (executed --print-plan + plants) by tests/scripts/test-desktop-sso-bake.sh
+orangepi5 --with-tailscale — keep the tailnet client on a --standalone ARM desktop (docs/DESKTOP-LOGIN-SSO.md situation 2: on a tailnet, never mesh-associated), CLI-first: the Studio's tailscale field reaches ARM only as --skip-mesh when it is OFF (config.py: the arm builders had no --with-tailscale), so a Studio standalone ARM build keeps today's no-tailnet default; emitting it for a standalone ARM build with the field ON is a Studio follow-up. Pinned (executed --print-plan + plants) by tests/scripts/test-desktop-sso-bake.sh
+orangepi4-lts --with-tailscale — keep the tailnet client on a --standalone ARM desktop (docs/DESKTOP-LOGIN-SSO.md situation 2: on a tailnet, never mesh-associated), CLI-first: the Studio's tailscale field reaches ARM only as --skip-mesh when it is OFF (config.py: the arm builders had no --with-tailscale), so a Studio standalone ARM build keeps today's no-tailnet default; emitting it for a standalone ARM build with the field ON is a Studio follow-up. Pinned (executed --print-plan + plants) by tests/scripts/test-desktop-sso-bake.sh
+frite --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+jetson --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepi5 --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepizero2 --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepizero2w --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepizero3 --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepi3-lts --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
+orangepi4-lts --mesh-control-transport — parsed only to REFUSE a Tor transport (this builder cannot bake Tor; lan is its only value); the Studio field is x86+rpi5 by design (docs/MESH-CONTROL-OVER-TOR.md)
 EOF
 
 allow_reason() { # platform flag -> print reason, rc 0 if allowlisted
@@ -158,6 +201,16 @@ BASELINES = {
     "orangepi4-lts": dict(mode="cloud", role="orangepi4-lts", platform="orangepi4-lts"),
 }
 
+DESKTOP_SAMPLE = {
+    "sessions": ["i3", "sway"], "default_session": "openbox", "video_cards": ["intel"],
+    "extra_users": [{"name": "ann", "admin": True}],
+    "apps": [{"id": "firefox", "label": "Firefox", "delivery": "flatpak",
+              "flatpak": "org.mozilla.firefox", "remote": "flathub"}],
+    "flatpak_remotes": {"mine": "https://example.org/mine.flatpakrepo"},
+    "python_extra_targets": ["python3_13"], "python_single_target": "python3_13",
+    "use_lines": ["media-libs/mesa vulkan"], "keyword_lines": ["gui-wm/labwc"],
+}
+
 # field -> LIST of override dicts (tri-states get an on AND an off variant so
 # both case arms of a --with-x/--no-x pair count as fielded).
 SAMPLES = {
@@ -175,6 +228,7 @@ SAMPLES = {
     "person_role": [{"person_role": "admin"}],
     "domains": [{"domains": [Domain(name="probe.example")]}],
     "local_user": [{"local_user": "alice"}], "local_pass": [{"local_pass": "pw"}],
+    "local_admin": [{"local_pass": "pw", "local_admin": True}],
     "user_password": [{"user_password": "pw"}], "root_password": [{"root_password": "pw"}],
     "standalone": [{"standalone": True}], "capable": [{"capable": True}],
     "unaffiliated": [{"mode": "standalone", "role": "standalone-thin", "unaffiliated": True}],
@@ -186,6 +240,10 @@ SAMPLES = {
     "headscale_version": [{"headscale_version": "0.23"}],
     "tailscale_version": [{"tailscale_version": "1.60"}],
     "skip_tailscale": [{"skip_tailscale": True}],
+    "headscale_public_derp": [{"headscale_public_derp": True}],
+    # mesh only, like superdomain: a value left from a mesh walk never reaches a
+    # cloud or standalone image.
+    "mesh_control_transport": [{"mode": "mesh", "mesh_control_transport": "lan+onion"}],
     "gpu_driver": [{"gpu_driver": "nvidia"}], "nvidia_cuda": [{"nvidia_cuda": True}],
     "kernel_builtin": [{"kernel_builtin": True}],
     "enable_wifi": [{"enable_wifi": True}], "enable_bluetooth": [{"enable_bluetooth": True}],
@@ -201,6 +259,7 @@ SAMPLES = {
     "egress_vpn_locked": [{"egress_vpn": "/tmp/e.ovpn", "egress_vpn_locked": True}],
     "proxy_stack": [{"proxy_stack": "on"}, {"proxy_stack": "off"}],
     "snort": [{"snort": False}],
+    "linux_firmware": [{"linux_firmware": False}], "extra_drivers": [{"extra_drivers": "bt-uart,camera-mipi"}],
     "aide": [{"aide": "on"}, {"aide": "off"}],
     "root_login": [{"root_login": "yes"}],
     "edge_ai_service": [{"edge_ai_service": "on"}, {"edge_ai_service": "off"}],
@@ -245,6 +304,9 @@ SAMPLES = {
     "optional_services": [{"optional_services": ["akkoma"]},
                           {"optional_services": ["none"]}, {"optional_services": ["all"]}],
     "exclude_services": [{"exclude_services": ["games"]}],
+    # the anubis tri-state (#384) has no flag of its own: it rides --optional-services
+    # as the slug / the `-anubis` token, so both arms are fielded here.
+    "anubis": [{"anubis": "off"}, {"anubis": "on"}],
     "enable_games": [{"enable_games": True}],
     # managed backing services (I8/M2): a tier-1/2 id=endpoint fields --managed-service on
     # the two node builders (x86 + rpi5) — the field now FIELDS the flag the allowlist used
@@ -304,6 +366,11 @@ SAMPLES = {
     "extra_packages": [{"extra_packages": "app-editors/vim"}],
     "packages_add": [{"packages_add": "app-editors/vim"}],
     "packages_drop": [{"packages_drop": "app-editors/vim"}],
+    # the Desktop step: every flag it can emit, on a DESKTOP role of each board (the
+    # shared rpi5/jetson baselines are node roles, where it emits nothing by design)
+    "desktop_spec": [{"desktop_spec": DESKTOP_SAMPLE},
+                     {"role": "rpi5-desktop", "desktop_spec": DESKTOP_SAMPLE},
+                     {"role": "jetson-desktop", "desktop_spec": DESKTOP_SAMPLE}],
 }
 
 # structural axes (role/env/board/flavor/desktop) are deliberately absent from
@@ -311,8 +378,19 @@ SAMPLES = {
 # still part of the emission vocabulary — probe the non-default board axes the
 # baselines leave unset (frite/opi5/opz2 emit --board/--flavor unconditionally).
 STRUCTURAL = {
-    "rpi5": [{"board": "rpi4"}],
+    # ram_gb (--ram-gb) is the board-RAM axis of a Pi / Orange Pi cluster NODE role:
+    # it is emitted only for a node role with a stated RAM, so probe it on omnibus
+    # (where it is required) and on the Orange Pi 4 LTS's one node role.
+    "rpi5": [{"board": "rpi4"}, {"role": "omnibus", "ram_gb": "8"}],
     "jetson": [{"board": "orin-nano"}],
+    "orangepi5": [{"mode": "mesh", "role": "omnibus", "ram_gb": "8"}],
+    "orangepi4-lts": [{"mode": "mesh", "role": "frontend", "ram_gb": "4"}],
+}
+
+# The node baseline of each board whose cluster-choice flags exist for a NODE role only.
+NODE_BASELINES = {
+    "orangepi5": {"mode": "mesh", "role": "pki", "ram_gb": "8"},
+    "orangepi4-lts": {"mode": "mesh", "role": "frontend", "ram_gb": "4"},
 }
 
 missing = set(PLATFORM_FIELD_SUPPORT) - set(SAMPLES)
@@ -331,12 +409,21 @@ for platform in BUILDER_SCRIPTS:
             continue
         for ov in SAMPLES[field]:
             batteries.append({**base, **ov})
+            # The Orange Pi node boards emit the cluster choices for a NODE role only,
+            # so every sample is ALSO probed on that board's node baseline.
+            if platform in NODE_BASELINES:
+                batteries.append({**base, **NODE_BASELINES[platform], **ov})
     for kwargs in batteries:
         try:
             args = ImageConfig(**kwargs).to_cli_args()
         except ValueError:
             continue   # a rejected combination never reaches the builder
-        vocab.update(a for a in args if a.startswith("-"))
+        # A VALUE that starts with "-" is not a flag: `--optional-services -anubis` (#384)
+        # is the builders' deselect token riding the allow-list, and counting it as a
+        # flag made every x86/rpi5 build look like it emitted an unparsed `-anubis`.
+        vocab.update(a for i, a in enumerate(args)
+                     if a.startswith("-")
+                     and not (i and args[i - 1] == "--optional-services"))
     for flag in sorted(vocab):
         print(f"{platform} {flag}")
 PYEOF

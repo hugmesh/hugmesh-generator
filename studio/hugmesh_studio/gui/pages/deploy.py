@@ -44,6 +44,7 @@ import types
 from ..qt import QtCore, QtGui, QtWidgets
 from .. import console
 from ...core.cloud_deploy import CloudDeploy, CloudDeployOptions
+from ...core.config import IDP_CHOICES, IDP_ISSUER_HINTS, IDP_LABELS
 from ...core.progress_parse import ProgressParser, track_phases
 from ._scroll import scrollable
 from ._widgets import _row, label_finish_as_exit
@@ -64,11 +65,11 @@ class DeployPage(QtWidgets.QWizardPage):
         self.worker: _MeshWorker | None = None
         self._running = False
         self.setTitle("Cloud deploy")
+        # Two lines at most: the wizard header clips the rest mid-sentence (GUI-14). The
+        # offline-plan sentence is the intro's, below.
         self.setSubTitle("Publish an already-built, cloud-packaged x86 image to a "
-                         "cloud provider — no image build. Plan renders readable "
-                         "artifacts OFFLINE; only the emitted apply.sh/destroy.sh "
-                         "ever touch a cloud, and the driver confirms each. This is "
-                         "the end of this path: Exit closes the Studio.")
+                         "cloud provider — no image build. This is the end of this "
+                         "path: Exit closes the Studio.")
         self.setFinalPage(True)
         # Pressing the final button here does nothing but close the Studio — no
         # build, no apply, no write, no state commit — so it says so (_widgets:
@@ -83,7 +84,9 @@ class DeployPage(QtWidgets.QWizardPage):
             "every gate (provider registry, input validation, creds-present check, "
             "apply/destroy confirmation). PLAN and STATUS run here; APPLY streams "
             "here after you acknowledge the plan; DESTROY opens a terminal so the "
-            "driver's own confirmation runs there.")
+            "driver's own confirmation runs there. Plan renders readable artifacts "
+            "OFFLINE; only the emitted apply.sh/destroy.sh ever touch a cloud, and the "
+            "driver confirms each.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -166,10 +169,8 @@ class DeployPage(QtWidgets.QWizardPage):
         # built-in IdP is the default and adds nothing; an external choice makes
         # the plan emit idp/idp.conf beside the provider artifacts.
         self.idp = QtWidgets.QComboBox()
-        self.idp.addItem("Casdoor (built-in — default)", "")
-        self.idp.addItem("Azure Entra ID", "entra")
-        self.idp.addItem("AWS Cognito", "aws")
-        self.idp.addItem("Other OIDC provider", "oidc")
+        for _idp in IDP_CHOICES:                  # the built-in one posts "" (adds nothing)
+            self.idp.addItem(IDP_LABELS[_idp], "" if _idp == "casdoor" else _idp)
         self.idp.setToolTip(
             "Identity provider recorded in the plan's idp/idp.conf. The built-in "
             "default emits nothing; deploys of an image BUILT with external IdP "
@@ -179,8 +180,8 @@ class DeployPage(QtWidgets.QWizardPage):
 
         self.idp_issuer = QtWidgets.QLineEdit()
         self.idp_issuer.setPlaceholderText(
-            "issuer URL — Entra: https://login.microsoftonline.com/<tenant>/v2.0 · "
-            "Cognito: https://cognito-idp.<region>.amazonaws.com/<pool-id>")
+            f"issuer URL — Entra: {IDP_ISSUER_HINTS['entra']} · "
+            f"Cognito: {IDP_ISSUER_HINTS['aws']}")
         lay.addWidget(_row("IdP issuer", self.idp_issuer))
         self.idp_client_id = QtWidgets.QLineEdit()
         self.idp_client_id.setPlaceholderText("optional client id registered at the IdP")

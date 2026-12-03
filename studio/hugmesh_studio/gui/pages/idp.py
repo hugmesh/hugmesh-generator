@@ -25,10 +25,11 @@ from __future__ import annotations
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from ..qt import QtWidgets
 from ..styles import muted
-from ...core.config import IDP_CHOICES, IDP_LABELS, idp_effective_jwks
+from ...core.config import (IDP_CHOICES, IDP_CLIENT_HINTS, IDP_ISSUER_HINTS, IDP_JWKS_HINTS,
+                            IDP_LABELS, idp_effective_jwks)
 from . import idp_provider
 from ._scroll import scrollable
-from ._widgets import _row
+from ._widgets import _row, page_intro
 
 # idp id -> choice_icons registry name (presentation only; ids stay IDP_CHOICES)
 _IDP_ICONS = {
@@ -36,23 +37,6 @@ _IDP_ICONS = {
     "entra": "idp-entra",       # our wedge gesture, labelled ENTRA
     "aws": "idp-aws",           # our arc gesture, labelled AWS
     "oidc": "idp-oidc",         # globe, labelled OIDC
-}
-
-# Per-provider line-edit hints (the recon's real endpoint shapes).
-_ISSUER_HINTS = {
-    "entra": "https://login.microsoftonline.com/<tenant-id>/v2.0",
-    "aws": "https://cognito-idp.<region>.amazonaws.com/<user-pool-id>",
-    "oidc": "https://id.example.org (the token `iss` value, exactly)",
-}
-_CLIENT_HINTS = {
-    "entra": "the app registration's Application (client) ID",
-    "aws": "the Cognito app client id",
-    "oidc": "the OIDC client id registered for this mesh",
-}
-_JWKS_HINTS = {
-    "entra": "empty = <issuer>/discovery/v2.0/keys",
-    "aws": "empty = <issuer>/.well-known/jwks.json",
-    "oidc": "empty = <issuer>/.well-known/jwks (override if your provider differs)",
 }
 
 _LIMITS_NOTE = (
@@ -76,13 +60,17 @@ class IdpPage(QtWidgets.QWizardPage):
         super().__init__()
         self.wiz = wiz
         self.setTitle("Identity provider")
+        # Two lines at most: the wizard header clips the rest mid-sentence (GUI-14). The
+        # per-domain override is the body's first line.
         self.setSubTitle(
             "Which identity provider will this mesh's services trust? Casdoor "
-            "(built-in) is the native default and needs nothing from you. An "
-            "external provider re-points token validation at your issuer — read "
-            "the limits note below before choosing one.")
+            "(built-in) needs nothing from you — read the limits note below before "
+            "choosing another.")
         # four cards + the endpoints box + the limits note: scroll, never clip
         lay = scrollable(self)
+        lay.addWidget(page_intro(
+            "This is the DEFAULT every domain inherits; a domain can choose its own on "
+            "its Identity tab (Domain services step)."))
 
         self.group = ChoiceCardGroup(self)
         self._buttons: dict[str, ChoiceCard] = {}
@@ -189,9 +177,9 @@ class IdpPage(QtWidgets.QWizardPage):
         idp = self.selected_idp()
         # enabled IFF external (casdoor needs — and permits — nothing here)
         self.ext_box.setEnabled(ext)
-        self.issuer.setPlaceholderText(_ISSUER_HINTS.get(idp, ""))
-        self.client_id.setPlaceholderText(_CLIENT_HINTS.get(idp, ""))
-        self.jwks.setPlaceholderText(_JWKS_HINTS.get(idp, ""))
+        self.issuer.setPlaceholderText(IDP_ISSUER_HINTS.get(idp, ""))
+        self.client_id.setPlaceholderText(IDP_CLIENT_HINTS.get(idp, ""))
+        self.jwks.setPlaceholderText(IDP_JWKS_HINTS.get(idp, ""))
         if ext and not self.jwks.text().strip():
             derived = idp_effective_jwks(idp, self.issuer.text().strip(), "")
             self.jwks_preview.setText(

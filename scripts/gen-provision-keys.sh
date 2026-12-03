@@ -119,6 +119,49 @@ FOREIGN_MESH_TRUST_SRC="${FOREIGN_MESH_TRUST_SRC:-}"
 # internal zone. Precedence: built-in (<brand>.internal) < env/brand.conf < CLI flag.
 SUPERDOMAIN="${SUPERDOMAIN:-}"
 
+# ── The pki node's LAN address (LAN-first control plane, before go-live) ────────
+# A worker's first boot happens before any public name exists, so it dials the pki
+# node's headscale on the LAN (provision.sh resolve_control_endpoint). That only
+# works when the address is REAL and does not move: give the pki a static IP or a
+# DHCP reservation and pass it here. It is stamped on EVERY stick as
+# provision.json .mesh.pki_lan_ip (the confirmed address the worker dials before
+# go-live) and as the pki row of .nodes[] (/etc/hosts, the control-plane name).
+# No mDNS: a name that only resolves on some LANs is not an address a worker can
+# rely on at first boot. Unset, nothing is stamped and the template's example pki
+# row (10.0.0.10) is left as it is — with a warning. (env: PKI_LAN_IP)
+PKI_LAN_IP="${PKI_LAN_IP:-}"
+# ── headscale DERP relay: public Tailscale map OPT-IN (default OFF) ─────────────
+# The pki node's headscale runs its EMBEDDED DERP relay with no public map, so the
+# mesh starts and relays offline (docs/HEADSCALE-DERP.md). HEADSCALE_PUBLIC_DERP=true
+# (env/brand.conf) or --headscale-public-derp stamps provision.json
+# .headscale.public_derp=true, and keys-provision then ALSO lists Tailscale's public
+# map. Left unset, the key is not written, so an image baked with the builders'
+# --headscale-public-derp keeps its own choice. Precedence: built-in (off) <
+# env/brand.conf < CLI flag.
+HEADSCALE_PUBLIC_DERP="${HEADSCALE_PUBLIC_DERP:-false}"
+
+# ── Mesh control over Tor (OPT-IN, default lan; docs/MESH-CONTROL-OVER-TOR.md) ───
+# lan (default) writes nothing new. lan+onion | onion stamp provision.json .mesh
+# control_transport / control_name / control_onion on every stick, and put the pki's
+# dedicated CONTROL onion key on the PKI STICK ONLY
+# (headscale/control-onion/, 0600). Operator decision 2026-11-11: the key is minted
+# HERE, at KEYS time, on the build host — workers can only know the onion before their
+# first boot that way. Every role's run takes the SAME --mesh-control-onion-dir: the
+# first run mints into it (only with the explicit --mesh-control-onion-mint consent),
+# every later run reuses it, a run never mints over an existing address. Delete the
+# secret key from that directory once every stick is made (this script says so).
+# The control name defaults to hs.<first superdomain label>-control.<rest>
+# (hugmesh.internal -> hs.hugmesh-control.internal) and must lie OUTSIDE the superdomain:
+# headscale 0.23.0 refuses to START when its server_url contains dns.base_domain (the
+# superdomain) as a substring — measured on the pinned image, e.g. hs.hugmesh.internal
+# under hugmesh.internal, and even hs.hugmesh.internal under mesh.internal.
+MESH_CONTROL_TRANSPORT="${MESH_CONTROL_TRANSPORT:-lan}"
+MESH_CONTROL_NAME="${MESH_CONTROL_NAME:-}"
+MESH_CONTROL_ONION_DIR="${MESH_CONTROL_ONION_DIR:-}"
+MESH_CONTROL_ONION_MINT="${MESH_CONTROL_ONION_MINT:-false}"
+# Optional: a container image that carries tor, used when this computer has no tor.
+MESH_CONTROL_TOR_IMAGE="${MESH_CONTROL_TOR_IMAGE:-}"
+
 # ── In-UI SSH-terminal key model: per-device sshd HOST + BFF DIAL keypairs ──────
 # The in-UI SSH terminal lets the BFF dial a device over the tailnet to drive an
 # operator console. That needs TWO per-device keypairs minted here, off-image-build:
@@ -142,6 +185,12 @@ DIAL_USER="${DIAL_USER:-bff-dial}"  # unprivileged login the BFF dials in AS
 CA_CERT="${CA_CERT:-}"
 CA_KEY="${CA_KEY:-}"
 CA_KEY_PASS="${CA_KEY_PASS:-}"
+# Domain CA keys (Studio step "Domain CA keys"): write the CA key onto the pki stick
+# for Vault, keep kubeadm on its own CA, and add PUBLIC trust certificates to every
+# stick. All three default OFF, so a run without the flags is unchanged.
+CA_KEY_TO_STICK="${CA_KEY_TO_STICK:-false}"
+KUBEADM_CA="${KUBEADM_CA:-true}"
+TRUST_CERTS=()
 
 usage() {
 cat <<EOF
@@ -188,6 +237,22 @@ Options:
                       certs (forwarded to gen-keystores.sh). Default: self-signed.
       --ca-key FILE   Private key for --ca-cert (PEM; may be encrypted).
       --ca-key-pass V Passphrase for --ca-key (prefer CA_KEY_PASS env over this).
+                      On a NON-pki profile --ca-cert is written to the stick as
+                      certs/cluster-ca.crt (the certificate only, re-encoded by
+                      openssl x509, so a combined cert+key file never carries its
+                      key there); --ca-key is ignored there.
+      --ca-key-to-stick  pki profile only: ALSO write the CA private key to
+                      certs/cluster-ca.key (unencrypted, 0600) so first boot hands
+                      the pair to Vault pki_int as its signing CA. Without it Vault
+                      makes a DEV root. (env: CA_KEY_TO_STICK=true)
+      --no-kubeadm-ca Do NOT seed the CA as kubeadm's CA (kubernetes/pki/ca.*):
+                      kubeadm keeps its own CA and the CA key is not copied there.
+                      (env: KUBEADM_CA=false)
+      --trust-cert NAME=FILE  Add a PUBLIC CA certificate to the stick as
+                      certs/NAME.crt (any profile; repeatable). keys-provision puts
+                      every certs/*.crt into the node's trust store. A FILE holding
+                      a private key is refused. NAME: lower-case letters, digits,
+                      '.', '-'; "cluster-ca" is reserved for --ca-cert.
       --keys-src DIR  Existing KEYS tree to copy OPTIONAL mail/OAuth creds FROM
                       (DIR/secrets/mail.json + DIR/secrets/dkim-private.key). If
                       absent, the pki role PROMPTS for mail creds (10s timeout);
@@ -225,6 +290,32 @@ Options:
       --no-device-ssh In-UI SSH terminal: skip generating the per-device sshd HOST
                       keypair + BFF DIAL keypair + ingest metadata (default: ON —
                       each image is one device). (env: GEN_DEVICE_SSH=false)
+      --pki-ip ADDR   The pki node's LAN IPv4 address — a STATIC IP or a DHCP
+                      reservation (RFC1918: 10/8, 172.16/12, 192.168/16). Stamped as
+                      provision.json .mesh.pki_lan_ip and the pki row of .nodes[] on
+                      every stick, so a worker dials the pki on the LAN before go-live
+                      instead of a public HEADSCALE_URL that cannot answer yet.
+                      (env: PKI_LAN_IP)
+      --headscale-public-derp  ALSO list Tailscale's public DERP map in the pki
+                      node's headscale (provision.json .headscale.public_derp=true).
+                      Default OFF: headscale's embedded relay only, so the mesh starts
+                      and relays offline. (env/brand.conf: HEADSCALE_PUBLIC_DERP=true)
+      --mesh-control-transport lan|lan+onion|onion
+                      How a node reaches the control plane on first boot (OPT-IN,
+                      default lan). lan+onion / onion: every node dials one stable
+                      name (--mesh-control-name) through a node-local relay that
+                      prefers the pki on the LAN (lan+onion; needs --pki-ip) and falls
+                      back to the pki's control onion. Needs --mesh-control-onion-dir.
+                      (env: MESH_CONTROL_TRANSPORT)
+      --mesh-control-name NAME   The stable control name. Default
+                      hs.<first superdomain label>-control.<rest>, e.g.
+                      hs.hugmesh-control.internal. It must NOT contain the superdomain
+                      (headscale refuses to start with such a server_url).
+      --mesh-control-onion-dir DIR   The control onion key directory, the SAME for
+                      every role's run; its key goes onto the pki stick only.
+      --mesh-control-onion-mint  Consent to create the control onion key on THIS
+                      computer when DIR has none (needs tor here, or
+                      MESH_CONTROL_TOR_IMAGE). Never re-mints an existing key.
   -h, --help          Show this help.
 
   Mail/OAuth creds are OPTIONAL and ABSENT BY DEFAULT. NONINTERACTIVE=1 (or
@@ -251,12 +342,21 @@ while [[ $# -gt 0 ]]; do
         --ca-cert)     CA_CERT="$2"; shift 2 ;;
         --ca-key)      CA_KEY="$2"; shift 2 ;;
         --ca-key-pass) CA_KEY_PASS="$2"; shift 2 ;;
+        --ca-key-to-stick) CA_KEY_TO_STICK=true; shift ;;
+        --no-kubeadm-ca) KUBEADM_CA=false; shift ;;
+        --trust-cert)  TRUST_CERTS+=("$2"); shift 2 ;;
         --keys-src)    KEYS_SRC="$2"; shift 2 ;;
         --registry-pub) REGISTRY_PUB_FILE="$2"; shift 2 ;;   # Layer-B: baked verifying key (mesh-extension role)
         --vpn-src)     VPN_SRC="$2"; shift 2 ;;               # egress-VPN: provider .conf/.ovpn to stage (own domain)
         --vpn-domain)  VPN_DOMAIN="$2"; shift 2 ;;            # egress-VPN: the node's own brand domain
         --foreign-mesh-trust) FOREIGN_MESH_TRUST_SRC="$2"; shift 2 ;;  # Phase 7: foreign-mesh PUBLIC verifying keys to stage
+        --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;  # ALSO list the public Tailscale DERP map (default: embedded relay only)
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;          # mesh MagicDNS base_domain (permanently internal); default <BRAND>.internal
+        --pki-ip)      PKI_LAN_IP="$2"; shift 2 ;;           # the pki node's static/reserved LAN IPv4 (LAN-first control plane)
+        --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;   # lan (default) | lan+onion | onion
+        --mesh-control-name) MESH_CONTROL_NAME="$2"; shift 2 ;;             # stable control name (default hs.<first superdomain label>-control.<rest>)
+        --mesh-control-onion-dir) MESH_CONTROL_ONION_DIR="$2"; shift 2 ;;   # shared control-onion key dir (one per mesh)
+        --mesh-control-onion-mint) MESH_CONTROL_ONION_MINT=true; shift ;;   # consent: mint the control onion key here
         --device-id)   DEVICE_ID="$2"; shift 2 ;;            # in-UI SSH terminal: per-device Vault-seed path segment
         --dial-user)   DIAL_USER="$2"; shift 2 ;;            # in-UI SSH terminal: unprivileged login the BFF dials as
         --no-device-ssh) GEN_DEVICE_SSH=false; shift ;;      # in-UI SSH terminal: skip host+dial keypair generation
@@ -265,9 +365,121 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# --pki-ip: checked BEFORE anything is built. A dotted-quad IPv4 in an RFC1918 range
+# — the tailnet's own 100.64/10, loopback, link-local and public addresses are not a
+# LAN address a worker can dial for the control plane.
+if [ -n "${PKI_LAN_IP}" ]; then
+    _pki_ok=false
+    if [[ "${PKI_LAN_IP}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+        _o1=$((10#${BASH_REMATCH[1]})); _o2=$((10#${BASH_REMATCH[2]}))
+        _o3=$((10#${BASH_REMATCH[3]})); _o4=$((10#${BASH_REMATCH[4]}))
+        if [ "${_o1}" -le 255 ] && [ "${_o2}" -le 255 ] && [ "${_o3}" -le 255 ] && [ "${_o4}" -le 255 ]; then
+            if [ "${_o1}" -eq 10 ] || { [ "${_o1}" -eq 172 ] && [ "${_o2}" -ge 16 ] && [ "${_o2}" -le 31 ]; } \
+               || { [ "${_o1}" -eq 192 ] && [ "${_o2}" -eq 168 ]; }; then
+                PKI_LAN_IP="${_o1}.${_o2}.${_o3}.${_o4}"   # canonical: no leading zeros
+                _pki_ok=true
+            fi
+        fi
+    fi
+    if [ "${_pki_ok}" != true ]; then
+        echo "ERROR: --pki-ip '${PKI_LAN_IP}' is not a private LAN IPv4 address (10.x, 172.16-31.x or 192.168.x) — give the pki node a static IP or a DHCP reservation on the LAN and pass that" >&2
+        exit 1
+    fi
+    unset _pki_ok _o1 _o2 _o3 _o4
+fi
+case "${HEADSCALE_PUBLIC_DERP}" in
+    true|1|yes|on)     HEADSCALE_PUBLIC_DERP=true ;;
+    false|0|no|off|"") HEADSCALE_PUBLIC_DERP=false ;;
+    *) echo "ERROR: HEADSCALE_PUBLIC_DERP must be true or false (got '${HEADSCALE_PUBLIC_DERP}')" >&2; exit 1 ;;
+esac
+
+# --mesh-control-*: checked BEFORE anything is built.
+case "${MESH_CONTROL_TRANSPORT}" in
+    lan|lan+onion|onion) ;;
+    *) echo "ERROR: --mesh-control-transport must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')" >&2; exit 1 ;;
+esac
+case "${MESH_CONTROL_ONION_MINT}" in
+    true|1|yes|on) MESH_CONTROL_ONION_MINT=true ;;
+    *) MESH_CONTROL_ONION_MINT=false ;;
+esac
+MESH_CONTROL_ONION=""
+# The control port every node dials (provision.sh MESH_CONTROL_PORT_DEFAULT): it is in
+# the server_url headscale checks against the superdomain.
+MESH_CONTROL_PORT=7443
+if [ "${MESH_CONTROL_TRANSPORT}" != lan ]; then
+    _mc_sd="${SUPERDOMAIN:-${BRAND:-hugmesh}.internal}"; _mc_sd="${_mc_sd,,}"
+    if [ -z "${MESH_CONTROL_NAME}" ]; then
+        if [[ "${_mc_sd}" == *.* ]]; then MESH_CONTROL_NAME="hs.${_mc_sd%%.*}-control.${_mc_sd#*.}"
+        else MESH_CONTROL_NAME="hs.${_mc_sd}-control"; fi
+        _mc_named=derived
+    else
+        _mc_named=given
+    fi
+    MESH_CONTROL_NAME="${MESH_CONTROL_NAME,,}"
+    if ! [[ "${MESH_CONTROL_NAME}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] \
+       || [[ "${MESH_CONTROL_NAME}" == *.onion ]]; then
+        echo "ERROR: --mesh-control-name '${MESH_CONTROL_NAME}' is not a dotted DNS name (and never an .onion)" >&2; exit 1
+    fi
+    if [[ "https://${MESH_CONTROL_NAME}:${MESH_CONTROL_PORT}" == *"${_mc_sd}"* ]]; then
+        if [ "${_mc_named}" = derived ]; then
+            echo "ERROR: the default control name '${MESH_CONTROL_NAME}' still contains the superdomain '${_mc_sd}', and headscale refuses to start when its server_url contains the MagicDNS domain — pass --mesh-control-name with a name outside ${_mc_sd} (for example hs.mesh-control.internal)" >&2
+        else
+            echo "ERROR: --mesh-control-name '${MESH_CONTROL_NAME}' contains the superdomain '${_mc_sd}', and headscale refuses to start when its server_url contains the MagicDNS domain — choose a control name outside ${_mc_sd} (the default is hs.<first label>-control.<rest>)" >&2
+        fi
+        exit 1
+    fi
+    unset _mc_sd _mc_named
+    if [ "${MESH_CONTROL_TRANSPORT}" = "lan+onion" ] && [ -z "${PKI_LAN_IP}" ]; then
+        echo "ERROR: --mesh-control-transport lan+onion needs --pki-ip (the LAN path the relay prefers)" >&2; exit 1
+    fi
+    [ -n "${MESH_CONTROL_ONION_DIR}" ] || { echo "ERROR: --mesh-control-transport ${MESH_CONTROL_TRANSPORT} needs --mesh-control-onion-dir (the SAME directory for every role's run)" >&2; exit 1; }
+    if [ ! -s "${MESH_CONTROL_ONION_DIR}/hostname" ]; then
+        if [ "${MESH_CONTROL_ONION_MINT}" != true ]; then
+            echo "ERROR: ${MESH_CONTROL_ONION_DIR} holds no control onion yet. Pass --mesh-control-onion-mint to create its key on THIS computer (it goes onto the pki stick only — a change from minting it on the node), or point --mesh-control-onion-dir at the directory the first run used." >&2
+            exit 1
+        fi
+        if [ -e "${MESH_CONTROL_ONION_DIR}/hs_ed25519_secret_key" ]; then
+            echo "ERROR: ${MESH_CONTROL_ONION_DIR} has a secret key but no hostname — refusing to mint over it" >&2; exit 1
+        fi
+        # The mint itself (tor DisableNetwork, or MESH_CONTROL_TOR_IMAGE in docker) is
+        # scripts/mint-control-onion.sh, which build-all-roles.sh and the Makefile's
+        # docker leg also run BEFORE any image is built.
+        MESH_CONTROL_PORT="${MESH_CONTROL_PORT}" MESH_CONTROL_TOR_IMAGE="${MESH_CONTROL_TOR_IMAGE}" \
+            bash "${SCRIPT_DIR}/mint-control-onion.sh" "${MESH_CONTROL_ONION_DIR}" || exit 1
+    fi
+    MESH_CONTROL_ONION="$(tr -d '[:space:]' < "${MESH_CONTROL_ONION_DIR}/hostname")"
+    [[ "${MESH_CONTROL_ONION}" =~ ^[a-z2-7]{56}\.onion$ ]] \
+        || { echo "ERROR: ${MESH_CONTROL_ONION_DIR}/hostname is not a v3 onion hostname" >&2; exit 1; }
+fi
+
 for t in openssl ssh-keygen python3; do
     command -v "$t" >/dev/null || { echo "ERROR: missing tool: $t" >&2; exit 1; }
 done
+
+# ── Domain CA trust certificates: check BEFORE anything is built ───────────────
+# Each --trust-cert NAME=FILE must name a public certificate and nothing else.
+_TRUST_NAME_RE='^[a-z0-9]([a-z0-9.-]{0,120}[a-z0-9])?$'
+for _tc in "${TRUST_CERTS[@]}"; do
+    _tn="${_tc%%=*}"; _tf="${_tc#*=}"
+    if [ "${_tn}" = "${_tc}" ] || [ -z "${_tf}" ]; then
+        echo "ERROR: --trust-cert takes NAME=FILE (got '${_tc}')" >&2; exit 1
+    fi
+    [[ "${_tn}" =~ ${_TRUST_NAME_RE} ]] \
+        || { echo "ERROR: --trust-cert name '${_tn}' must be lower-case letters, digits, '.' and '-'" >&2; exit 1; }
+    [ "${_tn}" != "cluster-ca" ] \
+        || { echo "ERROR: --trust-cert name 'cluster-ca' is reserved (use --ca-cert)" >&2; exit 1; }
+    [ -r "${_tf}" ] || { echo "ERROR: --trust-cert file not readable: ${_tf}" >&2; exit 1; }
+    # grep -a: a NUL byte must not make grep skip the file and report "no match".
+    if grep -a -- 'PRIVATE KEY-----' "${_tf}" >/dev/null; then
+        echo "ERROR: --trust-cert ${_tn}: ${_tf} holds a PRIVATE KEY; only public certificates go on every stick" >&2
+        exit 1
+    fi
+    openssl x509 -in "${_tf}" -noout 2>/dev/null \
+        || { echo "ERROR: --trust-cert ${_tn}: ${_tf} is not a PEM X.509 certificate" >&2; exit 1; }
+done
+if [ "${CA_KEY_TO_STICK}" = true ] && { [ -z "${CA_CERT}" ] || [ -z "${CA_KEY}" ]; }; then
+    echo "ERROR: --ca-key-to-stick needs --ca-cert and --ca-key" >&2; exit 1
+fi
 [ -d "${TEMPLATE}" ] || { echo "ERROR: template not found: ${TEMPLATE}" >&2; exit 1; }
 
 # ── Escrow-clobber guard (defense-in-depth) ─────────────────────────────────────
@@ -410,6 +622,92 @@ PY
     echo "    -> ${PROV} (.mesh.magic_dns_domain + .mesh.cp_dns_name)"
     echo "    -> ${OUT_DIR}/kubernetes/kubeadm-config.yaml (controlPlaneEndpoint + certSANs)"
     echo "    permanently internal — never go-live-flipped (distinct from cluster_domain)"
+fi
+
+# ── The pki node's LAN address -> provision.json (every stick) ─────────────────
+if [ -f "${PROV}" ]; then
+    if [ -n "${PKI_LAN_IP}" ]; then
+        PKI_IP="${PKI_LAN_IP}" python3 - "${PROV}" <<'PY'
+import json, os, sys
+p = sys.argv[1]
+ip = os.environ["PKI_IP"]
+d = json.load(open(p))
+d.setdefault("mesh", {})["pki_lan_ip"] = ip
+nodes = d.get("nodes")
+if not isinstance(nodes, list):
+    nodes = d["nodes"] = []
+row = next((n for n in nodes if isinstance(n, dict) and n.get("role") == "pki"), None)
+if row is None:
+    nodes.insert(0, {"name": "hugmesh-pki", "ip": ip, "role": "pki"})
+else:
+    row["ip"] = ip
+json.dump(d, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+        echo "==> pki LAN address: ${PKI_LAN_IP} -> ${PROV} (.mesh.pki_lan_ip + the pki row of .nodes[])"
+        echo "    workers dial http://${PKI_LAN_IP}:8080 before go-live — keep this address fixed (static IP or DHCP reservation)"
+    else
+        _tmpl_pki="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next((n.get("ip","") for n in d.get("nodes") or [] if isinstance(n,dict) and n.get("role")=="pki"), ""))' "${PROV}" 2>/dev/null)"
+        echo "WARNING: no --pki-ip: the pki row of .nodes[] is still '${_tmpl_pki:-none}' (the template's example unless you edited it)." >&2
+        echo "         A worker then dials the baked HEADSCALE_URL (which cannot answer before go-live) or, with none" >&2
+        echo "         baked, that row. Pass --pki-ip with the pki node's static IP or DHCP reservation (env PKI_LAN_IP)" >&2
+        echo "         so workers find it on the LAN before go-live." >&2
+        unset _tmpl_pki
+    fi
+fi
+
+# ── headscale DERP: public Tailscale map opt-in -> provision.json ──────────────
+# Only an opt-in is stamped (see HEADSCALE_PUBLIC_DERP above): an absent key lets a
+# builder-baked /etc/hugmesh/headscale-public-derp marker decide at first boot.
+if [ "${HEADSCALE_PUBLIC_DERP}" = true ] && [ -f "${PROV}" ]; then
+    python3 - "${PROV}" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d.setdefault("headscale", {})["public_derp"] = True
+json.dump(d, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+    echo "==> headscale DERP: public Tailscale DERP map OPTED IN -> ${PROV} (.headscale.public_derp=true)"
+fi
+
+# ── Mesh control over Tor -> provision.json (+ the pki stick's onion key) ───────
+# lan stamps only .mesh.control_transport = "lan": the stick's explicit choice must
+# beat the transport an x86/rpi5 image was baked with (/etc/hugmesh/mesh-control-
+# transport), or a lan stick on a Tor-baked image would fail closed and never join.
+if [ "${MESH_CONTROL_TRANSPORT}" = lan ] && [ -f "${PROV}" ]; then
+    python3 - "${PROV}" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d.setdefault("mesh", {})["control_transport"] = "lan"
+json.dump(d, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+fi
+if [ "${MESH_CONTROL_TRANSPORT}" != lan ] && [ -f "${PROV}" ]; then
+    MC_T="${MESH_CONTROL_TRANSPORT}" MC_N="${MESH_CONTROL_NAME}" MC_O="${MESH_CONTROL_ONION}" \
+        python3 - "${PROV}" <<'PY'
+import json, os, sys
+p = sys.argv[1]
+d = json.load(open(p))
+m = d.setdefault("mesh", {})
+m["control_transport"] = os.environ["MC_T"]
+m["control_name"] = os.environ["MC_N"]
+m["control_onion"] = os.environ["MC_O"]
+json.dump(d, open(p, "w"), indent=2)
+open(p, "a").write("\n")
+PY
+    echo "==> mesh control over Tor: ${MESH_CONTROL_TRANSPORT}, name ${MESH_CONTROL_NAME} (port ${MESH_CONTROL_PORT}), onion ${MESH_CONTROL_ONION:0:8}… -> ${PROV}"
+    if [ "${ROLE}" = pki ]; then
+        mkdir -p "${OUT_DIR}/headscale/control-onion" && chmod 0700 "${OUT_DIR}/headscale/control-onion"
+        for _f in hs_ed25519_secret_key hs_ed25519_public_key hostname; do
+            [ -f "${MESH_CONTROL_ONION_DIR}/${_f}" ] || { [ "${_f}" = hs_ed25519_public_key ] && continue; echo "ERROR: ${MESH_CONTROL_ONION_DIR}/${_f} is missing — the pki stick cannot publish the control onion (its secret key was deleted: re-mint into an empty directory and re-make EVERY stick)" >&2; exit 1; }
+            install -m 0600 "${MESH_CONTROL_ONION_DIR}/${_f}" "${OUT_DIR}/headscale/control-onion/${_f}"
+        done
+        echo "    pki stick: the control onion key -> ${OUT_DIR}/headscale/control-onion/ (0600; this stick ONLY)"
+    fi
+    echo "    once EVERY stick of this mesh is made: delete ${MESH_CONTROL_ONION_DIR}/hs_ed25519_secret_key from this computer"
 fi
 
 # ── Layer-B device-license registry: per-node identity + verifying key ─────────
@@ -695,6 +993,10 @@ if [ "${GEN_DEVICE_SSH}" = true ]; then
     # install_authorized_keys ssh/<name>.authorized_keys convention. PUBLIC only.
     printf '%s\n' "${DIAL_PUB}" > "${OUT_DIR}/ssh/${DIAL_USER}.authorized_keys"
     chmod 0644 "${OUT_DIR}/ssh/${DIAL_USER}.authorized_keys" 2>/dev/null || true
+    # Name the dial account for provision.sh's provision_dial_user (it creates it); the
+    # default bff-dial needs no marker but a --dial-user override does. Not secret.
+    printf '%s\n' "${DIAL_USER}" > "${OUT_DIR}/ssh/dial_user"
+    chmod 0644 "${OUT_DIR}/ssh/dial_user" 2>/dev/null || true
     # The dial PUBLIC key never belongs in the Vault-seed dir's pub sibling being
     # mistaken for the image-baked one; keep the .pub next to the private key for
     # the ingest step but DO NOT leave it where the image bake globs ssh/host/.
@@ -1021,6 +1323,9 @@ else
     echo; echo "Done (worker '${ROLE}' — keys only, no users.json). Generated:"
     echo "  ${OUT_DIR}/provision.json        (join/mesh/CA keys only — fill in the join token + CA hash)"
     echo "  ${OUT_DIR}/ssh/root.authorized_keys   (break-glass SSH; ${ADMIN}_ed25519 is the private key)"
+    echo "    NOTE: root SSH needs an image built with a root-login setting of prohibit-password;"
+    echo "          with the default (no) the key is installed but sshd refuses root, and"
+    echo "          keys-provision logs a WARNING saying so."
     echo "  Add: kubernetes/pki/ca.crt, kubernetes join token, tailscale/authkey, certs/cluster-ca.crt"
 fi
 
@@ -1048,7 +1353,78 @@ if [ "${ROLE}" = "pki" ]; then
     # are present in /etc/kubernetes/pki BEFORE `kubeadm init`; keys-provision
     # copies kubernetes/pki/* there at first boot. Guarded behind CA-provided;
     # without it the operator-generated kubeadm certs path is unchanged.
-    if [ -n "${CA_CERT}" ] && [ -n "${CA_KEY}" ]; then
+    if [ "${CA_KEY_TO_STICK}" = true ]; then
+        # Vault pki_int's signing CA: provision_vault (keys-provision) imports
+        # certs/cluster-ca.{crt,key} only when BOTH are on the stick. Written
+        # decrypted (Vault's TLS Secret needs it so), never via argv, 0600.
+        echo "==> Writing the provided CA key to the pki stick for Vault (certs/cluster-ca.key)"
+        ( umask 077
+          openssl pkey -in "${CA_KEY}" ${CA_KEY_PASS:+-passin env:CA_KEY_PASS} \
+              -out "${OUT_DIR}/certs/cluster-ca.key" 2>/dev/null ) \
+            || { echo "ERROR: failed to read the CA key for the pki stick" >&2; exit 1; }
+        chmod 0600 "${OUT_DIR}/certs/cluster-ca.key" 2>/dev/null || true
+        _ca_pub="$(openssl x509 -in "${OUT_DIR}/certs/cluster-ca.crt" -noout -pubkey 2>/dev/null | openssl dgst -sha256 2>/dev/null)"
+        _key_pub="$(openssl pkey -in "${OUT_DIR}/certs/cluster-ca.key" -pubout 2>/dev/null | openssl dgst -sha256 2>/dev/null)"
+        if [ -z "${_ca_pub}" ] || [ "${_ca_pub}" != "${_key_pub}" ]; then
+            rm -f "${OUT_DIR}/certs/cluster-ca.key"
+            echo "ERROR: the CA key does not match certs/cluster-ca.crt; removed it from the stick" >&2
+            exit 1
+        fi
+    fi
+    # headscale's serving certificate. keys-provision issues it at first boot from
+    # the mesh CA key on this stick (certs/cluster-ca.key), naming the node's real
+    # addresses, because headscale serves HTTPS itself by default (the embedded DERP
+    # relay needs TLS; docs/HEADSCALE-DERP.md). A stick that will NOT carry that key
+    # (an external CA without --ca-key-to-stick) gets the certificate here instead,
+    # for every address this manifest already names plus HEADSCALE_TLS_SANS
+    # (space/comma-separated IPs and names, e.g. the pki node's LAN address);
+    # keys-provision uses it when it names the server_url host.
+    if [ ! -f "${OUT_DIR}/certs/cluster-ca.key" ] && [ -n "${CA_CERT}" ] && [ -n "${CA_KEY}" ]; then
+        _hs_sans="$(
+            {
+                printf '%s\n' 127.0.0.1 ::1 localhost headscale.hugmesh-pki.svc.cluster.local headscale.hugmesh-pki.svc
+                [ -f "${PROV}" ] && jq -r '[.headscale.server_url, .mesh.endpoint] | .[] | strings' "${PROV}" 2>/dev/null
+                # In a Tor mode every node, the pki too, dials https://<control name>:<port>
+                # (keys-provision's server_url), so the certificate must name it.
+                [ "${MESH_CONTROL_TRANSPORT}" != lan ] && printf '%s\n' "${MESH_CONTROL_NAME}"
+                printf '%s\n' "${HEADSCALE_URL:-}"
+                [ -f "${PROV}" ] && jq -r '.nodes // [] | .[] | select(.role == "pki") | .ip, .name | strings' "${PROV}" 2>/dev/null
+                printf '%s\n' "${HEADSCALE_TLS_SANS:-}" | tr ' ,' '\n\n'
+            } | sed -E 's#^https?://##; s#[/?].*$##; s#^\[([^]]+)\](:[0-9]+)?$#\1#; s#^([^:]+):[0-9]+$#\1#' \
+              | while IFS= read -r _h; do
+                    if [[ "${_h}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { [[ "${_h}" == *:* ]] && [[ "${_h}" =~ ^[0-9A-Fa-f:.]+$ ]]; }; then
+                        echo "IP:${_h}"
+                    elif [[ "${_h}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [[ "${_h}" =~ [A-Za-z] ]]; then
+                        echo "DNS:${_h,,}"
+                    fi
+                done | awk '!seen[$0]++' | paste -sd, -
+        )"
+        _hs_tmp="$(mktemp -d)"
+        mkdir -p "${OUT_DIR}/headscale"
+        printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
+            "${_hs_sans}" > "${_hs_tmp}/ext"
+        if ( umask 077
+             openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=headscale" \
+                 -keyout "${OUT_DIR}/headscale/tls.key" -out "${_hs_tmp}/tls.csr" \
+             && openssl x509 -req -in "${_hs_tmp}/tls.csr" -CA "${CA_CERT}" -CAkey "${CA_KEY}" \
+                 ${CA_KEY_PASS:+-passin env:CA_KEY_PASS} -set_serial "0x$(openssl rand -hex 16)" -days 825 -sha256 \
+                 -extfile "${_hs_tmp}/ext" -out "${_hs_tmp}/leaf.crt" ) >/dev/null 2>&1 \
+           && cat "${_hs_tmp}/leaf.crt" "${OUT_DIR}/certs/cluster-ca.crt" > "${OUT_DIR}/headscale/tls.crt"; then
+            chmod 0600 "${OUT_DIR}/headscale/tls.key"
+            echo "==> headscale TLS: the CA key stays off this stick, so its serving certificate is issued here"
+            echo "    (headscale/tls.{crt,key}, 825 days) for ${_hs_sans}"
+            echo "    Set HEADSCALE_TLS_SANS to the pki node's LAN address(es) if it is not listed: keys-provision"
+            echo "    serves plain HTTP (no relay for peers without a direct path) when the certificate does not name it."
+        else
+            rm -f "${OUT_DIR}/headscale/tls.key" "${OUT_DIR}/headscale/tls.crt"
+            echo "ERROR: could not issue headscale's serving certificate from ${CA_CERT}" >&2
+            rm -rf "${_hs_tmp}"; exit 1
+        fi
+        rm -rf "${_hs_tmp}"
+    fi
+    if [ "${KUBEADM_CA}" = false ] && [ -n "${CA_CERT}" ] && [ -n "${CA_KEY}" ]; then
+        echo "==> kubeadm keeps its own CA (--no-kubeadm-ca): kubernetes/pki/ca.* not seeded"
+    elif [ -n "${CA_CERT}" ] && [ -n "${CA_KEY}" ]; then
         echo "==> Seeding the provided CA as the kubeadm control-plane CA (kubernetes/pki/ca.{crt,key})"
         mkdir -p "${OUT_DIR}/kubernetes/pki"
         cat "${CA_CERT}" > "${OUT_DIR}/kubernetes/pki/ca.crt"
@@ -1065,9 +1441,57 @@ if [ "${ROLE}" = "pki" ]; then
         echo "    kubeadm will sign control-plane certs off this CA (external-CA mode)."
     fi
 else
-    echo "  (worker) copy the cluster CA + truststore from the pki node:"
-    echo "    pki:${OUT_DIR}/certs/cluster-ca.crt        -> certs/cluster-ca.crt"
-    echo "    pki:${OUT_DIR}/keystores/truststore.jks    -> keystores/truststore.jks"
+    if [ "${CA_KEY_TO_STICK}" = true ]; then
+        echo "ERROR: --ca-key-to-stick is for --role pki only (a ${ROLE} stick never carries the CA key)" >&2
+        exit 1
+    fi
+    if [ -n "${CA_CERT}" ]; then
+        # The cluster CA CERTIFICATE on a worker stick: openssl x509 re-encodes the
+        # certificate alone, so nothing else in CA_CERT can reach this stick.
+        mkdir -p "${OUT_DIR}/certs"
+        openssl x509 -in "${CA_CERT}" -out "${OUT_DIR}/certs/cluster-ca.crt" 2>/dev/null \
+            || { echo "ERROR: CA cert is not a valid PEM X.509 certificate: ${CA_CERT}" >&2; exit 1; }
+        echo "  (worker) certs/cluster-ca.crt written from the provided CA certificate"
+        [ -z "${CA_KEY}" ] || echo "  (worker) the CA key is NOT written to a ${ROLE} stick (pki only)" >&2
+        echo "  (worker) copy the truststore from the pki node if this node runs Java services:"
+        echo "    pki:${OUT_DIR}/keystores/truststore.jks    -> keystores/truststore.jks"
+    else
+        echo "  (worker) copy the cluster CA + truststore from the pki node:"
+        echo "    pki:${OUT_DIR}/certs/cluster-ca.crt        -> certs/cluster-ca.crt"
+        echo "    pki:${OUT_DIR}/keystores/truststore.jks    -> keystores/truststore.jks"
+        echo "  (worker) certs/cluster-ca.crt is REQUIRED to join the mesh: the pki node's headscale"
+        echo "    serves HTTPS with a certificate from that CA (docs/HEADSCALE-DERP.md), and this node"
+        echo "    trusts it only once keys-provision installs the stick's certs/*.crt. Or pass --ca-cert."
+    fi
+fi
+
+# ── Domain CA trust certificates (PUBLIC; every profile) ───────────────────────
+for _tc in "${TRUST_CERTS[@]}"; do
+    _tn="${_tc%%=*}"; _tf="${_tc#*=}"
+    mkdir -p "${OUT_DIR}/certs"
+    openssl x509 -in "${_tf}" -out "${OUT_DIR}/certs/${_tn}.crt" 2>/dev/null \
+        || { echo "ERROR: --trust-cert ${_tn}: cannot write certs/${_tn}.crt" >&2; exit 1; }
+    echo "  certs/${_tn}.crt (trusted on this node)"
+done
+
+# ── Placement guard: only the pki stick may carry a CA private key ─────────────
+# certs/ and kubernetes/pki/ are copied onto the node (/etc/ssl/keys,
+# /etc/kubernetes/pki); a worker needs no private key in either. Nor may a worker
+# stick carry the control onion key (mesh control over Tor): its address, yes.
+if [ "${ROLE}" != "pki" ]; then
+    if [ -n "$(find "${OUT_DIR}" -name 'hs_ed25519_secret_key' -print -quit 2>/dev/null)" ]; then
+        echo "ERROR: an onion secret key landed on a ${ROLE} stick; only the pki stick may carry the control onion key:" >&2
+        find "${OUT_DIR}" -name 'hs_ed25519_secret_key' >&2
+        exit 1
+    fi
+    for _d in certs kubernetes/pki; do
+        [ -d "${OUT_DIR}/${_d}" ] || continue
+        if grep -rla -- 'PRIVATE KEY-----' "${OUT_DIR}/${_d}" >/dev/null; then
+            echo "ERROR: a private key landed in ${_d}/ on a ${ROLE} stick; only the pki stick may carry a CA key:" >&2
+            grep -rla -- 'PRIVATE KEY-----' "${OUT_DIR}/${_d}" >&2 || true
+            exit 1
+        fi
+    done
 fi
 
 echo
