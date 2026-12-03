@@ -331,6 +331,41 @@ What each flag needs before it does anything:
    been built. The SSO-sudo leg also stays inert until the SSO token producer
    (FD-07 increment 2, written but never run against a live Casdoor) has run on one.
 
+## Firmware, input devices, cameras and Wi-Fi on desktop/laptop images
+
+Every desktop-capable builder (x86 client + standalone roles, and the ARM boards rpi5, frite,
+jetson, orangepi5, orangepi4-lts) takes two options:
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `--linux-firmware` / `--no-linux-firmware` | **on** | `sys-kernel/linux-firmware` is in the image. It carries the Wi-Fi, Bluetooth, webcam/IPU and touchpad-controller blobs. Off gives a smaller image on which most radios and cameras will not initialise. Server/node roles ignore it. |
+| `--extra-drivers a,b,c` | none | "Additional drivers" (Studio: *Target hardware* page): rarer radios, cameras and input families as kernel modules, plus their userland. Ids live in `scripts/_extra-drivers-lib.sh`. |
+
+Built in by default (desktop kernels), no option needed:
+
+- **Touchpads** — PS/2 Synaptics and Elantech (incl. SMBus/RMI), I2C-HID (the DesignWare/LPSS bus
+  most laptop touchpads sit on), HID multitouch, Elan/Synaptics I2C. x86 ships
+  `/etc/X11/xorg.conf.d/40-hugmesh-touchpad.conf` (tap-to-click, natural scrolling,
+  disable-while-typing) because LXDE/openbox set none of that.
+- **Logitech** — `hid-logitech-dj` (Unifying/Lightspeed/Bolt receivers) and `hid-logitech-hidpp`
+  (battery, hi-res wheel, T650/T651 touchpads), plus hidraw. Force-feedback wheels and the Solaar
+  pairing tool are the `logitech-extra` driver set.
+- **Cameras** — USB Video Class (every UVC webcam, Logitech C-series/BRIO included) with V4L2 and
+  the media controller. MIPI/CSI laptop cameras (Intel IPU6 and common sensors, libcamera) are the
+  `camera-mipi` set.
+- **Wi-Fi / Bluetooth** — Intel (iwlwifi/iwlmvm/iwlmld), Atheros (ath9k/10k/11k/12k), MediaTek
+  (mt76, mt7921/7925/7996), Realtek (rtw88, rtw89, rtl8xxxu), Broadcom (brcmfmac), and the USB/PCIe
+  Bluetooth transports, all as modules; `wireless-regdb`, `iw` and `bluez` on x86.
+
+**Radios stay rfkill-blocked by default** (the hardened posture): build with `--enable-wifi` and
+`--enable-bluetooth` (Studio: the two checkboxes above the driver list) to switch them on. The
+drivers and firmware are present either way.
+
+Driver sets: `wifi-intel-legacy`, `wifi-atheros-legacy`, `wifi-usb-legacy`, `wifi-ralink-pci`,
+`wifi-sdio`, `wifi-ti-wlcore`, `bt-uart`, `camera-mipi`, `camera-usb-legacy`, `touchpad-extra`,
+`logitech-extra`. Out-of-tree vendor Wi-Fi drivers (e.g. Broadcom `wl`, DKMS Realtek) are not in
+the catalog: they need a kernel-module build outside the tree and a licence decision.
+
 ## Emulated desktop display (QEMU runner): what each guest kernel can do
 
 The containerised QEMU runner (`tests/qemu/run-qemu-docker.sh`, and the Studio's

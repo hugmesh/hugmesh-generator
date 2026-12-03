@@ -2711,6 +2711,7 @@ run_nongating_smokes() {
                 "x86-artifact-integrity:${REPO_DIR}/tests/scripts/test-x86-artifact-integrity.sh" \
                 "nullmailer-cross-postinst:${REPO_DIR}/tests/scripts/test-nullmailer-cross-postinst.sh" \
                 "seed-host-nullmail:${REPO_DIR}/tests/scripts/test-seed-host-nullmail.sh" \
+                "desktop-firmware-input-wifi:${REPO_DIR}/tests/scripts/test-desktop-firmware-input-wifi.sh" \
                 "frozen-build-source:${REPO_DIR}/tests/scripts/test-frozen-build-source.sh"; do
         name="${spec%%:*}"; path="${spec#*:}"
         if [ ! -f "${path}" ]; then

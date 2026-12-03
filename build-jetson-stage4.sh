@@ -121,6 +121,8 @@ source "${SCRIPT_DIR}/scripts/_python-targets-lib.sh"
 # Python targets, portage overlay). Every DC_* knob defaults to "emit nothing".
 # shellcheck source=scripts/_desktop-config-lib.sh
 source "${SCRIPT_DIR}/scripts/_desktop-config-lib.sh"
+# shellcheck source=scripts/_extra-drivers-lib.sh
+source "${SCRIPT_DIR}/scripts/_extra-drivers-lib.sh"
 # shellcheck source=scripts/_portage-config-lib.sh
 source "${SCRIPT_DIR}/scripts/_portage-config-lib.sh"
 # ── BEGIN shared block: SELinux node-policy lib ───────────────────────────────
@@ -187,6 +189,11 @@ PACKAGES_ONLY=false   # --packages-only: prebuild the per-board binpkg pool then
 # never a Studio field. NB: it can NOT bypass the kernel tier (a kernel-less
 # image is unbootable, not degraded; --skip-kernel is the only kernel opt-out).
 ALLOW_MISSING_PACKAGES=false
+# --linux-firmware / --no-linux-firmware (DEFAULT ON) and --extra-drivers LIST: the DESKTOP
+# role's firmware package and "Additional drivers" (scripts/_extra-drivers-lib.sh). Cluster
+# node roles ignore both.
+LINUX_FIRMWARE=true
+EXTRA_DRIVERS=""
 # --no-emerge-plan : skip the read-only `--pretend` plan-preview pass that runs
 # before the system and image emerges (scripts/_emerge-plan-lib.sh). The pass
 # is a SECOND full dependency resolution per planned section — real, unmeasured
@@ -458,6 +465,14 @@ OPTIONS
                         cannot boot; use --skip-kernel to deliberately build
                         without one). Read the missing-atom list first.
 
+    --linux-firmware | --no-linux-firmware
+
+        DESKTOP role: include sys-kernel/linux-firmware (Wi-Fi/Bluetooth/camera blobs). DEFAULT ON.
+
+    --extra-drivers LIST
+
+        DESKTOP role "Additional drivers": comma list of ids from scripts/_extra-drivers-lib.sh.
+
     --no-emerge-plan
                         Skip the read-only --pretend plan preview emitted
                         before the system and image emerges (the Studio's
@@ -529,6 +544,9 @@ while [[ $# -gt 0 ]]; do
         --allow-missing-packages) ALLOW_MISSING_PACKAGES=true; shift ;;
         # Skip the read-only --pretend plan preview (see EMERGE_PLAN_ENABLED).
         --no-emerge-plan) EMERGE_PLAN_ENABLED=false; shift ;;
+        --linux-firmware|--no-linux-firmware)
+            [ "$1" = "--linux-firmware" ] && LINUX_FIRMWARE=true || LINUX_FIRMWARE=false; shift ;;
+        --extra-drivers)     EXTRA_DRIVERS="$2"; shift 2 ;;
         --build-subdir)       BUILD_SUBDIR="$2";          shift 2 ;;
         -s|--specs-dir)       SPECS_DIR="$2";             shift 2 ;;
         -t|--target)          CROSS_TARGET="$2";          shift 2 ;;
@@ -2212,6 +2230,8 @@ banner "Emerging role payload (stage4, cross-compiled, role=${ROLE})"
 # prerequisites") — the SAME single-sourced resolver the qemu preflight
 # consulted at t=0, so the two can never drift.
 mapfile -t STAGE4_PACKAGES < <(resolve_stage4_packages)
+xd_validate "${EXTRA_DRIVERS}" || { err "--extra-drivers: see the list above"; exit 1; }
+xd_apply_packages STAGE4_PACKAGES ${ROLE_CLIENT} "${LINUX_FIRMWARE}" "${EXTRA_DRIVERS}"
 [ -s "${SPECS_DIR}/portage/packages.list" ] || { err "packages.list is empty/missing: ${SPECS_DIR}/portage/packages.list"; exit 1; }
 [ "${#STAGE4_PACKAGES[@]}" -gt 0 ] || { err "no stage4 packages resolved from the package lists — refusing to build a payload-less image."; exit 1; }
 info "Package count: ${#STAGE4_PACKAGES[@]}"
@@ -2405,6 +2425,14 @@ else
         ${ENCRYPT_ROOT} && _kernel_fragments+=("${SPECS_DIR}/kernel/luks-crypt.config")
         ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" \
             bash scripts/kconfig/merge_config.sh -m .config "${_kernel_fragments[@]}"
+        # Touchpads/Logitech/UVC cameras/Wi-Fi/Bluetooth defaults + --extra-drivers, generated from
+        # scripts/_extra-drivers-lib.sh (one list for every ARM desktop board).
+        if ${ROLE_CLIENT}; then
+            _xd_frag="${BUILD_ROOT:-/tmp}/desktop-hw.kconfig"
+            { xd_default_fragment kconfig; xd_kernel_fragment kconfig "${EXTRA_DRIVERS}"; } > "${_xd_frag}"
+            ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" \
+                bash scripts/kconfig/merge_config.sh -m .config "${_xd_frag}"
+        fi
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" olddefconfig
         # Refuse to ship a kernel that silently lost SELinux (fleet posture guard).
         for must in CONFIG_SECURITY_SELINUX CONFIG_SECURITY_SELINUX_BOOTPARAM CONFIG_SECURITY_SELINUX_DEVELOP; do

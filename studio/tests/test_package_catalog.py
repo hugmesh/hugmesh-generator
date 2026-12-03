@@ -43,7 +43,7 @@ _GEN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # orangepi5 = 56 (packages 33 + desktop 22 + live 1) + 8 + 10: its cluster NODE roles
 # (EXPERIMENTAL) read the Raspberry Pi k8s node set (specs-rpi5/portage/packages-k8s.list, 8 atoms) and the node host list
 # (specs-rpi5/portage/packages-node-host.list, 10 atoms) rather than a copy.
-_RAW_TOTALS = {"x86": 155, "rpi5": 79, "jetson": 69, "frite": 58,
+_RAW_TOTALS = {"x86": 158, "rpi5": 79, "jetson": 69, "frite": 58,
                "orangepi5": 76, "orangepizero2": 34, "orangepizero2w": 34}
 
 _CONFIGS = [
