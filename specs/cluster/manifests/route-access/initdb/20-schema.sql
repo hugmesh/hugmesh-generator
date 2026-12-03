@@ -557,16 +557,6 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- gateway SecurityConfig FE_SHELL_PUBLIC_GET_PATHS `/login/**`. Pairs with the
   -- `/bff/login` PUBLIC row below.
   ('hugmesh-fe-gateway',  '/login/**',             'PUBLIC',         true),
-  -- MATRIX SSO for a person's OWN Matrix app (m.login.sso): a browser hop of the app's sign-in. The right to connect an
-  -- own client (ROLE_MATRIX_EXTERNAL_CLIENT, or mod/admin) is checked in ONE place, user-bff's authorize endpoint, which
-  -- is the only thing that can hand the homeserver a login; so these hops are PUBLIC (a signed-in browser must not be
-  -- bounced to /home by the broad /_matrix/** ROLE_MATRIX rows, and an anonymous one must reach user-bff's readable
-  -- "sign in to the site first" page). Every versioned redirect spelling is listed: PathPattern has no mid-pattern **.
-  ('hugmesh-fe-gateway',  '/oauth/matrix/authorize',                                    'PUBLIC', true),
-  ('hugmesh-fe-gateway',  '/_matrix/client/v3/login/sso/**',                          'PUBLIC', true),
-  ('hugmesh-fe-gateway',  '/_matrix/client/r0/login/sso/**',                          'PUBLIC', true),
-  ('hugmesh-fe-gateway',  '/_matrix/client/unstable/login/sso/**',                    'PUBLIC', true),
-  ('hugmesh-fe-gateway',  '/_matrix/client/unstable/org.matrix.msc2858/login/sso/**', 'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/admin/**',             'ROLE_ADMIN',     true),
   -- Moderation micro-frontend UI (hugmesh-mod-ui at /mod/**). ROLE_MOD floor;
   -- ROLE_ADMIN paired so admins (a superset that the converter does NOT

@@ -137,14 +137,6 @@ services:
       # specs/cluster/manifests/tuwunel/tuwunel.yaml. Pinned by section (D) of
       # tests/stack/test-front-door-client-surface.sh.
       TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
-      # ── SSO for a person's OWN Matrix client (Element, FluffyChat, ...) ─────
-      # tuwunel 1.7 speaks OIDC (`m.login.sso`): the native app opens the browser at
-      # /_matrix/client/v3/login/sso/redirect, the person signs in to Casdoor, and the
-      # app gets a login token. MATRIX_SSO_IDENTITY_PROVIDER is that provider as an
-      # inline TOML list (built by tests/stack/gen-matrix-sso-env.sh); the default `[]`
-      # is "none configured", which tuwunel accepts and which leaves login exactly as
-      # before. (An EMPTY string is rejected at boot: "expected Mapping or Sequence".)
-      TUWUNEL_IDENTITY_PROVIDER: ${MATRIX_SSO_IDENTITY_PROVIDER:-[]}
       # ── Client/server AUTODISCOVERY (.well-known/matrix/*) ──────────────
       # Makes tuwunel actually SERVE the two discovery documents the fe-gateway
       # route `matrix-wellknown` proxies to it. Without these keys tuwunel does

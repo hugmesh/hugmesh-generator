@@ -530,16 +530,6 @@ spring:
             # with the mTLS tuwunel-proxy:4443 — specs/cluster/apps/20-gateway-be.yaml).
             # Resolves only when the social tier is up (`make stack-up SOCIAL=1`),
             # exactly like the phpbb/mastodon routes above.
-            # The browser hops of the homeserver's single sign-on (m.login.sso) for a person's own Matrix app. A browser that
-            # is also signed in to the site carries the platform session, which this gateway turns into an Authorization header;
-            # tuwunel would read that as a (wrong) Matrix access token and answer M_UNKNOWN_TOKEN. These hops are anonymous to
-            # the homeserver, so the header goes off (the homeserver's own nonce cookie must still reach it). Declared BEFORE matrix-cs-api (first match wins).
-            - id: matrix-sso-hops
-              uri: http://tuwunel:8008
-              predicates:
-                - Path=/_matrix/client/v3/login/sso/**,/_matrix/client/r0/login/sso/**,/_matrix/client/unstable/login/sso/**,/_matrix/client/unstable/org.matrix.msc2858/login/sso/**
-              filters:
-                - RemoveRequestHeader=Authorization
             - id: matrix-cs-api
               uri: http://tuwunel:8008
               predicates:
@@ -608,15 +598,6 @@ spring:
                 - Path=/api/v1/**,/api/v2/**
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
-            # Sign-in for a person's OWN Matrix app (m.login.sso). The homeserver sends the browser here; user-bff checks the
-            # site session and the Matrix external-client right and sends it back to the homeserver with a code. The
-            # homeserver's own token + userinfo calls go straight to user-bff on the internal network, never this door.
-            - id: matrix-sso-authorize
-              uri: http://hugmesh-user-bff-api:8080
-              predicates:
-                - Path=/oauth/matrix/authorize
-              filters:
-                - SetPath=/bff/user/matrix-sso/authorize
             - id: mastodon-oauth
               uri: http://mastodon-web:3000
               predicates:

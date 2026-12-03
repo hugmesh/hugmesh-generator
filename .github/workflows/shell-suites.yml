@@ -663,7 +663,6 @@ jobs:
             tests/stack/test-derive-games-admin.sh
             tests/stack/test-front-door-client-surface.sh
             tests/stack/test-mastodon-front.sh
-            tests/stack/test-matrix-sso-env.sh
             tests/stack/test-no-store-posture.sh
             tests/stack/test-optional-services-exclude.sh
             tests/stack/test-optional-services-parity.sh
