@@ -182,11 +182,13 @@ check("T3-profile-behaviour",
 m_port = re.search(r"^TOR_SOCKS_HOST_PORT\s*\?=\s*(\d+)\s*$", makefile_text, re.M)
 socks_default = m_port.group(1) if m_port else ""
 anubis_target = ""
-for name, svc in services.items():
+for name, svc in sorted(services.items(), key=lambda kv: kv[0].endswith("-onion")):
     senv = (svc or {}).get("environment") or {}
     if isinstance(senv, dict) and "anubis" in ((svc or {}).get("profiles") or []) \
             and str(senv.get("BIND", "")).startswith(":"):
         anubis_target = "%s:%s" % (name, str(senv["BIND"])[1:])
+        if name == "hugmesh-anubis-onion":  # the onion door has its own gate (no X-Real-IP there)
+            break
 if not anubis_target:
     incomplete("no `anubis`-profile compose service declares BIND — the gate cannot be derived")
 env_plain = make_eval("$(STACK_ENV)", [], clean_env())
