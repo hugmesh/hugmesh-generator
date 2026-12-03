@@ -221,7 +221,7 @@ PY
             (umask 077 && mkdir -p "${pt}" && cp "${KEYS}/tls/node.crt" "${KEYS}/tls/node.key" "${pt}/" \
                 && cp "${KEYS}/certs/cluster-ca.crt" "${pt}/cluster-ca.crt") || die "could not stage the pool proxy's certificate"
             chmod 0400 "${pt}/node.crt" "${pt}/node.key" "${pt}/cluster-ca.crt"; chmod 0500 "${pt}"
-            if [ -n "${uid}" ]; then chown -R "${uid}:${uid}" "${pt}" || die "could not give the pool proxy (uid ${uid}) its certificate"; fi
+            if [ -n "${uid}" ]; then chown "${uid}:${uid}" "${pt}" "${pt}/node.crt" "${pt}/node.key" "${pt}/cluster-ca.crt" || die "could not give the pool proxy (uid ${uid}) its certificate"; fi
             if "${SYSTEMCTL}" start hugmesh-ollama.service; then
                 log "edge AI on: GPU ${state}; Ollama serves the mesh once an admin adds this node to the agent-GPU pool"
             else

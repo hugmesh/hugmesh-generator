@@ -172,7 +172,7 @@ suite() {
   grep -rqF "${AUTHKEY}" "${N}/log" "${N}/out" && bad "the pre-auth key appeared on a command line or in the log" || ok "the pre-auth key is passed by file, never on a command line"
   [ ! -e "${N}/run/token" ] && [ ! -e "${N}/run/join.yaml" ] && ok "the login token and the join config (with the kubeadm token) are removed" || bad "token or join.yaml left in /run"
   [ ! -e "${N}/log/logged-out" ] && ok "an approved node stays on the tailnet" || bad "an approved node logged out"
-  grep -q -- '--cacert' "${N}/log/curl" && ! grep -v -- '--cacert' "${N}/log/curl" | grep -q . && ok "every Casdoor call trusts only the mesh CA" || bad "a Casdoor call without --cacert"
+  grep -q -- '--cacert' "${N}/log/curl" && ! grep -v -- '--cacert' "${N}/log/curl" | grep . >/dev/null && ok "every Casdoor call trusts only the mesh CA" || bad "a Casdoor call without --cacert"
 
   # 2. a plain user: refused, logged out, never joins the cluster
   node "${s}" user CASDOOR_TOKEN="${WORK}/tok-user" -- prepare join

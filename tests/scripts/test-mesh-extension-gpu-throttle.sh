@@ -70,7 +70,7 @@ suite() {
   SMI_GPUS="0" run "${lib}" hm_gpu_throttle 0
   [ "${RC}" -ne 0 ] && ok "a 0% share is refused" || bad "0%: rc=${RC}"
   SMI_GPUS="0" run "${lib}" hm_gpu_throttle 30
-  ( . "${lib}"; hm_gpu_client_env ) | grep -q "^CUDA_MPS_PIPE_DIRECTORY=${HM_MPS_PIPE_DIR}$" \
+  ( . "${lib}"; hm_gpu_client_env ) | grep "^CUDA_MPS_PIPE_DIRECTORY=${HM_MPS_PIPE_DIR}$" >/dev/null \
     && ok "the Ollama process gets the MPS pipe, so it is an MPS client" || bad "client env"
 }
 

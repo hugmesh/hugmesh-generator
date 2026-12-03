@@ -47,7 +47,7 @@ suite() { # <lib>  -> runs every case against that library copy
   case "$(stat -c %a "${k}/sealed/unlock.pem" 2>/dev/null)" in
     600) ok "unlock.pem is mode 0600";; *) [ "$(uname -o 2>/dev/null)" = Msys ] && ok "unlock.pem mode (not checkable on this host's filesystem)" || bad "unlock.pem is mode $(stat -c %a "${k}/sealed/unlock.pem")";; esac
   grep -a -q "${AUTHKEY}" "${k}/sealed/keys.hmkeys" && bad "the pre-auth key is readable in the sealed bundle" || ok "the pre-auth key is not readable in the bundle"
-  openssl cms -cmsout -print -inform DER -in "${k}/sealed/keys.hmkeys" 2>/dev/null | grep -q 'id-smime-ct-authEnvelopedData' \
+  openssl cms -cmsout -print -inform DER -in "${k}/sealed/keys.hmkeys" 2>/dev/null | grep 'id-smime-ct-authEnvelopedData' >/dev/null \
     && ok "the bundle is CMS AuthEnvelopedData (authenticated encryption)" || bad "the bundle is not AuthEnvelopedData"
   [ ! -e "${k}/keys/state/volume.key" ] && ok "sealing did not write into the source KEYS folder" || bad "sealing changed the source folder"
 
@@ -128,11 +128,11 @@ PY
 
   # 11. the node's mTLS certificate
   if openssl verify -purpose sslclient -CAfile "${WORK}/ca.crt" "${k}/ram/tls/node.crt" >/dev/null 2>&1 \
-     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:ext-node-1'; then
+     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep 'DNS:ext-node-1' >/dev/null; then
     ok "the bundle carries a client certificate for ext-node-1 that verifies against the mesh CA"
   else bad "no valid node certificate in the bundle"; fi
   if openssl verify -purpose sslserver -CAfile "${WORK}/ca.crt" "${k}/ram/tls/node.crt" >/dev/null 2>&1 \
-     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:hugmesh-agent-gpu-pool.hugmesh-inference.svc'; then
+     && openssl x509 -in "${k}/ram/tls/node.crt" -noout -ext subjectAltName 2>/dev/null | grep 'DNS:hugmesh-agent-gpu-pool.hugmesh-inference.svc' >/dev/null; then
     ok "the node certificate also serves the agent-GPU pool proxy (server auth, the pool Service's name)"
   else bad "the node certificate cannot serve the pool proxy"; fi
   grep -rqF "$(sed -n 2p "${WORK}/ca.key")" "${k}/ram" && bad "the CA private key is inside the unsealed bundle" || ok "the CA private key is not in the bundle"

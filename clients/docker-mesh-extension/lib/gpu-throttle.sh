@@ -70,7 +70,7 @@ hm_gpu_throttle() {
         fi
         echo "nvidia-mps ${share}"; return 0
     fi
-    if [ -d "${HM_DRI_DIR:-/dev/dri}" ] && ls "${HM_DRI_DIR:-/dev/dri}" 2>/dev/null | grep -q '^renderD'; then
+    if [ -d "${HM_DRI_DIR:-/dev/dri}" ] && ls "${HM_DRI_DIR:-/dev/dri}" 2>/dev/null | grep '^renderD' >/dev/null; then
         if [ "${share}" -eq 100 ]; then echo whole; return 0; fi
         _hm_gpu_note "this GPU is not NVIDIA, so a ${share}% share cannot be enforced (MPS is NVIDIA only); it is not used. Mint the token with --gpu-share 100 to give it the whole GPU"
         echo none; return 1
