@@ -259,7 +259,6 @@ SAMPLES = {
     "egress_vpn_locked": [{"egress_vpn": "/tmp/e.ovpn", "egress_vpn_locked": True}],
     "proxy_stack": [{"proxy_stack": "on"}, {"proxy_stack": "off"}],
     "snort": [{"snort": False}],
-    "linux_firmware": [{"linux_firmware": False}], "extra_drivers": [{"extra_drivers": "bt-uart,camera-mipi"}],
     "aide": [{"aide": "on"}, {"aide": "off"}],
     "root_login": [{"root_login": "yes"}],
     "edge_ai_service": [{"edge_ai_service": "on"}, {"edge_ai_service": "off"}],

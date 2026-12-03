@@ -43,15 +43,6 @@ net-firewall/firewalld
 sys-firmware/intel-microcode
 sys-kernel/linux-firmware
 
-# Wi-Fi / Bluetooth userland. NetworkManager[wifi] already pulls wpa_supplicant; these add
-# the regulatory database (without it Wi-Fi is stuck on the world-regulatory 2.4 GHz channel
-# set), `iw`, and the Bluetooth stack. Both radios stay rfkill-blocked until the image is
-# built with --enable-wifi / --enable-bluetooth (hardened default); the drivers and firmware
-# are present either way. Rarer radios: --extra-drivers (scripts/_extra-drivers-lib.sh).
-net-wireless/wireless-regdb
-net-wireless/iw
-net-wireless/bluez
-
 # Lean browser for the thin profile (full profile swaps in firefox/chromium)
 www-client/netsurf
 

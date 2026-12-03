@@ -1898,7 +1898,6 @@ _FIELD_PROBE = {
     "gpu_driver": {"gpu_driver": "nvidia"}, "nvidia_cuda": {"nvidia_cuda": True},
     "kernel_builtin": {"kernel_builtin": True},
     "enable_wifi": {"enable_wifi": True}, "enable_bluetooth": {"enable_bluetooth": True},
-    "linux_firmware": {"linux_firmware": False}, "extra_drivers": {"extra_drivers": "bt-uart,camera-mipi"},
     "theme": {"theme": "dark"}, "branding_dir": {"branding_dir": "/tmp/b"},
     "wallpaper": {"wallpaper": "/tmp/w.png"}, "grub_background": {"grub_background": "/tmp/g.png"},
     "grub_theme": {"grub_theme": "/tmp/gt"}, "login_background": {"login_background": "/tmp/l.png"},
