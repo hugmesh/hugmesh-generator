@@ -129,35 +129,6 @@ pcs_unquiet_sendfile_noise() {
     return 0
 }
 
-# pcs_seed_host_nullmail_acct — give the BUILD HOST the nullmail user/group so
-# mail-mta/nullmailer's pkg_postinst `chown nullmail:nullmail` can resolve it.
-#   WHY: under the cross builders' ROOT=<sysroot> merges (--with-bdeps=n) the
-#   ebuild's BDEPEND acct-user/nullmail never merges to /, so the postinst chowns
-#   BY NAME against the HOST passwd, prints "chown: invalid user", and dies. That
-#   fails the whole payload batch (so the per-package retry re-runs every atom) and
-#   leaves the spool root-owned (first boot repairs it, specs/etc/local.d).
-#   88:88 is Gentoo's fixed id for acct-user/nullmail, so the by-name chown lands the
-#   SAME numeric ids the sysroot passwd already carries. Only ever called inside the
-#   disposable builder container (callers gate on hostguard_mutation_allowed + root).
-#   Never fatal: a taken id or any failure warns and returns 0; the first-boot
-#   re-fix then stays the safety net.
-pcs_seed_host_nullmail_acct() {
-    if getent passwd nullmail >/dev/null 2>&1; then
-        return 0
-    fi
-    if getent group 88 >/dev/null 2>&1 || getent passwd 88 >/dev/null 2>&1; then
-        echo "[portage-config] WARN: uid/gid 88 already taken on the build host — not seeding nullmail; nullmailer's postinst chown will fail and first boot repairs the spool" >&2
-        return 0
-    fi
-    if groupadd -g 88 nullmail >/dev/null 2>&1 \
-       && useradd -u 88 -g 88 -d /var/spool/nullmailer -s /sbin/nologin -M nullmail >/dev/null 2>&1; then
-        echo "[portage-config] seeded host nullmail user (88:88) for nullmailer's cross postinst chown" >&2
-    else
-        echo "[portage-config] WARN: could not seed host nullmail user — nullmailer's postinst chown will fail and first boot repairs the spool" >&2
-    fi
-    return 0
-}
-
 pcs_sync_dir() {
     local src="${1:?pcs_sync_dir: src required}" dest="${2:?pcs_sync_dir: dest required}" f base
     [ -d "${src}" ] || { echo "[portage-config] ERROR: spec dir missing: ${src}" >&2; return 1; }

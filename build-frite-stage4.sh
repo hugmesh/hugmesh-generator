@@ -2088,11 +2088,6 @@ _SKIPPED_PKGS=()
 # EMERGE-GROUP BANNER (image): STAGE4_PACKAGES IS the role package set — the image
 # payload. The per-package retry loop below is the SAME group (it re-runs the very
 # atoms this batch just failed on), so it deliberately does NOT re-announce.
-# ── HOST nullmail account seed: nullmailer's postinst chowns by NAME on the host ──
-# (see pcs_seed_host_nullmail_acct). Without it the payload batch fails and retries.
-if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
-    pcs_seed_host_nullmail_acct
-fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned
 # parity, one line vs the batch line's if-wrapper). Runs AFTER @system so the
