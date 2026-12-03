@@ -79,6 +79,7 @@ tests/stack/.seed-e2e/
 # PRIVATE KEYS — never commit (unlike the tests/stack/certs leaf, a committed
 # mock-stack FIXTURE, this CA may be imported into the operator's browser).
 tests/stack/.tls-front/
+tests/stack/.phpbb-install.yml
 # The mock-stack fixture CA's private key, serial and CSR. tests/e2e/run-all.sh
 # re-mints tests/stack/certs on every run; only the leaf, its key, the chain and
 # values.json are committed. A CA private key never goes into the repository:
