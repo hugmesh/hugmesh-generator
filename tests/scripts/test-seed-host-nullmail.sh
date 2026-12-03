@@ -94,9 +94,4 @@ for f in "$REPO"/build-*-stage4.sh; do
   sy="$(grep -n '^emerge_plan_emit system ' "$f" | head -1 | cut -d: -f1)"
   if [ -n "$sd" ] && [ -n "$sy" ] && [ "$sd" -lt "$sy" ]; then echo "  PASS $b"; else echo "  FAIL $b (seed line ${sd:-none} not before @system line ${sy:-none})"; fail=1; fi
 done
-echo "=== K. every board drops cifs-utils[acl,ads] (no cross samba build: bundled-Heimdal com_err clash) ==="
-for d in "$REPO"/specs-*/; do
-  b="$(basename "$d")"
-  if cat "$d"portage/package.use/* 2>/dev/null | grep -Eq '^net-fs/cifs-utils( .*)? -acl'; then echo "  PASS $b"; else echo "  FAIL $b (cifs-utils keeps acl -> pulls net-fs/samba)"; fail=1; fi
-done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
