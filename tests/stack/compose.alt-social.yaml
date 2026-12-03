@@ -89,7 +89,7 @@ services:
       # Shipped BY the extension repo for exactly this lane; the entrypoint runs it
       # once against an empty DB, then removes install/. Dev-only literals
       # (sysadmin/adminadmin) live in that file, not here.
-      PHPBB_INSTALL_CONFIG: /var/www/html/ext/hugmesh/forumapi/docker/install-config.compose.yml
+      PHPBB_INSTALL_CONFIG: /run/hugmesh/phpbb-install.yml
       # The extension validates the Casdoor JWT server-side and fails CLOSED, so
       # both must be right or every API call 401s. JWKS is fetched in-network from
       # the casdoor container; the issuer must match the `iss` claim the browser's
@@ -105,6 +105,11 @@ services:
       # including /health, answers HTML 500. Never set this in a cluster.
       HUGMESH_JWKS_ALLOW_INSECURE_HTTP: "1"
       HUGMESH_JWT_ISSUER: ${CASDOOR_ISSUER_URI:-http://localhost:8000}
+    volumes:
+      # Rendered by tests/stack/phpbb-install-config.sh (`make stack-phpbb-config`, a stack-up
+      # step): the image's shipped YAML with the GENERATED DB password and a random admin
+      # password. The shipped file's dev literals do not match the generated phpbb-db role.
+      - ./.phpbb-install.yml:/run/hugmesh/phpbb-install.yml:ro
     depends_on:
       phpbb-db: { condition: service_healthy }
     # Published for direct access; the gateway also serves it at /social/phpbb/.
