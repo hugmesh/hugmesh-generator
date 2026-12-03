@@ -2223,6 +2223,7 @@ info "Package count: ${#STAGE4_PACKAGES[@]}"
 if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
     pcs_seed_host_nullmail_acct
     pcs_seed_host_selinux_base
+    pcs_seed_host_samba_bdeps
 fi
 # ── BEGIN shared block: emerge-plan preview (image) ───────────────────────────
 # Same-argument --pretend preview of the payload batch merge below (EPL-pinned

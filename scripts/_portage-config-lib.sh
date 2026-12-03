@@ -187,6 +187,21 @@ pcs_seed_host_selinux_base() {
     return 0
 }
 
+# pcs_seed_host_samba_bdeps — net-fs/samba's waf configure runs HOST perl and dies with
+#   'perl module "Parse::Yapp::Driver" not found' (measured, orangepi5). It is a BDEPEND, which
+#   --with-bdeps=n never merges to /. Install dev-perl/Parse-Yapp on the build host.
+#   Only called inside the disposable builder container. Never fatal.
+pcs_seed_host_samba_bdeps() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    perl -MParse::Yapp::Driver -e1 >/dev/null 2>&1 && return 0
+    if emerge --noreplace --quiet --oneshot dev-perl/Parse-Yapp >/dev/null 2>&1; then
+        echo "[portage-config] seeded host dev-perl/Parse-Yapp (samba configure)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host dev-perl/Parse-Yapp — samba's configure will fail" >&2
+    fi
+    return 0
+}
+
 # pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
 # image logs. The container is --rm, so without this a failed package's compile output
 # (the only record of WHY) is lost with it. Never fatal.
