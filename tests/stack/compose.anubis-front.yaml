@@ -22,3 +22,17 @@ services:
       # PUBLIC_BIND_ADDR for local use; a request that arrives there without X-Real-IP is refused
       # by Anubis ("X-Real-Ip header is not set"), so use the HTTPS door (or the onion :80 door).
       USE_REMOTE_ADDRESS: "false"
+  # The gate for assistant.<domain> (Open WebUI). Only exists with the open-webui profile; the front does NOT depend on
+  # it, so a stack without the chat app starts exactly as before (that host then answers 502).
+  hugmesh-anubis-assistant:
+    profiles: ["open-webui"]
+    image: ghcr.io/techarohq/anubis:v1.25.0
+    environment:
+      BIND: ":8923"
+      METRICS_BIND: ":9090"
+      TARGET: http://hugmesh-open-webui:8080
+      USE_REMOTE_ADDRESS: "false"   # the visitor address is nginx's X-Real-IP (CF-Connecting-IP behind a tunnel)
+      DIFFICULTY: "5"
+      SERVE_ROBOTS_TXT: "true"
+      COOKIE_SECURE: "true"         # this door is TLS
+    restart: unless-stopped
