@@ -21,6 +21,7 @@ from ...core import hw_scan
 from ...core.config import GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES
 from ._gating import clear_unsupported, gate_widgets
 from ._widgets import _row, own_probe
+from ._scroll import scrollable
 
 
 class _ScanWorker(QtCore.QThread):
@@ -54,7 +55,7 @@ class HardwarePage(QtWidgets.QWizardPage):
         self.setSubTitle("Tune the GPU, Wi-Fi/Bluetooth and kernel for the target — "
                          "or scan this machine to autofill them. The machine profile "
                          "preset is chosen with the machine on the earlier step.")
-        lay = QtWidgets.QVBoxLayout(self)
+        lay = scrollable(self)
 
         self.scan_btn = QtWidgets.QPushButton("Scan THIS machine")
         self.scan_btn.clicked.connect(self._scan)
@@ -90,17 +91,18 @@ class HardwarePage(QtWidgets.QWizardPage):
         # the operator wants a smaller image. The driver sets add the rarer radios, cameras
         # and input families (kernel modules + userland) on top of the defaults the desktop
         # kernels already have (touchpads, Logitech HID++, UVC webcams, Wi-Fi, Bluetooth).
-        self.linux_firmware = QtWidgets.QCheckBox(
-            "Include linux-firmware (--linux-firmware, default on — Wi-Fi, Bluetooth, camera and "
-            "touchpad-controller firmware for desktop/laptop images)")
+        self.linux_firmware = QtWidgets.QCheckBox("Include linux-firmware (default on)")
+        self.linux_firmware.setToolTip(
+            "--linux-firmware: Wi-Fi, Bluetooth, camera and touchpad-controller firmware "
+            "for desktop/laptop images")
         self.linux_firmware.setChecked(True)
         lay.addWidget(self.linux_firmware)
         self.drivers_box = QtWidgets.QGroupBox("Additional drivers (desktop/laptop images)")
         dl = QtWidgets.QVBoxLayout(self.drivers_box)
         self.driver_checks: dict[str, QtWidgets.QCheckBox] = {}
         for did, desc in xd.EXTRA_DRIVERS:
-            cb = QtWidgets.QCheckBox(f"{did} — {desc}")
-            cb.setToolTip(f"--extra-drivers {did}")
+            cb = QtWidgets.QCheckBox(did)
+            cb.setToolTip(f"--extra-drivers {did}: {desc}")
             self.driver_checks[did] = cb
             dl.addWidget(cb)
         lay.addWidget(self.drivers_box)

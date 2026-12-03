@@ -7610,10 +7610,10 @@ else
     if ${ROLE_CLIENT}; then
         cat "${SPECS_DIR}/kernel/desktop.config" >> "${SYSROOT}/tmp/k.config"
         info "Kernel: appending desktop fragment (desktop.config) for client role ${ROLE}"
-        if [ -n "${EXTRA_DRIVERS}" ]; then
-            { printf '\n# --extra-drivers %s (scripts/_extra-drivers-lib.sh)\n' "$(xd_normalize "${EXTRA_DRIVERS}")"
-              xd_kernel_fragment config "${EXTRA_DRIVERS}"; } >> "${SYSROOT}/tmp/k.config"
-            info "Kernel: + additional drivers: $(xd_normalize "${EXTRA_DRIVERS}")"
+        if [ -n "${EXTRA_DRIVERS:-}" ]; then
+            { printf '\n# --extra-drivers %s (scripts/_extra-drivers-lib.sh)\n' "$(xd_normalize "${EXTRA_DRIVERS:-}")"
+              xd_kernel_fragment config "${EXTRA_DRIVERS:-}"; } >> "${SYSROOT}/tmp/k.config"
+            info "Kernel: + additional drivers: $(xd_normalize "${EXTRA_DRIVERS:-}")"
         fi
         # E-INK / e-paper display support (mainline DRM + FB controllers): RePaper
         # (Pervasive Displays), Metronome, Broadsheet, AUO K190x — built as modules
