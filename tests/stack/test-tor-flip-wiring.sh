@@ -178,7 +178,7 @@ PY
 
 control N6-gate-wrong-port T4-env <<PY
 ${MUT_LIB}
-sub("Makefile", "STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:8923", "STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:9090")
+sub("Makefile", "STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:8923", "STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:9090")
 PY
 
 control N7-onion-unprofiled T5-onion-service <<PY

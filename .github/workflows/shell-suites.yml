@@ -662,7 +662,6 @@ jobs:
             tests/stack/test-seed-e2e-lockout.sh
             tests/stack/test-seed-front-door-port.sh
             tests/stack/test-tls-front.sh
-            tests/stack/test-anubis-front.sh
             tests/stack/test-tube-media-signed-gate.sh
           "
           # Accumulate. A bare `for t in ...; do bash "$t"; done` exits with the LAST

@@ -2072,7 +2072,7 @@ STACK_ANUBIS_ENV := $(if $(strip $(ANUBIS)), ANUBIS_ENABLED='true',)
 # onion's :80 at the PoW gate (hugmesh-anubis BIND :8923). A caller's own
 # TOR_ONION_UPSTREAM (command line or environment) always wins. Empty with TOR
 # unset, so a plain bring-up's STACK_ENV is byte-identical to before.
-STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:8923
+STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis:8923
 # ANUBIS=1 TOR=1 also turns the gate's Secure cookie flag OFF (#627). Anubis
 # defaults to `Secure; SameSite=None`, and the onion's :80 door is plain http on
 # an origin Chromium does not treat as trustworthy (.onion is not localhost), so
@@ -2327,12 +2327,7 @@ STACK_LOOKS_COMPOSE := tests/stack/compose.looks.yaml
 STACK_LOOKS_FLAGS := $(if $(wildcard $(STACK_LOOKS_GATE)),-f $(STACK_LOOKS_COMPOSE),)
 
 STACK_EGRESS_COMPOSE := tests/stack/compose.egress-vpn.yaml
-# ANUBIS=1 also puts the HTTPS front door behind the gate (compose.anubis-front.yaml): the cluster
-# design is public ingress -> Anubis -> fe-gateway, and without this the TLS door (what a Cloudflare
-# tunnel points at) stayed ungated even with ANUBIS=1.
-STACK_ANUBIS_FRONT_COMPOSE := tests/stack/compose.anubis-front.yaml
-STACK_ANUBIS_FRONT_FLAGS := $(if $(strip $(ANUBIS)),-f $(STACK_ANUBIS_FRONT_COMPOSE),)
-STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)
+STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,)
 COMPOSE_CMD   ?= docker compose
 # ── private-maven cold-build wiring (see tests/stack/m2-bootstrap.sh) ──
 # Four Java services (admin/user/mod-bff, federation-api) resolve org-PRIVATE
