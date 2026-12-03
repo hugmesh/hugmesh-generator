@@ -51,8 +51,6 @@ x86 --pretend-only — the Desktop step's emerge --pretend check, not an image o
 x86 --nvidia-driver — back-compat open|proprietary alias of --gpu-driver
 x86 --skip-mesh — alias posture; the Studio emits the explicit --no-tailscale pair
 x86 --skip-sso — alias posture; the Studio emits the explicit --no-sso pair
-x86 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
-rpi5 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
 rpi5 --both — pure alias of '--img --iso' (both fielded individually)
 rpi5 --user-password — deprecated no-op on this builder (warn+ignore; x86-only field by design)
 rpi5 --root-password — deprecated no-op on this builder (warn+ignore; x86-only field by design)
