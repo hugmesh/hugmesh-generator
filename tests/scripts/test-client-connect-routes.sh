@@ -247,7 +247,7 @@ for path, want, why in (
 print()
 print("== single sign-on for a person's OWN Matrix app (compose lane) ==")
 for path, want, why in (
-        ("/sso/matrix/authorize", "hugmesh-user-bff-api", "the homeserver's authorize hop is user-bff, where the right is checked"),
+        ("/oauth/matrix/authorize", "hugmesh-user-bff-api", "the homeserver's authorize hop is user-bff, where the right is checked"),
         ("/_matrix/client/v3/login/sso/redirect", "tuwunel", "the app's browser start (v3)"),
         ("/_matrix/client/r0/login/sso/redirect/app-tuwunel", "tuwunel", "the app's browser start (r0, with the provider id)"),
         ("/_matrix/client/unstable/login/sso/callback/app-tuwunel", "tuwunel", "the homeserver's own callback"),

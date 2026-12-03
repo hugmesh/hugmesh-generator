@@ -562,7 +562,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- is the only thing that can hand the homeserver a login; so these hops are PUBLIC (a signed-in browser must not be
   -- bounced to /home by the broad /_matrix/** ROLE_MATRIX rows, and an anonymous one must reach user-bff's readable
   -- "sign in to the site first" page). Every versioned redirect spelling is listed: PathPattern has no mid-pattern **.
-  ('hugmesh-fe-gateway',  '/sso/matrix/authorize',                                    'PUBLIC', true),
+  ('hugmesh-fe-gateway',  '/oauth/matrix/authorize',                                    'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/v3/login/sso/**',                          'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/r0/login/sso/**',                          'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/unstable/login/sso/**',                    'PUBLIC', true),

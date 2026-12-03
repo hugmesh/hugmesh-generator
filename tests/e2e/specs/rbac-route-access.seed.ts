@@ -119,7 +119,7 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/social/forum/**', role: 'ROLE_FORUM', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_fragments/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/login/**', role: 'PUBLIC', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/sso/matrix/authorize', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/oauth/matrix/authorize', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/v3/login/sso/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/r0/login/sso/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/unstable/login/sso/**', role: 'PUBLIC', allow: true },

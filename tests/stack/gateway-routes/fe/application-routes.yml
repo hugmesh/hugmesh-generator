@@ -608,6 +608,15 @@ spring:
                 - Path=/api/v1/**,/api/v2/**
               filters:
                 - SetRequestHeader=X-Forwarded-Proto, https
+            # Sign-in for a person's OWN Matrix app (m.login.sso). The homeserver sends the browser here; user-bff checks the
+            # site session and the Matrix external-client right and sends it back to the homeserver with a code. The
+            # homeserver's own token + userinfo calls go straight to user-bff on the internal network, never this door.
+            - id: matrix-sso-authorize
+              uri: http://hugmesh-user-bff-api:8080
+              predicates:
+                - Path=/oauth/matrix/authorize
+              filters:
+                - SetPath=/bff/user/matrix-sso/authorize
             - id: mastodon-oauth
               uri: http://mastodon-web:3000
               predicates:
@@ -630,15 +639,6 @@ spring:
                 - Path=/auth/sign_in
               filters:
                 - SetPath=/bff/user/mastodon/web-sign-in
-            # Sign-in for a person's OWN Matrix app (m.login.sso). The homeserver sends the browser here; user-bff checks the
-            # site session and the Matrix external-client right and sends it back to the homeserver with a code. The
-            # homeserver's own token + userinfo calls go straight to user-bff on the internal network, never this door.
-            - id: matrix-sso-authorize
-              uri: http://hugmesh-user-bff-api:8080
-              predicates:
-                - Path=/sso/matrix/authorize
-              filters:
-                - SetPath=/bff/user/matrix-sso/authorize
             # Mastodon's authorize / consent page loads its own scripts and styles from these.
             - id: mastodon-web-assets
               uri: http://mastodon-web:3000
