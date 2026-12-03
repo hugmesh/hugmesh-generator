@@ -135,7 +135,8 @@ from ...core.e2e_catalogue import Catalogue, load_catalogue
 from ...core.egress_conf import validate_egress_conf
 from ...core.local_mesh import LocalMeshConfig, LocalMeshNode
 from ...core.local_mesh_bootstrap import (
-    LocalMeshBootstrap, LocalMeshBootstrapConfig, _parse_web_locales)
+    LocalMeshBootstrap, LocalMeshBootstrapConfig, _parse_web_locales,
+    MEMBER_DEFAULT_SERVICES)
 from ...core.local_mesh_stages import verb_phases
 from ...core.local_stack_node import (
     LocalStackNode,
@@ -1776,6 +1777,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "login-ui image build fails loudly.")
         lay.addWidget(_row("Web login languages", self.web_locales))
 
+        # Default service roles for new members. A member with no service role cannot post on the
+        # forum or chat, so without this an admin has to grant each role to each person by hand.
+        # Off by default (nothing ticked). Only service roles are offered: never moderator/admin.
+        self.member_default_boxes = {}
+        mdr_box = QtWidgets.QGroupBox("Default roles for new members")
+        mdr_box.setToolTip(
+            "Service roles every NEW member receives on joining. Leave all unticked to keep "
+            "today's behaviour: new members get no service role and an admin grants each one. "
+            "Moderator and admin roles can never be given here. Admins can change this later "
+            "in the admin console under New member defaults.")
+        mdl = QtWidgets.QVBoxLayout(mdr_box)
+        for _svc in MEMBER_DEFAULT_SERVICES:
+            _cb = QtWidgets.QCheckBox(_svc)
+            _cb.setObjectName(f"member_default_{_svc}")
+            self.member_default_boxes[_svc] = _cb
+            mdl.addWidget(_cb)
+        lay.addWidget(mdr_box)
+
         # NO THEME PANEL HERE ANY MORE (2026-10-21, the operator: "the theme selection
         # should be there instead of where it is now" — in each domain's section). The
         # look is edited on the Look tab of the mesh's own domain (row 0) on the
@@ -2309,6 +2328,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         for _svc_box in self.service_boxes.values():
             _svc_box.toggled.connect(self._refresh_plan)
         self.web_locales.textChanged.connect(self._refresh_plan)
+        for _cb in self.member_default_boxes.values():
+            _cb.toggled.connect(self._refresh_plan)
         # a look edit on a domain's Look tab (row 0's is the mesh's own look): written
         # onto the carrier like a design edit, then the plan follows
         self.domain_services.brand_tabs.look_changed.connect(self._look_tab_changed)
@@ -2680,6 +2701,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             source_mode=("existing" if self.src_existing.isChecked() else "clone"),
             source_dir=self.src_dir.text().strip(),
             web_locales=_parse_web_locales(self.web_locales.text()),
+            member_default_roles=tuple(k for k, cb in self.member_default_boxes.items() if cb.isChecked()),
             # The mesh's own look (row 0's Look tab, the superbrand's look model):
             # "" on an invalid look, with the reason in look_css_and_error() — the
             # verb handlers refuse to launch on it, so a typo can never silently ship
@@ -2903,6 +2925,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                         f"{os.path.basename(cfg.egress_vpn_conf)} ({kind}).")
                 self.egress_note.setVisible(True)
             self.web_locales.setText(", ".join(cfg.web_locales))
+            for _svc, _cb in self.member_default_boxes.items():
+                _cb.setChecked(_svc in cfg.member_default_roles)
             # THE LOOK: the record's `form` carries its inputs; without them a
             # non-empty derived css cannot be reproduced, so the look stays what the
             # record's superbrand block says and the field is reported rather than

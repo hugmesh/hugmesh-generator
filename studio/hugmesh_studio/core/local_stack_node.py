@@ -351,7 +351,8 @@ class LocalStackNode:
                  public_host_port: int = 8088, public_https_port: int = 8488,
                  domain: str = "",
                  source_mode: str = "clone", source_dir: str = "",
-                 web_locales: tuple[str, ...] = (), login_theme_css: str = "",
+                 web_locales: tuple[str, ...] = (), member_default_roles: tuple[str, ...] = (),
+                 login_theme_css: str = "",
                  with_tor: bool = False, with_phpbb: bool = False,
                  with_akkoma: bool = False, with_anubis: bool = False,
                  with_games: bool = False, with_tts: bool = False,
@@ -459,6 +460,7 @@ class LocalStackNode:
         # bytes. (Which catalog a given browser LOADS is a separate, runtime question
         # the app answers by locale detection.)
         self.web_locales = tuple(web_locales)
+        self.member_default_roles = tuple(member_default_roles)
         # ALREADY-DERIVED snap-theme.css text (studio core/theme.py css_root() is the
         # single derivation; this class only carries the text). RUNTIME on purpose —
         # the mirror image of web_locales' build-time reasoning above: the login-ui
@@ -1100,6 +1102,12 @@ class LocalStackNode:
         # operator's chosen locales silently dropped. Both names cost two bytes of env
         # and remove that entire direction of skew; phase 4 deletes the mirror once no
         # Makefile in the field reads it.
+        # Default service roles for new members: set only when chosen, and popped otherwise so an
+        # inherited MEMBER_DEFAULT_ROLES in the operator's shell cannot switch it on unasked.
+        if self.member_default_roles:
+            env["MEMBER_DEFAULT_ROLES"] = ",".join(self.member_default_roles)
+        else:
+            env.pop("MEMBER_DEFAULT_ROLES", None)
         if self.web_locales:
             _web_locales = ",".join(self.web_locales)
             env["HUG_WEB_LOCALES"] = _web_locales
