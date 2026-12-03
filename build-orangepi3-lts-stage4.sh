@@ -2060,7 +2060,11 @@ if ! cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "$
     warn "Batch emerge failed (unsatisfiable atom?); retrying per-package so the rest still install"
     pcs_keep_portage_logs "${BUILD_ROOT:-/out}/log/portage-build"
     for _pkg in "${STAGE4_PACKAGES[@]}"; do
+        # A package whose binpkg step dies ("Failed to create binpkg file": portage 3.0.83's
+        # gpkg-helper loses ROOT for some packages — parted, noto) installs fine without
+        # FEATURES=buildpkg. Retry once without it so one packing failure cannot drop a payload atom.
         cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
+            || FEATURES="${FEATURES:-} -buildpkg" cross_emerge --update --deep --newuse --keep-going "${CROSS_EXCLUDE[@]}" "${_pkg}" \
             || warn "  skipped ${_pkg}"
     done
 fi
