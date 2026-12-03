@@ -858,10 +858,6 @@ services:
       # /api/** call made with a session cookie answers 401 — while /bff/** keeps working,
       # which reads as an authz bug rather than an unreachable hostname.
       APP_BFF_EXCHANGE_SELF_BASE_URL: ${APP_BFF_EXCHANGE_SELF_BASE_URL:-http://hugmesh-admin-bff-api:8080}
-      # Federation console (admin-bff federationpolicy): the Akkoma admin API. Without a token the console
-      # reports Akkoma as unconfigured (it never guesses). The token is operator-supplied, never committed.
-      HOMESERVER_AKKOMA_URL: ${HOMESERVER_AKKOMA_URL:-http://akkoma:4000}
-      HOMESERVER_ADMIN_AKKOMA_TOKEN: ${HOMESERVER_ADMIN_AKKOMA_TOKEN:-}
       # Explicit in-DNS JWKS (key fetch) — same host as the issuer above, so discovery
       # + iss-validation agree.
       CASDOOR_JWKS_URI: ${CASDOOR_JWKS_URI:-http://casdoor:8000/.well-known/jwks}
