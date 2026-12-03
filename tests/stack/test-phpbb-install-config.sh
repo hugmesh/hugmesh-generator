@@ -42,7 +42,7 @@ grep -qE '^ +password: adminadmin$' "${T}/out.yml" && bad "admin password is sti
 grep -qE '^ +password: [A-Za-z0-9]{24}$' "${T}/out.yml" && ok "admin password is a fresh 24-char value" || bad "admin password is not a fresh 24-char value"
 for k in 'name: sysadmin' 'dbhost: db' 'dbuser: phpbb' 'dbname: phpbb' 'table_prefix: phpbb_' "name: 'HugMesh Forum'"; do grep -qF "$k" "${T}/out.yml" || bad "key lost: $k"; done; ok "other keys preserved"
 m="$(stat -c %a "${T}/out.yml")"; { [ "$m" = 600 ] || [ "$m" = 640 ] || [ "$m" = 644 ]; } && ok "mode ${m} (owner-only plus a uid-33 ACL, or 644 where ACLs are unsupported)" || bad "mode is ${m}, not readable by the image's uid 33 and not owner-only"
-{ [ "$m" = 644 ] || getfacl -p "${T}/out.yml" 2>/dev/null | grep -q '^user:33:r'; } && ok "the image's uid 33 can read it" || bad "uid 33 cannot read the rendered file"
+{ [ "$m" = 644 ] || getfacl -p "${T}/out.yml" 2>/dev/null | grep '^user:33:r' >/dev/null; } && ok "the image's uid 33 can read it" || bad "uid 33 cannot read the rendered file"
 if grep -qF 'Gen3ratedPw0rd' "${LOG}" || grep -qE '[A-Za-z0-9]{24}' "${LOG}"; then bad "a password was printed"; else ok "no password printed"; fi
 for variant in 's/^ *dbpasswd:.*//' 's/^\( *password:.*\)$/\1\n        password: second/'; do
   sed "${variant}" "${T}/src.yml" > "${T}/drift.yml"; rm -f "${T}/drift.out"
@@ -54,9 +54,9 @@ bash "${R}" "${T}/src.yml" "${T}/q.out" "it's" >/dev/null 2>&1; [ $? != 0 ] && o
 C="${HERE}/compose.alt-social.yaml"; MK="${REPO}/Makefile"
 grep -qF 'PHPBB_INSTALL_CONFIG: /run/hugmesh/phpbb-install.yml' "${C}" && ok "compose points the installer at the rendered file" || bad "PHPBB_INSTALL_CONFIG does not point at the rendered file"
 grep -qF './.phpbb-install.yml:/run/hugmesh/phpbb-install.yml:ro' "${C}" && ok "rendered file mounted read-only" || bad "rendered file is not mounted read-only"
-grep -E '^ +PHPBB_INSTALL_CONFIG:' "${C}" | grep -q 'ext/hugmesh' && bad "compose still uses the shipped dev-literal YAML" || ok "shipped dev-literal YAML no longer used"
-grep -E '^stack-up:' "${MK}" | grep -qw stack-phpbb-config && ok "stack-up renders it" || bad "stack-up lacks stack-phpbb-config"
-grep -E '^stack-build:' "${MK}" | grep -qw stack-phpbb-config && ok "stack-build renders it" || bad "stack-build lacks stack-phpbb-config"
-sed -n '/^stack-phpbb-config:/,/^$/p' "${MK}" | grep -qF "if [ -n '\$(strip \$(PHPBB))' ]" && ok "rendered only when PHPBB is set" || bad "render is not gated on PHPBB"
+grep -E '^ +PHPBB_INSTALL_CONFIG:' "${C}" | grep 'ext/hugmesh' >/dev/null && bad "compose still uses the shipped dev-literal YAML" || ok "shipped dev-literal YAML no longer used"
+grep -E '^stack-up:' "${MK}" | grep -w stack-phpbb-config >/dev/null && ok "stack-up renders it" || bad "stack-up lacks stack-phpbb-config"
+grep -E '^stack-build:' "${MK}" | grep -w stack-phpbb-config >/dev/null && ok "stack-build renders it" || bad "stack-build lacks stack-phpbb-config"
+sed -n '/^stack-phpbb-config:/,/^$/p' "${MK}" | grep -F "if [ -n '\$(strip \$(PHPBB))' ]" >/dev/null && ok "rendered only when PHPBB is set" || bad "render is not gated on PHPBB"
 grep -qxF 'tests/stack/.phpbb-install.yml' "${REPO}/.gitignore" && ok "rendered file is gitignored" || bad "rendered file is not gitignored"
 echo "== ${pass} passed, ${fail} failed =="; [ "${fail}" = 0 ]
