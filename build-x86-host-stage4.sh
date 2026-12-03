@@ -5927,9 +5927,9 @@ if ${ROLE_CLIENT}; then
     # UNAFFILIATED additionally drops keys-provision (KEYS-USB fleet provisioning —
     # platform machinery; the local user is created by the firstboot script instead).
     if ${UNAFFILIATED}; then
-        SVCS=(sshd NetworkManager cronie haveged growroot auditd local chronyd dbus elogind display-manager)
+        SVCS=(sshd NetworkManager cronie haveged growroot auditd local dbus elogind display-manager)
     else
-        SVCS=(sshd NetworkManager cronie haveged growroot keys-provision auditd local chronyd dbus elogind display-manager)
+        SVCS=(sshd NetworkManager cronie haveged growroot keys-provision auditd local dbus elogind display-manager)
         # Opt-in auto-update oneshot (client array): plumbing, default-off poller.
         SVCS+=(hugmesh-update)
     fi
@@ -6018,7 +6018,7 @@ else
     # removal note above); firewalld is shipped but deliberately NOT enabled, the
     # nftables backstop (hugmesh-firewall-reconcile) owns the host firewall
     # (tests/qemu/assertions.sh keys its firewalld gate on exactly this).
-    SVCS=(sshd NetworkManager cronie haveged growroot keys-provision hugmesh-firewall-reconcile hugmesh-coturn-firewall hugmesh-go-live-reconcile hugmesh-go-live-at-ready containerd kubelet auditd local chronyd)
+    SVCS=(sshd NetworkManager cronie haveged growroot keys-provision hugmesh-firewall-reconcile hugmesh-coturn-firewall hugmesh-go-live-reconcile hugmesh-go-live-at-ready containerd kubelet auditd local)
     # Opt-in auto-update oneshot (host array): plumbing, default-off poller. Gated like
     # the bake: an --unaffiliated image carries no poller, so a link would dangle.
     ${UNAFFILIATED} || SVCS+=(hugmesh-update)
