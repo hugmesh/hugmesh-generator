@@ -32,6 +32,7 @@ grep -E '^STACK_EGRESS_FLAGS :=' "${MK}" | grep -F '$(if $(strip $(ANUBIS)),--pr
 grep -qF 'anubis-gate.sh' "${OVERLAY}" && ok "overlay starts the front through anubis-gate.sh" || bad "overlay does not use anubis-gate.sh"
 grep -qE 'hugmesh-anubis: *\{ *condition: *service_started' "${OVERLAY}" && ok "front waits for hugmesh-anubis" || bad "front does not depend on hugmesh-anubis"
 grep -qE 'USE_REMOTE_ADDRESS: *"false"' "${OVERLAY}" && ok "Anubis reads the client address from X-Real-IP" || bad "USE_REMOTE_ADDRESS is not false"
+grep -qE '^    volumes: !override' "${OVERLAY}" && ok "front volumes REPLACE the base list (!override), so the base default.conf mount cannot survive" || bad "front volumes are merged, not overridden: the base ./tls-front/default.conf bind stays and the gate never takes effect"
 grep -qE '^\s+- \./tls-front:/etc/hugmesh-front:ro' "${OVERLAY}" && ok "source conf mounted read-only" || bad "tls-front is not mounted at /etc/hugmesh-front:ro"
 
 # 3) the generated config
