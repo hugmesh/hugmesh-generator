@@ -86,4 +86,12 @@ done
 for pe in "$REPO"/specs-*/portage/package.env/latest-tree-fixups; do
   if grep -q '^media-fonts/noto *no-buildpkg.conf' "$pe"; then :; else echo "  FAIL $pe lacks noto"; fail=1; fi
 done
+echo "=== J. host seeds run BEFORE the first @system cross emerge (selinux-unconfined is in @system) ==="
+for f in "$REPO"/build-*-stage4.sh; do
+  case "$f" in *x86*) continue;; esac
+  b="$(basename "$f")"
+  sd="$(grep -n '^    pcs_seed_host_selinux_base$' "$f" | head -1 | cut -d: -f1)"
+  sy="$(grep -n '^emerge_plan_emit system ' "$f" | head -1 | cut -d: -f1)"
+  if [ -n "$sd" ] && [ -n "$sy" ] && [ "$sd" -lt "$sy" ]; then echo "  PASS $b"; else echo "  FAIL $b (seed line ${sd:-none} not before @system line ${sy:-none})"; fail=1; fi
+done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
