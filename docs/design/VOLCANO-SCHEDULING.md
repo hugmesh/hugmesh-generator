@@ -9,7 +9,9 @@ to share the mesh's CPU, GPU and AI capacity fairly between domains and workload
 - what Volcano would add;
 - where Volcano would not help;
 - how it fits with the mesh-extension pools and their GPU throttle (docs/MESH-EXTENSION.md,
-  hugmesh-generator#1238).
+  hugmesh-generator#1238);
+- how a mesh **opts in**: Volcano is off unless an operator turns it on, in the Studio when
+  building or in the web console on a running mesh (section 4.5).
 
 ## 1. What the mesh does today
 
@@ -125,14 +127,69 @@ the NVIDIA device plugin** in phase 2, so the cluster and the extension nodes us
 throttle mechanism. Consider Volcano vGPU only if per-pod memory sizing turns out to matter
 (decision D4).
 
+### 4.5 Opt-in: the Studio and the web console
+
+Volcano is **off by default**, and a mesh without it behaves exactly as today. It becomes the
+`volcano` slug in `specs/cluster/optional-services.yaml` (infra, default off, no `dependsOn`).
+That is the same model as every other optional service (docs/OPTIONAL-SERVICES.md), so it
+gets both switches without a new mechanism.
+
+**Turning it on when building (Studio, CLI, build menu).** All three front-ends get the same
+knobs, as edge AI's do:
+
+| Front-end | Switch |
+|---|---|
+| CLI | `--with-volcano` / `--no-volcano`, or `volcano` in `OPTIONAL_SERVICES` |
+| `scripts/build-menu.sh` | Options → Optional services → Volcano (batch and GPU scheduling) |
+| Studio wizard | the services table, in the AI & Inference group next to edge AI; `ImageConfig.volcano_service` → `to_cli_args()` |
+
+- **Off:** the build prunes `apps/5x-volcano.yaml` and renders `volcano: "false"` into the
+  `installed-services` ConfigMap and the `13a` ApplicationSet element. Nothing Volcano-related
+  ships.
+- **On:** the Studio shows its notes in the services table:
+  - Volcano schedules jobs only, never the services;
+  - the GPU and batch nodes it takes over are the ones labelled `hugmesh.net/volcano=true`;
+  - turning it on adds no quotas until a superadmin sets them.
+
+**Turning it on, or off, on a running mesh (web console).** The superadmin uses the existing
+optional-services console in hugmesh-admin-ui:
+- the toggle flips the `OptionalService` CR for `volcano`;
+- admin-bff's reconciler adds or prunes the slug through the `13a` ApplicationSet.
+
+Two things are specific to Volcano:
+- **Switching it on** applies Volcano and the `platform` queue. **Phase 2:** the domain-queue
+  editor appears in the console only while the slug is installed. Volcano being off is a
+  state the console reports, not an error.
+- **Switching it off** is refused while any vcjob is running or pending. The console names
+  them. Otherwise the reconciler prunes Volcano, its CRDs and queues, and the node-pool taint
+  is removed, so those nodes take services again.
+
+This runtime flip rides on the optional-services live flip, which today **ships dark**
+(`app.optional-services.reconcile.enabled=false`), with the ApplicationSet cut-over still
+pending (docs/OPTIONAL-SERVICES.md §10). Until that lands, the console shows the `volcano`
+toggle read-only, with the same reason the other slugs show, and the build-time switch is
+the way in.
+
+**Nothing may depend on Volcano being there.** Every job that can use Volcano gets its
+`schedulerName` and queue from one place, which checks whether `volcano` is installed:
+- admin-bff for the image builds and image generation;
+- the e2e runner for test jobs.
+
+When it is not installed, the job is the plain `Job` it is today, on the default scheduler.
+Gang-only work (distributed fine-tuning) is refused with a reason, not left pending forever.
+
+A guard test pins both halves:
+- with the slug off, no rendered manifest names `schedulerName: volcano` or a Volcano CRD;
+- with it on, every job that should use it does.
+
 ## 5. Phases
 
 | Phase | Delivers | Proof before merge |
 |---|---|---|
 | 0 | This design, the operator's answers to section 7 | — |
-| 1 | Volcano as an optional service (`apps/5x-volcano.yaml`, pinned chart and image digests, MCS categories, NetworkPolicies, guards); `platform` queue; GPU and batch node pool taint | kind lane: a two-pod gang job waits until both fit; an over-capability job stays pending; services unaffected |
-| 2 | Domain queues written by admin-bff from the domain registry (dark by default, like the extension pools); queue admission policy | admin-bff tests against a CRUD mock server; kind: domain A's flood is reclaimed for domain B |
-| 3 | Builds, image generation and e2e moved to vcjobs; PriorityClasses | each moved Job's existing suite still green; preemption order test |
+| 1 | Volcano as the default-off `volcano` optional service (`apps/5x-volcano.yaml`, pinned chart and image digests, MCS categories, NetworkPolicies, guards); the build-time switch in the CLI, build menu and Studio services table; `platform` queue; GPU and batch node pool taint | kind lane: a two-pod gang job waits until both fit; an over-capability job stays pending; services unaffected. Off: a build without the slug ships nothing of Volcano (render guard). Studio: the services-table row renders and reaches `to_cli_args()` (with a rendered screenshot) |
+| 2 | The web console: the `volcano` toggle in the optional-services console (read-only until the optional-services live flip is enabled), off refused while vcjobs run; domain queues written by admin-bff from the domain registry (dark by default, like the extension pools), shown only while the slug is installed; queue admission policy | admin-bff tests against a CRUD mock server; admin-ui specs for the toggle, the refusal and the queue editor; kind: domain A's flood is reclaimed for domain B |
+| 3 | Builds, image generation and e2e use Volcano **when the slug is installed**, plain Jobs otherwise; PriorityClasses | each moved Job's suite green both ways (slug on and off); preemption order test |
 | 4 | GPU sharing on cluster GPU nodes (MPS via the device plugin, or vGPU per D4) | a GPU node test plan for a person: two jobs on one card, each held to its share |
 | 5 | Optional: fine-tune and batch-embedding job templates for the agents | operator-run |
 
