@@ -128,14 +128,10 @@ services:
       # holder of the derived systems role; a bare ROLE_ADMIN is not a games admin).
       CASDOOR_ENDPOINT: http://casdoor:8000
       CASDOOR_ORGANIZATION: hugmesh
-      # The platform Casdoor's own app, the SAME one the other compose services use (CASDOOR_APP_SECRET).
-      # The games BFF uses this client for two things: a password-grant login (none exists on this lane) and,
-      # the one that matters here, minting a client-credentials token to resolve a typed username to a Casdoor id
-      # (UserDirectoryService.resolveByName). With a dummy client that lookup fails and the BFF answers from a cache
-      # that fills only as people sign in to games, so "add a friend" 404ed for anyone who had not played yet.
-      # The BFF also refuses an empty client secret at boot.
-      CASDOOR_CLIENT_ID: app-user-bff
-      CASDOOR_CLIENT_SECRET: ${CASDOOR_APP_SECRET:-dev-app-user-bff-secret}
+      # UNUSED password-grant client (no games-realm login exists on this lane);
+      # present because the BFF refuses an empty client secret at boot.
+      CASDOOR_CLIENT_ID: dev-games-client
+      CASDOOR_CLIENT_SECRET: dev-games-secret
       # The PLATFORM cassandra (compose.real.yaml), keyspace from
       # games-cassandra-init below. datacenter1 = what the stock cassandra:5
       # image's SimpleSnitch advertises (measured on the live platform node with
