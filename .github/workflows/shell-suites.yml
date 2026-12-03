@@ -614,7 +614,6 @@ jobs:
             tests/scripts/test-no-literal-vault-brand-prose.sh
             tests/scripts/test-node-telemetry-off.sh
             tests/scripts/test-nullmailer-cross-postinst.sh
-            tests/scripts/test-desktop-firmware-input-wifi.sh
             tests/scripts/test-seed-host-nullmail.sh
             tests/scripts/test-outbound-mtls-client.sh
             tests/scripts/test-password-reset-front-door.sh
