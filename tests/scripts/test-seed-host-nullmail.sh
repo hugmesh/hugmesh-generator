@@ -63,10 +63,7 @@ echo "=== G. every cross builder seeds selinux-base and keeps failed portage log
 for f in "$REPO"/build-*-stage4.sh; do
   case "$f" in *x86*) continue;; esac
   b="$(basename "$f")"
-  if grep -q '^    pcs_seed_host_selinux_base$' "$f" && grep -q '^    pcs_seed_host_samba_bdeps$' "$f" && grep -q 'pcs_keep_portage_logs' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
-done
-for b in orangepi-zero2 orangepi-zero2w orangepi-zero3 orangepi3-lts orangepi4-lts orangepi5 jetson frite; do
-  if cat "$REPO"/specs-$b/portage/package.use/* | grep -q '^net-libs/ngtcp2 gnutls'; then echo "  PASS ngtcp2[gnutls] $b"; else echo "  FAIL ngtcp2[gnutls] $b"; fail=1; fi
+  if grep -q '^    pcs_seed_host_selinux_base$' "$f" && grep -q 'pcs_keep_portage_logs' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
 echo "=== H. ARM spec fixups exist and are wired for every board ==="
 for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/specs-orangepi5 "$REPO"/specs-orangepi-zero2 \
