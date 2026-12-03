@@ -210,7 +210,12 @@ SECRET = [r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"AKIA
           r"xox[baprs]-[A-Za-z0-9-]{10,}", r"\b[0-9a-fA-F]{32,}\b", r"\b[A-Za-z0-9+/]{40,}={0,2}\b",
           r"(?i)\b(password|passwd|secret|token|apikey|api_key)\s*[:=]\s*['\"]?[A-Za-z0-9+/_.-]{12,}"]
 HOME = [r"/home/[A-Za-z0-9_.-]+", r"/Users/[A-Za-z0-9_.-]+", r"[A-Za-z]:\\Users\\", r"/root/", r"\.hugmesh-wt"]
-ACCOUNT = [r"(?i)usidiamond", r"(?i)\bmagus\b", r"(?i)maguscrowley", r"(?i)@gmail\.com", r"(?i)snapdragon"]
+# Any e-mail address is refused. Names that belong to one operator (an account, a handle, a private
+# deployment) are NOT written here, because this file is public: the operator lists them in the
+# environment variable LOCAL_AI_PRIVATE_TERMS (colon-separated, case-insensitive) when running it.
+ACCOUNT = [r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"]
+for _t in filter(None, os.environ.get("LOCAL_AI_PRIVATE_TERMS", "").split(":")):
+    ACCOUNT.append(r"(?i)" + re.escape(_t))
 ATTRIB = [r"(?i)co-authored-by", r"(?i)generated with", r"(?i)\bclaude\b", r"(?i)anthropic", r"(?i)\bsonnet\b",
           r"(?i)\bopus\b", r"(?i)\bfable\b", "\U0001F916"]
 all_ai_files = []
@@ -843,7 +848,7 @@ fresh; primer_insert "$(python3 -c 'print("- A moderately longer note about the 
 fresh; primer_insert "- The CI token is $(printf 'ghp_%s' 0123456789abcdefghijABCDEFGHIJ012345) so use it."; expect_caught d "a token-shaped string"
 fresh; primer_insert "- password: hunter2hunter2hunter2"; expect_caught d "a password assignment"
 fresh; primer_insert "- The checkout lives in /home/someone/Github."; expect_caught d "an absolute home path"
-fresh; primer_insert "- Ask UsiDiamond before merging."; expect_caught d "an account name"
+fresh; primer_insert "- Ask someone@example.org before merging."; expect_caught d "an e-mail address"
 fresh; primer_insert "- Commits end with Co-Authored-By."; expect_caught d "an attribution phrase"
 fresh; primer_insert '- Use """ to quote.'; expect_caught i "a triple quote that would close the SYSTEM block"
 fresh; sed -i '/^FROM /d' "$T/d/modelfiles/hugmesh-agent.Modelfile"; expect_caught e "a Modelfile without FROM"
