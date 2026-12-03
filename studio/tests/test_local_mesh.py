@@ -299,24 +299,6 @@ def test_bootstrap_web_locales_widget_defaults_to_english_only(qapp):
     assert "English only" in dlg.plan_view.toPlainText()
 
 
-def test_member_default_roles_off_by_default_then_collected_and_planned(qapp):
-    """Nothing ticked = off (no env, no plan line); ticking roles reaches the config and the plan."""
-    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
-    assert dlg.collect_bootstrap().member_default_roles == ()
-    assert "MEMBER_DEFAULT_ROLES" not in dlg.plan_view.toPlainText()
-    dlg.member_default_boxes["forum"].setChecked(True)
-    dlg.member_default_boxes["matrix"].setChecked(True)
-    assert dlg.collect_bootstrap().member_default_roles == ("forum", "matrix")
-    assert "MEMBER_DEFAULT_ROLES=forum,matrix" in dlg.plan_view.toPlainText()
-
-
-def test_member_default_roles_offers_only_service_roles(qapp):
-    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
-    offered = set(dlg.member_default_boxes)
-    assert {"forum", "matrix", "mastodon"} <= offered
-    assert not offered & {"mod", "moderator", "admin", "superadmin", "user"}
-
-
 def test_bootstrap_web_locales_widget_collects_and_shows_in_plan(qapp):
     """Typing locales flows into the config AND updates the read-only plan preview
     — the operator sees exactly which catalogs will ship before acknowledging."""

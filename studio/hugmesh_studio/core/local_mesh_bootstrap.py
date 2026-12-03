@@ -315,12 +315,6 @@ class LocalMeshBootstrapConfig:
     # surfaces a mesh node never carries). It lives here, on the config that
     # actually brings up the stack that BUILDS the login-ui image.
     web_locales: tuple[str, ...] = ()
-    # Service roles every NEW member receives on joining ("Default roles for new members").
-    # () = off: members get nothing and an admin grants each role by hand. Only the names in
-    # MEMBER_DEFAULT_SERVICES are allowed (moderator/admin roles are impossible by design).
-    # Exported to the stack as MEMBER_DEFAULT_ROLES, which admin-bff uses to seed an empty policy;
-    # the admin panel remains the owner afterwards.
-    member_default_roles: tuple[str, ...] = ()
     # ALREADY-DERIVED snap-theme.css text for the login-ui (studio core/theme.py is
     # the single derivation; GUI/CLI compose it, this config only CARRIES it). Like
     # web_locales this is cluster-plane web-login data, not desktop theming — but
@@ -603,7 +597,7 @@ class LocalMeshBootstrapConfig:
     # JSON null and () as [], and BOTH directions are pinned by test — collapsing
     # them silently re-enables metrics-server and flips the profile semantics.
     _TUPLE_OR_NONE_FIELDS = ("services", "kind_addons")
-    _TUPLE_FIELDS = ("web_locales", "own_idp_domains", "domain_services_reviewed", "member_default_roles")
+    _TUPLE_FIELDS = ("web_locales", "own_idp_domains", "domain_services_reviewed")
     #: tuples of JSON objects (the recorded domain rows, #494).
     _DICT_TUPLE_FIELDS = ("domains",)
     _BOOL_FIELDS = ("social", "with_tor", "tor_release")
@@ -876,7 +870,6 @@ class LocalMeshBootstrap:
                               source_mode=self.cfg.source_mode,
                               source_dir=self.cfg.source_dir,
                               web_locales=self.cfg.web_locales,
-                              member_default_roles=self.cfg.member_default_roles,
                               login_theme_css=self.cfg.login_theme_css,
                               with_tor=self.cfg.effective_with_tor(),
                               with_phpbb=self.cfg.effective_phpbb(),
@@ -1391,7 +1384,6 @@ class LocalMeshBootstrap:
                      f"SOCIAL={'on' if c.effective_social() else 'off'}"
                      + f", TOR={'on' if c.effective_with_tor() else 'off'}"
                      + (f", HUG_WEB_LOCALES={_wl}" if _wl else "")
-                     + (f", MEMBER_DEFAULT_ROLES={','.join(c.member_default_roles)}" if c.member_default_roles else "")
                      + (", HUG_THEME_CSS=<derived>" if c.login_theme_css.strip() else "")
                      + (f", OIDC_ISSUER={c.idp_issuer.strip()}"
                         f", OIDC_CLIENT_ID={c.idp_client_id.strip()}"
@@ -2342,26 +2334,6 @@ def _read_authkey(args: argparse.Namespace) -> str:
     return (args.authkey or "").strip()
 
 
-#: service roles a new member may be given by default; mirrors admin-bff's allow-list
-#: (MemberDefaultRolesService.SERVICES). Never a moderator/admin role.
-MEMBER_DEFAULT_SERVICES = ("forum", "matrix", "mastodon", "games", "mesh", "owncast", "tube", "wiki")
-
-
-def _parse_member_default_roles(raw: str) -> tuple[str, ...]:
-    """Parse --member-default-roles (comma/space separated) into a deduped, order-preserving
-    tuple. Unknown names are an error: a typo must not silently leave new members unable to post."""
-    out: list[str] = []
-    for tok in re.split(r"[,\s]+", (raw or "").strip().lower()):
-        if not tok:
-            continue
-        if tok not in MEMBER_DEFAULT_SERVICES:
-            raise SystemExit(f"--member-default-roles: '{tok}' is not a service role "
-                             f"(allowed: {', '.join(MEMBER_DEFAULT_SERVICES)})")
-        if tok not in out:
-            out.append(tok)
-    return tuple(out)
-
-
 def _parse_web_locales(raw: str) -> tuple[str, ...]:
     """Parse a comma/space-separated --web-locales value into a deduped tuple,
     order-preserving. Empty => () => English-only."""
@@ -2414,7 +2386,6 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         cluster_domain=args.cluster_domain,
         source_mode=args.source_mode, source_dir=args.source_dir,
         web_locales=_parse_web_locales(args.web_locales),
-        member_default_roles=_parse_member_default_roles(getattr(args, "member_default_roles", "")),
         login_theme_css=login_theme_css,
         idp=args.idp, idp_issuer=args.idp_issuer,
         idp_client_id=args.idp_client_id, idp_jwks=args.idp_jwks,
@@ -2716,11 +2687,6 @@ def main(argv: list[str] | None = None) -> int:
                         "separated (e.g. de,fr,pt-BR). EMPTY (default) = English-"
                         "only: zero catalog files, zero catalog requests. English is "
                         "the source language and needs no catalog.")
-    p.add_argument("--member-default-roles", default="",
-                   help="service roles every NEW member receives on joining, comma-"
-                        "separated (forum,matrix,mastodon,games,mesh,owncast,tube,wiki). "
-                        "EMPTY (default) = off: an admin grants each role by hand. Never "
-                        "moderator or admin. The admin console can change it later.")
     p.add_argument("--login-primary", default="",
                    help="web login-theme primary colour (#RRGGBB). Derives the full "
                         "palette (core/theme.py) into HUG_THEME_CSS; the "
