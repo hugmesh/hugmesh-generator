@@ -99,4 +99,11 @@ for d in "$REPO"/specs-*/; do
   b="$(basename "$d")"
   if cat "$d"portage/package.use/* 2>/dev/null | grep -Eq '^net-fs/cifs-utils( .*)? -acl'; then echo "  PASS $b"; else echo "  FAIL $b (cifs-utils keeps acl -> pulls net-fs/samba)"; fail=1; fi
 done
+echo "=== L. every ARM board caps llvm/clang parallelism (silent OOM kill at ninja step 236) ==="
+for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/specs-orangepi5 "$REPO"/specs-orangepi-zero2 \
+         "$REPO"/specs-orangepi-zero2w "$REPO"/specs-orangepi-zero3 "$REPO"/specs-orangepi3-lts "$REPO"/specs-orangepi4-lts; do
+  b="$(basename "$d")"; pe="$d/portage/package.env/latest-tree-fixups"
+  if grep -q '^MAKEOPTS="-j2"' "$d/portage/env/lowmem-jobs.conf" 2>/dev/null \
+     && grep -q '^llvm-core/llvm  *lowmem-jobs.conf' "$pe" && grep -q '^llvm-core/clang  *lowmem-jobs.conf' "$pe"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

@@ -3,3 +3,5 @@
 dev-embedded/u-boot-tools openssl4-engine-stubs.conf
 sys-block/parted          no-buildpkg.conf
 media-fonts/noto       no-buildpkg.conf
+llvm-core/llvm   lowmem-jobs.conf
+llvm-core/clang  lowmem-jobs.conf
