@@ -943,6 +943,9 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_FLEET_ADMIN', true),  -- fleet-owner phone console (non-superadmin; owner+domain wall + entitlement in admin-bff)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_ADMIN',       true),  -- (admins superset — longer pattern wins, so pair explicitly)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_SUPERADMIN',  true),  -- (superadmins superset — longer pattern wins, so pair explicitly)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_MOD',        true),  -- add-member: moderators may create plain members (admin-bff limits the roles each caller may grant)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_ADMIN',      true),
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_SUPERADMIN', true),
   ('hugmesh-fe-gateway',  '/bff/admin/**',         'ROLE_ADMIN',     true),
   -- ── SUPERADMIN PLATFORM CONSOLE at the PUBLIC BROWSER DOOR (#244, ACCEPT) ──
   -- ⚠ #244 PREMISE CORRECTED — and unlike #329's, this correction HOLDS, which is
