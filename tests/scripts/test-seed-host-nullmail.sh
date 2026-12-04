@@ -112,10 +112,12 @@ for f in "$REPO"/build-*-stage4.sh; do
   b="$(basename "$f")"
   if awk '/^cross_emerge\(\) \{$/{f=1} f&&/^    unset MAKEOPTS$/{ok=1} f&&/^}$/{exit} END{exit !ok}' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
-echo "=== N. every ARM board restricts LLVM_TARGETS (no RISC-V/PowerPC/... backends on an ARM image) ==="
-for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/specs-orangepi5 "$REPO"/specs-orangepi-zero2 \
-         "$REPO"/specs-orangepi-zero2w "$REPO"/specs-orangepi-zero3 "$REPO"/specs-orangepi3-lts "$REPO"/specs-orangepi4-lts; do
-  b="$(basename "$d")"
-  if grep -Eq '^\*/\* LLVM_TARGETS: -\* AArch64( |$)' "$d/portage/package.use/llvm-targets" 2>/dev/null; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+echo "=== N. every ARM board un-forces the non-ARM LLVM backends (profile forces them; package.use cannot) ==="
+for f in "$REPO"/build-*-stage4.sh; do
+  case "$f" in *x86*) continue;; esac
+  b="$(basename "$f" -stage4.sh)"; b="${b#build-}"; d="$REPO/specs-$b"
+  if grep -q '^llvm-core/llvm .*-llvm_targets_RISCV' "$d/portage/profile/package.use.force" 2>/dev/null \
+     && grep -q '^cp "${SPECS_DIR}/portage/profile/package.use.force" "${SYSROOT}/etc/portage/profile/package.use.force/llvm-targets"' "$f" \
+     && [ ! -e "$d/portage/package.use/llvm-targets" ]; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
