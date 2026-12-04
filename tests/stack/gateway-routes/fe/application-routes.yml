@@ -665,18 +665,6 @@ spring:
               uri: http://hugmesh-be-gateway:8080
               predicates:
                 - Path=/v1/**
-            # A member's personal card, served at <name>.<domain>: a request for the ROOT path on a three-label host whose first
-            # label is not one of the platform's own service names goes to user-bff, which renders the card (public) or a
-            # "members only" page, or a plain 404 for a name nobody enabled. Every other path, the apex and every service host
-            # keep falling through to the Angular host below. Only GET reaches it (a card has no write path).
-            - id: personal-card
-              uri: http://hugmesh-user-bff-api:8080
-              predicates:
-                - Method=GET
-                - Path=/
-                - Header=Host, ^(?!(?:www|id|api|matrix|mastodon|forum|hs|assistant|admin|user|login|ai|headscale|scale|wiki|tube|games|play|mod|oauth)\.)[a-z0-9-]+\.[a-z0-9-]+\.[a-z]+(?::[0-9]+)?$
-              filters:
-                - SetPath=/bff/user/card/by-host
             - id: be-default
               uri: http://hugmesh-be-gateway:8080
               predicates:
