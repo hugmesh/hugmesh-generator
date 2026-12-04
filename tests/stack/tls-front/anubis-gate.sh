@@ -9,13 +9,12 @@
 #
 # HOW. default.conf stays the single source of the door's behaviour (themes, the domains list,
 # headscale, SSE, the per-request DNS re-resolve). This script derives the gated variant from it
-# at container start, with four changes and nothing else:
+# at container start, with three changes and nothing else:
 #   1. the proxied upstream becomes hugmesh-anubis:8923 (Anubis forwards to the fe-gateway);
 #   2. X-Real-IP becomes the visitor's address: CF-Connecting-IP when a Cloudflare tunnel sits in
 #      front, else the socket address. Anubis (USE_REMOTE_ADDRESS=false in the overlay) keys its
 #      challenge on X-Real-IP, and behind a tunnel the socket address is the tunnel for everyone;
-#   3. the assistant.<domain> block (Open WebUI) goes through its own gate, hugmesh-anubis-assistant, the same way;
-#   4. the hs.<domain> headscale server block is left alone: tailnet clients are not browsers.
+#   3. the hs.<domain> headscale server block is left alone: tailnet clients are not browsers.
 # It fails closed: if default.conf no longer has the lines it rewrites, the container does not
 # start, so a refactor cannot silently turn the gate off (tests/stack/test-anubis-front.sh pins it).
 set -eu
@@ -26,8 +25,6 @@ want() { grep -qF -- "$1" "$SRC" || { echo "anubis-gate: $SRC lost the line '$1'
 want 'set $fe_gateway hugmesh-fe-gateway;'
 want 'proxy_pass http://$fe_gateway:8080$request_uri;'
 want 'proxy_set_header X-Real-IP $remote_addr;'
-want 'set $assistant hugmesh-open-webui;'
-want 'proxy_pass http://$assistant:8080$request_uri;'
 
 {
   cat <<'MAP'
@@ -38,16 +35,13 @@ map $http_cf_connecting_ip $anubis_client_ip {
 }
 
 MAP
-  # The X-Real-IP rewrite applies to the platform server block (1st) and the assistant block (3rd); the
-  # headscale block (2nd) keeps the socket address. awk, not `sed 0,/re/`: busybox sed (the
+  # The X-Real-IP rewrite applies to the FIRST occurrence only (the platform server block); the
+  # headscale block below it keeps the socket address. awk, not `sed 0,/re/`: busybox sed (the
   # nginx alpine image) does not take that address form.
   sed -e 's|set \$fe_gateway hugmesh-fe-gateway;|set $fe_gateway hugmesh-anubis;|' \
-      -e 's|proxy_pass http://\$fe_gateway:8080\$request_uri;|proxy_pass http://$fe_gateway:8923$request_uri;|' \
-      -e 's|set \$assistant hugmesh-open-webui;|set $assistant hugmesh-anubis-assistant;|' \
-      -e 's|proxy_pass http://\$assistant:8080\$request_uri;|proxy_pass http://$assistant:8923$request_uri;|' "$SRC" |
-    awk '/^server *\{/ { blk++ }
-         index($0, "proxy_set_header X-Real-IP $remote_addr;") && (blk == 1 || blk == 3) {
-           sub(/proxy_set_header X-Real-IP \$remote_addr;/, "proxy_set_header X-Real-IP $anubis_client_ip;") }
+      -e 's|proxy_pass http://\$fe_gateway:8080\$request_uri;|proxy_pass http://$fe_gateway:8923$request_uri;|' "$SRC" |
+    awk '!done && index($0, "proxy_set_header X-Real-IP $remote_addr;") {
+           sub(/proxy_set_header X-Real-IP \$remote_addr;/, "proxy_set_header X-Real-IP $anubis_client_ip;"); done = 1 }
          { print }'
 } > "$OUT"
 

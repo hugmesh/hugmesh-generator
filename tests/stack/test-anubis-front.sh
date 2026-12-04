@@ -43,17 +43,10 @@ grep -qF 'set $fe_gateway hugmesh-anubis;' "${G}" && ok "upstream name is hugmes
 grep -qF 'hugmesh-fe-gateway' "${G}" && grep -F 'hugmesh-fe-gateway' "${G}" | grep -v '^\s*#' >/dev/null && bad "an uncommented hugmesh-fe-gateway upstream is still in the gated conf" || ok "no ungated fe-gateway upstream remains"
 grep -qF ':8080$request_uri;' <(awk '/server_name localhost;/{f=1} /server_name ~\^hs\\\./{f=0} f' "${G}") && bad "the platform server still has a :8080 proxy_pass" || ok "the platform server has no :8080 proxy_pass"
 grep -qE '^map \$http_cf_connecting_ip \$anubis_client_ip' "${G}" && ok "client address map is present" || bad "client address map is missing"
-[ "$(grep -cF 'proxy_set_header X-Real-IP $anubis_client_ip;' "${G}")" = 2 ] && ok "platform and assistant servers send the visitor address" || bad "X-Real-IP rewrite did not apply exactly once"
+[ "$(grep -cF 'proxy_set_header X-Real-IP $anubis_client_ip;' "${G}")" = 1 ] && ok "platform server sends the visitor address" || bad "X-Real-IP rewrite did not apply exactly once"
 [ "$(grep -cF 'proxy_set_header X-Real-IP $remote_addr;' "${G}")" = 1 ] && ok "headscale block keeps the socket address" || bad "headscale block was rewritten"
 grep -qF 'proxy_pass http://$headscale:8080$request_uri;' "${G}" && ok "headscale still proxies straight to headscale (not gated)" || bad "headscale upstream changed"
 
-# 3b) the assistant block goes through ITS gate, the headscale block stays direct
-grep -qF 'set $assistant hugmesh-anubis-assistant;' "${G}" && grep -qF 'proxy_pass http://$assistant:8923$request_uri;' "${G}" \
-  && ok "assistant host goes through hugmesh-anubis-assistant:8923" || bad "assistant host is not gated"
-! grep -qF 'hugmesh-open-webui' "${G}" && ok "no path reaches hugmesh-open-webui ungated" || bad "generated config still names hugmesh-open-webui"
-grep -qF 'set $headscale hugmesh-headscale;' "${G}" && ok "headscale block untouched" || bad "headscale block changed"
-awk '/^server *\{/{b++} b==2 && /X-Real-IP \$anubis_client_ip/{f=1} END{exit f}' "${G}" && ok "headscale keeps the socket address" || bad "headscale block was rewritten"
-grep -qF 'hugmesh-anubis-assistant:' "${OVERLAY}" && ok "overlay defines the assistant gate" || bad "overlay lacks hugmesh-anubis-assistant"
 # 4) fails closed
 sed 's|set \$fe_gateway hugmesh-fe-gateway;|set $fe_gateway renamed;|' "${CONF}" > "${T}/drift.conf"
 ANUBIS_GATE_SRC="${T}/drift.conf" ANUBIS_GATE_OUT="${T}/drift.out" ANUBIS_GATE_NO_EXEC=1 sh "${GATE}" >/dev/null 2>&1; rc=$?
@@ -63,7 +56,7 @@ ANUBIS_GATE_SRC="${T}/drift.conf" ANUBIS_GATE_OUT="${T}/drift.out" ANUBIS_GATE_N
 if command -v docker >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1 && docker image inspect nginx:1.27-alpine >/dev/null 2>&1; then
   mkdir -p "${T}/tls"; openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -keyout "${T}/tls/server.key" -out "${T}/tls/fullchain.crt" >/dev/null 2>&1
   if docker run --rm -v "${HERE}/tls-front:/etc/hugmesh-front:ro" -v "${T}/tls:/etc/hugmesh-tls:ro" -e ANUBIS_GATE_NO_EXEC=1 \
-       --add-host hugmesh-anubis:127.0.0.1 --add-host hugmesh-fe-gateway:127.0.0.1 --add-host hugmesh-headscale:127.0.0.1 --add-host hugmesh-anubis-assistant:127.0.0.1 --add-host hugmesh-open-webui:127.0.0.1 \
+       --add-host hugmesh-anubis:127.0.0.1 --add-host hugmesh-fe-gateway:127.0.0.1 --add-host hugmesh-headscale:127.0.0.1 \
        --entrypoint /bin/sh nginx:1.27-alpine -c 'sh /etc/hugmesh-front/anubis-gate.sh && nginx -t' >"${T}/nginx.log" 2>&1; then
     ok "nginx -t accepts the generated config (busybox sed/awk in the real image)"
   else bad "nginx -t rejected the generated config: $(tail -3 "${T}/nginx.log" | tr '\n' ' ')"; fi
