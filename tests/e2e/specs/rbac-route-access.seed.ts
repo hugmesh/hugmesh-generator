@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 178 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 110, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
-// Pattern shapes: literal 26, prefix-glob 150, segment-glob 2
+// Rows: 166 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 98, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
+// Pattern shapes: literal 26, prefix-glob 138, segment-glob 2
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -138,18 +138,6 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/**', role: 'ROLE_GAMES', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/**', role: 'ROLE_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-rpg-maker/**', role: 'ROLE_GAMES_PUBLISHER', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-rpg-maker/**', role: 'ROLE_GAMES_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-rpg-maker/**', role: 'ROLE_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-vn-maker/**', role: 'ROLE_GAMES_PUBLISHER', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-vn-maker/**', role: 'ROLE_GAMES_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games-vn-maker/**', role: 'ROLE_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/rpg/**', role: 'ROLE_GAMES_PUBLISHER', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/rpg/**', role: 'ROLE_GAMES_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/rpg/**', role: 'ROLE_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/vn/**', role: 'ROLE_GAMES_PUBLISHER', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/vn/**', role: 'ROLE_GAMES_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/api/vn/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/admin/games-services/**', role: 'ROLE_GAMES_SERVICES_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/admin/games-services/**', role: 'ROLE_GAMES_SERVICES_RUNNER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/public/announcements/**', role: 'PUBLIC', allow: true },
