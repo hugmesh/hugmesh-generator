@@ -1199,7 +1199,6 @@ def test_the_generators_own_tree_exports_clean_with_the_documented_exclusions():
     runner = oe.SubprocessRunner()
     bare = oe._prepare_repo(runner, oe.GENERATOR_REPO, cfg, rules, out, [])
     assert bare.banned == ["tests/cloud-deploy/test-cloud-deploy-driver.sh: AWS access key",
-                           "tests/scripts/test-local-ai-primer.sh: co-author trailer",
                            "tests/scripts/test-stack-clone-credential.sh: GitHub token",
                            "tests/scripts/test-stack-clone-credential.sh: GitHub fine-grained token"], \
         ("the generator's own banned markers changed: update generator-rename-map.json, "
@@ -1208,9 +1207,9 @@ def test_the_generators_own_tree_exports_clean_with_the_documented_exclusions():
         {}, oe.load_rename_map(os.path.join(FIXTURES, "generator-rename-map.json")))
     clean = oe._prepare_repo(runner, oe.GENERATOR_REPO, cfg, rules, out, [])
     assert clean.banned == [] and not clean.blocked, clean.banned
-    assert sum("excluded by the rename map" in x for x in clean.excluded) == 3
+    assert sum("excluded by the rename map" in x for x in clean.excluded) == 2
     doc = open(os.path.join(gen, "docs", "GOLIVE-ORG-EXPORT.md"), encoding="utf-8").read()
-    for rel in ("tests/cloud-deploy/test-cloud-deploy-driver.sh", "tests/scripts/test-local-ai-primer.sh",
+    for rel in ("tests/cloud-deploy/test-cloud-deploy-driver.sh",
                 "tests/scripts/test-stack-clone-credential.sh", "generator-rename-map.json"):
         assert rel in doc, f"docs/GOLIVE-ORG-EXPORT.md does not name {rel}"
     shutil.rmtree(out, ignore_errors=True)
