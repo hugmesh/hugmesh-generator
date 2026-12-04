@@ -563,6 +563,10 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- bounced to /home by the broad /_matrix/** ROLE_MATRIX rows, and an anonymous one must reach user-bff's readable
   -- "sign in to the site first" page). Every versioned redirect spelling is listed: PathPattern has no mid-pattern **.
   ('hugmesh-fe-gateway',  '/oauth/matrix/authorize',                                    'PUBLIC', true),
+  -- ASSISTANT SSO (the chat web app, Open WebUI): the app's browser hop to user-bff's authorize endpoint, which checks the
+  -- site session itself and answers an anonymous browser with a readable "sign in to the site first" page. PUBLIC for the
+  -- same reason as the Matrix hop above: without it a signed-in browser is bounced to /home?denied=... and never gets a code.
+  ('hugmesh-fe-gateway',  '/oauth/assistant/authorize',                                 'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/v3/login/sso/**',                          'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/r0/login/sso/**',                          'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/_matrix/client/unstable/login/sso/**',                    'PUBLIC', true),
@@ -939,6 +943,9 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_FLEET_ADMIN', true),  -- fleet-owner phone console (non-superadmin; owner+domain wall + entitlement in admin-bff)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_ADMIN',       true),  -- (admins superset — longer pattern wins, so pair explicitly)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_SUPERADMIN',  true),  -- (superadmins superset — longer pattern wins, so pair explicitly)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_MOD',        true),  -- add-member: moderators may create plain members (admin-bff limits the roles each caller may grant)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_ADMIN',      true),
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_SUPERADMIN', true),
   ('hugmesh-fe-gateway',  '/bff/admin/**',         'ROLE_ADMIN',     true),
   -- ── SUPERADMIN PLATFORM CONSOLE at the PUBLIC BROWSER DOOR (#244, ACCEPT) ──
   -- ⚠ #244 PREMISE CORRECTED — and unlike #329's, this correction HOLDS, which is

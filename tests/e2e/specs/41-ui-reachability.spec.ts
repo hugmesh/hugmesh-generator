@@ -19,7 +19,7 @@ const MASTODON_SECTIONS = ['home', 'local', 'public', 'explore', 'search', 'noti
   'favourites', 'bookmarks', 'lists'];
 
 const ACCOUNT_PAGES = ['profile', 'notifications', 'notification-preferences', 'preferences', 'cards',
-  'blocks', 'self-silence', 'recommend-instance-block', 'sessions', 'connected-apps'];
+  'blocks', 'self-silence', 'recommend-instance-block', 'sessions', 'connected-apps', 'assistant'];
 
 test.describe('41 — UI reachability (a page that exists must be linked)', () => {
   test('a Mastodon member sees every Mastodon section as a link', async ({ page }) => {

@@ -1,0 +1,77 @@
+# compose.open-webui.yaml — Open WebUI, the chat web app for the stack's Ollama server, behind its OWN compose
+# profile, DEFAULT-OFF:  `--profile open-webui`  (needs the `edge-ai-ollama` profile for models).
+#
+# Sign-in is the platform's: the app's own login form and sign-up are OFF, and the only way in is the single
+# sign-on provider in user-bff (/bff/user/assistant-sso/*). A person signs in to the SITE, opens the app, and is sent
+# to <site>/oauth/assistant/authorize, which hands the app a one-time code only to a signed-in member. Admins of the
+# site become admins of the app; everyone else is a plain user (the app's first-user-is-admin rule never applies,
+# because the role comes from the provider).
+#
+# It publishes 127.0.0.1:${OPEN_WEBUI_PORT:-3010} only. A public name for it is a separate decision (a hostname and a
+# tunnel/route), so nothing here opens it to the internet. The callback the provider will accept is exactly
+# ASSISTANT_SSO_REDIRECT_URI, which must equal OPEN_WEBUI_URL + /oauth/oidc/callback.
+#
+# Operator-supplied, never committed: OPEN_WEBUI_SECRET_KEY (session signing; the app makes its own if empty) and
+# ASSISTANT_SSO_CLIENT_SECRET (shared with user-bff; empty means nobody can sign in, because user-bff then stays dark).
+# They default to empty rather than being marked required, because compose interpolates every service of every file
+# even when its profile is off, and a required variable would break every `stack-up` that does not use this profile.
+name: hugmesh-local
+
+services:
+  hugmesh-open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.13.5
+    profiles: ["open-webui"]
+    restart: unless-stopped
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:${OPEN_WEBUI_PORT:-3010}:8080"
+    environment:
+      WEBUI_SECRET_KEY: ${OPEN_WEBUI_SECRET_KEY:-}
+      WEBUI_URL: ${OPEN_WEBUI_URL:-http://127.0.0.1:3010}
+      WEBUI_AUTH: "true"
+      # The environment is the configuration: without this the first boot saves its settings in the app's database and
+      # later changes here (including turning signup back OFF after seeding) are silently ignored.
+      ENABLE_PERSISTENT_CONFIG: "false"
+      # Off, always, once seeded: the signup endpoint returns a session, so leaving it on would bypass the provider.
+      # Only open-webui-seed-admin.sh asks for it on (OPEN_WEBUI_ENABLE_SIGNUP=true) for the first minutes of a new volume.
+      ENABLE_SIGNUP: ${OPEN_WEBUI_ENABLE_SIGNUP:-false}
+      ENABLE_LOGIN_FORM: ${OPEN_WEBUI_ENABLE_SIGNUP:-false}   # signup, password auth and the form are one seeding-only switch
+      ENABLE_PASSWORD_AUTH: ${OPEN_WEBUI_ENABLE_SIGNUP:-false}   # the signup route needs it too; same seeding-only switch
+      # the platform provider is the only way in
+      ENABLE_OAUTH_SIGNUP: "true"
+      OAUTH_MERGE_ACCOUNTS_BY_EMAIL: "false"
+      OAUTH_PROVIDER_NAME: Sign in with your mesh account
+      OPENID_PROVIDER_URL: http://hugmesh-user-bff-api:8080/bff/user/assistant-sso/openid-configuration
+      OAUTH_CLIENT_ID: ${ASSISTANT_SSO_CLIENT_ID:-app-open-webui}
+      OAUTH_CLIENT_SECRET: ${ASSISTANT_SSO_CLIENT_SECRET:-}
+      OPENID_REDIRECT_URI: ${ASSISTANT_SSO_REDIRECT_URI:-http://127.0.0.1:3010/oauth/oidc/callback}
+      OAUTH_SCOPES: openid profile email
+      OAUTH_CODE_CHALLENGE_METHOD: S256
+      ENABLE_OAUTH_ROLE_MANAGEMENT: "true"
+      OAUTH_ROLES_CLAIM: roles
+      OAUTH_ALLOWED_ROLES: user,admin
+      OAUTH_ADMIN_ROLES: admin
+      ENABLE_OAUTH_PERSISTENT_CONFIG: "false"
+      # models come from the stack's Ollama; nothing is fetched from the internet at runtime
+      OLLAMA_BASE_URL: http://hugmesh-ollama:11434
+      # Every member may use every model, as on the native Assistant page; without this the app hides models from non-admins.
+      BYPASS_MODEL_ACCESS_CONTROL: "true"
+      ENABLE_OPENAI_API: "false"
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: nomic-embed-text
+      ENABLE_VERSION_UPDATE_CHECK: "false"
+      ANONYMIZED_TELEMETRY: "false"
+      DO_NOT_TRACK: "true"
+      SCARF_NO_ANALYTICS: "true"
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - open-webui-data:/app/backend/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+volumes:
+  open-webui-data:

@@ -1287,7 +1287,7 @@ if len(sys.argv) > 2 and os.path.isfile(sys.argv[2]):
 # exists to make impossible.
 # ── the runbook's quoted ROW COUNTS, read back against the replayed seed ─────────
 # The `verify` / `floor` blocks above are RUN, but the sentences that quote what they
-# return ("(16 rows)", "16 flipped, 17 carrying the floor") sit in §9 and the header,
+# return ("(19 rows)", "19 flipped, 20 carrying the floor") sit in §9 and the header,
 # away from the marker, and were pure prose. Decision 80b took the flip from 10 rows to
 # 14 (floor 11 -> 15) and §9 C3 / phase F / the 2026-10-14 header kept saying 10 and 11,
 # so an operator running the checklist's own C3 would see `(14 rows)` against a promise
@@ -2949,19 +2949,19 @@ s = s.replace(a, "", 1)'
 # (14 / 15: before the two /bff/tube/admin/... rows of 2026-10-15) or deletes the
 # sentence: both must move DOC_COUNT_BAD.
 nd "the §9 C3 expectation reverts to (14 rows) for verify (a correct cluster would read as a failed seed)" DOC_COUNT_BAD 0 \
-   'a = "Expect `(16 rows)` for `verify`"
+   'a = "Expect `(19 rows)` for `verify`"
 anchor(a)
 s = s.replace(a, "Expect `(14 rows)` for `verify`", 1)'
 nd "the phase F floor count reverts to (15 rows)" DOC_COUNT_BAD 0 \
-   'a = "block (still `(17 rows)`"
+   'a = "block (still `(20 rows)`"
 anchor(a)
 s = s.replace(a, "block (still `(15 rows)`", 1)'
 nd "the header's flipped + deny count reverts to 14 + 1" DOC_COUNT_BAD 0 \
-   'a = "(16 flipped + 1 deny row"
+   'a = "(19 flipped + 1 deny row"
 anchor(a)
 s = s.replace(a, "(14 flipped + 1 deny row", 1)'
 nd "the §9 C3 sentence is reworded so its counts are no longer read (a vanished claim is reported, not skipped)" DOC_COUNT_BAD 0 \
-   'a = "seeded rules are what §1.2 says** — 16 flipped, 17 carrying the floor."
+   'a = "seeded rules are what §1.2 says** — 19 flipped, 20 carrying the floor."
 anchor(a)
 s = s.replace(a, "seeded rules are what section 1.2 says** — see below.", 1)'
 
