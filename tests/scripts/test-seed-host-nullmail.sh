@@ -112,4 +112,10 @@ for f in "$REPO"/build-*-stage4.sh; do
   b="$(basename "$f")"
   if awk '/^cross_emerge\(\) \{$/{f=1} f&&/^    unset MAKEOPTS$/{ok=1} f&&/^}$/{exit} END{exit !ok}' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
+echo "=== N. every ARM board restricts LLVM_TARGETS (no RISC-V/PowerPC/... backends on an ARM image) ==="
+for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/specs-orangepi5 "$REPO"/specs-orangepi-zero2 \
+         "$REPO"/specs-orangepi-zero2w "$REPO"/specs-orangepi-zero3 "$REPO"/specs-orangepi3-lts "$REPO"/specs-orangepi4-lts; do
+  b="$(basename "$d")"
+  if grep -Eq '^\*/\* LLVM_TARGETS: -\* AArch64( |$)' "$d/portage/package.use/llvm-targets" 2>/dev/null; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
