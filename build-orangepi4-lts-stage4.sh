@@ -2312,6 +2312,11 @@ fi
 info "Profile: ${PROFILE_PATH}"
 
 cross_emerge() {
+    # The builder image exports MAKEOPTS=-j4 (Dockerfile.build). An exported MAKEOPTS beats
+    # package.env, so the per-package caps (env/lowmem-jobs.conf for llvm/clang) never applied
+    # and cc1plus was OOM-killed. Unset it: make.conf's MAKEOPTS (rendered from JOBS) stays the
+    # default and package.env can override it. Same rule as the x86 builder.
+    unset MAKEOPTS
     mkdir -p "${BUILD_ROOT}/log" "${BUILD_ROOT}/edb" "${BUILD_ROOT}/tmp"
     ROOT="${SYSROOT}" SYSROOT="${SYSROOT}" PORTAGE_CONFIGROOT="${SYSROOT}" \
     EMERGE_LOG_DIR="${BUILD_ROOT}/log" PORTAGE_DEPCACHEDIR="${BUILD_ROOT}/edb" \
