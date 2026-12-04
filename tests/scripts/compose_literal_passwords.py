@@ -33,10 +33,6 @@ import sys
 ALLOW_NAMES = {
     # A feature flag (true/false) for user-bff's anonymous forgot-password flow.
     "CASDOOR_PASSWORD_RESET_ENABLED": "boolean feature flag, not a credential",
-    # Open WebUI (compose.open-webui.yaml): a feature flag that switches the app's password sign-in on or off.
-    "ENABLE_PASSWORD_AUTH": "boolean feature flag, not a credential",
-    # Open WebUI: the name merely CONTAINS "PASS" (BY-PASS); it lets every member use every model.
-    "BYPASS_MODEL_ACCESS_CONTROL": "boolean feature flag, not a credential",
 }
 
 NAME = r"[A-Za-z0-9_.-]*(?:PASS|PWD)[A-Za-z0-9_.-]*"

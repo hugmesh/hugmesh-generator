@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 166 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 98, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
-// Pattern shapes: literal 26, prefix-glob 138, segment-glob 2
+// Rows: 162 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 94, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
+// Pattern shapes: literal 25, prefix-glob 135, segment-glob 2
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -120,7 +120,6 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_fragments/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/login/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/oauth/matrix/authorize', role: 'PUBLIC', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/oauth/assistant/authorize', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/v3/login/sso/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/r0/login/sso/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/_matrix/client/unstable/login/sso/**', role: 'PUBLIC', allow: true },
@@ -152,9 +151,6 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/phone-fleet/**', role: 'ROLE_FLEET_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/phone-fleet/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/phone-fleet/**', role: 'ROLE_SUPERADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/members/**', role: 'ROLE_MOD', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/members/**', role: 'ROLE_ADMIN', allow: true },
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/members/**', role: 'ROLE_SUPERADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/admin/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/superadmin/**', role: 'ROLE_SUPERADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/mod/**', role: 'ROLE_MOD', allow: true },
