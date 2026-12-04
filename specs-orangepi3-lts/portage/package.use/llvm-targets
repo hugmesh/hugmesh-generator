@@ -1,0 +1,7 @@
+# LLVM defaults to every backend the profile enables (RISC-V, PowerPC, Hexagon, ...). None of
+# them is used on an ARM image: mesa's llvmpipe needs AArch64 (+ARM), AMDGPU covers Radeon
+# GPUs, BPF is for the kernel tooling. Building them all made lib/Target/RISCV/GISel/
+# RISCVInstructionSelector.cpp the largest single translation unit, which the kernel OOM-killed
+# (cc1plus "Killed") even at -j2 on a shared builder host, and roughly doubled the llvm build
+# time. Restricting the targets removes that file and shortens every llvm/clang build.
+*/* LLVM_TARGETS: -* AArch64 AMDGPU ARM BPF

@@ -1,9 +1,0 @@
-# LLVM's profile FORCES every LLVM_TARGETS backend on for llvm-core/llvm (the flags print in
-# parentheses in `emerge -pv`), so a package.use LLVM_TARGETS line is silently ignored. Un-force
-# the backends an ARM image never uses: this layer is stacked after the Gentoo profile, so it
-# wins. Left on: AArch64 (mesa llvmpipe + the target itself), ARM, AMDGPU (Radeon GPUs), BPF.
-# Why: lib/Target/RISCV/GISel/RISCVInstructionSelector.cpp, the largest translation unit of an
-# all-targets build, was OOM-killed (cc1plus "Killed") even at -j2 on a shared builder host, and
-# the extra backends roughly double the llvm/clang build time. Verified with a cross
-# `emerge -pv llvm-core/llvm`: LLVM_TARGETS="(AArch64) (AMDGPU) (ARM) (BPF) -AVR -Hexagon ...".
-llvm-core/llvm -llvm_targets_AVR -llvm_targets_Hexagon -llvm_targets_Lanai -llvm_targets_LoongArch -llvm_targets_MSP430 -llvm_targets_Mips -llvm_targets_NVPTX -llvm_targets_PowerPC -llvm_targets_RISCV -llvm_targets_SPIRV -llvm_targets_Sparc -llvm_targets_SystemZ -llvm_targets_VE -llvm_targets_WebAssembly -llvm_targets_X86 -llvm_targets_XCore

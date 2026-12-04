@@ -1812,9 +1812,6 @@ PROFILE_PATH="$(sed 's/^gentoo://' "${SPECS_DIR}/portage/profile/parent" | tr -d
 [ -d "${GENTOO_REPO}/profiles/${PROFILE_PATH}" ] || { err "profile not found: ${GENTOO_REPO}/profiles/${PROFILE_PATH}"; exit 1; }
 ln -sfn "${GENTOO_REPO}/profiles/${PROFILE_PATH}" "${SYSROOT}/etc/portage/make.profile"
 cp "${SPECS_DIR}/portage/profile/use.mask"          "${SYSROOT}/etc/portage/profile/use.mask"
-# Un-force the LLVM backends an ARM image never uses (see specs-*/portage/profile/package.use.force).
-mkdir -p "${SYSROOT}/etc/portage/profile/package.use.force"
-cp "${SPECS_DIR}/portage/profile/package.use.force" "${SYSROOT}/etc/portage/profile/package.use.force/llvm-targets"
 # package.provided: skip Rust-based packages that can't cross-compile to aarch64
 # without the aarch64-unknown-linux-gnu stdlib target (absent from system rust).
 [ -f "${SPECS_DIR}/portage/profile/package.provided" ] && \
