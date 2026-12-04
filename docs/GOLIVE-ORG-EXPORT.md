@@ -171,19 +171,21 @@ globs drop files from the snapshot altogether — what a banned-marker refusal p
 at when the marker is an example token in a test script. A glob written
 `<repo>:<glob>` applies to one source repository; a bare glob to every one.
 
-### The generator's own tree needs two exclusions
+### The generator's own tree needs three exclusions
 
-The generator is exported by default (`include_generator`), and its own tree holds two
+The generator is exported by default (`include_generator`), and its own tree holds three
 test fixtures the banned-marker scan refuses — correctly, they look exactly like
 secrets: a fake AWS key in `tests/cloud-deploy/test-cloud-deploy-driver.sh` and, in
 `tests/scripts/test-stack-clone-credential.sh`, a fake fine-grained token and a fake
-`gho_` token. Without an
+`gho_` token, and a planted co-author line (the check that the primer refuses attribution text) in
+`tests/scripts/test-local-ai-primer.sh`. Without an
 exclusion every plan that includes the generator is `refused: banned marker` for it.
 The ready-made map `studio/tests/fixtures/org_export/generator-rename-map.json` drops
-exactly those two files:
+exactly those three files:
 
 ```json
 { "exclude": [ "hugmesh-generator:tests/cloud-deploy/test-cloud-deploy-driver.sh",
+               "hugmesh-generator:tests/scripts/test-local-ai-primer.sh",
                "hugmesh-generator:tests/scripts/test-stack-clone-credential.sh" ] }
 ```
 
