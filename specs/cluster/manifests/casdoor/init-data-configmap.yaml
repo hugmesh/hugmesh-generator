@@ -280,6 +280,7 @@ data:
         { "owner": "hugmesh", "name": "ROLE_MASTODON_EXTERNAL_CLIENT", "displayName": "Mastodon external client", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_GAMES",       "displayName": "Games Member",          "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_GAMES_ADMIN", "displayName": "Games Namespace Admin", "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_GAMES_PUBLISHER", "displayName": "Games Publisher (RPG / VN makers)", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_GAMES_SERVICES",        "displayName": "Games App-Store Access", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_GAMES_SERVICES_ADMIN",  "displayName": "Games App-Store Admin",  "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_GAMES_SERVICES_RUNNER", "displayName": "Games App-Store Runner", "users": [], "roles": [], "domains": [], "isEnabled": true },
