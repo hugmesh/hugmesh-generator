@@ -29,7 +29,7 @@ that.** Seeding the `mfa_required` rules (below) is inert until *you* flip a fla
 > and the cluster still ships `false` deliberately.
 >
 > **Re-measured 2026-10-14 on `main` (c0c46601).** Nothing code-side is left to land:
-> the chart block, the rendered env, the `mfa_required` rows (19 flipped + 1 deny row
+> the chart block, the rendered env, the `mfa_required` rows (16 flipped + 1 deny row
 > carrying the floor; `main` at that commit had 10 + 1, the four per-service
 > console rows of decision 80b take it to 14 + 1, and the two tube admin rows of
 > 2026-10-15 to 16 + 1) and the posture gates are
@@ -139,7 +139,7 @@ The final `OR` is the **per-domain arm** (issue #47 × the casdoor-choice
 schema): list a `url_pattern` in its `IN (…)` and every **domain-scoped** row
 carrying it gets the same re-apply convergence the two blanket prefixes get.
 It is **empty today** — the empty-string element matches no pattern, so the
-flip set is exactly the 19 rows below — and §1.2a explains when (and when not)
+flip set is exactly the 16 rows below — and §1.2a explains when (and when not)
 to widen it.
 
 The `/bff/admin…` and `/bff/superadmin…` arms are the two original prefixes; the
@@ -148,7 +148,7 @@ shape** added by operator decision 80b = B (hugmesh-generator#329, 2026-09-23). 
 spans any characters, `/` included, so a later `/bff/<service>/admin/…` row is
 picked up with no edit to the `UPDATE`.
 
-That flips **19 rows** (as of this writing; the last three are the add-member rows `/bff/admin/members/**` for MOD, ADMIN and SUPERADMIN) across three gateways:
+That flips **16 rows** (as of this writing) across three gateways:
 
 | gateway | url_pattern | role |
 |---|---|---|
@@ -675,7 +675,7 @@ today** — steps 6–7 were gated on the companion change from §0, which has m
     ORDER BY 1, 2, 3;
    ```
 
-   Expect the 19 rows in §1.2 at `true` — and read what this query does **not**
+   Expect the 16 rows in §1.2 at `true` — and read what this query does **not**
    show you before you act on it. The `allow = true` clause is not cosmetic: it is
    the **same predicate the flip `UPDATE` uses**, so this query and that `UPDATE`
    agree on scope by construction rather than by coincidence. Since 2026-09-17 that
@@ -699,7 +699,7 @@ today** — steps 6–7 were gated on the companion change from §0, which has m
     ORDER BY allow, 1, 2, 3;
    ```
 
-   Expect **20** rows: the 19 above at `allow = true`, plus the one `allow = false`
+   Expect **17** rows: the 16 above at `allow = true`, plus the one `allow = false`
    row in the table below. That row **keeps** the floor over its whole subtree
    rather than removing it, because the gateway computes the privileged step-up
    floor with `GatewayRouteAccessService.isMfaRequiredSurface()` — longest matching
@@ -756,7 +756,7 @@ today** — steps 6–7 were gated on the companion change from §0, which has m
     ORDER BY mfa_required, 1, 2, 3;
    ```
 
-   Expect **22** rows: the 19 at `true`, then the 3 §1.2a exclusions at `false`.
+   Expect **19** rows: the 16 at `true`, then the 3 §1.2a exclusions at `false`.
    ⚠ Do **not** use `LIKE '/bff/%admin%'` for this — an earlier revision of this
    runbook said that form "also returns the six §1.2a rows". It does not: it
    returns **none** of the three that remain (and returned only four of the then
@@ -1345,7 +1345,7 @@ domain, and never `localhost`), `true` on the third, and `0` from the grep (the 
 guard's banner, §4.3 — absence is only meaningful if that image carries the guard; the
 trailing `|| true` is there because `grep -c` exits 1 when the count is 0).
 
-**C3. The seeded rules are what §1.2 says** — 19 flipped, 20 carrying the floor. Run
+**C3. The seeded rules are what §1.2 says** — 16 flipped, 17 carrying the floor. Run
 the two runbook blocks, unmodified, against the route-access database
 (`deploy/route-access-db`, namespace `hugmesh-pki`, database and owner role
 `gateway`, password from the pod's own `POSTGRES_PASSWORD`, per
@@ -1359,7 +1359,7 @@ $ for b in verify floor; do
   done
 ```
 
-Expect `(19 rows)` for `verify`, all `mfa_required = t`, and `(20 rows)` for `floor`
+Expect `(16 rows)` for `verify`, all `mfa_required = t`, and `(17 rows)` for `floor`
 (the extra one is the `allow = f` games-services row, §3 step 4). If the cluster was
 upgraded in place and these come back short, re-apply `20-schema.sql` (§3 step 4);
 do **not** hand-edit rows (§5).
@@ -1587,7 +1587,7 @@ read from the manifests only.
 
 ### Phase F — after each flip
 
-Re-run phase B, the C3 `floor` block (still `(20 rows)` — a flip must not move data),
+Re-run phase B, the C3 `floor` block (still `(17 rows)` — a flip must not move data),
 and the C5/C5b/C6 queries. Watch the four gateways' logs for a burst of `403` /
 `X-Route-Denied` from principals you did not expect; each is either an operator who
 missed C6 or a caller the §2.4 census did not know about.
