@@ -636,12 +636,12 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_GAMES',     true),  -- games remote + member screens floor (games-access)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_ADMIN',     true),  -- (admins superset)
   -- RPG and visual-novel makers (publisher tools): the editor apps and their side-service APIs.
-  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_GAMES_PUBLISHER', true),
-  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_GAMES_ADMIN', true),
-  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_ADMIN', true),
-  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_GAMES_PUBLISHER', true),
-  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_GAMES_ADMIN', true),
-  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_ADMIN', true),
   ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_PUBLISHER', true),
   ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_ADMIN', true),
   ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_ADMIN', true),

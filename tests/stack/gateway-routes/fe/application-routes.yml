@@ -473,14 +473,14 @@ spring:
               uri: http://hugmesh-vn-builder:8080
               predicates:
                 - Path=/api/vn/**
-            - id: rpg-maker
+            - id: games-rpg-maker
               uri: http://hugmesh-rpg-maker:8080
               predicates:
-                - Path=/rpg-maker/**
-            - id: vn-maker
+                - Path=/games-rpg-maker/**
+            - id: games-vn-maker
               uri: http://hugmesh-vn-maker:8080
               predicates:
-                - Path=/vn-maker/**
+                - Path=/games-vn-maker/**
             # DB-hosted module-federation FRAGMENT bundles (static fleet).
             #
             # TARGETS THE WEB HALF, NOT THE SYNC APP. This route used to read
