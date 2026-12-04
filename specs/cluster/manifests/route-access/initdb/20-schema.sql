@@ -635,6 +635,19 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_ADMIN',     true),  -- (admins superset)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_GAMES',     true),  -- games remote + member screens floor (games-access)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_ADMIN',     true),  -- (admins superset)
+  -- RPG and visual-novel makers (publisher tools): the editor apps and their side-service APIs.
+  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/rpg-maker/**',          'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/vn-maker/**',           'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_ADMIN', true),
   -- GAMES APP-STORE operator UI (the admin-ui federated remote at /admin/games-services,
   -- PR8). Keyed on the DERIVED ROLE_GAMES_SERVICES_ADMIN ONLY (= ROLE_GAMES_SERVICES ∩
   -- (ROLE_ADMIN ∪ ROLE_MOD)), so a single role is default-deny — the one allow row
