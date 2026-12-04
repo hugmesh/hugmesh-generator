@@ -461,6 +461,26 @@ spring:
                 - Path=/games/**
               filters:
                 - StripPrefix=1
+            # The RPG and visual-novel makers (publisher tools; `games` profile, compose.games.yaml). Each is an
+            # editor app served at /<kind>-maker/ (built with that base href, so NO prefix strip) that calls its own
+            # side service on the same origin at /api/<kind>/** (no strip: the service serves exactly that path).
+            # Route-access rows: ROLE_GAMES_PUBLISHER | ROLE_GAMES_ADMIN | ROLE_ADMIN.
+            - id: rpg-builder-api
+              uri: http://hugmesh-rpg-builder:8080
+              predicates:
+                - Path=/api/rpg/**
+            - id: vn-builder-api
+              uri: http://hugmesh-vn-builder:8080
+              predicates:
+                - Path=/api/vn/**
+            - id: games-rpg-maker
+              uri: http://hugmesh-rpg-maker:8080
+              predicates:
+                - Path=/games-rpg-maker/**
+            - id: games-vn-maker
+              uri: http://hugmesh-vn-maker:8080
+              predicates:
+                - Path=/games-vn-maker/**
             # DB-hosted module-federation FRAGMENT bundles (static fleet).
             #
             # TARGETS THE WEB HALF, NOT THE SYNC APP. This route used to read
