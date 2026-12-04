@@ -4448,11 +4448,6 @@ configure_root_login "${SYSROOT}"
 info "Profile: ${PROFILE_PATH}"
 
 cross_emerge() {
-    # The builder image exports MAKEOPTS=-j4 (Dockerfile.build). An exported MAKEOPTS beats
-    # package.env, so the per-package caps (env/lowmem-jobs.conf for llvm/clang) never applied
-    # and cc1plus was OOM-killed. Unset it: make.conf's MAKEOPTS (rendered from JOBS) stays the
-    # default and package.env can override it. Same rule as the x86 builder.
-    unset MAKEOPTS
     # Keep emerge's log + dependency-metadata cache inside the work dir instead
     # of the host's /var/log + /var/cache/edb (which are root-owned). Still needs
     # to run as root: portage merges into the sysroot vdb and writes host caches.

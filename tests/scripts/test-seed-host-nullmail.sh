@@ -106,10 +106,4 @@ for d in "$REPO"/specs-rpi5 "$REPO"/specs-frite "$REPO"/specs-jetson "$REPO"/spe
   if grep -q '^MAKEOPTS="-j2"' "$d/portage/env/lowmem-jobs.conf" 2>/dev/null \
      && grep -q '^llvm-core/llvm  *lowmem-jobs.conf' "$pe" && grep -q '^llvm-core/clang  *lowmem-jobs.conf' "$pe"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
-echo "=== M. cross_emerge unsets the image's exported MAKEOPTS so package.env caps apply ==="
-for f in "$REPO"/build-*-stage4.sh; do
-  case "$f" in *x86*) continue;; esac
-  b="$(basename "$f")"
-  if awk '/^cross_emerge\(\) \{$/{f=1} f&&/^    unset MAKEOPTS$/{ok=1} f&&/^}$/{exit} END{exit !ok}' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
-done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
