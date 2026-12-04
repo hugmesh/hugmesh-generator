@@ -207,6 +207,9 @@ services:
     image: cassandra:5
     environment: { CASSANDRA_CLUSTER_NAME: HugMeshGatewayCluster, CASSANDRA_DC: dc1, MAX_HEAP_SIZE: 512M, HEAP_NEWSIZE: 128M }
     volumes: [cassandra:/var/lib/cassandra]
+    # earlyoom (host) SIGTERMs the biggest-OOM-score process when RAM and swap run low; Cassandra's JVM was that process,
+    # which dropped every gateway that needs it. A strongly negative score makes it the last choice.
+    oom_score_adj: -900
     healthcheck: { test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' || exit 1"], interval: 10s, retries: 30, start_period: 60s }
 
   # ── Mastodon: web + sidekiq + streaming + Postgres + (mandatory) Redis ──
