@@ -1279,6 +1279,8 @@ services:
       # Sign-in for the assistant's chat web app (Open WebUI, profile open-webui). DARK unless ASSISTANT_SSO_ENABLED=true
       # AND the app's callback URL, the site's public URL, a client secret and a 32+ character signing key are given.
       APP_ASSISTANT_SSO_ENABLED: ${ASSISTANT_SSO_ENABLED:-false}
+      # true: only holders of ROLE_ASSISTANT (and administrators) may use the assistant; false: any signed-in member.
+      APP_ASSISTANT_SSO_REQUIRE_ROLE: ${ASSISTANT_SSO_REQUIRE_ROLE:-false}
       APP_ASSISTANT_SSO_REDIRECT_URI: ${ASSISTANT_SSO_REDIRECT_URI:-}
       APP_ASSISTANT_SSO_PUBLIC_URL: ${ASSISTANT_SSO_PUBLIC_URL:-}
       APP_ASSISTANT_SSO_CLIENT_SECRET: ${ASSISTANT_SSO_CLIENT_SECRET:-}
