@@ -14,16 +14,23 @@ name: hugmesh-local
 
 services:
   tuwunel:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-db:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-redis:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-web:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-sidekiq:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-streaming:
+    restart: unless-stopped
     profiles: ["social"]
   mastodon-front:
+    restart: unless-stopped
     profiles: ["social"]

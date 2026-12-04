@@ -24,6 +24,7 @@ name: hugmesh-local
 
 services:
   hugmesh-edge-ai-tts:
+    restart: unless-stopped
     platform: linux/amd64
     profiles: ["edge-ai-tts"]
     build:
