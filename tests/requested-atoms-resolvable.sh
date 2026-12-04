@@ -456,7 +456,7 @@ echo "-- G) net-fs/cifs-utils must not drag net-fs/samba into a CROSS build --"
 # open finding, not a silent pass). A board in it that gains the pin must be
 # moved out (FAIL until it is), and a board NOT in it that requests cifs-utils
 # with acl on FAILS, so the exposure can shrink but never grow.
-CIFS_UNMEASURED=(orangepi-zero2 orangepi-zero2w orangepi-zero3 orangepi3-lts orangepi4-lts orangepi5)
+CIFS_UNMEASURED=()
 
 # Is <cat/pn> requested by any of the spec's packages*.list, in ANY spelling
 # (operator+version, :slot, [use], ::repo, indentation, an inline comment)? Uses
@@ -516,7 +516,10 @@ done
 echo "-- G') negative controls: the cifs-utils/samba verdict (synthesised specs) --"
 # A green real tree only exercises the verdicts the boards happen to produce
 # today, so each verdict and each request spelling is proven on a synthesised
-# spec. 'ncboard' is not in CIFS_UNMEASURED; orangepi5 is.
+# spec. 'ncboard' is not in CIFS_UNMEASURED; orangepi5 is (for these controls only: the real list is empty now
+# that every board pins -acl, so the controls borrow it and restore it below).
+CIFS_UNMEASURED_REAL=("${CIFS_UNMEASURED[@]}")
+CIFS_UNMEASURED=(orangepi5)
 # <want> <label> <plat> <list-file> <list-body> [<package.use file> <body>]...
 gc_expect() {
   local want="$1" label="$2" plat="$3" d out
@@ -541,6 +544,7 @@ gc_expect NA         "comment-only mention"                                  ncb
 gc_expect NA         "a name that only shares a prefix"                      ncboard   packages.list         'net-fs/cifs-utils-extras'
 gc_expect UNMEASURED "acl on, board in CIFS_UNMEASURED"                      orangepi5 packages.list         'net-fs/cifs-utils'
 gc_expect STALE      "pinned, board still in CIFS_UNMEASURED"                orangepi5 packages.list         'net-fs/cifs-utils' cifs 'net-fs/cifs-utils -acl -ads'
+CIFS_UNMEASURED=("${CIFS_UNMEASURED_REAL[@]}")
 # Each verdict must land in the right bucket: a FAIL, a PASS, or a NOTE that is
 # neither (subshells, so these probes leave the suite's own counters alone).
 for probe in "ACLON:0 1" "STALE|cifs:0 1" "UNMEASURED:0 0" "PINNED|cifs:1 0" "NA:1 0" "bogus:0 1"; do
