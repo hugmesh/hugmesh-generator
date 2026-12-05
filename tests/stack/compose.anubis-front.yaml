@@ -3,6 +3,7 @@
 # it is byte-identical. See tests/stack/tls-front/anubis-gate.sh for what changes and why.
 services:
   hugmesh-https-front:
+    restart: unless-stopped
     # !override, not a merge: compose appends volume lists, which would keep the base file's
     # `./tls-front/default.conf:/etc/nginx/conf.d/default.conf` mount and leave the ungated config in
     # force (the gate script cannot write over a read-only bind).
@@ -16,6 +17,7 @@ services:
     depends_on:
       hugmesh-anubis: { condition: service_started }
   hugmesh-anubis:
+    restart: unless-stopped
     environment:
       # Behind the TLS front the socket address is the front, not the visitor: take the address
       # nginx puts in X-Real-IP (see anubis-gate.sh). The plain :8923 publish is still reachable on

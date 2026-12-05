@@ -30,6 +30,7 @@ services:
     restart: unless-stopped
 
   mastodon-sidekiq:
+    restart: unless-stopped
     network_mode: "service:hugmesh-egress-vpn"
     depends_on:
       hugmesh-egress-vpn:
