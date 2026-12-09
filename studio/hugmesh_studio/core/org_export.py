@@ -1749,6 +1749,17 @@ def _maven_settings(workdir: str) -> tuple[str, str]:
     return "settings.xml", ""
 
 
+def _is_rename_redirect(info: dict, rp: RepoPlan) -> bool:
+    """``gh repo view`` FOLLOWS GitHub's rename redirects: asking for ``org/new-name`` of a
+    repository that was once called that answers with the repository it is NOW called,
+    exit 0. The answer's ``name`` then differs from the one asked for. That is not the
+    target: pushing to it would write into the renamed repository, and treating it as
+    'exists' would stop the export from ever creating the real one. GitHub drops the
+    redirect when a new repository takes the old name, so a redirect counts as free."""
+    name = str((info or {}).get("name") or "")
+    return bool(name) and name.lower() != rp.target.lower()
+
+
 def _probe(runner: Runner, rp: RepoPlan, cfg: ExportConfig) -> None:
     """Ask ``gh`` whether the target exists and is empty; decide the action word.
     A probe that fails (no gh, no login, no network) leaves the decision to apply,
@@ -1770,6 +1781,12 @@ def _probe(runner: Runner, rp: RepoPlan, cfg: ExportConfig) -> None:
         info = json.loads(r.text or "{}")
     except ValueError:
         info = {}
+    if _is_rename_redirect(info, rp):
+        rp.action = "create"
+        rp.notes.append(f"{rp.target_full} is only a GitHub rename redirect to "
+                        f"{rp.org}/{info.get('name')}: a new repository is created under the "
+                        "new name and the old one is left untouched")
+        return
     if info.get("isEmpty"):
         rp.action = "update (empty repository)"
     elif cfg.update == UPDATE_BRANCH:
@@ -2100,9 +2117,15 @@ def _send(runner, calls, rp: RepoPlan, cfg: ExportConfig, stamp: str,
     # does the target exist? (gh repo view; a missing one is created, private by default)
     view = _run_checked(runner, calls, ["gh", "repo", "view", rp.target_full, "--json",
                                         "name,isEmpty"], timeout=60)
-    if view.returncode != 0:
+    try:
+        view_info = json.loads(view.text or "{}") if view.returncode == 0 else {}
+    except ValueError:
+        view_info = {}
+    redirected = view.returncode == 0 and _is_rename_redirect(view_info, rp)
+    if view.returncode != 0 or redirected:
         if not create_missing:
-            res.skipped = f"gh repo view failed: {view.err.strip()[:160]}"
+            res.skipped = (f"{rp.target_full} is a rename redirect to {view_info.get('name')}, not a repository"
+                           if redirected else f"gh repo view failed: {view.err.strip()[:160]}")
             return res
         r = _run_checked(runner, calls, ["gh", "repo", "create", rp.target_full,
                                          f"--{cfg.visibility}", "--description",
@@ -2124,7 +2147,8 @@ def _send(runner, calls, rp: RepoPlan, cfg: ExportConfig, stamp: str,
     branches = [ln.split("\t", 1)[1].removeprefix("refs/heads/")
                 for ln in heads.text.splitlines() if "\t" in ln]
     try:
-        info = json.loads(view.text or "{}") if view.returncode == 0 else {}
+        # a redirect's reply describes the OLD repository, not the one just created
+        info = json.loads(view.text or "{}") if view.returncode == 0 and not redirected else {}
     except ValueError:
         info = {}
     if "main" in branches:

@@ -3001,3 +3001,43 @@ def test_the_commit_walk_refuses_a_commit_with_a_parent():
     commit, _t, _b, objects = _one_file_commit(b"hi\n", parent="1" * 40)
     with pytest.raises(RuntimeError, match="has a parent"):
         oe._scan_commit(commit, objects, "t")
+
+
+def test_a_github_rename_redirect_is_not_an_existing_target(world):
+    """``gh repo view org/new-name`` FOLLOWS a rename redirect: for a repository once called
+    ``new-name`` it answers exit 0 with the repository's CURRENT name. Read as 'exists', the
+    plan said 'exists (compared at apply)' for a repository that was not there, and apply
+    would have pointed ls-remote/push at a URL that resolves to the OLD repository. A reply
+    whose ``name`` differs from the one asked for is a redirect: the target is free, a
+    note says why, a real repository is created, and the old one is never touched."""
+    cfg, runner = world["cfg"], world["runner"]
+
+    class RedirectViewRunner(RecordingRunner):
+        redirected = {"exampleorg/example-parent": "legacy-parent"}
+        created: set = set()
+
+        def run(self, argv, *, cwd=None, env=None, timeout=600):
+            if (argv[:3] == ["gh", "repo", "view"] and argv[3] in self.redirected
+                    and argv[3] not in self.created):
+                self.calls.append(list(argv))
+                body = json.dumps({"name": self.redirected[argv[3]], "isEmpty": False,
+                                   "visibility": "PRIVATE"}).encode()
+                return oe.RunResult(0, body, b"")
+            if argv[:3] == ["gh", "repo", "create"]:
+                self.created.add(argv[3])
+            return super().run(argv, cwd=cwd, env=env, timeout=timeout)
+
+    stub = RedirectViewRunner(runner.fake_bin, runner.gh_root, runner.gh_log)
+    p = oe.plan(cfg, stub, stamp="20260101T000000Z")
+    parent = next(r for r in p.repos if r.source == "hugmesh-parent")
+    assert parent.action == "create", parent.action
+    assert any("rename redirect" in n and "legacy-parent" in n for n in parent.notes), parent.notes
+    res = oe.apply(p, stub)
+    r = next(x for x in res.repos if x.target == "exampleorg/example-parent")
+    assert r.action == "create" and not r.skipped, (r.action, r.skipped)
+    assert _git(_bare(world, "example-parent"), "for-each-ref", "--format=%(refname)").splitlines() == ["refs/heads/main"]
+    # nothing was ever addressed to the name the redirect pointed at
+    assert not [c for c in stub.calls if any("legacy-parent" in a and a != "legacy-parent" for a in c)]
+    # a plain existing repository (same name back) is still 'exists', not 'create'
+    again = oe.plan(cfg, stub, stamp="20260202T000000Z")
+    assert next(x for x in again.repos if x.source == "hugmesh-parent").action == "exists (compared at apply)"

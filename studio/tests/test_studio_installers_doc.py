@@ -2,13 +2,13 @@
 that does not carry it.
 
 Which packages carry the generator tree is a fact of the release workflow, not of the
-doc: a build job carries it when it has the step "Record whether the bundle carries the
-generator it placed", whose output the publish job turns into ``generatorSeed`` in
-releases.json (the Downloads page drops its clone step on that field). The doc's
-"What a package gives you" table must put every package on the row its job earns, so
-when the MSI and the tarball gain the seed (hugmesh-generator#977) this goes red until
-the doc stops telling their users to clone. The site vendors this page as
-/studio/installers.
+doc: a build job carries it when it has a step with the id ``seed`` (the Flatpak jobs'
+"Record whether the bundle carries the generator it placed"; the MSI, tarball and .dmg
+jobs run packaging/record_seed.py), whose output the publish job turns into
+``generatorSeed`` in releases.json (the Downloads page drops its clone step on that
+field). The doc's "What a package gives you" table must put every package on the row its
+job earns, so when a package gains or loses the seed this goes red until the doc stops
+(or starts) telling its users to clone. The site vendors this page as /studio/installers.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
 DOC = os.path.join(GENERATOR_DIR, "docs", "STUDIO-INSTALLERS.md")
 WORKFLOW = os.path.join(GENERATOR_DIR, ".github", "workflows", "studio-release.yml")
 
-SEED_STEP = "Record whether the bundle carries the generator it placed"
+SEED_STEP_ID = "seed"
 #: Each build job and the words its package goes by in the doc's table.
 JOB_LABELS = {
     "flatpak": "Flatpak",
@@ -50,12 +50,12 @@ def _seeded_jobs() -> set[str]:
     with open(WORKFLOW, encoding="utf-8") as handle:
         jobs = yaml.safe_load(handle)["jobs"]
     return {job for job in JOB_LABELS
-            if any(step.get("name") == SEED_STEP for step in jobs[job]["steps"])}
+            if any(step.get("id") == SEED_STEP_ID for step in jobs[job]["steps"])}
 
 
 def test_the_package_table_follows_the_jobs_that_prove_a_seed():
     seeded = _seeded_jobs()
-    assert seeded, "no build job records a seed: the Flatpak jobs lost their step"
+    assert seeded, "no build job records a seed: the jobs lost their id: seed step"
     rows = [line for line in _section("What a package gives you").splitlines()
             if line.startswith("| ") and "---" not in line]
     included = [r for r in rows if "**Included.**" in r]

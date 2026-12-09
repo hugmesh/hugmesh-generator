@@ -112,3 +112,100 @@ def test_progress_page_still_scrolls(wiz):
     assert prog.tree.findChildren  # sanity: it's a real widget
     # a QTreeWidget IS a QAbstractScrollArea, so the build view scrolls without a wrapper.
     assert isinstance(prog.tree, QtWidgets.QAbstractScrollArea)
+
+
+# ── folding: every tall page can be shortened by the operator ────────────────────────
+def _fold_bar(page):
+    from hugmesh_studio.gui.pages._widgets import FoldBar
+    return next(iter(page.findChildren(FoldBar)), None)
+
+
+def _sections(page):
+    from hugmesh_studio.gui.pages._widgets import Collapsible
+    return page.findChildren(Collapsible)
+
+
+def test_fold_into_keeps_the_box_its_controls_and_its_gating(qapp):
+    """A page that gates a box (the board boxes on Role) must still be able to hide it,
+    and the header must go with it; folding must hide the controls but never mark the box
+    itself hidden (that is the page's signal, not the operator's)."""
+    from hugmesh_studio.gui.pages._widgets import fold_into
+    page = QtWidgets.QWidget()
+    lay = QtWidgets.QVBoxLayout(page)
+    box = QtWidgets.QGroupBox("Board options")
+    edit = QtWidgets.QLineEdit("keep me")
+    QtWidgets.QVBoxLayout(box).addWidget(edit)
+    sec = fold_into(lay, box)
+    page.show()
+    qapp.processEvents()
+    assert sec.title() == "Board options" and box.title() == ""
+    assert sec.isVisible() and box.isVisible() and edit.isVisible()
+
+    sec.set_expanded(False)                     # the operator folds it
+    qapp.processEvents()
+    assert sec.isVisible() and not edit.isVisible()
+    assert not box.isHidden(), "a fold must not look like a page gate"
+    assert edit.text() == "keep me"             # values survive a fold
+
+    sec.set_expanded(True)
+    box.setVisible(False)                       # the page gates it away
+    qapp.processEvents()
+    assert not sec.isVisible(), "a gated box must take its fold header with it"
+    box.setVisible(True)
+    qapp.processEvents()
+    assert sec.isVisible() and edit.isVisible()
+    page.close()
+
+
+@pytest.mark.parametrize("name", ("RolePage", "DesktopPage", "HomePage", "VaultPage",
+                                  "BuildPage", "NetworkPage"))
+def test_tall_pages_show_collapse_all_and_it_shortens_the_page(wiz, qapp, name):
+    page = _pages_by_name(wiz)[name]
+    wiz.show()
+    wiz.setStartId(wiz.pageIds()[[type(wiz.page(i)).__name__
+                                  for i in wiz.pageIds()].index(name)])
+    wiz.restart()                       # the page is now on screen and laid out
+    for _ in range(6):
+        qapp.processEvents()
+    assert wiz.currentPage() is page, name
+    bar = _fold_bar(page)
+    assert bar is not None and len(bar.sections()) >= 2, name
+    assert bar.isVisibleTo(page), f"{name}: the Collapse all bar is not shown"
+    content = _scroll_of(page).widget()
+    def need():
+        content.layout().invalidate()
+        return content.layout().sizeHint().height()
+    before = need()
+    bar.collapse_btn.click()
+    for _ in range(4):
+        qapp.processEvents()
+    after = need()
+    assert all(not s.is_expanded() for s in bar.sections())
+    assert after <= before - 150, (name, before, after)    # a real saving, not a pixel
+    bar.expand_btn.click()
+    for _ in range(4):
+        qapp.processEvents()
+    assert all(s.is_expanded() for s in bar.sections())
+    assert need() >= before           # (Build and Network start with some sections folded)
+
+
+def test_a_page_with_fewer_than_two_sections_shows_no_fold_bar(qapp):
+    from hugmesh_studio.gui.pages._scroll import scrollable
+    from hugmesh_studio.gui.pages._widgets import fold_into
+    page = QtWidgets.QWidget()
+    lay = scrollable(page)
+    box = QtWidgets.QGroupBox("Only one")
+    QtWidgets.QVBoxLayout(box).addWidget(QtWidgets.QLabel("x"))
+    fold_into(lay, box)
+    page.resize(400, 300)
+    page.show()
+    for _ in range(6):
+        qapp.processEvents()
+    assert not _fold_bar(page).isVisible()
+    box2 = QtWidgets.QGroupBox("Second")
+    QtWidgets.QVBoxLayout(box2).addWidget(QtWidgets.QLabel("y"))
+    fold_into(lay, box2)
+    for _ in range(6):
+        qapp.processEvents()
+    assert _fold_bar(page).isVisible()
+    page.close()

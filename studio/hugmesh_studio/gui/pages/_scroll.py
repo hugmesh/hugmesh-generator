@@ -35,6 +35,7 @@ text goes in a word-wrapped QLabel, a row of many buttons goes in
 to hold a page to that rule.
 """
 from ..qt import Qt, QtWidgets
+from ._widgets import FoldBar
 
 
 class _SqueezeFirst(QtWidgets.QWidget):
@@ -61,6 +62,9 @@ def scrollable(page: QtWidgets.QWidget, *,
     :class:`_SqueezeFirst`."""
     content = _SqueezeFirst() if squeeze_first else QtWidgets.QWidget()
     content_layout = QtWidgets.QVBoxLayout(content)
+    # "Collapse all / Expand all" — appears itself once the page holds two or more
+    # foldable sections (pages/_widgets.fold_into, collapsible); invisible otherwise.
+    content_layout.addWidget(FoldBar(content))
 
     scroll = QtWidgets.QScrollArea(page)
     scroll.setWidgetResizable(True)

@@ -429,9 +429,18 @@ class DomainServicesScreen:
     def secret_input(self, j) -> bool:  # noqa: ARG002
         """True while the next line is a "Go live when ready" API key (#1201): the
         urwid face masks it, the plain face reads it with getpass."""
-        return bool(self._awaiting_key)
+        return bool(self._awaiting_key) or self._sso_pending(j)
+
+    def _sso_pending(self, j) -> bool:
+        """True while the next line is an app client secret after ``sso KIND CLIENT_ID``
+        (the Users section's Google / Discord sign-in): masked like the API key."""
+        view = self._brand(j)
+        return bool(view is not None and getattr(view, "pending_sso", None))
 
     def prompt(self, j) -> str:  # noqa: ARG002
+        if self._sso_pending(j):
+            kind = self._brand(j).pending_sso[0]
+            return f"{kind} client secret (hidden; not echoed)> "
         if self._awaiting_key:
             return f"API key for {self._awaiting_key} (hidden; not echoed)> "
         return "domain-services> "
@@ -452,6 +461,9 @@ class DomainServicesScreen:
     def feed(self, j, line: str) -> None:
         if self._awaiting_key:
             self._feed_key(j, line)
+            return
+        if self._sso_pending(j):
+            j.status = brand_step.feed_sso_secret(self._brand(j), line)
             return
         line = line.strip()
         if line == "":

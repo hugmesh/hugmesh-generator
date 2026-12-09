@@ -60,7 +60,7 @@ __all__ = ["GRANTABLE_ROLES", "FLOOR_ROLE", "ROLE_WORDS", "Target", "Account",
            "Outcome", "CasdoorError", "CasdoorAdmin", "username_problem",
            "password_problem", "generate_password", "admin_password", "target_for",
            "own_casdoor_port", "create_account", "list_accounts",
-           "complete_registration", "DOMAIN_PROPERTY"]
+           "issue_temporary_password", "complete_registration", "DOMAIN_PROPERTY"]
 
 #: The organization every mesh Casdoor keeps its people in (seed-e2e.sh CASDOOR_ORG;
 #: the per-domain Casdoors use the same name — compose.brand-b.yaml's proof).
@@ -534,6 +534,41 @@ def create_account(target: Target, generator_dir: str, username: str, password: 
                 "it has one.")
     return Outcome(True, msg, [Account(username, email, tuple(want), target.domain)],
                    password=generated)
+
+
+def issue_temporary_password(target: Target, generator_dir: str, username: str, *,
+                             env=None, opener=None, on_line=None) -> Outcome:
+    """Give an EXISTING person a new, generated password and prove it took.
+
+    The one place this module re-passwords somebody, and only on purpose: it is a
+    separate action from ``create_account`` (which still refuses a taken name), it needs
+    the name of a person who is really there, and it hands the password back ONCE in
+    ``Outcome.password`` for the operator to pass on. It is never stored, logged or put
+    in a message. Casdoor has no "must change at next sign-in" switch that this reaches,
+    so the message says plainly that the person should change it themselves after
+    signing in. Roles, email and everything else on the account are left as they are."""
+    username = (username or "").strip()
+    why = username_problem(username)
+    if why:
+        return Outcome(False, why)
+    password = generate_password()
+    try:
+        cd = _admin(target, opener)
+        cd.login(admin_password(generator_dir, env), on_line=on_line)
+        if cd.get_user(username) is None:
+            return Outcome(False, f"{username} does not exist in {target.words}. "
+                                  "Nothing was changed.")
+        if on_line:
+            on_line(f"[people] issuing a temporary password for {username} on {target.url}")
+        cd.set_password(username, password)
+    except CasdoorError as e:
+        return Outcome(False, str(e))
+    return Outcome(
+        True,
+        f"{username} has a new temporary password in {target.words} (read back: Casdoor "
+        "refuses the same one twice). Hand it over once, and ask them to change it "
+        "after they sign in; the old password no longer works.",
+        [Account(username, domain=target.domain)], password=password)
 
 
 def complete_registration(front_door: str, username: str, password: str, *,

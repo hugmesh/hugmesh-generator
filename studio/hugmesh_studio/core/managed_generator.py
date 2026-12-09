@@ -109,7 +109,8 @@ def seed_candidates() -> list[str]:
     """Every directory :func:`seed_dir` looks in, in order, without duplicates:
     ``$HUGMESH_STUDIO_GENERATOR_SEED``; ``<prefix>/share/hugmesh-studio`` for the prefix
     the package was installed under (/app in the Flatpak); /app/share/hugmesh-studio
-    when running inside a Flatpak; then under sys.prefix and sys.base_prefix (a venv or
+    when running inside a Flatpak; inside a PyInstaller bundle its own share/hugmesh-studio;
+    then under sys.prefix and sys.base_prefix (a venv or
     a pip install into the interpreter's own prefix)."""
     candidates = [os.environ.get(SEED_ENV, "").strip()]
     prefix = install_prefix()
@@ -117,6 +118,11 @@ def seed_candidates() -> list[str]:
         candidates.append(os.path.join(prefix, SEED_SUBDIR))
     if flatpak_host.in_flatpak():
         candidates.append(os.path.join(FLATPAK_PREFIX, SEED_SUBDIR))
+    meipass = getattr(sys, "_MEIPASS", "")
+    if getattr(sys, "frozen", False) and meipass:
+        # A PyInstaller bundle (the MSI, the Linux tarball, the macOS app): the spec
+        # freezes the seed under share/hugmesh-studio inside the unpacked bundle.
+        candidates.append(os.path.join(meipass, SEED_SUBDIR))
     candidates.append(os.path.join(sys.prefix, SEED_SUBDIR))
     candidates.append(os.path.join(sys.base_prefix, SEED_SUBDIR))
     seen: list[str] = []
