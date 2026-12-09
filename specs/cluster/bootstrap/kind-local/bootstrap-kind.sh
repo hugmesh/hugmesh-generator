@@ -837,22 +837,6 @@ while read -r kind_ name; do
   kubectl -n "${ARGOCD_NS}" patch "${kind_}" "${name}" --type merge -p "${PATCH}" >/dev/null 2>&1 || true
 done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null)
 
-# Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
-# controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
-# pack, so on a slow egress path (the first clone of this large repo through a VPN tunnel)
-# every attempt restarts from zero and never completes: every git-path Application sits in
-# "DeadlineExceeded" and vault-0 is never created. Raise all three once, before the apps
-# are applied. The cm keys are the supported route for the two that the install manifest
-# wires to argocd-cmd-params-cm (a plain `set env` of those clashes with the next
-# server-side apply); ARGOCD_EXEC_TIMEOUT is not wired to the cm, so it is set as a plain
-# env var, which the manifest does not define and so survives a re-apply.
-# ARGOCD_GIT_TIMEOUT overrides the value (default 15m; the controller gets 900s).
-log "Raising ArgoCD git fetch timeouts (${ARGOCD_GIT_TIMEOUT:-15m}) for the first clone of the GitOps repo"
-kubectl -n "${ARGOCD_NS}" patch configmap argocd-cmd-params-cm --type merge \
-  -p "{\"data\":{\"controller.repo.server.timeout.seconds\":\"900\",\"reposerver.git.request.timeout\":\"${ARGOCD_GIT_TIMEOUT:-15m}\"}}" >/dev/null
-kubectl -n "${ARGOCD_NS}" set env deploy/argocd-repo-server "ARGOCD_EXEC_TIMEOUT=${ARGOCD_GIT_TIMEOUT:-15m}" >/dev/null
-kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller >/dev/null
-
 log "Waiting for ArgoCD to be ready"
 kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-repo-server --timeout=300s
 kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-applicationset-controller --timeout=180s || true

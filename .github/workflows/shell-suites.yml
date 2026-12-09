@@ -594,11 +594,9 @@ jobs:
             tests/scripts/test-kernel-reconfig-x86.sh
             tests/scripts/test-keys-breakglass-root-key.sh
             tests/scripts/test-kind-addon-channel.sh
-            tests/scripts/test-kind-argocd-git-timeouts.sh
             tests/scripts/test-kind-bootstrap-honesty.sh
             tests/scripts/test-kind-doctor.sh
             tests/scripts/test-kind-halt.sh
-            tests/scripts/test-kind-tunnel.sh
             tests/scripts/test-kind-up-halted-refusal.sh
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh

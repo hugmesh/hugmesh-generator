@@ -1553,27 +1553,6 @@ kind-e2e-tor: ## run the @env:kind @via:onion e2e through the kind onion (needs 
 	  SNAP_ONION_BASE_URL="https://$${onion}" SNAP_PROXY="$${socks}" \
 	    bash tests/e2e/run.sh --bdd --env kind --via onion
 
-# kind-tunnel — the go-live "cloudflare-tunnel" door on the kind lane. A pinned cloudflared on the
-# host network dials 127.0.0.1:8443 (the kind node's TLS door); the public hostname's origin is set in
-# the Cloudflare dashboard (Service https://127.0.0.1:8443, No TLS Verify). Fails closed: it needs
-# KIND_TUNNEL_ACCESS_CONFIRMED=1 (an access policy gates the hostname), KIND_TUNNEL_DOMAINS (each must
-# answer 200 through the local door; `make kind-domains` first) and a mode-600 token file
-# (KIND_TUNNEL_TOKEN_FILE, default tests/stack/.run/kind-tunnel/tunnel-token). Full notes:
-# docs/KIND-TUNNEL.md.
-#
-#   make kind-up && make kind-images && make kind-domains && make kind-tunnel
-kind-tunnel: ## publish the kind front door through a Cloudflare tunnel (needs KIND_TUNNEL_DOMAINS, KIND_TUNNEL_ACCESS_CONFIRMED=1, a token file); run after kind-up
-	bash scripts/kind-tunnel.sh up
-
-kind-tunnel-down: ## stop the kind lane's tunnel container (the token file is KEPT)
-	bash scripts/kind-tunnel.sh down
-
-kind-tunnel-status: ## is the kind lane's tunnel running AND connected to the Cloudflare edge? (non-zero when not)
-	bash scripts/kind-tunnel.sh status
-
-kind-tunnel-check: ## offline: pin the kind tunnel's refusals, argv and secret handling (stubbed docker/curl; no cluster, no network)
-	bash tests/scripts/test-kind-tunnel.sh
-
 kind-tor-check: ## offline: pin the kind onion door (torrc 443 -> 127.0.0.1:8443, the Ingress extraHost render, no sudo)
 	bash tests/scripts/test-kind-tor.sh
 
