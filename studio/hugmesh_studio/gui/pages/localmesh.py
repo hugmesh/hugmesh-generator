@@ -1197,7 +1197,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
         self.auth_key = QtWidgets.QLineEdit()
         self.auth_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.auth_key.setPlaceholderText("tskey-… (required — the tailnet/headscale auth key)")
+        self.auth_key.setPlaceholderText("required — a headscale key, or a Tailscale key (tskey-…)")
         self.auth_key.setToolTip(
             "The pre-auth key the node's tailscale container joins with (staged as "
             "TS_AUTHKEY). Never saved to disk by this page beyond the local compose "
@@ -1210,10 +1210,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
         self.login_server = QtWidgets.QLineEdit()
         self.login_server.setPlaceholderText(
-            "optional self-hosted headscale URL, e.g. https://headscale.example.com")
+            "headscale URL (needed for a headscale key), e.g. https://hs.example.com")
         self.login_server.setToolTip(
-            "For a self-hosted headscale control plane — appended to TS_EXTRA_ARGS as "
-            "--login-server=<url>. Leave empty to use Tailscale's default coordinator.")
+            "The mesh's headscale control plane, appended to TS_EXTRA_ARGS as "
+            "--login-server=<url>. Required for a headscale key; leave it empty only "
+            "for a Tailscale key (tskey-…).\n"
+            "An onion (http://<onion>.onion:8080, from `make stack-onion` on the mesh) "
+            "works too: the node then gets a Tor client beside it.\n"
+            "Start waits until the node has joined and says why if it does not.")
         lay.addWidget(_row("Login server", self.login_server))
 
         btns = QtWidgets.QHBoxLayout()
