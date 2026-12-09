@@ -26,7 +26,17 @@ one the leaf covers (`DNS:*.<domain>`).
 | `HEADSCALE` | empty | `1` adds the `headscale` profile, the `compose.headscale.yaml` overlay and the env below |
 | `DOMAIN` | `hugmesh.net` | the access domain; the login server is `hs.<domain>` |
 | `PUBLIC_HTTPS_PORT` | `8488` | the HTTPS front door's port, which is the login server's port too |
+| `HEADSCALE_SERVER_URL` | empty | the login server when the mesh is reached on **another** port: `https://<host>[:<port>]`, the host inside `DOMAIN`, no path. It becomes headscale's `server_url`, the tokens' login server and the Studio auto-detect label. Empty = `https://hs.<domain>:<PUBLIC_HTTPS_PORT>` |
 | `HEADSCALE_MESH_ID` | `hugmesh-local` | the mesh id tokens name; the policy's superadmin ssh rule targets `tag:mesh_<id>` |
+
+**A mesh published through a tunnel.** `PUBLIC_HTTPS_PORT` is a port on the host that runs
+the stack. A mesh published through a tunnel is reached on the tunnel's port instead, so its
+login server is `https://hs.<domain>`, and a token that names `:8488` sends every join to a
+port nothing outside answers (the join times out). Set `HEADSCALE_SERVER_URL=https://hs.<domain>`
+(in `tests/stack/.local.mk` to keep it). **Cloudflare's proxy and Cloudflare Tunnel still cannot
+carry a join**: the node fetches `/key`, then its registration (`/ts2021`, an HTTP Upgrade that
+is not a WebSocket) comes back `500`. Give `hs.` a DNS-only record with a port open to the
+front door, or join over Tor (below).
 
 `stack-down`, `stack-halt` and `stack-clean` always reap the `headscale` profile, so a mesh
 started with `HEADSCALE=1` is stopped by a plain `make stack-down` as well. `stack-down`
@@ -124,6 +134,40 @@ Without `HEADSCALE=1` none of this is set, and admin-bff's mesh-token endpoint s
 `APP_REGISTRY_HEADSCALE_ACL_ENABLED` stays false. That leg pushes the policy over the API,
 which needs headscale's policy mode `database`. This headscale runs mode `file`, the device's
 mode, so the rendered device template stays in force.
+
+## Over Tor (`HEADSCALE=1 TOR=1`)
+
+With both knobs, `hugmesh-tor` gives headscale its own door on the mesh's onion: onion port
+**8080** (`TOR_ONION_HEADSCALE_PORT`) straight to `hugmesh-headscale:8080`. A node joins with the
+login server **`http://<onion>:8080`**, which `make stack-onion` prints while headscale runs.
+No port is opened on the host and no DNS record is needed.
+
+- **Why a separate port.** The onion's `:80` is the web front door and its `:443` serves a
+  certificate that does not name the onion, so tailscale refuses it. Plain http is enough
+  inside an onion: Tor authenticates the service by its address and encrypts the circuit,
+  and tailscale's control protocol is encrypted end to end on top.
+- **The joining node needs a route into Tor.** A plain tailscale container looks the
+  `.onion` up in DNS and fails (`failed to resolve "<onion>.onion"`). tailscaled honours
+  `HTTP_PROXY`/`HTTPS_PROXY` with a `socks5://` URL for its control traffic, so a Tor SOCKS
+  client beside it is enough; the Studio's mesh node starts one when its login server is an
+  onion.
+- **Tokens.** The Studio's issuer (CLI, tray) signs an onion login server. admin-bff's
+  web-console issuer accepts only `https://` login servers inside the access domain, so it
+  cannot issue onion tokens yet.
+- **Relays.** The embedded DERP relay is named after `server_url`, which is not the onion, so
+  peers that joined over Tor may not reach it. `HEADSCALE_PUBLIC_DERP=true` adds Tailscale's
+  public relays.
+
+Measured 2026-12-09 with Tor 0.4.9.11: a tailscale container whose only route to the onion
+was a Tor SOCKS client joined headscale through this door, and headscale listed it with an
+address. Without the proxy the same join failed with the DNS error above.
+
+**Tor 0.4.9 and upstream names.** Tor 0.4.9 (alpine 3.20 ships it now) refuses a host name in
+`HiddenServicePort` ("Unparseable address in hidden service port configuration") and exits,
+so a freshly built `hugmesh-tor` served no onion at all. The entrypoint now resolves each
+upstream name to an IPv4 address itself before tor starts (retrying for
+`HUGMESH_TOR_RESOLVE_WAIT_S`, 60 s), the moment 0.4.8 used to. A web upstream that never
+resolves stops the start; the headscale door's only drops that door, with a warning.
 
 ## The issuer key
 
