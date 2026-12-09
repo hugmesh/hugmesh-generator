@@ -106,6 +106,14 @@ class LocalMeshNode(MeshNode):
         if not self.cfg.auth_key.strip():
             return False, ("Enter a tailnet/headscale auth key (TS_AUTHKEY) to run a "
                            "local mesh node.")
+        # Only Tailscale's own keys start with `tskey-`. Any other key is a headscale
+        # key, and without a login server tailscale takes it to Tailscale's service,
+        # which refuses it, while `up` still "succeeds".
+        if (not self.cfg.auth_key.strip().startswith("tskey-")
+                and not self.cfg.login_server.strip()):
+            return False, ("This key is not a Tailscale key (those start with tskey-), so "
+                           "it is a headscale key: also enter the mesh's login server, "
+                           "for example https://hs.<domain> or http://<onion>.onion:8080.")
         return super().available()
 
     def _authkey(self) -> str:
