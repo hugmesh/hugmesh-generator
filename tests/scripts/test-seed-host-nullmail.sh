@@ -120,4 +120,14 @@ for f in "$REPO"/build-*-stage4.sh; do
      && grep -q '^cp "${SPECS_DIR}/portage/profile/package.use.force" "${SYSROOT}/etc/portage/profile/package.use.force/llvm-targets"' "$f" \
      && [ ! -e "$d/portage/package.use/llvm-targets" ]; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
+echo "=== O. every non-x86 board seeds host mesa_clc (keyword-masked: mesa -> xorg-server -> lightdm dropped) ==="
+for f in "$REPO"/build-*-stage4.sh; do
+  case "$f" in *x86*) continue;; esac
+  b="$(basename "$f")"
+  if grep -q '^    pcs_seed_host_mesa_clc$' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
+echo "=== P. frite pre-creates wtmp/lastlog before the SELinux label pass (gate probe /var/log/wtmp) ==="
+f="$REPO/build-frite-stage4.sh"
+w="$(grep -n 'for _lrec in wtmp lastlog' "$f" | head -1 | cut -d: -f1)"; l="$(grep -n '^SLX_PROBE_TABLE=' "$f" | head -1 | cut -d: -f1)"
+if [ -n "$w" ] && [ -n "$l" ] && [ "$w" -lt "$l" ]; then echo "  PASS frite"; else echo "  FAIL frite"; fail=1; fi
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

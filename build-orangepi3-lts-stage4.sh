@@ -2013,6 +2013,7 @@ if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
     pcs_seed_host_nullmail_acct
     pcs_seed_host_selinux_base
     pcs_seed_host_samba_bdeps
+    pcs_seed_host_mesa_clc
 fi
 # ── EMERGE-GROUP BANNER (system) ──────────────────────────────────────────────
 # Tells the Studio which of image|tools|dependencies|system|world the FOLLOWING
