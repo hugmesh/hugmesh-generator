@@ -58,6 +58,7 @@ from ..core.domain_services import (
     DOCKER_SERVICES_HELP, DOMAIN_CATALOGUE, ENFORCEMENT_NOTE, OTHER_SCOPE_HEADERS,
     SCOPE_BINDS, route_shows_enforcement_note, scope_where,
     SCOPE_DOMAIN, SCOPE_IMAGE, SCOPE_LABELS, SCOPE_NODE, SCOPE_ONION, SCOPE_WHERE,
+    GREETER_OWN_DOMAIN_NOTE, GREETER_ROW_DESC, GREETER_ROW_LABEL, GREETER_SCOPE,
     TOR_OWN_DOMAIN_NOTE, TOR_ROW_DESC, TOR_ROW_LABEL,
     carried_over_slugs, describe, describe_carried_over, domain_names_for_services,
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
@@ -68,7 +69,8 @@ from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
 __all__ = ["DomainServicesScreen", "service_table", "other_scope_table",
-           "scope_legend", "front_door_table", "TOR_COMMAND", "SELECTION_HEADER"]
+           "scope_legend", "front_door_table", "TOR_COMMAND", "GREETER_COMMAND",
+           "SELECTION_HEADER"]
 
 #: The header of the column that says whether a row is ticked — the GUI page's
 #: "Selection" (``gui/pages/domain_services._HEADERS``), lower-cased like every other
@@ -136,6 +138,7 @@ def service_table(domain) -> tuple[list[str], list[list[str]]]:
 #: The front door's command — a letter, never a number, so the service rows' numbers
 #: (catalogue + carried-over slugs) never shift under it.
 TOR_COMMAND = "t"
+GREETER_COMMAND = "g"
 
 
 def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[str]]]:
@@ -146,11 +149,14 @@ def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[st
     the primary onion: data, never a toggle (no command)."""
     if own:
         row = ["", "", TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_OWN_DOMAIN_NOTE]
+        greeter = ["", "", GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_OWN_DOMAIN_NOTE]
     else:
         row = [TOR_COMMAND, "on" if getattr(domain, "tor", False) else "-",
                TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_ROW_DESC]
+        greeter = [GREETER_COMMAND, "on" if getattr(domain, "public_greeter", False) else "-",
+                   GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_ROW_DESC]
     return (["cmd", SELECTION_HEADER, "front door", "scope",
-             "what it does for this domain"], [row])
+             "what it does for this domain"], [row, greeter])
 
 
 def _offered(domain) -> list[str]:
@@ -396,7 +402,8 @@ class DomainServicesScreen:
             out.append(f"All {len(doms)} domain"
                        f"{'s' if len(doms) != 1 else ''} configured.")
         out.append("commands: NUMBER=toggle that service · "
-                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · ")
+                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
+                      f"{GREETER_COMMAND}=toggle the public greeter · ")
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
                          if golive_tokens.needs_token(golive_ready.get(cfg, d.name))
@@ -571,6 +578,16 @@ class DomainServicesScreen:
                 return
             d.tor = not bool(getattr(d, "tor", False))
             j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
+            return
+        if verb == GREETER_COMMAND:
+            # the public greeter: Domain.public_greeter, never optional_services. The mesh's
+            # own domain has none to toggle (its shell is not served by Host).
+            if d.name == _own_name(self.cfg(j)):
+                j.status = (f"{d.name} is this mesh's own domain — {GREETER_OWN_DOMAIN_NOTE}")
+                return
+            d.public_greeter = not bool(getattr(d, "public_greeter", False))
+            j.status = (f"{d.name}: {GREETER_ROW_LABEL} -> "
+                        f"{'on' if d.public_greeter else 'off'}")
             return
         offered = _offered(d)
         try:

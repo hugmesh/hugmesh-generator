@@ -67,6 +67,16 @@ LEGACY_MAP_NAME = "hosts.map"
 VIEW_NAME = "view.tsv"
 #: The two stylesheet names a sign-in page requests (``brand_look.write_look_files``).
 _LOOK_FILES = ("hug-theme.css", "snap-theme.css")
+#: The per-domain options file the host shell reads once at start
+#: (hugmesh-host-shell ``assets/shell-options.json``). Written only for a domain that
+#: turned something ON; every other Host falls through to the gateway and the shell's own
+#: default file, which has every option off.
+SHELL_OPTIONS_NAME = "shell-options.json"
+
+
+def shell_options_text(brand: "ServedBrand") -> str:
+    """The domain's shell options as the shell reads them: only what is switched on."""
+    return json.dumps({"publicGreeter": bool(brand.public_greeter)}, indent=2) + "\n"
 #: The committed pieces whose presence is what makes the sentence "served" true.
 TLS_FRONT_CONF_REL = os.path.join("tests", "stack", "tls-front", "default.conf")
 LOOKS_COMPOSE_REL = os.path.join("tests", "stack", "compose.looks.yaml")
@@ -114,6 +124,13 @@ class ServedBrand:
     bid: str                        # its brand id: the folder name
     look: dict = field(default_factory=dict)   # ONLY the fields it changes
     port: int = 0                   # its make view loopback port
+    public_greeter: bool = False    # its anonymous landing page is the public greeter
+
+    @property
+    def serves_from_disk(self) -> bool:
+        """Does the door answer anything for this Host itself: its own look, or the
+        shell options that turn the public greeter on."""
+        return self.has_own_look or self.public_greeter
 
     @property
     def has_own_look(self) -> bool:
@@ -156,7 +173,8 @@ def served_brands(domains: Iterable[Any] | None, own_name: str = "") -> list[Ser
         names.add(name)
         ids.add(bid)
         out.append(ServedBrand(name=name, bid=bid, look=look,
-                               port=VIEW_PORT_BASE + len(out)))
+                               port=VIEW_PORT_BASE + len(out),
+                               public_greeter=_get(row, "public_greeter") is True))
     return out
 
 
@@ -213,13 +231,13 @@ def clear(generator_dir: str) -> None:
 
 
 def _prune_look_folders(parent: str, keep: Iterable[str]) -> None:
-    """Remove every folder under ``parent`` that holds only look files and is not named
-    in ``keep``. A folder holding anything else is left alone."""
+    """Remove every folder under ``parent`` that holds only look files (and the shell
+    options file) and is not named in ``keep``. A folder holding anything else is left alone."""
     keep = set(keep)
     for entry in os.listdir(parent):
         folder = os.path.join(parent, entry)
         if (entry not in keep and os.path.isdir(folder) and not os.path.islink(folder)
-                and set(os.listdir(folder)) <= set(_LOOK_FILES)):
+                and set(os.listdir(folder)) <= set(_LOOK_FILES) | {SHELL_OPTIONS_NAME}):
             shutil.rmtree(folder)
 
 
@@ -252,15 +270,25 @@ def write(generator_dir: str, superbrand_look: Mapping[str, Any] | None,
         os.remove(legacy)
     hosts = os.path.join(d, HOSTS_DIRNAME)
     os.makedirs(hosts, exist_ok=True)
-    own = {b.name: b.bid for b in brands if b.has_own_look}
+    own = {b.name: b for b in brands if b.serves_from_disk}
     _prune_look_folders(hosts, keep=own)
-    for name, bid in own.items():
+    for name, b in own.items():
         folder = os.path.join(hosts, name)
         os.makedirs(folder, exist_ok=True)
         for fname in _LOOK_FILES:
             dst = os.path.join(folder, fname)
-            shutil.copyfile(os.path.join(d, bid, fname), dst)
-            written.append(dst)
+            if b.has_own_look:
+                shutil.copyfile(os.path.join(d, b.bid, fname), dst)
+                written.append(dst)
+            elif os.path.isfile(dst):       # it no longer has a look of its own
+                os.remove(dst)
+        opts = os.path.join(folder, SHELL_OPTIONS_NAME)
+        if b.public_greeter:
+            with open(opts, "w", encoding="utf-8") as fh:
+                fh.write(shell_options_text(b))
+            written.append(opts)
+        elif os.path.isfile(opts):          # the greeter was switched off
+            os.remove(opts)
     p = os.path.join(d, VIEW_NAME)
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(view_rows_text(brands))

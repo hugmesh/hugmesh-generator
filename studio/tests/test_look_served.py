@@ -534,3 +534,69 @@ def test_the_docker_served_sentence_says_what_does_not_show_the_domains_look():
     s = brand_look.DOCKER_SERVED_SENTENCE
     assert "\"make view-stop\"" in s
     assert "DevOps (kind) lane" in s and "show the mesh's own look" in s
+
+
+# ── the public greeter option (hugmesh-host-shell assets/shell-options.json) ──────────────
+def _greeter_cfg(**kw):
+    return _cfg(domains=(
+        {"name": "shop.example", "look": {"primary": "#ff0000"}},
+        {"name": "blog.example", "public_greeter": True},
+        {"name": "mesh.example"}), **kw)
+
+
+def test_a_greeter_domain_gets_its_shell_options_and_no_look_it_never_asked_for(gen, fake_make):
+    LocalMeshBootstrap(gen, _greeter_cfg())._stack_node().start()
+    assert _hosts(gen) == ["blog.example", "shop.example"]
+    blog = os.path.join(_looks(gen), "by-host", "blog.example")
+    assert sorted(os.listdir(blog)) == ["shell-options.json"]       # no theme files
+    import json
+    assert json.loads(_read(blog, "shell-options.json")) == {"publicGreeter": True}
+    # the look-only domain has no options file: the shell's own default (all off) applies
+    shop = os.path.join(_looks(gen), "by-host", "shop.example")
+    assert sorted(os.listdir(shop)) == ["hug-theme.css", "snap-theme.css"]
+
+
+def test_a_domain_with_both_a_look_and_the_greeter_serves_both(gen, fake_make):
+    LocalMeshBootstrap(gen, _cfg(domains=(
+        {"name": "shop.example", "look": {"primary": "#ff0000"}, "public_greeter": True},
+    )))._stack_node().start()
+    shop = os.path.join(_looks(gen), "by-host", "shop.example")
+    assert sorted(os.listdir(shop)) == ["hug-theme.css", "shell-options.json", "snap-theme.css"]
+
+
+def test_switching_the_greeter_off_removes_what_the_door_would_serve(gen, fake_make):
+    LocalMeshBootstrap(gen, _greeter_cfg())._stack_node().start()
+    assert "blog.example" in _hosts(gen)
+    # off while the domain still has a look: the file goes, the look stays
+    LocalMeshBootstrap(gen, _cfg(domains=(
+        {"name": "shop.example", "look": {"primary": "#ff0000"}, "public_greeter": True},
+    )))._stack_node().start()
+    LocalMeshBootstrap(gen, _cfg(domains=(
+        {"name": "shop.example", "look": {"primary": "#ff0000"}},
+    )))._stack_node().start()
+    shop = os.path.join(_looks(gen), "by-host", "shop.example")
+    assert sorted(os.listdir(shop)) == ["hug-theme.css", "snap-theme.css"]
+    # off with nothing else to serve: the whole folder goes, so the gateway answers
+    assert _hosts(gen) == ["shop.example"]
+
+
+def test_a_greeter_only_domain_that_turns_it_off_leaves_no_folder_behind(gen, fake_make):
+    LocalMeshBootstrap(gen, _greeter_cfg())._stack_node().start()
+    LocalMeshBootstrap(gen, _cfg())._stack_node().start()
+    assert _hosts(gen) == ["shop.example"]
+
+
+def test_off_is_the_default_and_writes_nothing_for_it(gen, fake_make):
+    LocalMeshBootstrap(gen, _cfg())._stack_node().start()
+    for host in _hosts(gen):
+        assert "shell-options.json" not in os.listdir(os.path.join(_looks(gen), "by-host", host))
+
+
+def test_the_door_answers_the_shell_options_by_host_and_falls_back_to_the_gateway():
+    conf = _read(REPO, look_serving.TLS_FRONT_CONF_REL)
+    m = re.search(r"location = /assets/shell-options\.json \{(.*?)\n    \}", conf, re.S)
+    assert m, "the front door has no per-Host shell-options location"
+    body = m.group(1)
+    assert "root /etc/hugmesh-looks/by-host/$host;" in body
+    assert "try_files /shell-options.json @gateway;" in body       # no file -> the gateway
+    assert 'add_header Cache-Control "no-store" always;' in body     # never cached
