@@ -314,7 +314,12 @@ class WorklistPage(QtWidgets.QWizardPage):
                        "actually bake it (x86 tor; rpi5 tor + egress-vpn).")
         hdr.setToolTip(_COL_NOTES,
                        "Auto: this node's encryption reality, GPU, and client-brand caveats.")
-        lay.addWidget(self.tree, 1)
+        # The device tree and the desktop-users table share one vertical splitter, so the
+        # person can drag the divide instead of living with a fixed 120 px table.
+        self.split = QtWidgets.QSplitter(Qt.Orientation.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(self.tree)
+        lay.addWidget(self.split, 1)
         # Inline refusal for the RAM rule (no modal in page logic): set and shown by
         # validatePage when a checked omnibus row on a Pi / Orange Pi has no RAM.
         self.ram_error = QtWidgets.QLabel("")
@@ -334,7 +339,10 @@ class WorklistPage(QtWidgets.QWizardPage):
         self.people_label = QtWidgets.QLabel("<b>Desktop users</b> — one per checked "
                                              "desktop; double-click a row to edit.")
         self.people_label.setVisible(False)
-        lay.addWidget(self.people_label)
+        self.people_pane = QtWidgets.QWidget()
+        pane_lay = QtWidgets.QVBoxLayout(self.people_pane)
+        pane_lay.setContentsMargins(0, 0, 0, 0)
+        pane_lay.addWidget(self.people_label)
         self.people_table = QtWidgets.QTableWidget(0, 3)
         self.people_table.setHorizontalHeaderLabels(["Device", "Username", "Roles"])
         self.people_table.horizontalHeader().setStretchLastSection(True)
@@ -343,10 +351,14 @@ class WorklistPage(QtWidgets.QWizardPage):
             QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.people_table.setEditTriggers(
             QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.people_table.setMaximumHeight(120)
+        self.people_table.setMinimumHeight(60)
         self.people_table.setVisible(False)
         self.people_table.cellDoubleClicked.connect(self._edit_person)
-        lay.addWidget(self.people_table)
+        pane_lay.addWidget(self.people_table)
+        self.people_pane.setVisible(False)
+        self.split.addWidget(self.people_pane)
+        self.split.setStretchFactor(0, 1)
+        self.split.setStretchFactor(1, 0)
 
         # spec 4: answer the WHICH-device question for the fleet-wide LUKS passphrase —
         # it is set ONCE on the Home step and applies to every encrypted node here; the
@@ -746,6 +758,12 @@ class WorklistPage(QtWidgets.QWizardPage):
             self.people_table.setItem(
                 i, 2, QtWidgets.QTableWidgetItem(", ".join(_person_roles_of(roles))))
         visible = bool(self._desktop_people)
+        was_hidden = not self.people_pane.isVisibleTo(self)
+        self.people_pane.setVisible(visible)
+        if visible and was_hidden:
+            # open the table at a modest height (a row or two); the person drags from there
+            total = max(self.split.height(), 1)
+            self.split.setSizes([max(total - 150, 1), 150])
         self.people_label.setVisible(visible)
         self.people_table.setVisible(visible)
 

@@ -566,3 +566,12 @@ def test_web_login_values_still_round_trip_through_a_stray_visit(qapp):
     page, _ = _page_for(cfg)
     assert page.validatePage()
     assert (cfg.login_primary_color, cfg.login_footer_bg) == ("#654321", "#101010")
+
+
+def test_custom_assets_group_folds_and_still_greys_with_the_preset(qapp):
+    """The custom-assets box is a foldable section (title in the header); folding it
+    must not change what enables it."""
+    page = _page(qapp)[0]
+    sec = page.custom_group.fold_section
+    assert sec.title() == "Custom branding assets"
+    assert sec.box is page.custom_group

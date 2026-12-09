@@ -75,7 +75,7 @@ from .superbrand import SuperbrandStep
 from ._themecards import (
     NO_THEME, CustomAssetsSwatch, ThemeCardGroup, ThemeStripSwatch,
 )
-from ._widgets import _file_picker, _row, collapsible
+from ._widgets import _file_picker, _row, collapsible, fold_into
 
 # every widget-backed field on this page — all x86-only emission, so the whole
 # form greys as one unit off-x86 (G10) and clears on Next.
@@ -284,7 +284,7 @@ class BrandingPage(QtWidgets.QWizardPage):
         self.accent = QtWidgets.QLineEdit()
         self.accent.setPlaceholderText("#3f5b8c")
         cg.addWidget(_row("Accent colour", self.accent))
-        form_lay.addWidget(self.custom_group)
+        fold_into(form_lay, self.custom_group)
 
         # an old save with BOTH a premade theme AND custom assets → custom wins, the
         # theme is cleared, and this orange note explains the reconciliation.
