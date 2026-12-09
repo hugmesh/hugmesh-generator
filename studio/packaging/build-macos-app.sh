@@ -136,16 +136,6 @@ phase_smoke() {
 	"$PY" "$SCRIPT_DIR/check_macos_bundle.py" --self-check-report "$WORK/self-check.json" \
 		--exit-code "$rc" --require-gnu "$REQUIRE_GNU" \
 		|| die "--self-check under Finder's environment did not say what it should (exit $rc)"
-
-	# Second run, NO --generator-dir: the app must find the generator seed inside its own
-	# bundle (share/hugmesh-studio) and place it under SMOKE_HOME. The report is kept next
-	# to the .dmg for the release workflow's packaging/record_seed.py, which decides
-	# whether the file may be named as carrying the generator. Not a gate here.
-	local rc2=0
-	finder_env "$exe" --self-check --json > "$DIST/self-check-seed-$ARCH.json" \
-		2> "$WORK/self-check-seed.err" || rc2=$?
-	cat "$WORK/self-check-seed.err"
-	echo "note: the bundle-seed self-check exited $rc2"
 }
 
 phase_gui() {

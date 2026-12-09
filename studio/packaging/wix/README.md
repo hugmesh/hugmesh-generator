@@ -124,13 +124,6 @@ The Studio is a front end over scripts in a `hugmesh-generator` checkout (`build
 * **From the code:** building an image, cluster and go-live actions and e2e runs need a
   checkout. The Start Menu shortcut starts in the install folder, which has no scripts, and
   passes no arguments.
-* **The MSI carries the generator (0.6.1):** `hugmesh-studio.spec` freezes a `git archive` of the
-  release's whole generator tree into the bundle (`share\hugmesh-studio\generator-seed.*`, about 42 MB
-  compressed), so the installed Studio needs no clone: on first start it places that copy under
-  `%USERPROFILE%\.local\share\hugmesh-studio\generator` (`core/managed_generator.py`). A clone
-  you chose still wins (the list below). The Linux tarball and both macOS .dmg files carry the same
-  seed; the release workflow's `--self-check` proof (`packaging/record_seed.py`) decides which files
-  releases.json and the site call "nothing to clone".
 * **Choosing the checkout (#827):** `--generator-dir` wins, then `$HUGMESH_GENERATOR_DIR`, then
   the working directory, then the folder last picked in the GUI (saved as `generator-dir.txt`
   in the Studio state dir, `%USERPROFILE%\.hugmesh\studio`); the variable, the working

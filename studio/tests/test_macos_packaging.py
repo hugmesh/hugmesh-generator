@@ -369,8 +369,7 @@ def test_the_smoke_runs_under_finders_path():
     assert 'FINDER_PATH="/usr/bin:/bin:/usr/sbin:/sbin"' in code
     assert re.search(r'env -i HOME="\$SMOKE_HOME" PATH="\$FINDER_PATH"', code)
     smoke = code[code.index("phase_smoke()"):code.index("phase_gui()")]
-    # print-specs, the checkout self-check, and the self-check that must find the bundle's own seed
-    assert smoke.count("finder_env ") == 3 and "--print-specs" in smoke and "--self-check" in smoke
+    assert smoke.count("finder_env ") == 2 and "--print-specs" in smoke and "--self-check" in smoke
 
 
 # ── the CI job ──────────────────────────────────────────────────────────────────────

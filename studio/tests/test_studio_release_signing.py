@@ -883,24 +883,16 @@ def test_the_two_seed_fact_steps_are_twins():
                        '"hugmesh-studio-${VERSION}-${ARCH}.flatpak"') == arm
 
 
-def test_publish_reads_the_seed_facts_of_every_installer_job():
+def test_publish_reads_the_seed_facts_of_both_flatpak_jobs_only():
     seed = _jobs()["publish"]["env"]["GENERATOR_SEED"]
-    jobs = ["flatpak", "flatpak-aarch64", "msi", "linux", *MACOS_JOBS]
-    assert seed.split() == [tok for j in jobs
-                            for tok in ("${{", f"needs.{j}.outputs.generator_seed", "}}")], seed
-    # Each of them names its own file ONLY through a step that proved it (id: seed).
-    for job in jobs:
-        out = _jobs()[job].get("outputs") or {}
-        assert out.get("generator_seed") == "${{ steps.seed.outputs.generator_seed }}", job
-        steps = [st for st in _jobs()[job]["steps"] if st.get("id") == "seed"]
-        assert len(steps) == 1, job
-    # The MSI, the tarball and the .dmg jobs share one helper (tested on its own).
+    assert seed.split() == ["${{", "needs.flatpak.outputs.generator_seed", "}}",
+                            "${{", "needs.flatpak-aarch64.outputs.generator_seed", "}}"], seed
+    # The MSI, the tarball and the .dmg carry no seed yet; their jobs must not claim one.
     for job in ("msi", "linux", *MACOS_JOBS):
-        run = [st for st in _jobs()[job]["steps"] if st.get("id") == "seed"][0]["run"]
-        assert "packaging/record_seed.py" in run, job
+        assert "generator_seed" not in (_jobs()[job].get("outputs") or {}), job
 
 
-@pytest.mark.parametrize("seeded", ["both-flatpaks", "all", "none"])
+@pytest.mark.parametrize("seeded", ["both-flatpaks", "none"])
 def test_releases_json_says_per_file_whether_it_carries_the_generator(tmp_path, seeded):
     script = _step("publish", "Generate releases.json for the documentation site")["run"]
     rel = tmp_path / "release"
@@ -910,14 +902,12 @@ def test_releases_json_says_per_file_whether_it_carries_the_generator(tmp_path, 
     env = {"PATH": "/usr/bin:/bin", "VERSION": VERSION, "GITHUB_REPOSITORY": REPO,
            "AUTHENTICODE": "false",
            # As the publish job's env renders it: an empty output leaves a lone space.
-           "GENERATOR_SEED": (" ".join(flatpaks) if seeded == "both-flatpaks"
-                              else " ".join(names) if seeded == "all" else " ")}
+           "GENERATOR_SEED": " ".join(flatpaks) if seeded == "both-flatpaks" else " "}
     proc = _run_bash(script, env, tmp_path)
     assert proc.returncode == 0, proc.stderr
     data = json.loads((rel / "releases.json").read_text())
     for item in data["installers"]:
-        carries = (seeded == "all"
-                   or (seeded == "both-flatpaks" and item["kind"] == "flatpak"))
+        carries = seeded == "both-flatpaks" and item["kind"] == "flatpak"
         assert item["generatorSeed"] is carries, item
         assert "Point it at a hugmesh-generator checkout" not in item["notes"]
         if carries:
