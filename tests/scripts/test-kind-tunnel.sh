@@ -8,7 +8,8 @@
 #   B. FAIL CLOSED, each with its fix named and NOTHING started: no access confirmation, no domain,
 #      a bad domain name, a missing / empty / group-readable token, a local door that answers 404 or
 #      not at all;
-#   C. THE ARGV: host network, a read-only bind of the token FILE, --token-file, a loopback-only
+#   C. THE ARGV (image pinned by DIGEST: 2024.10.0 has no --token-file and dies printing usage, which
+#      stubs cannot see; the live proof is `make kind-tunnel`): host network, a read-only bind of the token FILE, --token-file, a loopback-only
 #      metrics port, a pinned image tag, no auto-restart; and the token's CONTENT appears nowhere in
 #      the argv, the output or the stub's call log;
 #   D. `up` against stubs starts exactly one container and declares UP only when /ready says so;
@@ -88,7 +89,7 @@ rm -f "${W}/door"
 : > "${CALLS}"
 expect "C. --dry-run succeeds" 0 run "${OKENV[@]}" bash "${SCRIPT}" up --dry-run
 for want in "--network host" "-v ${TOK}:/run/tunnel-token:ro" "--token-file /run/tunnel-token" \
-            "--metrics 127.0.0.1:20242" "--restart no" "cloudflare/cloudflared:"; do
+            "--metrics 127.0.0.1:20242" "--restart no" "--protocol http2" "--user $(id -u):$(id -g)" "cloudflare/cloudflared@sha256:"; do
   has "${want}" && ok "C. argv has: ${want}" || bad "C. argv lacks: ${want}"
 done
 grep -Fq "${SECRET}" <<<"${LAST_OUT}" && bad "C. the token leaked into the output" || ok "C. the token is not in the output"

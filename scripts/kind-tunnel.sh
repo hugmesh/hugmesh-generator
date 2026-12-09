@@ -37,8 +37,9 @@
 #
 # Environment: KIND_TUNNEL_DOMAINS, KIND_TUNNEL_ACCESS_CONFIRMED, KIND_TUNNEL_TOKEN_FILE
 # (default <state>/tunnel-token), KIND_TUNNEL_NAME (container, default hugmesh-kind-cloudflared),
-# KIND_TUNNEL_IMAGE (default the same pin as manifests/cloudflared), KIND_TUNNEL_METRICS_PORT
+# KIND_TUNNEL_IMAGE (default: a digest pin of cloudflared 2026.11.2, which has --token-file), KIND_TUNNEL_METRICS_PORT
 # (default 20242, loopback only: `status` reads /ready there), KIND_HTTPS_PORT (default 8443),
+# KIND_TUNNEL_PROTOCOL (default http2; quic or auto to override),
 # KIND_CONTEXT is not needed (this never calls kubectl).
 # Offline guard: tests/scripts/test-kind-tunnel.sh.
 set -uo pipefail
@@ -47,10 +48,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/.." && pwd)"
 STATE="${KIND_TUNNEL_STATE_DIR:-${REPO}/tests/stack/.run/kind-tunnel}"
 NAME="${KIND_TUNNEL_NAME:-hugmesh-kind-cloudflared}"
-IMAGE="${KIND_TUNNEL_IMAGE:-cloudflare/cloudflared:2024.10.0}"
+# Pinned by digest (cloudflared 2026.11.2). The pin must support `tunnel run --token-file` (added after
+# 2024.10.0, which rejects the flag and prints its usage text): a tag older than that fails at start.
+IMAGE="${KIND_TUNNEL_IMAGE:-cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6}"
 SPORT="${KIND_HTTPS_PORT:-8443}"
 MPORT="${KIND_TUNNEL_METRICS_PORT:-20242}"
 TOKEN_FILE="${KIND_TUNNEL_TOKEN_FILE:-${STATE}/tunnel-token}"
+# http2 = TCP to the edge. cloudflared's default (quic = UDP 7844) times out behind a VPN / kill-switch
+# that drops UDP ("failed to dial to edge with quic: timeout"); TCP works everywhere. quic|auto to override.
+PROTO="${KIND_TUNNEL_PROTOCOL:-http2}"
 
 die()  { echo "kind-tunnel: $*" >&2; exit 1; }
 log()  { echo "==> $*"; }
@@ -63,9 +69,11 @@ running() { [ "$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null)" 
 
 # The argv that is run, spelled once (also what --dry-run prints). No secret in it.
 run_argv() {
-  printf '%s\n' docker run -d --name "${NAME}" --network host --restart no \
+  # --user: the token file is mode 600 and owned by the invoking user, and the image's own non-root
+  # user could not read it ("Failed to read token file: permission denied").
+  printf '%s\n' docker run -d --name "${NAME}" --network host --restart no --user "$(id -u):$(id -g)" \
     -v "${TOKEN_FILE}:/run/tunnel-token:ro" "${IMAGE}" \
-    tunnel --no-autoupdate --metrics "127.0.0.1:${MPORT}" run --token-file /run/tunnel-token
+    tunnel --no-autoupdate --protocol "${PROTO}" --metrics "127.0.0.1:${MPORT}" run --token-file /run/tunnel-token
 }
 
 check_token() {
