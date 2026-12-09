@@ -66,6 +66,7 @@ name: hugmesh-local
 
 services:
   hugmesh-wasm-fragment:
+    restart: unless-stopped
     profiles: ["games"]
     image: hugmesh-games/wasm-fragment:dev
     build:
@@ -89,6 +90,7 @@ services:
   # 2026-10-28 inside the built image). wasm-fragment's localhost probe above
   # works only because ITS nginx.conf also listens on [::]:8080.
   hugmesh-games-ui:
+    restart: unless-stopped
     profiles: ["games"]
     platform: linux/amd64
     image: hugmesh-games/games-ui:dev
@@ -109,6 +111,7 @@ services:
   # server's jwk-set-uri, CASSANDRA_* -> spring.cassandra.*, APP_UPLOADS_GAMES_DIR
   # -> app.uploads.games-dir).
   hugmesh-games-bff:
+    restart: unless-stopped
     profiles: ["games"]
     platform: linux/amd64
     image: hugmesh-games/bff:dev
@@ -169,6 +172,7 @@ services:
       start_period: 90s
 
   games-bff-db:
+    restart: unless-stopped
     profiles: ["games"]
     platform: linux/amd64
     image: postgres:16-alpine
