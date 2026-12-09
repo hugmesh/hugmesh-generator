@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import webbrowser
 
 from .qt import Qt, QtCore, QtGui, QtWidgets
@@ -29,6 +30,7 @@ from .branding_icon import (
     ICON_PX as _ICON_PX, brand_icon as _brand_icon, brand_pixmap as _brand_pixmap)
 from ..core import build_sessions, platform_info
 from ..core import resource_limits as _resource_limits
+from ..core import mesh_health as _mesh_health
 from ..core.mesh_token import GrantedMeshNode
 from ..core.local_stack_node import LocalStackNode
 from ..core.state_paths import state_dir
@@ -63,6 +65,9 @@ ISSUE_TOKEN_LABEL = "Issue a HugMesh token…"
 #: How often the tray re-checks that a token-run node may still run. Cheap when no
 #: token record exists (one small file read); a token-run node adds a status probe.
 ENFORCE_EVERY_MS = 60_000
+
+#: How often the tray reads host memory and the mesh containers for the health notifications.
+HEALTH_EVERY_MS = 30_000
 
 
 def limits_menu_label(limits=None) -> str:
@@ -362,7 +367,7 @@ class _ControlTray(QtWidgets.QSystemTrayIcon):
 
     def __init__(self, sections, *, tooltip: str, on_open_studio=None,
                  on_open_golive=None, on_open_build=None, builds_provider=None,
-                 generator_dir: str = "", parent=None):
+                 generator_dir: str = "", parent=None, health_monitor=None):
         super().__init__(_brand_icon(), parent)
         self.sections = list(sections)
         for s in self.sections:
@@ -427,6 +432,44 @@ class _ControlTray(QtWidgets.QSystemTrayIcon):
         self._enforcer.timeout.connect(self._enforce)
         self._enforcer.start()
         QtCore.QTimer.singleShot(0, self._enforce)
+        self._start_health_watch(health_monitor)
+
+    # ---- mesh health notifications ------------------------------------------------------
+    def _start_health_watch(self, monitor) -> None:
+        """Desktop notifications for low memory and for mesh services that stop, turn unhealthy
+        or restart-loop (core/mesh_health.py). The read (docker ps) runs in a worker thread and
+        the result is picked up on the timer, so a slow daemon never freezes the icon."""
+        projects = [getattr(s.node, "project", "") for s in self.sections]
+        self._health = monitor or _mesh_health.MeshHealthMonitor(projects)
+        self._health_result: list | None = None
+        self._health_busy = False
+        self._health_timer = QtCore.QTimer(self)
+        self._health_timer.setInterval(HEALTH_EVERY_MS)
+        self._health_timer.timeout.connect(self._health_tick)
+        self._health_timer.start()
+        QtCore.QTimer.singleShot(2000, self._health_tick)
+
+    def _health_tick(self) -> None:
+        if self._health_result is not None:
+            events, self._health_result = self._health_result, None
+            self.show_health_events(events)
+        if self._health_busy:
+            return
+        self._health_busy = True
+
+        def work():
+            try:
+                self._health_result = self._health.poll()
+            finally:
+                self._health_busy = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_health_events(self, events) -> None:
+        for e in _mesh_health.summarize(list(events)):
+            icon = (QtWidgets.QSystemTrayIcon.MessageIcon.Critical
+                    if e.severity == _mesh_health.CRITICAL
+                    else QtWidgets.QSystemTrayIcon.MessageIcon.Warning)
+            self.showMessage(e.title, e.message, icon, 15000)
 
     def _enforce(self) -> None:
         if any([s.enforce() for s in self.sections]):
