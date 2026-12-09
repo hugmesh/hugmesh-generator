@@ -91,6 +91,7 @@ from ...core.config import (
     vault_field_error)
 from ._gating import gate_widgets_role_class, out_of_scope_note_flow, scope_allows_flow
 from ._scroll import scrollable
+from ._widgets import fold_into
 from ._widgets import _row, page_intro
 
 #: The certificate file picker, as a MODULE-LEVEL OVERRIDE POINT. Tests monkeypatch it to drive
@@ -210,7 +211,7 @@ class VaultPage(QtWidgets.QWizardPage):
         self.note.setWordWrap(True)
         self.note.setStyleSheet(muted())
         vb.addWidget(self.note)
-        lay.addWidget(self.box)
+        fold_into(lay, self.box)
 
         limits = QtWidgets.QLabel(_LIMITS_NOTE)
         limits.setWordWrap(True)
@@ -257,7 +258,7 @@ class VaultPage(QtWidgets.QWizardPage):
         self.ca_note.setWordWrap(True)
         self.ca_note.setStyleSheet(muted())
         cb.addWidget(self.ca_note)
-        lay.addWidget(self.ca_box)
+        fold_into(lay, self.ca_box)
 
         ca_help = QtWidgets.QLabel(_CA_NOTE)
         ca_help.setWordWrap(True)

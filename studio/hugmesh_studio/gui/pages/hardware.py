@@ -21,6 +21,7 @@ from ...core import hw_scan
 from ...core.config import GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES
 from ._gating import clear_unsupported, gate_widgets
 from ._widgets import _row, own_probe
+from ._widgets import fold_into
 from ._scroll import scrollable
 
 
@@ -105,7 +106,7 @@ class HardwarePage(QtWidgets.QWizardPage):
             cb.setToolTip(f"--extra-drivers {did}: {desc}")
             self.driver_checks[did] = cb
             dl.addWidget(cb)
-        lay.addWidget(self.drivers_box)
+        fold_into(lay, self.drivers_box)
         # ARM kernel/board overrides (G37) — per-field gated below: -c/-d are
         # all-ARM, --dtb is frite/jetson/orangepi*, --dtb-prefix/--kernel-img/
         # --pcie-gen3 are rpi5-family; the whole box hides on x86.
@@ -134,7 +135,7 @@ class HardwarePage(QtWidgets.QWizardPage):
         al.addWidget(_row("DTB prefix", self.dtb_prefix))
         al.addWidget(_row("Kernel image", self.kernel_img))
         al.addWidget(self.pcie_gen3)
-        lay.addWidget(self.arm_box)
+        fold_into(lay, self.arm_box)
         lay.addStretch(1)
 
     def _set_gpu(self, value):

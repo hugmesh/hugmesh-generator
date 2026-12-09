@@ -32,6 +32,7 @@ from ..styles import muted
 from ...core import desktop_pretend as dp
 from ...core import desktop_spec as ds
 from ._scroll import scrollable
+from ._widgets import fold_into
 from ._widgets import _row, own_probe
 
 _ERR = "color: #b00020;"
@@ -146,7 +147,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         el.addWidget(self.steam_row)
         self.env.currentIndexChanged.connect(self._changed)
         self.steam.currentIndexChanged.connect(self._changed)
-        lay.addWidget(self.env_box)
+        fold_into(lay, self.env_box)
 
         # ── login ──
         self.login_box, ll = _section("Login screen")
@@ -157,7 +158,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.sso_btn.clicked.connect(lambda: self._go_back_to("network", self.sso_state))
         ll.addWidget(self.sso_state)
         ll.addWidget(_link(self.sso_btn))
-        lay.addWidget(self.login_box)
+        fold_into(lay, self.login_box)
 
         # ── sessions ──
         self.sess_box, sl = _section("Window managers and compositors on board")
@@ -177,7 +178,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.default_session = QtWidgets.QComboBox()
         self.default_session.currentIndexChanged.connect(self._changed)
         sl.addWidget(_row("Default session", self.default_session))
-        lay.addWidget(self.sess_box)
+        fold_into(lay, self.sess_box)
 
         # ── video ──
         self.video_box, vl = _section("Video drivers")
@@ -204,7 +205,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         vl.addWidget(self.cards_widget)
         self.cards_effective = _note()
         vl.addWidget(self.cards_effective)
-        lay.addWidget(self.video_box)
+        fold_into(lay, self.video_box)
 
         # ── accounts ──
         self.users_box, ul = _section("Accounts")
@@ -234,7 +235,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         ub.addWidget(self.del_user_btn)
         ub.addStretch(1)
         ul.addLayout(ub)
-        lay.addWidget(self.users_box)
+        fold_into(lay, self.users_box)
 
         # ── apps ──
         self.apps_box, al = _section("Apps")
@@ -262,7 +263,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.remotes.setPlaceholderText("extra Flatpak remotes: name=https://…/x.flatpakrepo (space-separated)")
         self.remotes.textChanged.connect(self._changed)
         al.addWidget(_row("Flatpak remotes", self.remotes))
-        lay.addWidget(self.apps_box)
+        fold_into(lay, self.apps_box)
 
         # ── python ──
         self.py_box, pl = _section("Python")
@@ -285,7 +286,7 @@ class DesktopPage(QtWidgets.QWizardPage):
             self.py_single.addItem(t.replace("python3_", "Python 3."), t)
         self.py_single.currentIndexChanged.connect(self._changed)
         pl.addWidget(_row("Single target", self.py_single))
-        lay.addWidget(self.py_box)
+        fold_into(lay, self.py_box)
 
         # ── portage + pretend ──
         self.portage_box, pol = _section("Portage and emerge --pretend")
@@ -352,7 +353,7 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.pretend_log.setMinimumHeight(120)
         self.pretend_log.setMaximumBlockCount(4000)
         pol.addWidget(self.pretend_log)
-        lay.addWidget(self.portage_box)
+        fold_into(lay, self.portage_box)
         lay.addStretch(1)
 
     # ── which config this page edits ─────────────────────────────────────────────
