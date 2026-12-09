@@ -138,3 +138,45 @@ def test_restore_ignores_a_traversing_original_path(tmp_path):
     p = {"secrets": {"files": {"k": {"path": "/../../etc/passwd", "b64": "eA=="}}}}
     out = me.restore_files(p, str(tmp_path / "r"))
     assert out["k"] == str((tmp_path / "r" / "k" / "passwd").resolve())
+
+
+def _fake_generator(tmp_path):
+    g = tmp_path / "gen"
+    (g / "keys-out" / "vault").mkdir(parents=True)
+    (g / "keys-out" / "vault" / "secrets.json").write_text('{"root":"FAKE-ROOT"}')
+    (g / "keys-out" / "unseal.key").write_text("FAKE-UNSEAL")
+    os.symlink("/etc/hostname", g / "keys-out" / "evil-link")
+    e2e = g / ".e2e-credentials"
+    e2e.write_text("ADMIN=FAKE")
+    vpn = tmp_path / "wg.conf"
+    vpn.write_text("PrivateKey=FAKE")
+    rec = dict(REC, credentials={"e2e_file": {"path": str(e2e)},
+                                 "secrets_json": {"path": str(g / "keys-out" / "vault" / "secrets.json")}},
+               config={"egress_vpn_conf": str(vpn), "auth_key": ""})
+    return str(g), rec
+
+
+def test_sources_cover_credentials_vpn_and_keys_out_without_following_links(tmp_path):
+    gen, rec = _fake_generator(tmp_path)
+    src = me.secret_sources(rec, gen)
+    assert {"e2e-credentials", "vault-secrets", "egress-vpn-conf"} <= set(src)
+    assert any(v.endswith("unseal.key") for v in src.values())
+    assert not any("evil-link" in v for v in src.values())
+    assert sum(v.endswith("secrets.json") for v in src.values()) == 1      # not listed twice
+
+
+def test_export_then_import_gives_a_startable_mesh_with_a_fresh_id(tmp_path):
+    gen, rec = _fake_generator(tmp_path)
+    text = me.export_text(rec, generator_dir=gen, auth_key="tskey-FAKE", passphrase=PW)
+    for needle in ("FAKE-ROOT", "FAKE-UNSEAL", "tskey-FAKE", "PrivateKey"):
+        assert needle not in text
+    dest = tmp_path / "there"
+    new, auth = me.import_record(text, PW, dest_root=str(dest))
+    assert auth == "tskey-FAKE"
+    assert new["id"] != rec["id"] and new["label"] == rec["label"]
+    assert "auth_key" not in json.dumps(new) or new["config"].get("auth_key", "") == ""
+    for key, want in (("e2e_file", "ADMIN=FAKE"), ("secrets_json", '{"root":"FAKE-ROOT"}')):
+        path = new["credentials"][key]["path"]
+        assert path.startswith(str(dest.resolve())) and open(path).read() == want
+    assert open(new["config"]["egress_vpn_conf"]).read() == "PrivateKey=FAKE"
+    assert any(n.startswith("Imported") for n in new["notes"])
