@@ -83,9 +83,12 @@ host tools.
 
 | Package | The hugmesh-generator build scripts | On first start |
 |---|---|---|
-| Flatpak, x86_64 and aarch64 (0.4.4-beta.1 and later) | **Included.** The bundle carries the tree of its own release (`share/hugmesh-studio/generator-seed.tar.gz`). | Studio places that copy in `~/.local/share/hugmesh-studio/generator` and uses it. There is nothing to clone. |
-| Windows MSI, Linux tarball, macOS .dmg, both chips (0.6.1 and later) | **Included.** The PyInstaller bundle all three wrap carries the same seed (`share/hugmesh-studio/` inside the app; the spec writes it with `studio/packaging/make_generator_seed.py`, about 42 MB compressed). | The same: the copy goes to `~/.local/share/hugmesh-studio/generator` (`%USERPROFILE%\.local\share\hugmesh-studio\generator` on Windows). There is nothing to clone. |
-| Any of them, **before** 0.6.1 (MSI, tarball, .dmg) | **Not included.** | Studio shows *Choose your hugmesh-generator folder*. Clone `hugmesh-generator` (`git clone https://github.com/hugmesh/hugmesh-generator`), pick that folder, and Studio remembers it. |
+| Flatpak (x86_64 and aarch64), Windows MSI, Linux tarball and macOS .dmg (both chips) | **Included.** Every package carries the tree of its own release: the Flatpak as `share/hugmesh-studio/generator-seed.tar.gz` (0.4.4-beta.1 and later), the MSI, tarball and .dmg inside the PyInstaller bundle they all wrap (0.6.1 and later; the spec writes it with `studio/packaging/make_generator_seed.py`, about 42 MB compressed). | Studio places that copy in `~/.local/share/hugmesh-studio/generator` (`%USERPROFILE%\.local\share\hugmesh-studio\generator` on Windows) and uses it. There is nothing to clone. |
+
+An MSI, tarball or .dmg older than 0.6.1 does not carry it: its Studio shows *Choose your
+hugmesh-generator folder*. Clone `hugmesh-generator` (`git clone
+https://github.com/hugmesh/hugmesh-generator`), pick that folder, and Studio remembers it, or
+install 0.6.1 or later.
 
 How the copy works and what overrides it:
 
@@ -255,7 +258,7 @@ A packaged Studio needs none of this. Run it from a checkout when you:
 - change the Studio or the build scripts;
 - need a native (sudo) Gentoo build or want to write images to devices, which the
   Flatpak refuses;
-- are on BSD, which has no package yet.
+- are on BSD, which has no package yet (macOS has a `.dmg`; see [macOS](#macos)).
 
 ```bash
 git clone https://github.com/hugmesh/hugmesh-generator
