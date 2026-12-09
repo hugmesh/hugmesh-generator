@@ -245,7 +245,6 @@ services:
   rpg-builder-db:
     restart: unless-stopped
     profiles: ["games"]
-    restart: unless-stopped
     platform: linux/amd64
     image: postgres:16-alpine
     environment:
@@ -264,7 +263,6 @@ services:
   hugmesh-rpg-maker:
     restart: unless-stopped
     profiles: ["games"]
-    restart: unless-stopped
     platform: linux/amd64
     image: hugmesh-games/rpg-maker-remote:dev
     build:
@@ -323,7 +321,6 @@ services:
   vn-builder-db:
     restart: unless-stopped
     profiles: ["games"]
-    restart: unless-stopped
     platform: linux/amd64
     image: postgres:16-alpine
     environment:
@@ -342,7 +339,6 @@ services:
   hugmesh-vn-maker:
     restart: unless-stopped
     profiles: ["games"]
-    restart: unless-stopped
     platform: linux/amd64
     image: hugmesh-games/vn-maker-remote:dev
     build:

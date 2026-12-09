@@ -30,12 +30,13 @@ import re, sys
 # prints "file:service" for each service entry that has no `restart:` key; last line "N services"
 n = 0
 for path in sys.argv[1:]:
-    top = None; svc = None; has = False
+    top = None; svc = None; has = False; count = 0
     def flush():
         global n
         if svc is not None:
             n += 1
             if not has: print(f"{path}:{svc}")
+            elif count > 1: print(f"{path}:{svc} (restart set {count} times: invalid YAML)")
     for ln in open(path).read().split("\n"):
         m = re.match(r'^([A-Za-z_][\w.-]*):', ln)
         if m:
@@ -44,8 +45,8 @@ for path in sys.argv[1:]:
         if top != "services": continue
         m2 = re.match(r'^  ([A-Za-z0-9_.-]+):\s*(#.*)?$', ln)
         if m2:
-            flush(); svc = m2.group(1); has = False; continue
-        if svc is not None and re.match(r'^    restart:\s*\S', ln): has = True
+            flush(); svc = m2.group(1); has = False; count = 0; continue
+        if svc is not None and re.match(r'^    restart:\s*\S', ln): has = True; count += 1
     if top == "services": flush()
 print(f"{n} services")
 PY
@@ -67,6 +68,18 @@ services:
 Y
 r="$(python3 "${SCAN}" "${WORK}/neg.yaml" | sed '$d')"
 [ "${r}" = "${WORK}/neg.yaml:web" ] && ok "negative control: a service without restart is reported by name" || bad "negative control not reported (got '${r}')"
+
+# (2b) NEGATIVE CONTROL: a service that sets restart twice (two PRs each added it; the merge
+# was clean and the file no longer parsed) is reported too
+cat > "${WORK}/dup.yaml" <<'Y'
+services:
+  web:
+    restart: unless-stopped
+    image: x
+    restart: unless-stopped
+Y
+r="$(python3 "${SCAN}" "${WORK}/dup.yaml" | sed '$d')"
+case "${r}" in *"web (restart set 2 times"*) ok "negative control: a duplicated restart key is reported" ;; *) bad "duplicate restart key not reported (got '${r}')" ;; esac
 
 # (3) positive control
 cat > "${WORK}/pos.yaml" <<'Y'
