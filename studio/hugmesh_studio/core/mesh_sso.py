@@ -281,6 +281,8 @@ def disable_provider(target: Target, generator_dir: str, kind: str, *, env=None,
         app = _app(cd)
         app["providers"] = [p for p in (app.get("providers") or [])
                             if isinstance(p, dict) and p.get("name") != _name(kind)]
+        if not app["providers"]:
+            app["providers"] = None      # how Casdoor's own apps say "none" (live kind lane)
         cd._ok("POST", f"/api/update-application?id=admin/{APP_CLIENT_ID}", body=app)
         prov = cd._ok("GET", f"/api/get-provider?id=admin/{_name(kind)}")
         if isinstance(prov, dict) and prov.get("name"):

@@ -199,3 +199,14 @@ def test_casdoor_being_on_is_never_called_the_web_login(cas, tmp_path):
     _, _, target, gd = _on(cas, tmp_path)
     st = sso.enable_provider(target, gd, "google", CLIENT, SECRET)
     assert "Casdoor" in st.message and "web login" in st.message
+
+
+def test_turning_off_leaves_an_app_that_never_had_providers_as_it_was(cas, tmp_path):
+    """Found on the live kind lane: an application whose providers were null came back as
+    [] after on-then-off. Equivalent to Casdoor, but a turn-off should leave no trace."""
+    url, _ = cas(seed={"application:admin/app-user-bff": {
+        "owner": "admin", "name": "app-user-bff", "enableSignUp": False, "providers": None}})
+    target, gd = _central(url), _gd(tmp_path)
+    assert sso.enable_provider(target, gd, "google", CLIENT, SECRET, allow_signup=False).ok
+    assert sso.disable_provider(target, gd, "google").ok
+    assert _get(url, "/api/get-application?id=admin/app-user-bff")["providers"] is None
