@@ -45,7 +45,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PIN_SRC="${REPO}/build-x86-host-stage4.sh"
 PROV="${REPO}/specs/etc/keys-provision/provision.sh"
 FRONT_CONF="${DERP_LIVE_FRONT_CONF:-${REPO}/tests/stack/tls-front/default.conf}"  # override only to mutation-test section C
-NGINX_IMAGE="${DERP_LIVE_NGINX_IMAGE:-nginx:1.27-alpine}"
+NGINX_IMAGE="${DERP_LIVE_NGINX_IMAGE:-nginx:1.29-alpine}"
 # netshoot (bash, jq, openssl, curl, iproute2, tcpdump) runs keys-provision's functions
 # in a node's network namespace and holds the client namespaces. Pinned by digest: the
 # tag `latest` moves, and this is the build the suite was measured with.
