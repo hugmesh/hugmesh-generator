@@ -267,3 +267,76 @@ def restore_files(payload: Mapping[str, Any], dest_root: str) -> dict[str, str]:
         os.chmod(dst, 0o600)
         out[label] = dst
     return out
+
+
+# ── from a saved mesh to a file, and back ──────────────────────────────────────────────────
+def secret_sources(rec: Mapping[str, Any], generator_dir: str) -> dict[str, str]:
+    """``{label: path}`` of every secret file a mesh needs to start and reach its services:
+    the e2e credentials and vault secrets.json the record points at, the egress VPN conf, and
+    every file under the generator's ``keys-out/`` (vault unseal material, service keys).
+    Paths only; :func:`collect_files` does the reading, on the operator's explicit export."""
+    out: dict[str, str] = {}
+    creds = rec.get("credentials") or {}
+    for key, label in (("e2e_file", "e2e-credentials"), ("secrets_json", "vault-secrets")):
+        ent = creds.get(key) or {}
+        path = str(ent.get("path") or "")
+        if path:
+            out[label] = path
+    vpn = str((rec.get("config") or {}).get("egress_vpn_conf") or "").strip()
+    if vpn:
+        out["egress-vpn-conf"] = vpn
+    keys_out = os.path.join(generator_dir or "", "keys-out")
+    if generator_dir and os.path.isdir(keys_out) and not os.path.islink(keys_out):
+        n = 0
+        for root, dirs, names in os.walk(keys_out):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(root, d)))
+            for name in sorted(names):
+                full = os.path.join(root, name)
+                if os.path.islink(full) or full in out.values():
+                    continue
+                n += 1
+                if n > MAX_FILES - len(out):
+                    break
+                rel = os.path.relpath(full, keys_out).replace(os.sep, "__")
+                out["keys-out__" + rel] = full
+    return out
+
+
+def export_text(rec: Mapping[str, Any], *, generator_dir: str, auth_key: str,
+                passphrase: str, recipient_public: bytes = b"") -> str:
+    """The whole export: the record, the tailnet auth key and every secret file, sealed."""
+    files = collect_files(secret_sources(rec, generator_dir))
+    return seal(build_payload(rec, auth_key=auth_key, files=files), passphrase,
+                recipient_public=recipient_public)
+
+
+def import_record(text: str, passphrase: str, *, dest_root: str,
+                  recipient_private: bytes = b"") -> tuple[dict[str, Any], str]:
+    """Open an export and prepare it for this machine: ``(record_dict, auth_key)``.
+
+    The secret files are restored under ``dest_root`` (0600) and the record's credential
+    pointers are rewritten to them, so the mesh can start from the restored files. The record
+    gets a FRESH id (an import never replaces a mesh already here) and the caller saves it;
+    ``auth_key`` is returned for the caller to put in the environment, and is never written
+    into the record (the saved-mesh rule stands for what lives on disk as a record)."""
+    from . import saved_meshes
+    payload = open_sealed(text, passphrase, recipient_private=recipient_private)
+    rec = dict(payload["record"])
+    rec["id"] = saved_meshes.new_id()
+    rec["follows"] = []
+    written = restore_files(payload, dest_root)
+    creds = dict(rec.get("credentials") or {})
+    for key, label in (("e2e_file", "e2e-credentials"), ("secrets_json", "vault-secrets")):
+        if label in written:
+            ent = dict(creds.get(key) or {})
+            ent.update(path=written[label], copied=False, copy="")
+            creds[key] = ent
+    rec["credentials"] = creds
+    if "egress-vpn-conf" in written:
+        cfg = dict(rec.get("config") or {})
+        cfg["egress_vpn_conf"] = written["egress-vpn-conf"]
+        rec["config"] = cfg
+    rec["notes"] = list(rec.get("notes") or []) + [
+        "Imported from an encrypted export; its secret files were restored to " + dest_root]
+    secrets = payload.get("secrets") or {}
+    return rec, str(secrets.get("auth_key") or "")
