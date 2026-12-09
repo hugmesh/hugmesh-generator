@@ -26,6 +26,7 @@ import traceback
 
 from ..qt import QtCore, QtWidgets, Signal
 from ...core import mesh_accounts
+from ._sso_box import SignInOptionsBox
 
 __all__ = ["PeopleTab"]
 
@@ -211,10 +212,23 @@ class PeopleTab(QtWidgets.QWidget):
         self.live_create.setMinimumHeight(28)
         self.live_create.clicked.connect(self._live_create_clicked)
         cr.addWidget(self.live_create)
-        cr.addStretch(1)
         ll.addLayout(cr)
+        self.live_issue = QtWidgets.QPushButton("Issue a temporary password")
+        self.live_issue.setObjectName("brand_live_issue")
+        self.live_issue.setMinimumHeight(28)
+        self.live_issue.setToolTip(
+            "Select a person in the table, then press this twice: it gives them a new "
+            "generated password (shown once) and the old one stops working.")
+        self.live_issue.setEnabled(False)
+        self.live_issue.clicked.connect(self._live_issue_clicked)
+        cr.addWidget(self.live_issue)
+        cr.addStretch(1)
+        self._issue_armed = ""
+        self.live_table.itemSelectionChanged.connect(self._selection_changed)
         self.live_msg = _label(name="brand_live_msg")
         ll.addWidget(self.live_msg)
+        self.sso_box = SignInOptionsBox(self._target, self._generator_dir, self._run)
+        ll.addWidget(self.sso_box)
         lay.addWidget(self.live_box)
         lay.addStretch(1)
         self.set_view(None)
@@ -292,6 +306,11 @@ class PeopleTab(QtWidgets.QWidget):
             w.setEnabled(target is not None and self._worker is None)
         for role, box in self.live_role_boxes.items():
             box.setEnabled(target is not None and role != mesh_accounts.FLOOR_ROLE)
+        self.live_issue.setEnabled(target is not None and self._worker is None
+                                   and self._selected_name() != "")
+        self.sso_box.set_enabled_for_target(target is not None and self._worker is None)
+        if target is None:
+            self.sso_box.end()                  # no mesh: nothing to type credentials for
         # registration stage 2 goes through the mesh's front door, which serves the
         # central sign-in; a domain's own Casdoor is reached by its own host name
         self.live_register.setVisible(bool(target and target.central))
@@ -347,7 +366,8 @@ class PeopleTab(QtWidgets.QWidget):
     def _run(self, fn, done, busy: str) -> None:
         if self._worker is not None:
             return
-        self.live_state.setText(busy)
+        if busy:
+            self.live_state.setText(busy)
         w = _Worker(fn)
         self._worker = w
         self._fill_live_where()
@@ -402,10 +422,69 @@ class PeopleTab(QtWidgets.QWidget):
                 _fill(self.live_table, [(a.name, ", ".join(a.roles), a.email)
                                         for a in mine])
 
-            self._run(lambda: mesh_accounts.list_accounts(target, gd), done,
+            def after(out):
+                done(out)
+                self.sso_box.refresh()          # then the sign-in options (one worker at a time)
+
+            self._run(lambda: mesh_accounts.list_accounts(target, gd), after,
                       "Reading the accounts …")
         except Exception:                       # noqa: BLE001
             _swallowed("refresh_live")
+
+    # ── a temporary password for somebody who already has an account ───────────────────
+    def _selected_name(self) -> str:
+        rows = self.live_table.selectionModel().selectedRows() if \
+            self.live_table.selectionModel() else []
+        if not rows:
+            return ""
+        item = self.live_table.item(rows[0].row(), 0)
+        return item.text() if item is not None else ""
+
+    def _selection_changed(self) -> None:
+        try:
+            self._issue_armed = ""
+            self.live_issue.setText("Issue a temporary password")
+            self.live_issue.setEnabled(self._selected_name() != "" and self._worker is None
+                                       and self._target()[0] is not None)
+        except Exception:                       # noqa: BLE001
+            _swallowed("_selection_changed")
+
+    def _live_issue_clicked(self) -> None:
+        """Press once to arm (the button names the person), press again to do it. An
+        inline two-step instead of a confirmation dialog: nothing modal in page logic."""
+        try:
+            target, why = self._target()
+            name = self._selected_name()
+            if target is None or not name:
+                self.live_msg.setStyleSheet(_WARN)
+                self.live_msg.setText(why or "Select a person in the table first.")
+                return
+            if self._issue_armed != name:
+                self._issue_armed = name
+                self.live_issue.setText(f"Press again: new password for {name}")
+                self.live_msg.setStyleSheet(_WARN)
+                self.live_msg.setText(f"This replaces {html.escape(name)}'s password; their "
+                                      "old one stops working. Press the button again to do "
+                                      "it, or select someone else to cancel.")
+                return
+            self._issue_armed = ""
+            self.live_issue.setText("Issue a temporary password")
+            gd = self._generator_dir()
+
+            def done(out):
+                self.live_msg.setStyleSheet("" if out.ok else _WARN)
+                text = html.escape(out.message if out.ok else "Not changed: " + out.message)
+                if out.ok and out.password:
+                    text += (f"<br><b>Temporary password for {html.escape(name)}, shown this "
+                             "once</b> (it is not kept anywhere): "
+                             f"<code>{html.escape(out.password)}</code>")
+                self.live_msg.setText(text)
+
+            self.live_msg.setText("")
+            self._run(lambda: mesh_accounts.issue_temporary_password(target, gd, name),
+                      done, f"Issuing a password for {name} …")
+        except Exception:                       # noqa: BLE001
+            _swallowed("_live_issue_clicked")
 
     def _live_create_clicked(self) -> None:
         try:

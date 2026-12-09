@@ -70,6 +70,16 @@ in section 1.
   mesh manifest. The login page still offers a password only until user-bff's
   Google/Discord flow and the login page read it (#1107). The screens say so beside
   the check boxes.
+- **Setting up Google and Discord on a running mesh (Users tab / `sso`).** The Studio
+  stores the app's client id and secret in the mesh's Casdoor, attaches the provider to
+  the sign-in application (with first-time registration through it when asked) and
+  reads that back (`core/mesh_sso.py`). That puts the buttons on **Casdoor's** sign-in
+  page only. The mesh's web login is its own password form and never sends the browser
+  to Casdoor, so it offers a provider only once user-bff serves
+  `GET /bff/login-options` (`{"providers":[{"id":"google"}],"registration":true}`, no
+  authentication, no secrets) and login-ui draws it. The Studio asks that path and says
+  "does NOT offer these yet" until it answers. The same screen issues a generated
+  temporary password for an existing person (`passwd NAME` in the text screen).
 
 ## The issuer contract (proven by tests/stack/compose.brand-b.yaml)
 
