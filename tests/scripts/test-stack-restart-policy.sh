@@ -36,6 +36,10 @@ for path in sys.argv[1:]:
         if svc is not None:
             n += 1
             if not has: print(f"{path}:{svc}")
+            # A key given twice: docker compose refuses the WHOLE file ("mapping key
+            # \"restart\" already defined"), and every lane that loads it dies (2026-12-09,
+            # compose.games.yaml after two PRs each added the line).
+            if has > 1: print(f"{path}:{svc} (restart given {has} times)")
     for ln in open(path).read().split("\n"):
         m = re.match(r'^([A-Za-z_][\w.-]*):', ln)
         if m:
@@ -44,8 +48,8 @@ for path in sys.argv[1:]:
         if top != "services": continue
         m2 = re.match(r'^  ([A-Za-z0-9_.-]+):\s*(#.*)?$', ln)
         if m2:
-            flush(); svc = m2.group(1); has = False; continue
-        if svc is not None and re.match(r'^    restart:\s*\S', ln): has = True
+            flush(); svc = m2.group(1); has = 0; continue
+        if svc is not None and re.match(r'^    restart:\s*\S', ln): has += 1
     if top == "services": flush()
 print(f"{n} services")
 PY
@@ -53,7 +57,7 @@ PY
 # (1) the real tree
 out="$(python3 "${SCAN}" "${STACK}"/compose*.yaml)"; seen="$(echo "${out}" | tail -1 | awk '{print $1}')"
 missing="$(echo "${out}" | sed '$d')"
-if [ -z "${missing}" ]; then ok "every service of $(ls "${STACK}"/compose*.yaml | wc -l) compose files states a restart policy"; else bad "services without a restart policy:"; echo "${missing}" | sed 's/^/        /'; fi
+if [ -z "${missing}" ]; then ok "every service of $(ls "${STACK}"/compose*.yaml | wc -l) compose files states a restart policy"; else bad "services with no restart policy, or one given twice:"; echo "${missing}" | sed 's/^/        /'; fi
 [ "${seen:-0}" -ge 60 ] && ok "the scan saw ${seen} services (not vacuous)" || bad "the scan saw only ${seen:-0} services"
 
 # (2) negative control
@@ -83,6 +87,16 @@ Y
 r="$(python3 "${SCAN}" "${WORK}/pos.yaml" | sed '$d')"
 [ -z "${r}" ] && ok "positive control: unless-stopped and \"no\" are accepted, volumes are not services" || bad "positive control reported '${r}'"
 
+# (2b) negative control: the policy given twice (compose refuses the whole file)
+cat > "${WORK}/dup.yaml" <<'Y'
+services:
+  db:
+    restart: unless-stopped
+    image: y
+    restart: unless-stopped
+Y
+r="$(python3 "${SCAN}" "${WORK}/dup.yaml" | sed '$d')"
+[ "${r}" = "${WORK}/dup.yaml:db (restart given 2 times)" ] && ok "negative control: a restart key given twice is reported by name" || bad "duplicate restart not reported (got '${r}')"
 # (4) mutation on a copy of the real file
 cp "${STACK}/compose.local.yaml" "${WORK}/compose.local.yaml"
 line="$(grep -n '^    restart: unless-stopped' "${WORK}/compose.local.yaml" | head -1 | cut -d: -f1)"
