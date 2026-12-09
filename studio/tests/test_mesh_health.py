@@ -112,14 +112,19 @@ def test_classify_texts():
 
 
 # ---- the tray shows them -------------------------------------------------------------------
-pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from hugmesh_studio.gui import tray as tray_mod          # noqa: E402
-from hugmesh_studio.gui.qt import QtWidgets              # noqa: E402
+try:                                  # guarded, NOT a module-level importorskip: that would skip
+    from hugmesh_studio.gui import tray as tray_mod          # the Qt-free tests above in a job
+    from hugmesh_studio.gui.qt import QtWidgets              # with no Qt binding (#537)
+    HAVE_QT = True
+except Exception:                     # no PySide6/PyQt6 here
+    tray_mod = QtWidgets = None
+    HAVE_QT = False
 
 GENERATOR_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+@pytest.mark.skipif(not HAVE_QT, reason="no Qt binding installed")
 def test_the_tray_shows_a_desktop_notification_for_each_event(monkeypatch, tmp_path):
     monkeypatch.setenv("HUGMESH_STUDIO_STATE_DIR", str(tmp_path / "state"))
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["t"])
