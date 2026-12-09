@@ -805,6 +805,10 @@ def rename_rules(cfg: ExportConfig, repo_names) -> list[tuple[re.Pattern, str, s
         (re.compile(r"(?<![A-Za-z0-9_-])(?![A-Za-z0-9.-]*github\.com/)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::[0-9]+)?)/hugmesh/(?=hugmesh-)"),
          "\\g<1>/" + org.lower() + "/", "registry image path"),
         (re.compile(r"github\.com/hugmesh/"), f"github.com/{org}/", "clone URL / link"),
+        # The bare clone BASE (GIT_BASE ?= https://github.com/hugmesh, no trailing slash): the
+        # stack clone appends the repository name itself, so an unrewritten base makes every
+        # clone look for hugmesh/<exported name> (kind lane, 2026-12-09).
+        (re.compile(r"(github\.com/)hugmesh(?![A-Za-z0-9_./-])"), "\\g<1>" + org, "clone base URL"),
         (re.compile(r"github\.com:hugmesh/"), f"github.com:{org}/", "ssh clone URL"),
         (re.compile(r"maven\.pkg\.github\.com/hugmesh/"), f"maven.pkg.github.com/{org}/",
          "package registry"),
@@ -816,7 +820,7 @@ def rename_rules(cfg: ExportConfig, repo_names) -> list[tuple[re.Pattern, str, s
         (re.compile(r"(--base-path=/)hugmesh(?![A-Za-z0-9_-])"), "\\g<1>" + org, "git daemon base path"),
     ]
     for rx, _rep, note in rules:
-        _RULE_NEEDLE[rx] = "--base-path=/hugmesh" if note == "git daemon base path" else "hugmesh/"
+        _RULE_NEEDLE[rx] = {"git daemon base path": "--base-path=/hugmesh", "clone base URL": "github.com/hugmesh"}.get(note, "hugmesh/")
     # longest first; equal lengths by name, so two plans of one tree list the rules
     # alike (set order follows the hash seed, which changes with every process)
     for name in sorted(set(repo_names), key=lambda n: (-len(n), n)):

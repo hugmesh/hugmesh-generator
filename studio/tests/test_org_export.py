@@ -3067,3 +3067,15 @@ def test_the_git_daemon_base_path_follows_the_mount_path():
     out, _n = oe.rewrite_text("--base-path=/hugmesh \\\nmountPath: /hugmesh/hugmesh-generator\n", rules)
     assert "--base-path=/Example-Org " in out
     assert "mountPath: /Example-Org/example-generator" in out
+
+
+def test_the_bare_clone_base_url_follows_the_org():
+    cfg = oe.ExportConfig(domain="mesh.example", org="Example-Org")
+    rules = oe.rename_rules(cfg, ["hugmesh-gateway"])
+    out, _n = oe.rewrite_text(
+        'GIT_BASE ?= https://github.com/hugmesh\nB="${GIT_BASE:-https://github.com/hugmesh}"\n'
+        'u=https://github.com/hugmesh/hugmesh-gateway.git\nwhat="${1:-github.com/hugmesh}"\n', rules)
+    assert "GIT_BASE ?= https://github.com/Example-Org\n" in out
+    assert 'B="${GIT_BASE:-https://github.com/Example-Org}"' in out
+    assert "https://github.com/Example-Org/example-gateway.git" in out
+    assert "github.com/hugmesh" not in out
