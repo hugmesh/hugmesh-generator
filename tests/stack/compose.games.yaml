@@ -244,6 +244,7 @@ services:
 
   rpg-builder-db:
     profiles: ["games"]
+    restart: unless-stopped
     platform: linux/amd64
     image: postgres:16-alpine
     environment:
@@ -261,6 +262,7 @@ services:
   # The RPG maker's editor (an Angular app), served by the gateway at /games-rpg-maker/ (built with that base href).
   hugmesh-rpg-maker:
     profiles: ["games"]
+    restart: unless-stopped
     platform: linux/amd64
     image: hugmesh-games/rpg-maker-remote:dev
     build:
@@ -318,6 +320,7 @@ services:
 
   vn-builder-db:
     profiles: ["games"]
+    restart: unless-stopped
     platform: linux/amd64
     image: postgres:16-alpine
     environment:
@@ -335,6 +338,7 @@ services:
   # The Visual novel maker's editor (an Angular app), served by the gateway at /games-vn-maker/ (built with that base href).
   hugmesh-vn-maker:
     profiles: ["games"]
+    restart: unless-stopped
     platform: linux/amd64
     image: hugmesh-games/vn-maker-remote:dev
     build:
