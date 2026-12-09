@@ -65,7 +65,8 @@ def test_tui_front_door_row_toggles_domain_tor_not_the_services(_isolated_state_
     j = _tui_at_added()
     d = j.cfg.domains[0]
     headers, rows = domain_services_step.front_door_table(d)
-    assert rows == [["t", "-", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_ROW_DESC]]
+    assert rows[0] == ["t", "-", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_ROW_DESC]
+    assert len(rows) == 2 and rows[1][0] == "g"          # the public greeter is the other row
     before = list(d.optional_services)
     j.feed("t")
     assert d.tor is True and d.optional_services == before
@@ -105,9 +106,10 @@ def test_tui_own_domain_front_door_row_is_rendered_as_data():
     d = Domain(name="mesh.example")
     headers, rows = domain_services_step.front_door_table(d, own=True)
     assert headers == domain_services_step.front_door_table(d)[0]
-    assert rows == [["", "", ds.TOR_ROW_LABEL, "onion (per domain)",
-                     ds.TOR_OWN_DOMAIN_NOTE]]
+    assert rows == [["", "", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_OWN_DOMAIN_NOTE],
+                    ["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE]]
     assert domain_services_step.TOR_COMMAND not in rows[0]
+    assert domain_services_step.GREETER_COMMAND not in rows[1]   # data, never a toggle
     # and an added domain's row is the toggle, whatever its tor flag
     assert domain_services_step.front_door_table(d)[1][0][:2] == ["t", "-"]
     d.tor = True
@@ -199,12 +201,43 @@ def _page_at_added(wiz, **dom):
 def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
     qt = _qt()
     page = _page_at_added(wiz)
-    assert page.front_door_table.topLevelItemCount() == 1
+    # the infra rows (today the Tor front door) plus the public-greeter row
+    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 1
     item = page.front_door_table.topLevelItem(0)
     assert page._tor_box is None
+    assert page._greeter_box is None                # the own domain has no greeter control
     assert not (item.flags() & qt.Qt.ItemFlag.ItemIsUserCheckable)
     assert item.text(4) == ds.TOR_OWN_DOMAIN_NOTE
     assert item.text(2) == "onion (per domain)"
+
+
+def test_gui_the_public_greeter_is_a_row_of_its_own_and_the_walk_records_it(wiz):
+    from hugmesh_studio.gui.pages import domain_services as page_mod
+    page = _page_at_added(wiz, public_greeter=True)
+    page._step(1)
+    assert page.current_domain() == "acme.example"
+    item = page.front_door_table.topLevelItem(len(ds.PER_DOMAIN_INFRA))
+    assert item.text(page_mod._COL_NAME) == page_mod.GREETER_ROW_LABEL
+    assert item.text(page_mod._COL_DESC) == page_mod.GREETER_ROW_DESC
+    assert page._greeter_box is not None and page._greeter_box.isChecked()
+    assert page._greeter_box.accessibleName() == "Public greeter for acme.example"
+    assert page.public_greeter() is True
+    page._greeter_box.setChecked(False)
+    page.validatePage()
+    d = wiz.cfg.domains[0]
+    # a field of its own: never a service slug, and the Tor row is untouched
+    assert d.public_greeter is False and d.optional_services == ["akkoma"] and d.tor is False
+    page._greeter_box.setChecked(True)
+    page.validatePage()
+    assert wiz.cfg.domains[0].public_greeter is True
+
+
+def test_gui_a_domain_that_never_opted_in_keeps_the_greeter_off(wiz):
+    page = _page_at_added(wiz)
+    page._step(1)
+    assert page._greeter_box is not None and not page._greeter_box.isChecked()
+    page.validatePage()
+    assert wiz.cfg.domains[0].public_greeter is False
 
 
 def test_gui_a_tor_domain_renders_a_checked_row_and_the_walk_records_it(wiz):
@@ -274,7 +307,7 @@ def test_gui_services_table_offers_no_infra_slug(wiz):
     page._step(1)
     for infra in INFRA_SERVICES_CHOICES:
         assert infra not in page._boxes, infra
-    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) == 1
+    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 1 == 2   # + greeter
     # the rule the page's assert enforces: a domain-scoped service, or tor — and no
     # other infra slug, ever (decision 68 made ONE exception)
     assert page_mod._offerable("tor") and page_mod._offerable("tuwunel")
@@ -361,3 +394,27 @@ def test_gui_two_domains_sharing_a_key_directory_name_say_so(qapp):
     assert "a-b.example comes first" in w.tor_note.text()
     assert WARN in w.tor_note.styleSheet()
     w.deleteLater()
+
+
+def test_tui_greeter_command_toggles_the_greeter_and_nothing_else(_isolated_state_dir):
+    j = _tui_at_added()
+    d = j.cfg.domains[0]
+    before_services, before_tor = list(d.optional_services), d.tor
+    j.feed("g")
+    assert d.public_greeter is True and d.tor == before_tor
+    assert d.optional_services == before_services      # never a service slug
+    assert domain_services_step.front_door_table(d)[1][1][1] == "on"
+    assert "Public greeter -> on" in j.status
+    assert "g=toggle the public greeter" in "\n".join(j.lines())
+    j.feed("g")
+    assert d.public_greeter is False and "Public greeter -> off" in j.status
+
+
+def test_tui_greeter_command_refuses_the_mesh_own_domain(_isolated_state_dir):
+    j = _tui_at_added()
+    j.feed("p")                                          # back to the own domain
+    assert j.screen().current(j).name == j.cfg.cluster_domain
+    j.feed("g")
+    assert "own domain" in j.status and "web shell is not served by Host" in j.status
+    assert not getattr(j.cfg, "public_greeter", False)
+    assert all(not d.public_greeter for d in j.cfg.domains)

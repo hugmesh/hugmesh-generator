@@ -770,6 +770,18 @@ SCOPE_BINDS[SCOPE_ONION] = ("this domain's own .onion address — the SAME gatew
 #: page's catalogue assert admits these and nothing else that is not domain-scoped.
 PER_DOMAIN_INFRA: tuple[str, ...] = ("tor",)
 
+#: The public-greeter row (Domain.public_greeter): what a visitor who has not signed in
+#: sees first. One set of words for the GUI page and the TUI step.
+GREETER_ROW_LABEL = "Public greeter"
+GREETER_SCOPE = "web shell"
+GREETER_SCOPE_TIP = ("Set in this domain's web shell (shell-options.json), served by Host; "
+                     "turning it off removes the file and the shell's own default applies.")
+GREETER_ROW_DESC = ("Visitors who have not signed in land on a page of public announcements "
+                    "with a Sign in link, instead of the sign-in page. The sign-in page "
+                    "stays one click away.")
+GREETER_OWN_DOMAIN_NOTE = ("not offered for the mesh's own domain: its web shell is not served "
+                           "by Host, so its landing page is set in its own shell copy")
+
 #: The row's label, on both faces.
 TOR_ROW_LABEL = "Tor front door"
 

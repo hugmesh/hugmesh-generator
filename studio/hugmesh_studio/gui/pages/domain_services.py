@@ -145,7 +145,8 @@ from ...core.domain_services import (
     DOCKER_SERVICES_HELP, DOMAIN_CATALOGUE, ENFORCEMENT_NOTE, OTHER_SCOPE_HEADERS,
     PER_DOMAIN_INFRA, route_shows_enforcement_note, scope_where,
     SCOPE_BINDS, SCOPE_DOMAIN, SCOPE_IMAGE, SCOPE_LABELS, SCOPE_NODE, SCOPE_ONION,
-    SCOPE_WHERE, TOR_OWN_DOMAIN_NOTE, TOR_ROW_DESC, TOR_ROW_LABEL,
+    GREETER_OWN_DOMAIN_NOTE, GREETER_ROW_DESC, GREETER_ROW_LABEL, GREETER_SCOPE,
+    GREETER_SCOPE_TIP, SCOPE_WHERE, TOR_OWN_DOMAIN_NOTE, TOR_ROW_DESC, TOR_ROW_LABEL,
     carried_over_slugs, describe, describe_carried_over, domain_names_for_services,
     grouped_domain_catalogue, implicit_own_domain, normalise_slugs,
     other_scope_rows, record_reviewed, reviewed_names, scope_of,
@@ -367,6 +368,12 @@ class DomainServicesBody:
         #: mesh's own domain, whose front door IS the primary onion — no control).
         self._tor_item: QtWidgets.QTreeWidgetItem | None = None
         self._tor_box: QtWidgets.QCheckBox | None = None
+        #: domain name -> does an anonymous visitor land on the PUBLIC GREETER (the public
+        #: announcement cards and a Sign in link) instead of the sign-in page
+        #: (``Domain.public_greeter``). Same shape as ``_tor``, and as kept apart from
+        #: ``_selection``: it is a field of its own, never a service slug.
+        self._greeter: dict[str, bool] = {}
+        self._greeter_box: QtWidgets.QCheckBox | None = None
         #: domain name -> its "Go live when ready" provider ("" = off), #1201. The
         #: working value, recorded onto Domain.go_live / cluster_domain_go_live by
         #: _record — the _tor rule. (``self._golive`` is the Go-Live WIZARD window.)
@@ -635,6 +642,7 @@ class DomainServicesBody:
             self._selection = {}
             self._reviewed = set()
             self._tor = {}
+            self._greeter = {}
             self._glr = {}
             self._index = 0
             self._cfg_seen = cfg
@@ -667,6 +675,11 @@ class DomainServicesBody:
         self._tor = {name: (self._tor[name] if name in self._tor
                             else bool(getattr(rows.get(name), "tor", False)))
                      for name in self._names if name != self._own_name}
+        # The public greeter, the same rule; the mesh's OWN domain has no row for it (its
+        # shell is served from the stack's own host-shell copy, not by Host).
+        self._greeter = {name: (self._greeter[name] if name in self._greeter
+                                else bool(getattr(rows.get(name), "public_greeter", False)))
+                         for name in self._names if name != self._own_name}
         # "Go live when ready" (#1201), the _tor rule: a surviving name keeps its working
         # answer, a new one starts from what the config carries (own domain included).
         self._glr = {name: (self._glr[name] if name in self._glr
@@ -709,6 +722,7 @@ class DomainServicesBody:
             self._rows, self._boxes = {}, {}
             self.front_door_table.clear()
             self._tor_item = self._tor_box = None
+            self._greeter_box = None
             self.tor_note.setText("")
             self.other_table.clear()
             self._other_rows = {}
@@ -861,6 +875,7 @@ class DomainServicesBody:
         self.table.clear()
         self._rows, self._boxes = {}, {}
         self._tor_item = self._tor_box = None
+        self._greeter_box = None
         chosen = set(self._selection.get(name, []))
         for group, slugs in grouped_domain_catalogue():
             gitem = self._group_row(group)
@@ -883,6 +898,7 @@ class DomainServicesBody:
             assert _offerable(slug), \
                 f"{slug} is not domain-scoped and must not be offered per domain"
             self._front_door_row(name)
+        self._greeter_row(name)
         self._paint_tor_note()
         fit_table(self.table)
         fit_table(self.front_door_table)
@@ -920,6 +936,38 @@ class DomainServicesBody:
         box.toggled.connect(self._on_tor_toggled)
         self.front_door_table.setItemWidget(item, _COL_ON, box)
         self._tor_box = box
+
+    def _greeter_row(self, name: str) -> None:
+        """The domain's public greeter: what a visitor who has not signed in sees first.
+        A checkbox for every domain except the mesh's OWN one (its shell is not served by
+        Host, so there is nothing for this row to switch; the row says so)."""
+        item = QtWidgets.QTreeWidgetItem(self.front_door_table)
+        item.setText(_COL_NAME, GREETER_ROW_LABEL)
+        item.setText(_COL_SCOPE, GREETER_SCOPE)
+        item.setToolTip(_COL_SCOPE, GREETER_SCOPE_TIP)
+        if name not in self._greeter:
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            item.setText(_COL_DESC, GREETER_OWN_DOMAIN_NOTE)
+            item.setToolTip(_COL_DESC, GREETER_OWN_DOMAIN_NOTE)
+            return
+        item.setText(_COL_DESC, GREETER_ROW_DESC)
+        item.setToolTip(_COL_DESC, GREETER_ROW_DESC)
+        box = QtWidgets.QCheckBox()
+        box.setChecked(bool(self._greeter.get(name, False)))
+        box.setAccessibleName(f"{GREETER_ROW_LABEL} for {name}")
+        box.toggled.connect(self._on_greeter_toggled)
+        self.front_door_table.setItemWidget(item, _COL_ON, box)
+        self._greeter_box = box
+
+    def _on_greeter_toggled(self, checked: bool) -> None:
+        """Keep the working value in step with the box. Guarded: PyQt6 qFatals on a slot
+        exception."""
+        try:
+            name = self.current_domain()
+            if name in self._greeter:
+                self._greeter[name] = bool(checked)
+        except Exception:                      # noqa: BLE001
+            pass
 
     def _on_tor_toggled(self, checked: bool) -> None:
         """Repaint the inline state, and the Ways tab's tick (the same choice).
@@ -1090,6 +1138,8 @@ class DomainServicesBody:
             [slug for slug, box in self._boxes.items() if box.isChecked()])
         if self._tor_box is not None and name in self._tor:
             self._tor[name] = self._tor_box.isChecked()
+        if self._greeter_box is not None and name in self._greeter:
+            self._greeter[name] = self._greeter_box.isChecked()
 
     def selected_slugs(self, name: str | None = None) -> list[str]:
         """The slugs recorded for ``name`` (the current domain by default) — the API
@@ -1106,6 +1156,14 @@ class DomainServicesBody:
             self._capture()
             name = self.current_domain()
         return bool(self._tor.get(name, False))
+
+    def public_greeter(self, name: str | None = None) -> bool:
+        """Whether ``name`` (the current domain by default) has the public greeter on in
+        this walk — the API tests read the row through."""
+        if name is None:
+            self._capture()
+            name = self.current_domain()
+        return bool(self._greeter.get(name, False))
 
     def _record(self, cfg) -> None:
         """RECORD, never refuse. Writes the per-domain selections onto ``cfg.domains``
@@ -1139,6 +1197,8 @@ class DomainServicesBody:
                 d.optional_services = list(self._selection[name])
             if name in self._tor:
                 d.tor = bool(self._tor[name])
+            if name in self._greeter:
+                d.public_greeter = bool(self._greeter[name])
         # "Go live when ready" (#1201): rows and the implicit own domain, by name.
         if golive_ready.applies(cfg, self._brand_route()):
             for name, prov in self._glr.items():
