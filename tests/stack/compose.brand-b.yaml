@@ -12,7 +12,6 @@ name: hugmesh-local
 
 services:
   casdoor-brandb-db:
-    restart: unless-stopped
     image: postgres:16-alpine
     profiles: ["brandb"]
     environment: { POSTGRES_DB: casdoor, POSTGRES_USER: casdoor, POSTGRES_PASSWORD: "${CASDOOR_BRANDB_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}" }
@@ -20,7 +19,6 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U casdoor"], interval: 5s, retries: 20 }
 
   casdoor-brandb:
-    restart: unless-stopped
     # Same pin as brand A (compose.real.yaml): the seed's set-password
     # reconcile depends on this version's already-current refusal semantics.
     image: casbin/casdoor:3.80.0

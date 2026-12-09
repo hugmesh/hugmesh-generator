@@ -245,7 +245,6 @@ services:
   # (tests/stack/gen-route-access-env.sh; the Makefile threads it in). The cluster
   # gets its own generated route-access-db-roles Secret (scripts/gen-cluster-secrets.sh).
   route-access-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -265,7 +264,6 @@ services:
   # federation-db — federation-api's own Postgres (Liquibase owns the schema, so
   # this just needs to exist EMPTY). specs/cluster/manifests/federation-db.
   federation-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -282,7 +280,6 @@ services:
   # admin-bff-db — admin-bff's config datastore (Liquibase-owned schema, EMPTY DB).
   # specs/cluster/manifests/admin-bff-db.
   admin-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -300,7 +297,6 @@ services:
   # specs/cluster/manifests/forum-bff-db. Same shape/creds convention as
   # admin-bff-db (owner-role connect, dev placeholder password).
   forum-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -319,7 +315,6 @@ services:
   # shape/creds convention as forum-bff-db above (owner-role connect, dev
   # placeholder password).
   character-forge-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -336,7 +331,6 @@ services:
   # wiki-bff-db — wiki-bff's own Postgres (Liquibase-owned schema, EMPTY DB).
   # specs/cluster/manifests/wiki-bff-db.
   wiki-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -357,7 +351,6 @@ services:
   # manifest of its own yet (pre-existing cluster-side gap); this compose service
   # is the local-stack equivalent, named like its forum/wiki siblings.
   owncast-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -377,7 +370,6 @@ services:
   # pre-existing cluster-side gap (no dedicated hugmesh-tube-db manifest yet)
   # as owncast-bff-db above.
   tube-bff-db:
-    restart: unless-stopped
     <<: *amd64
     image: postgres:16-alpine
     environment:
@@ -740,7 +732,6 @@ services:
   # used because their leaf private key is public in the repo and their CA is
   # re-minted on every e2e run — a browser must never be asked to trust them.
   hugmesh-https-front:
-    restart: unless-stopped
     <<: *amd64
     image: nginx:1.27-alpine
     volumes:
@@ -768,7 +759,6 @@ services:
   # federation-api — module-federation registry + manifest/bundles (WebFlux +
   # R2DBC + Liquibase). specs/cluster/manifests/federation-api/deployment.yaml.
   hugmesh-federation-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-federation-api
@@ -815,7 +805,6 @@ services:
   # Analytics endpoints (/bff/admin/usage) are NOT exercised locally (documented
   # limitation).
   hugmesh-admin-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-admin-bff-api
@@ -1030,7 +1019,6 @@ services:
   # cluster Casdoor JWT. They get the admin-bff-db handle as a placeholder config
   # datastore; swap to dedicated DBs when their cluster manifests land.
   hugmesh-mod-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-mod-bff-api
@@ -1119,7 +1107,6 @@ services:
       start_period: 60s
 
   hugmesh-user-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-user-bff-api
@@ -1335,7 +1322,6 @@ services:
   # local Casdoor with placeholder client creds, so the sync job is inert locally
   # (no games Casdoor in the local stack — documented limitation).
   hugmesh-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-actions
@@ -1395,7 +1381,6 @@ services:
   # hugmesh-federation-api above, NOT the browser-facing localhost:8000
   # mod-bff/user-bff use for their own OIDC login legs.
   hugmesh-forum-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-forum-bff-api
@@ -1445,7 +1430,6 @@ services:
   # http-blocker patched in scripts/patch-stack-src.sh like every other repo that
   # ships a settings.xml.
   hugmesh-character-forge-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-character-forge-bff-api
@@ -1470,7 +1454,6 @@ services:
       start_period: 60s
 
   hugmesh-wiki-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-wiki-bff-api
@@ -1496,7 +1479,6 @@ services:
       start_period: 60s
 
   hugmesh-owncast-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-owncast-bff-api
@@ -1530,7 +1512,6 @@ services:
   # omission above).
 
   hugmesh-tube-bff-api:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-tube-bff-api
@@ -1609,7 +1590,6 @@ services:
   #  answering with the wrong bytes.
   # ════════════════════════════════════════════════════════════════════
   hugmesh-remote-fragment:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-remote-fragment
@@ -1636,7 +1616,6 @@ services:
   # image, pinned to the same tag as the cluster's `web` container; the only
   # first-party image in this fleet is the sync app above.
   hugmesh-remote-fragment-web:
-    restart: unless-stopped
     <<: *amd64
     image: nginxinc/nginx-unprivileged:1.27-alpine
     volumes:
@@ -1665,7 +1644,6 @@ services:
   # DNS name the fe-gateway routes target (gateway-routes/fe/application-routes.yml),
   # not a build context — renaming it would need both sides changed together.
   hugmesh-host-shell:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-host-shell
@@ -1697,7 +1675,6 @@ services:
       SOCIAL_UI_BASE: /social
 
   hugmesh-admin-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-admin-ui
@@ -1713,7 +1690,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-mod-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-mod-ui
@@ -1722,7 +1698,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-user-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-user-ui
@@ -1731,7 +1706,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-login-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-login-ui
@@ -1795,7 +1769,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-mastodon-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-mastodon-ui
@@ -1804,7 +1777,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-matrix-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-matrix-ui
@@ -1813,7 +1785,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-api-docs:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-api-docs
@@ -1824,7 +1795,6 @@ services:
   # /social/mastodon (specs/cluster/apps/49-forum-ui.yaml). No env needed, same as
   # matrix-ui/mastodon-ui above.
   hugmesh-forum-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-forum-ui
@@ -1838,7 +1808,6 @@ services:
   # gateway path, so they have no cluster route yet, but a direct /<slug>/** path
   # here (mirroring admin-ui/mod-ui/user-ui) is reachable + e2e-testable locally.
   hugmesh-wiki-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-wiki-ui
@@ -1847,7 +1816,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-owncast-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-owncast-ui
@@ -1856,7 +1824,6 @@ services:
       HUG_THEME_CSS: ${HUG_THEME_CSS:-${SNAP_THEME_CSS:-}}
 
   hugmesh-tube-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-tube-ui
@@ -1871,7 +1838,6 @@ services:
   # comment — "no dedicated BFF in this slug yet"), so no BFF/DB service is added
   # for it here.
   hugmesh-character-studio-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-character-studio-ui
@@ -1895,7 +1861,6 @@ services:
   # `--base-href=/character-forge/` like every other path-mounted UI
   # (tests/stack/test-patch-stack-src.sh case 17 pins it).
   hugmesh-character-forge-ui:
-    restart: unless-stopped
     <<: *amd64
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-character-forge-bff-api/frontend

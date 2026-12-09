@@ -41,7 +41,6 @@ name: hugmesh-local
 services:
   # ── phpBB (profile: phpbb) ────────────────────────────────────────────────
   phpbb-db:
-    restart: unless-stopped
     image: postgres:16-alpine
     profiles: ["phpbb"]
     environment:
@@ -62,7 +61,6 @@ services:
       retries: 20
 
   phpbb:
-    restart: unless-stopped
     # The REAL phpBB image: official phpBB 3.3 with the `hugmesh/forumapi` headless
     # extension baked in — the same image the cluster deployment references as
     # `<org>/phpbb:dev` (specs/cluster/manifests/forum/phpbb.yaml).
@@ -121,7 +119,6 @@ services:
 
   # ── Akkoma (profile: akkoma) ──────────────────────────────────────────────
   akkoma-db:
-    restart: unless-stopped
     image: postgres:16-alpine
     profiles: ["akkoma"]
     environment:
@@ -135,7 +132,6 @@ services:
       retries: 20
 
   akkoma:
-    restart: unless-stopped
     # UNOFFICIAL community mirror of AkkomaGang/akkoma (upstream publishes no
     # image — see the header). Pinned by DIGEST, not just tag, so the content is
     # immutable even if the tag is force-pushed. v3.20.0.

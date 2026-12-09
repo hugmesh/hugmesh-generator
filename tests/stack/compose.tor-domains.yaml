@@ -34,7 +34,6 @@ name: hugmesh-local
 
 services:
   hugmesh-tor:
-    restart: unless-stopped
     environment:
       TOR_ONION_DOMAINS: ${TOR_ONION_DOMAINS:-}
     volumes:
@@ -44,7 +43,6 @@ services:
       - tor-tenancy-map:/tenancy
 
   hugmesh-fe-gateway:
-    restart: unless-stopped
     environment:
       APP_TENANCY_HOSTS_FILE: /tenancy/onion-hosts.map
     volumes:

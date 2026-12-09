@@ -21,14 +21,12 @@ name: hugmesh-real
 services:
   # ── Identity: Casdoor (OAuth2/OIDC) + its Postgres ───────────────
   casdoor-db:
-    restart: unless-stopped
     image: postgres:16-alpine
     environment: { POSTGRES_DB: casdoor, POSTGRES_USER: casdoor, POSTGRES_PASSWORD: "${CASDOOR_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}" }
     volumes: [casdoor-pg:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U casdoor"], interval: 5s, retries: 20 }
 
   casdoor:
-    restart: unless-stopped
     # Pinned to the version the cluster lane deploys (specs/cluster/manifests/
     # casdoor/deployment.yaml) and tests/casdoor/test-jwt-custom-token.sh runs.
     # The seed's password reconcile PROVES itself through this version's exact
@@ -112,7 +110,6 @@ services:
   # depending on which compose project — up-real.sh vs `make stack-up
   # SOCIAL=1` — created it).
   tuwunel:
-    restart: unless-stopped
     image: ghcr.io/matrix-construct/tuwunel:v1.7.0
     volumes: [tuwunel:/var/lib/tuwunel]
     # Loopback by default, like casdoor above (STACK_BIND_ADDR opts into LAN).
@@ -207,7 +204,6 @@ services:
   # because Mastodon (third-party) hard-requires it; that Redis is scoped to
   # Mastodon and is not a platform component.
   cassandra:
-    restart: unless-stopped
     image: cassandra:5
     environment: { CASSANDRA_CLUSTER_NAME: HugMeshGatewayCluster, CASSANDRA_DC: dc1, MAX_HEAP_SIZE: 512M, HEAP_NEWSIZE: 128M }
     volumes: [cassandra:/var/lib/cassandra]
@@ -215,7 +211,6 @@ services:
 
   # ── Mastodon: web + sidekiq + streaming + Postgres + (mandatory) Redis ──
   mastodon-db:
-    restart: unless-stopped
     image: postgres:16-alpine
     environment: { POSTGRES_DB: mastodon, POSTGRES_USER: mastodon, POSTGRES_PASSWORD: "${MASTODON_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}" }
     volumes: [mastodon-pg:/var/lib/postgresql/data]
@@ -223,7 +218,6 @@ services:
 
   # Mastodon-internal dependency ONLY — Mastodon cannot use Cassandra.
   mastodon-redis:
-    restart: unless-stopped
     image: redis:7-alpine
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
 
@@ -318,7 +312,6 @@ services:
       mastodon-redis: { condition: service_healthy }
 
   mastodon-web:
-    restart: unless-stopped
     image: ghcr.io/mastodon/mastodon:v4.3.1
     command: ["bundle", "exec", "puma", "-C", "config/puma.rb"]
     env_file: [.mastodon.env]
@@ -331,7 +324,6 @@ services:
     ports: ["${STACK_BIND_ADDR:-127.0.0.1}:3000:3000"]
 
   mastodon-sidekiq:
-    restart: unless-stopped
     image: ghcr.io/mastodon/mastodon:v4.3.1
     command: ["bundle", "exec", "sidekiq"]
     env_file: [.mastodon.env]
@@ -342,7 +334,6 @@ services:
       mastodon-redis: { condition: service_healthy }
 
   mastodon-streaming:
-    restart: unless-stopped
     image: ghcr.io/mastodon/mastodon-streaming:v4.3.1
     command: ["node", "./streaming/index.js"]
     env_file: [.mastodon.env]
@@ -362,7 +353,6 @@ services:
   # mastodon-front/default.conf says why for each line. Not published: only
   # services on the compose network dial it.
   mastodon-front:
-    restart: unless-stopped
     image: nginx:1.27-alpine
     volumes:
       - ./mastodon-front/default.conf:/etc/nginx/conf.d/default.conf:ro

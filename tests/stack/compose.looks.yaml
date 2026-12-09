@@ -17,6 +17,5 @@
 # checkout, and the Studio (no root) could then never write the folder again.
 services:
   hugmesh-https-front:
-    restart: unless-stopped
     volumes:
       - ./.looks:/etc/hugmesh-looks:ro

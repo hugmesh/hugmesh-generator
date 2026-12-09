@@ -32,7 +32,6 @@
 # `file` (the device's mode), so the rendered device template stays in force.
 services:
   hugmesh-admin-bff-api:
-    restart: unless-stopped
     environment:
       APP_MESH_TOKEN_ENABLED: "true"
       APP_MESH_TOKEN_HEADSCALE_BASE_URL: http://hugmesh-headscale:8080
