@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from ..core import (brand_look, brand_model, domain_reach, mesh_accounts, plain_words,
+from ..core import (brand_look, brand_model, domain_reach, mesh_accounts, mesh_sso, plain_words,
                     platform_info, reach_apply)
 from ..core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN, SIGNIN_FROM_MESH,
                            USER_ROLE_CHOICES, User, users_table_applies,
@@ -226,6 +226,19 @@ WAYS_TUI_LINE = ("here: type ‘" + WAYS_GO_LIVE_COMMAND + "’ to open the Go-L
 
 class BrandView:
     """One brand (or the superbrand's own row) as the four sections read it."""
+
+    @property
+    def pending_sso(self) -> tuple | None:
+        """Set by ``sso google CLIENT_ID``: (kind, client id, allow sign-up). While it is
+        set the NEXT line is the provider's client secret, read hidden
+        (``secret_input``). Kept on the SESSION, because ``brand_view`` builds a new view
+        on every call and this must survive from the command to the secret line."""
+        held = getattr(self.session, "_pending_sso", None)
+        return held[1:] if held and held[0] == self.name else None
+
+    @pending_sso.setter
+    def pending_sso(self, value) -> None:
+        self.session._pending_sso = (self.name, *value) if value else None
 
     def __init__(self, session: BrandSession, name: str, own: bool):
         self.session = session
@@ -1001,7 +1014,10 @@ def look_section_lines(view: BrandView, route: str) -> list[str]:
 
 # ── 2. Users, as text ────────────────────────────────────────────────────────────────
 PEOPLE_COMMANDS = ("add NAME [ROLE,ROLE] [EMAIL] · remove NAME (the planned people) · "
-                   "accounts · create NAME [ROLE,ROLE] (the running mesh)")
+                   "accounts · create NAME [ROLE,ROLE] · passwd NAME (a temporary "
+                   "password) · sso (sign-in options) · sso google|discord CLIENT_ID "
+                   "[nosignup] (then the secret, hidden) · sso off google|discord "
+                   "(the running mesh)")
 
 
 def live_role(word: str) -> str:
@@ -1031,9 +1047,61 @@ def people_lines(view: BrandView) -> list[str]:
         out.append("      roles: " + ", ".join(
             r[len("ROLE_"):].lower() for r in mesh_accounts.GRANTABLE_ROLES)
             + " (member is always given)")
+        out.append("      sign-in options: type  sso  to read what the web login page offers")
         out.append("")
     out.append("commands: " + PEOPLE_COMMANDS)
     return out
+
+
+def _feed_live_signin(view: BrandView, verb: str, words: list[str]) -> str:
+    """``passwd NAME`` and the ``sso`` family, on the running mesh (the Users tab's
+    "Issue a temporary password" and "Ways to sign in" box). A generated password is in
+    the answer once; an app secret is never on a command line: ``sso google CLIENT_ID``
+    makes the NEXT line a hidden one (``feed_sso_secret``)."""
+    target, why = view.live_target()
+    if target is None:
+        return why
+    gd = getattr(view.session.host, "generator_dir", "") or ""
+    if verb == "passwd":
+        if len(words) != 2:
+            return "passwd needs a name: passwd NAME"
+        got = mesh_accounts.issue_temporary_password(target, gd, words[1])
+        if not got.ok:
+            return "Not changed: " + got.message
+        return got.message + f" Its temporary password, shown this once: {got.password}"
+    rest = [w.lower() for w in words[1:]]
+    if not rest:
+        door, ca = mesh_sso.local_front_door(gd)
+        return " | ".join(mesh_sso.describe(
+            mesh_sso.status(target, gd, front_door=door, cafile=ca)))
+    if rest[0] == "off" and len(rest) == 2:
+        return mesh_sso.disable_provider(target, gd, rest[1]).message
+    kind = rest[0]
+    problem = mesh_sso.kind_problem(kind)
+    if problem:
+        return problem + " Try: sso, sso google CLIENT_ID, sso off google"
+    if len(words) < 3:
+        return f"sso {kind} needs the app's client id: sso {kind} CLIENT_ID [nosignup]"
+    view.pending_sso = (kind, words[2], "nosignup" not in rest[2:])
+    return (f"Paste the {mesh_sso.KIND_WORDS[kind]} client secret on the next line (hidden). "
+            "An empty line cancels.")
+
+
+def feed_sso_secret(view: BrandView, line: str) -> str:
+    """The hidden line after ``sso KIND CLIENT_ID``. The mode ends here whatever
+    happens and the secret is never repeated back."""
+    pending, view.pending_sso = view.pending_sso, None
+    if not pending:
+        return ""
+    kind, client_id, signup = pending
+    if not line.strip():
+        return f"{mesh_sso.KIND_WORDS[kind]}: nothing typed, nothing changed."
+    target, why = view.live_target()
+    if target is None:
+        return why
+    gd = getattr(view.session.host, "generator_dir", "") or ""
+    return mesh_sso.enable_provider(target, gd, kind, client_id, line.strip(),
+                                    allow_signup=signup).message
 
 
 def feed_people(view: BrandView, line: str) -> str:
@@ -1053,8 +1121,10 @@ def feed_people(view: BrandView, line: str) -> str:
         problems = view.remove_person(words[1])
         return ("Not removed: " + problems[0]) if problems else (
             f"{words[1]} is no longer a planned person of {view.name}.")
-    if verb in ("accounts", "create") and not view.live_offered():
+    if verb in ("accounts", "create", "passwd", "sso") and not view.live_offered():
         return "This route does not reach a running mesh."
+    if verb in ("passwd", "sso"):
+        return _feed_live_signin(view, verb, words)
     if verb in ("accounts", "create"):
         target, why = view.live_target()
         if target is None:

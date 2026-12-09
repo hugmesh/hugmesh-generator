@@ -170,7 +170,7 @@ _oks = [0]           # successful admin logins so far
 # against nothing.
 SAME_AS_CURRENT = "The new password must be different from your current password"
 
-API_RE = re.compile(r"^/api/(get|add|update)-([a-z-]+)$")
+API_RE = re.compile(r"^/api/(get|add|update|delete)-([a-z-]+)$")
 # Endpoints reachable without a session, exactly like casdoor's own public set.
 # The OAuth token endpoint is public by definition — the pre-mint and the
 # machine-client self-check both call it with no cookie jar.
@@ -462,6 +462,13 @@ class Handler(BaseHTTPRequestHandler):
             # prove itself through set-password's own refusal instead.
             if noun == "user" and "password" in obj:
                 obj = dict(obj, password="***")
+            if verb == "delete":
+                # casdoor's delete-<noun> takes the object in the body (owner + name)
+                _store.pop(f"{noun}:{_ident(obj)}", None)
+                return self._ok("Affected")
+            if noun == "provider" and "clientSecret" in obj:
+                # a stored app secret is masked on every read, like a password
+                obj = dict(obj, clientSecret="***")
             _store[key] = obj
         return self._ok("Affected")
 
