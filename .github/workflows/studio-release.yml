@@ -246,6 +246,8 @@ jobs:
     outputs:
       # "true" only when the Authenticode steps below actually signed the exe and the MSI.
       authenticode: ${{ steps.authenticode.outputs.enabled }}
+      # The MSI's file name, only when its own --self-check proved it carries the generator.
+      generator_seed: ${{ steps.seed.outputs.generator_seed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # The numeric ProductVersion for `-define Version=`; the file name keeps VERSION.
@@ -331,6 +333,29 @@ jobs:
           & $cli --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "hugmesh-studio-cli.exe --help exited $LASTEXITCODE" }
         shell: pwsh
+
+      - name: Smoke-test the frozen binary (--self-check, the generator tree it carries)
+        working-directory: studio
+        # The spec freezes a `git archive` of this tag's whole generator tree into the
+        # bundle (share/hugmesh-studio), and the MSI installs every file of it. This
+        # runs the CONSOLE twin with no --generator-dir, so the Studio must find the
+        # seed in its own bundle and place it under the runner's home. Not fatal here:
+        # the next step names the MSI as carrying the generator only on a clean proof,
+        # and says so in the warning when it cannot.
+        run: |
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $cli = (Resolve-Path dist\hugmesh-studio\hugmesh-studio-cli.exe).Path
+          & $cli --self-check --json > self-check.json
+          Write-Host "--self-check exited $LASTEXITCODE"
+          Get-Content self-check.json -TotalCount 40
+        shell: pwsh
+        continue-on-error: true
+
+      - name: Record whether the MSI carries the generator it placed
+        id: seed
+        working-directory: studio
+        run: python packaging/record_seed.py self-check.json "hugmesh-studio-${VERSION}-x64.msi"
+        shell: bash
 
       - name: Authenticode — is a signing certificate configured?
         # OPTIONAL, and off until the operator adds the secret. No certificate or
@@ -477,6 +502,9 @@ jobs:
     # image, not ubuntu-latest, so that floor does not move silently.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      # The tarball's file name, only when its own --self-check proved it carries the generator.
+      generator_seed: ${{ steps.seed.outputs.generator_seed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -516,6 +544,29 @@ jobs:
             exit 1
           fi
           head -c 400 specs.json; echo
+
+      - name: Smoke-test the frozen binary (--self-check, the generator tree it carries)
+        working-directory: studio
+        # The spec freezes a `git archive` of this tag's whole generator tree into the
+        # bundle. No --generator-dir: the Studio must find the seed in its own bundle and
+        # place it under the runner's home, then check every generator path and make
+        # target its own source names (core/generator_refs.py). A hosted runner has no
+        # Docker session helper, which --self-check reports without counting.
+        run: |
+          set +e
+          ./dist/hugmesh-studio/hugmesh-studio --self-check --json > self-check.json
+          rc=$?
+          set -e
+          cat self-check.json
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::--self-check failed inside the frozen bundle (exit $rc)"
+            exit 1
+          fi
+
+      - name: Record whether the tarball carries the generator it placed
+        id: seed
+        working-directory: studio
+        run: python3 packaging/record_seed.py self-check.json "hugmesh-studio-${VERSION}-linux-x86_64.tar.gz"
 
       - name: Pack the tarball
         working-directory: studio
@@ -675,7 +726,7 @@ jobs:
         # the installed bundle, placed it without an error, and the tree the Studio
         # resolved and checked IS that placed copy. Anything less writes an empty value
         # and a warning, and the file is then listed as one that still needs a clone.
-        # The MSI, the tarball and the .dmg carry no seed yet, so their jobs have no such step.
+        # The MSI, the tarball and both .dmg jobs record the same fact with packaging/record_seed.py.
         run: |
           python3 - "hugmesh-studio-${VERSION}-x86_64.flatpak" <<'PY'
           import json, os, sys
@@ -937,6 +988,8 @@ jobs:
     needs: version
     runs-on: macos-15
     timeout-minutes: 45
+    outputs:
+      generator_seed: ${{ steps.seed.outputs.generator_seed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: arm64
@@ -980,6 +1033,18 @@ jobs:
           --gui-smoke
           --require-gnu
 
+      - name: Record whether the .dmg carries the generator it placed
+        id: seed
+        # build-macos-app.sh's smoke phase runs the frozen app with no --generator-dir
+        # under Finder's environment and keeps the JSON next to the .dmg; the app must
+        # have found the seed inside its own bundle and placed it. Not a gate here
+        # (the script's own checks are): it only decides whether the file is named as
+        # carrying the generator.
+        run: >-
+          python3 studio/packaging/record_seed.py
+          "$RUNNER_TEMP/dist/self-check-seed-$ARCH.json"
+          "hugmesh-studio-$VERSION-macos-$ARCH.dmg"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: macos-${{ env.ARCH }}
@@ -995,6 +1060,8 @@ jobs:
     needs: version
     runs-on: macos-15-intel
     timeout-minutes: 45
+    outputs:
+      generator_seed: ${{ steps.seed.outputs.generator_seed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: x86_64
@@ -1038,6 +1105,18 @@ jobs:
           --gui-smoke
           --require-gnu
 
+      - name: Record whether the .dmg carries the generator it placed
+        id: seed
+        # build-macos-app.sh's smoke phase runs the frozen app with no --generator-dir
+        # under Finder's environment and keeps the JSON next to the .dmg; the app must
+        # have found the seed inside its own bundle and placed it. Not a gate here
+        # (the script's own checks are): it only decides whether the file is named as
+        # carrying the generator.
+        run: >-
+          python3 studio/packaging/record_seed.py
+          "$RUNNER_TEMP/dist/self-check-seed-$ARCH.json"
+          "hugmesh-studio-$VERSION-macos-$ARCH.dmg"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: macos-${{ env.ARCH }}
@@ -1068,8 +1147,7 @@ jobs:
       # The installers that carry the hugmesh-generator tree, by file name, each named
       # only by the job whose own --self-check proved it ("Record whether the bundle
       # carries the generator it placed"). Read by releases.json and the release notes.
-      # The MSI, the tarball and the .dmg carry no seed yet, so nothing names them here.
-      GENERATOR_SEED: ${{ needs.flatpak.outputs.generator_seed }} ${{ needs.flatpak-aarch64.outputs.generator_seed }}
+      GENERATOR_SEED: ${{ needs.flatpak.outputs.generator_seed }} ${{ needs.flatpak-aarch64.outputs.generator_seed }} ${{ needs.msi.outputs.generator_seed }} ${{ needs.linux.outputs.generator_seed }} ${{ needs.macos.outputs.generator_seed }} ${{ needs.macos-intel.outputs.generator_seed }}
     steps:
       - name: Never overwrite a published release
         # RED, NOT A GREEN SKIP. An existing release stops this job with an error

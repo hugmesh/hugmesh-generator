@@ -41,6 +41,7 @@ checkout (build-*.sh, scripts/, specs/, tests/), and none of those are bundled. 
 import glob
 import os
 import re
+import subprocess
 import sys
 
 from PyInstaller.utils.hooks import collect_all
@@ -125,6 +126,38 @@ if not tz_datas:
         "tzdata is not installed in this Python, so the installer would silently lose "
         "most of the timezone list. Install the Windows extra: pip install ./studio[win]")
 
+# THE GENERATOR SEED. The Studio runs the hugmesh-generator's builders, scripts/, specs*/,
+# tests/stack/ and the Makefile. An installed Studio has no checkout to point at, so every
+# frozen bundle (the MSI, the Linux tarball and both macOS .dmg builds all wrap this one
+# onedir) carries a `git archive` of this commit's whole tree, the same seed the Flatpak
+# carries, under share/hugmesh-studio/ inside the bundle. core/managed_generator.py finds
+# it there (sys._MEIPASS) and places it under the home directory on first start.
+# Generated here, not in four workflow jobs, so no packaging route can forget it.
+# HUGMESH_STUDIO_NO_SEED=1 is the developer opt-out (a freeze outside a git checkout);
+# a release build never sets it, and tests/test_frozen_generator_seed.py pins that.
+SEED_DEST = os.path.join("share", "hugmesh-studio")
+
+
+def _seed_datas():
+    if os.environ.get("HUGMESH_STUDIO_NO_SEED", "").strip() == "1":
+        print("WARNING: HUGMESH_STUDIO_NO_SEED=1 - this bundle carries NO generator seed")
+        return []
+    out = os.path.join(STUDIO_DIR, "build", "generator-seed")
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACKAGING_DIR, "make_generator_seed.py"),
+         "--force", "--out", out])
+    if result.returncode != 0:
+        raise SystemExit(
+            "could not write the generator seed the bundle must carry (see above). Freeze "
+            "from a git checkout of hugmesh-generator, or set HUGMESH_STUDIO_NO_SEED=1 "
+            "for a developer build that deliberately has none.")
+    files = [os.path.join(out, "generator-seed.tar.gz"), os.path.join(out, "generator-seed.json")]
+    for path in files:
+        if not os.path.isfile(path):
+            raise SystemExit("the generator seed step finished but %s is missing" % path)
+    return [(path, SEED_DEST) for path in files]
+
+
 # The icon comes from the environment so a developer without one can still freeze. It is
 # resolved against the WORKING DIRECTORY (the workflow passes build/icons/... from studio/).
 # A path that is set but does not exist is an error and not a quiet fallback to the
@@ -145,7 +178,7 @@ a = Analysis(  # noqa: F821
     # installed in site-packages, so what is frozen is what is in this tree.
     pathex=[STUDIO_DIR],
     binaries=tz_binaries,
-    datas=_package_data() + tz_datas,
+    datas=_package_data() + tz_datas + _seed_datas(),
     hiddenimports=_all_modules() + tz_hidden,
     hookspath=[],
     hooksconfig={},
