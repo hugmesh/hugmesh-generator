@@ -594,9 +594,11 @@ jobs:
             tests/scripts/test-kernel-reconfig-x86.sh
             tests/scripts/test-keys-breakglass-root-key.sh
             tests/scripts/test-kind-addon-channel.sh
+            tests/scripts/test-kind-argocd-git-timeouts.sh
             tests/scripts/test-kind-bootstrap-honesty.sh
             tests/scripts/test-kind-doctor.sh
             tests/scripts/test-kind-halt.sh
+            tests/scripts/test-kind-tunnel.sh
             tests/scripts/test-kind-up-halted-refusal.sh
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh
@@ -757,6 +759,7 @@ jobs:
               tests/scripts/test-cassandra-cluster-wiring.sh
               tests/scripts/test-client-connect-routes.sh
               tests/scripts/test-compose-no-literal-passwords.sh
+              tests/scripts/test-stack-restart-policy.sh
               tests/scripts/test-control-endpoint-lan-first.sh
               tests/scripts/test-frozen-build-source.sh
               tests/scripts/test-mesh-control-onion.sh

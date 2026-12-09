@@ -252,6 +252,8 @@ They need no mesh and start nothing.
 
 ## Run
 
+An installed Studio (MSI, Linux tarball, macOS .dmg, Flatpak) carries a copy of this repository's scripts and specs and sets it up under `~/.local/share/hugmesh-studio/generator` on first start, so it needs no clone. Your own clone always wins (`--generator-dir`, `$HUGMESH_GENERATOR_DIR`, the working directory, the folder last picked). A developer freeze outside a git checkout sets `HUGMESH_STUDIO_NO_SEED=1` to skip the copy.
+
 ```sh
 # Linux, from the root of a checkout (Gentoo can build natively; others need Docker).
 # The launcher is plain sh and works from a double-click: it finds a Python 3.10+ with

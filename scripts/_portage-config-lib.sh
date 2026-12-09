@@ -202,6 +202,23 @@ pcs_seed_host_samba_bdeps() {
     return 0
 }
 
+# pcs_seed_host_mesa_clc — media-libs/mesa (panfrost/asahi) needs dev-util/mesa_clc, which is
+#   ~amd64 only here: the cross resolver then masks mesa -> xorg-server -> lightdm and the desktop
+#   image ships without Xorg ("stage4 payload incomplete", measured orangepi5). It is a build-host
+#   tool (BDEPEND), so unmask and install it on the host. Disposable builder container only. Never fatal.
+pcs_seed_host_mesa_clc() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    mkdir -p /etc/portage/package.accept_keywords
+    printf '%s\n' 'dev-util/mesa_clc ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-mesa-clc
+    [ -x /usr/bin/mesa_clc ] && return 0
+    if emerge --noreplace --quiet --oneshot dev-util/mesa_clc >/dev/null 2>&1; then
+        echo "[portage-config] seeded host dev-util/mesa_clc (mesa cross build)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host dev-util/mesa_clc — mesa/xorg-server may be masked" >&2
+    fi
+    return 0
+}
+
 # pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
 # image logs. The container is --rm, so without this a failed package's compile output
 # (the only record of WHY) is lost with it. Never fatal.

@@ -1647,6 +1647,9 @@ PROFILE_PATH="$(sed 's/^gentoo://' "${SPECS_DIR}/portage/profile/parent" | tr -d
 [ -d "${GENTOO_REPO}/profiles/${PROFILE_PATH}" ] || { err "profile not found: ${GENTOO_REPO}/profiles/${PROFILE_PATH}"; exit 1; }
 ln -sfn "${GENTOO_REPO}/profiles/${PROFILE_PATH}" "${SYSROOT}/etc/portage/make.profile"
 cp "${SPECS_DIR}/portage/profile/use.mask"          "${SYSROOT}/etc/portage/profile/use.mask"
+# Un-force the LLVM backends an ARM image never uses (see specs-*/portage/profile/package.use.force).
+mkdir -p "${SYSROOT}/etc/portage/profile/package.use.force"
+cp "${SPECS_DIR}/portage/profile/package.use.force" "${SYSROOT}/etc/portage/profile/package.use.force/llvm-targets"
 # package.provided: skip Rust-based packages that can't cross-compile to aarch64
 # without the aarch64-unknown-linux-gnu stdlib target (absent from system rust).
 [ -f "${SPECS_DIR}/portage/profile/package.provided" ] && \
@@ -2078,6 +2081,7 @@ if hostguard_mutation_allowed && [ "$(id -u)" -eq 0 ]; then
     pcs_seed_host_nullmail_acct
     pcs_seed_host_selinux_base
     pcs_seed_host_samba_bdeps
+    pcs_seed_host_mesa_clc
 fi
 # ── EMERGE-GROUP BANNER (system) ──────────────────────────────────────────────
 # Tells the Studio which of image|tools|dependencies|system|world the FOLLOWING
@@ -2772,6 +2776,12 @@ frite_qemu_unstage() {
     [ -z "${FRITE_QEMU_STAGED}" ] || rm -f "${FRITE_QEMU_STAGED}"
     FRITE_QEMU_STAGED=""
 }
+# Login records exist BEFORE the label pass (the x86 builder does the same): the gate pins
+# /var/log/wtmp as wtmp_t, and a missing file fails it ("probe /var/log/wtmp is missing", measured frite).
+for _lrec in wtmp lastlog; do
+    [ -e "${SYSROOT}/var/log/${_lrec}" ] || : > "${SYSROOT}/var/log/${_lrec}"
+done
+chmod 0664 "${SYSROOT}/var/log/wtmp"; chmod 0644 "${SYSROOT}/var/log/lastlog"
 SLX_PROBE_TABLE="${BUILD_ROOT}/selinux-label-probes.tsv"
 SLX_TYPE="$(slx_policy_type "${SYSROOT}")"
 info "Labelling the sysroot (SELinux ${SLX_TYPE}: store install -> root login mapping -> config -> setfiles -> gate, in a qemu-aarch64 chroot)"

@@ -475,6 +475,24 @@ curl -k --resolve scale.hugmesh.net:8443:127.0.0.1  https://scale.hugmesh.net:84
 (`--resolve` only affects that one `curl` invocation — no system-wide DNS/hosts
 change required.)
 
+## Reaching the kind lane through a Cloudflare tunnel (`make kind-tunnel`)
+
+`make kind-tunnel` (after `kind-up`, `kind-images` and `kind-domains`) runs a pinned
+`cloudflared` on the host network that dials the kind door on `127.0.0.1:8443`. It fails closed
+(access-policy confirmation, a domain that answers 200 locally, a private token file) and
+`kind-tunnel-status` reports *connected*, not merely running. The dashboard origin
+(`https://127.0.0.1:8443`, No TLS Verify) and every refusal are in
+[`docs/KIND-TUNNEL.md`](../../../../docs/KIND-TUNNEL.md).
+
+## First clone of the GitOps repo is slow
+
+`bootstrap-kind.sh` raises ArgoCD's git fetch timeouts (`ARGOCD_GIT_TIMEOUT`, default `15m`;
+the controller's repo-server timeout is 900s) before the apps are applied. Without that, the
+repo-server kills `git fetch` at 90s and deletes the partial pack, so on a slow egress path
+(a VPN tunnel) the first clone of this repo never finishes: every git-path Application sits in
+`DeadlineExceeded` and `make kind-up` dies at "vault-0 never reached Running". Guard:
+`tests/scripts/test-kind-argocd-git-timeouts.sh`.
+
 ## Reaching the kind lane over Tor (`make kind-tor`)
 
 `make kind-tor` (after `make kind-up`) runs a host tor as you — no sudo — that

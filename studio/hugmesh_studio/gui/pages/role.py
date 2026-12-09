@@ -43,6 +43,7 @@ from ...core.config import (
 from ._gating import gate_widgets_role_class, out_of_scope_note, scope_allows
 from ._widgets import _row, add_refused_items, offered_index, status_badge
 from ._widgets import _tri_state, _tri_value
+from ._widgets import fold_into
 
 # canonical machine order — x86 first (the default platform), matching today's
 # default-platform behaviour; ARM boards follow in a stable order.
@@ -306,7 +307,7 @@ class RolePage(QtWidgets.QWizardPage):
                 self._device_items[dev.id] = ditem
             fitem.setExpanded(True)
         mbl.addWidget(self.device_tree)
-        lay.addWidget(self.machine_box)
+        fold_into(lay, self.machine_box)
 
         # ── image-type tier: the roles the CHOSEN device supports (DERIVED from the
         # same ROLE_CHOICES[mode] catalog). Selecting a device repopulates this list. ──
@@ -373,7 +374,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.frite_uboot_url, self.frite_uboot_defconfig,
          self.frite_skip_uboot) = self._uboot_rows(
             fl, "prebuilt FIP/BL31-signed U-Boot URL (flashability-critical; empty = builder default)")
-        lay.addWidget(self.frite_box)
+        fold_into(lay, self.frite_box)
 
         # jetson board knob (visible only when platform == jetson)
         self.jetson_box = QtWidgets.QGroupBox("Jetson Orin board options")
@@ -393,7 +394,7 @@ class RolePage(QtWidgets.QWizardPage):
             "--kernel-flavor. mainline is the one flavour that builds (no CUDA). "
             "l4t is shown greyed: " + KERNEL_FLAVOR_REFUSED["l4t"])
         jl.addWidget(_row("Kernel flavor", self.kernel_flavor))
-        lay.addWidget(self.jetson_box)
+        fold_into(lay, self.jetson_box)
 
         # rpi5-family board knob (visible only when platform == rpi5; applies
         # to every rpi5 role, not just desktop — rpi3 is desktop-only, enforced
@@ -403,7 +404,7 @@ class RolePage(QtWidgets.QWizardPage):
         self.rpi5_board = QtWidgets.QComboBox()
         self.rpi5_board.addItems(list(RPI_BOARDS))
         r5l.addWidget(_row("Board", self.rpi5_board))
-        lay.addWidget(self.rpi5_box)
+        fold_into(lay, self.rpi5_box)
 
         # orange pi 5 board+flavor knobs (visible only when platform == orangepi5)
         self.orangepi5_box = QtWidgets.QGroupBox("Orange Pi 5 board options")
@@ -420,7 +421,7 @@ class RolePage(QtWidgets.QWizardPage):
          self.orangepi5_skip_uboot) = self._uboot_rows(
             o5l, "prebuilt U-Boot URL — rkbin DDR-init + TF-A BL31 (flashability-critical; "
                  "empty = builder default)")
-        lay.addWidget(self.orangepi5_box)
+        fold_into(lay, self.orangepi5_box)
 
         # orange pi zero 2 flavor-only knob (visible only when platform ==
         # orangepizero2 — headless appliance, no board/role axis at all)
@@ -434,7 +435,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.orangepizero2_uboot_url, self.orangepizero2_uboot_defconfig,
          self.orangepizero2_skip_uboot) = self._uboot_rows(
             oz2l, "prebuilt U-Boot URL (optional; empty = builder default)")
-        lay.addWidget(self.orangepizero2_box)
+        fold_into(lay, self.orangepizero2_box)
 
         # orange pi zero 2w flavor-only knob (visible only when platform ==
         # orangepizero2w — headless appliance, no board/role axis at all; the
@@ -449,7 +450,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.orangepizero2w_uboot_url, self.orangepizero2w_uboot_defconfig,
          self.orangepizero2w_skip_uboot) = self._uboot_rows(
             oz2wl, "prebuilt U-Boot URL (optional; empty = builder default)")
-        lay.addWidget(self.orangepizero2w_box)
+        fold_into(lay, self.orangepizero2w_box)
 
         # orange pi zero 3 flavor-only knob (visible only when platform ==
         # orangepizero3 — headless appliance, no board/role axis at all; the
@@ -464,7 +465,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.orangepizero3_uboot_url, self.orangepizero3_uboot_defconfig,
          self.orangepizero3_skip_uboot) = self._uboot_rows(
             oz3l, "prebuilt U-Boot URL (optional; empty = builder default)")
-        lay.addWidget(self.orangepizero3_box)
+        fold_into(lay, self.orangepizero3_box)
 
         # orange pi 3 lts flavor-only knob (visible only when platform ==
         # orangepi3-lts — headless appliance, no board/role axis at all;
@@ -480,7 +481,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.orangepi3lts_uboot_url, self.orangepi3lts_uboot_defconfig,
          self.orangepi3lts_skip_uboot) = self._uboot_rows(
             o3ll, "prebuilt U-Boot URL (optional; empty = builder default)")
-        lay.addWidget(self.orangepi3lts_box)
+        fold_into(lay, self.orangepi3lts_box)
 
         # orange pi 4 lts flavor-only knob (visible only when platform ==
         # orangepi4-lts). Rockchip RK3399 LIGHT DESKTOP — the one Orange Pi
@@ -498,7 +499,7 @@ class RolePage(QtWidgets.QWizardPage):
         (self.orangepi4lts_uboot_url, self.orangepi4lts_uboot_defconfig,
          self.orangepi4lts_skip_uboot) = self._uboot_rows(
             o4ll, "prebuilt U-Boot URL (optional; empty = builder default)")
-        lay.addWidget(self.orangepi4lts_box)
+        fold_into(lay, self.orangepi4lts_box)
 
         # x86 client knobs: desktop weight + Steam delivery + the composable
         # payload/affiliation flags (G21/G22)
@@ -543,7 +544,7 @@ class RolePage(QtWidgets.QWizardPage):
             "Unaffiliated (--unaffiliated) — plain Gentoo, zero HugMesh "
             "branding/tooling (composable)")
         cl.addWidget(self.unaffiliated)
-        lay.addWidget(self.client_box)
+        fold_into(lay, self.client_box)
 
         # ── ASK 21: the --standalone POSTURE, moved here from the Home step ────────
         # "REMOVE the standalone user option from the Home-folder / encryption / login
@@ -587,7 +588,7 @@ class RolePage(QtWidgets.QWizardPage):
         self.posture_note.setWordWrap(True)
         self.posture_note.setStyleSheet("color: gray;")
         pl.addWidget(self.posture_note)
-        lay.addWidget(self.posture_box)
+        fold_into(lay, self.posture_box)
 
         self.note = QtWidgets.QLabel("")
         self.note.setWordWrap(True)
