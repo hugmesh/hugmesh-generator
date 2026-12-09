@@ -11,6 +11,7 @@ from dataclasses import MISSING
 
 from ..qt import QtCore, QtWidgets
 from ._scroll import scrollable
+from ._widgets import fold_into
 from ...core import cross_dracut
 from ...core.config import (
     HOME_DESKTOP_FIELDS, PLATFORM_LABELS, ImageConfig, encrypt_root_always,
@@ -351,7 +352,7 @@ class HomePage(QtWidgets.QWizardPage):
         self.home_hidden_note.setWordWrap(True)
         self.home_hidden_note.setStyleSheet("color: gray;")
         self.home_hidden_note.setVisible(False)
-        lay.addWidget(self.home_box)
+        fold_into(lay, self.home_box)
         lay.addWidget(self.home_hidden_note)
         # external media-data device (G32): Steam library + gocryptfs Vaults set —
         # x86 standalone surface; only --steam was fielded before.
@@ -375,7 +376,7 @@ class HomePage(QtWidgets.QWizardPage):
         ml.addWidget(_row("Media Label", self.media_label))
         self.no_vaults = QtWidgets.QCheckBox("No Vaults — drop the gocryptfs Vaults set")
         ml.addWidget(self.no_vaults)
-        lay.addWidget(media)
+        fold_into(lay, media)
         # local login account (--local-user / --local-pass). The password is hashed by
         # the builder at build time and is NEVER written to a saved config. NOT tied
         # to the standalone posture (G28): the ARM builders accept --local-user/
@@ -590,7 +591,7 @@ class HomePage(QtWidgets.QWizardPage):
         self.unlock_yubikey.setToolTip(_YUBIKEY_HELP)
         el.addWidget(_row("YubiKey Unlock", self.unlock_yubikey))
         self._unlock_combos = (self.unlock_keyfile, self.unlock_yubikey)
-        lay.addWidget(enc)
+        fold_into(lay, enc)
         lay.addStretch(1)
 
     def _mode_changed(self, _text: str = "") -> None:

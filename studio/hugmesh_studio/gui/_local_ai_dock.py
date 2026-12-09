@@ -164,6 +164,16 @@ def load_expanded() -> bool:
     return bool(assistant_settings.get("expanded", False))
 
 
+def load_user_height() -> int | None:
+    """The panel height the operator dragged it to, or None for the automatic size."""
+    v = assistant_settings.get("user_height", None)
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def save_user_height(px: int | None) -> None:
+    assistant_settings.update(user_height=int(px) if px else 0)
+
+
 def save_expanded(expanded: bool) -> None:
     # MERGED into the file, never a rewrite: the same file holds the Ollama choice and
     # the checkouts folder, and opening the panel must not forget either.
@@ -289,6 +299,95 @@ class _Chevron(QtWidgets.QToolButton):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+#: How far the keyboard moves the panel's top edge per press (px).
+GRIP_STEP_PX = 24
+#: The grip's height. Tall enough to grab with a mouse, short enough not to cost a row.
+GRIP_PX = 7
+
+
+class _Grip(QtWidgets.QWidget):
+    """The panel's top edge, as a handle: drag it to choose how tall the panel is.
+
+    The panel used to take a fixed share of the window (``dock_height_for``) and the
+    operator could only show it or hide it. Dragging up gives it more height, dragging
+    down gives the page more; double-click puts it back to the automatic size. The arrow
+    keys do the same from the keyboard (Up = taller, Down = shorter, Home = automatic),
+    so the handle is not mouse-only. It only REPORTS the height the user asked for
+    (``resized``); the dock decides what it may actually be, and the window's relayout
+    places it, exactly as for the automatic size."""
+
+    resized = Signal(int)          # the height the user is dragging the panel to
+    reset = Signal()               # back to the automatic height
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(GRIP_PX)
+        self.setCursor(Qt.CursorShape.SplitVCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("Resize the Studio panel")
+        self.setToolTip("Drag to resize the panel. Double-click for the automatic size.")
+        self._press_y = None
+        self._press_h = 0
+        self.height_fn = lambda: 0     # the dock's current height, set by the dock
+
+    def paintEvent(self, _event):
+        p = QtGui.QPainter(self)
+        pal = self.palette()
+        col = pal.color(QtGui.QPalette.ColorRole.Highlight if self.hasFocus()
+                        else QtGui.QPalette.ColorRole.Mid)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        w, cy = self.width(), self.height() // 2
+        p.drawRoundedRect(QtCore.QRect(w // 2 - 22, cy - 1, 44, 3), 1.5, 1.5)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_y = event.globalPosition().y()
+            self._press_h = int(self.height_fn())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press_y is not None:
+            delta = self._press_y - event.globalPosition().y()
+            self.resized.emit(int(self._press_h + delta))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press_y = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        self.reset.emit()
+        event.accept()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.update()
+
+    def keyPressEvent(self, event):
+        key = _key_code(event)
+        up, down, home = int(Qt.Key.Key_Up), int(Qt.Key.Key_Down), int(Qt.Key.Key_Home)
+        if key == up:
+            self.resized.emit(int(self.height_fn()) + GRIP_STEP_PX)
+        elif key == down:
+            self.resized.emit(int(self.height_fn()) - GRIP_STEP_PX)
+        elif key == home:
+            self.reset.emit()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
 
 
 class _Threads:
@@ -644,6 +743,8 @@ class LocalAIDock(QtWidgets.QFrame):
         self.docker_state = None
         self.gpu = None
         self.expanded = load_expanded() if expanded is None else bool(expanded)
+        #: the height the operator dragged the panel to (None = automatic); see _Grip
+        self.user_height = load_user_height() if expanded is None else None
         self.tall = False
         #: what the page asked for (set_tall); ``tall`` also follows the open tab
         self._page_tall = False
@@ -736,6 +837,12 @@ class LocalAIDock(QtWidgets.QFrame):
         bar.addWidget(self.start_btn)
         bar.addWidget(self.work_btn)
         bar.addWidget(self.pop_btn)
+        # the resize handle along the panel's top edge (shown only while docked + open)
+        self.grip = _Grip(self)
+        self.grip.height_fn = lambda: self.height()
+        self.grip.resized.connect(self.set_user_height)
+        self.grip.reset.connect(lambda: self.set_user_height(None))
+        outer.insertWidget(0, self.grip)
         outer.addWidget(self.bar)
         # page awareness (see the module docstring): set by on_page_changed / mount_dock
         self._wizard_ref = None
@@ -1121,8 +1228,23 @@ class LocalAIDock(QtWidgets.QFrame):
         h = dock_height_for(window_height, self.expanded and not self.popped,
                             self.bar_height(), self.tall)
         if self.expanded and not self.popped:
+            if self.user_height:
+                # the operator's own height wins over the automatic one, but never below
+                # a usable strip and never so tall the page above is squeezed out
+                # (the window keeps 120 px, matching _DockMount.relayout)
+                lo = self.bar_height() + 76
+                h = max(lo, min(int(self.user_height), max(lo, window_height - 120)))
             h = max(h, self.card_need())
         return h
+
+    def set_user_height(self, px) -> None:
+        """Choose the panel's height (``None`` = go back to the automatic size)."""
+        px = int(px) if px else None
+        if px == self.user_height:
+            return
+        self.user_height = px
+        save_user_height(px)
+        self.layout_changed.emit()
 
     def _note_shown(self) -> bool:
         return (bool(self.note.text()) and not self.note.isHidden()) \
@@ -1216,6 +1338,7 @@ class LocalAIDock(QtWidgets.QFrame):
     def _apply_expanded(self, notify: bool = True) -> None:
         if not self.popped:
             self.body.setVisible(self.expanded)
+        self.grip.setVisible(self.expanded and not self.popped)
         self.chevron.setArrowType(Qt.ArrowType.DownArrow if self.expanded and not self.popped
                                   else Qt.ArrowType.UpArrow)
         self.chevron.setToolTip("Hide the panel" if self.expanded and not self.popped

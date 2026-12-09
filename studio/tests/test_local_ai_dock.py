@@ -1251,3 +1251,78 @@ def test_the_dock_looks_right_after_clear_mid_answer_and_a_new_question(
             QtCore.QRect(w.mapTo(dock, QtCore.QPoint(0, 0)), w.size()))
     gate.set()
     settle(qapp, dock)
+
+
+# ── the panel can be sized by the operator (grip along its top edge) ─────────────────
+def test_the_panel_height_can_be_dragged_and_is_remembered(shell, qapp):
+    """Drag the grip up and the panel gets taller, down and it gets shorter; the page above
+    always keeps its room, and double-click returns to the automatic height.
+
+    Breaks if the grip is not wired to the dock, the height is not clamped to the window, or
+    the chosen height is lost between windows (the setting is not written)."""
+    wiz = open_at(shell, qapp, NORMAL)
+    dock = wiz.local_ai_dock
+    dock.set_expanded(True)
+    qapp.processEvents()
+    auto = dock.height()
+    assert dock.grip.isVisible() and dock.grip.height() == dock_mod.GRIP_PX
+    assert auto == dock_mod.dock_height_for(NORMAL.height(), True, dock.bar_height(), dock.tall)
+
+    dock.grip.resized.emit(auto + 120)
+    qapp.processEvents()
+    assert dock.height() == auto + 120
+    container = wiz._local_ai_mount.container
+    assert container.height() + dock.height() == NORMAL.height()
+
+    # never so tall the page above is squeezed out, never below a usable strip
+    dock.grip.resized.emit(10_000)
+    qapp.processEvents()
+    assert dock.height() == NORMAL.height() - 120 and container.height() >= 120
+    dock.grip.resized.emit(1)
+    qapp.processEvents()
+    assert dock.height() == dock.bar_height() + 76
+
+    assert dock_mod.load_user_height() == 1             # what the operator asked for is kept
+    dock.grip.resized.emit(auto + 120)
+    wiz.close()
+    wiz2 = open_at(shell, qapp, NORMAL)                 # the next window starts where it was left
+    dock2 = wiz2.local_ai_dock
+    dock2.set_expanded(True)
+    qapp.processEvents()
+    assert dock2.height() == auto + 120
+
+    dock2.grip.reset.emit()
+    qapp.processEvents()
+    assert dock2.height() == auto and dock_mod.load_user_height() is None
+    wiz2.close()
+
+
+def _press(widget, key):
+    """One key press delivered to ``widget`` (no QtTest: the shim does not export it)."""
+    ev = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+    QtWidgets.QApplication.sendEvent(widget, ev)
+
+
+def test_the_grip_is_a_real_handle_mouse_and_keyboard(shell, qapp):
+    wiz = open_at(shell, qapp, NORMAL)
+    dock = wiz.local_ai_dock
+    dock.set_expanded(True)
+    qapp.processEvents()
+    grip = dock.grip
+    assert grip.focusPolicy() & Qt.FocusPolicy.TabFocus and grip.accessibleName()
+    assert grip.cursor().shape() == Qt.CursorShape.SplitVCursor
+    start = dock.height()
+    _press(grip, Qt.Key.Key_Up)
+    qapp.processEvents()
+    assert dock.height() == start + dock_mod.GRIP_STEP_PX
+    _press(grip, Qt.Key.Key_Down)
+    _press(grip, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert dock.height() == start - dock_mod.GRIP_STEP_PX
+    _press(grip, Qt.Key.Key_Home)
+    qapp.processEvents()
+    assert dock.height() == start
+    # collapsed or popped out: no handle to grab
+    dock.set_expanded(False)
+    assert not grip.isVisible()
+    wiz.close()

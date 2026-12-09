@@ -1039,7 +1039,7 @@ def test_home_page_title_case_and_oxford_comma(qapp):
     cfg = ImageConfig(mode="standalone", role="standalone-thick", platform="x86")
     page = HomePage(SimpleNamespace(cfg=cfg, generator_dir=GENERATOR_DIR))
     assert page.title() == "Home Folder, Encryption, and Login"
-    assert page.home_box.title() == "Home Provisioning"
+    assert page.home_box.fold_section.title() == "Home Provisioning"   # folded: the title is the header
     assert page.login.title() == "Your Login"
 
 

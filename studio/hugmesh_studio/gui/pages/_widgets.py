@@ -6,7 +6,7 @@ established ``from ..wizard import _file_picker, _row`` import.
 """
 from __future__ import annotations
 
-from ..qt import Qt, QtWidgets
+from ..qt import Qt, QtCore, QtWidgets
 from ...core.device_catalog import STATUS_BADGE_TEXT
 from ..styles import muted
 
@@ -139,6 +139,122 @@ class Collapsible(QtWidgets.QWidget):
 def collapsible(title: str, content: QtWidgets.QWidget, expanded: bool = True):
     """Wrap ``content`` in a collapsible titled section. See :class:`Collapsible`."""
     return Collapsible(title, content, expanded)
+
+
+class _FollowGate(QtWidgets.QWidget):
+    """Keeps a fold header and the group box it wraps showing or hiding TOGETHER when a
+    page gates the box (``box.setVisible(False)`` for a board the operator did not pick).
+
+    Without this a gated box would vanish and leave its empty header behind. It reads the
+    box's EXPLICIT hidden flag (``isHidden``), which a page's gate sets and the fold does
+    not: folding hides the holder around the box, never the box, so a fold can never be
+    mistaken for a gate."""
+
+    def __init__(self, section, box):
+        super().__init__(section)
+        self.setVisible(False)                 # a bookkeeping object, never drawn
+        self._section, self._box = section, box
+        box.installEventFilter(self)
+        self._sync()
+
+    def _sync(self):
+        self._section.setVisible(not self._box.isHidden())
+
+    def eventFilter(self, obj, event):
+        # Never raise out of an event filter: under PyQt6 an exception in a Qt virtual
+        # aborts the process, and this object can outlive its Python state during
+        # garbage collection while the filter is still installed on the box.
+        try:
+            if obj is self._box and event.type() in (
+                    QtCore.QEvent.Type.Show, QtCore.QEvent.Type.Hide,
+                    QtCore.QEvent.Type.ShowToParent, QtCore.QEvent.Type.HideToParent):
+                self._sync()
+        except (AttributeError, RuntimeError):
+            pass
+        return False
+
+
+def fold_into(layout, box: QtWidgets.QGroupBox, expanded: bool = True) -> Collapsible:
+    """Add the group box ``box`` to ``layout`` as a section the operator can fold.
+
+    The drop-in for ``layout.addWidget(box)`` on a page that stacks many boxes: the box's
+    title becomes the fold header and the box itself, with every control in it, stays
+    exactly as the page built it, so the page keeps its references, its tab order and its
+    gating (see :class:`_FollowGate`). Folding is presentation only: the values of a
+    folded section are still read and emitted (see :class:`Collapsible`)."""
+    title = box.title()
+    holder = QtWidgets.QWidget()
+    hl = QtWidgets.QVBoxLayout(holder)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.addWidget(box)
+    box.setTitle("")
+    section = Collapsible(title, holder, expanded)
+    layout.addWidget(section)
+    section._follow = _FollowGate(section, box)
+    section.box = box
+    box.fold_section = section        # the title now lives on the header: box.fold_section.title()
+    return section
+
+
+class FoldBar(QtWidgets.QWidget):
+    """"Collapse all / Expand all" for a page of foldable sections.
+
+    Placed by ``_scroll.scrollable`` at the top of every scrolling page and shown only
+    while the page has two or more visible sections to fold, so a page with none (or one)
+    is unchanged. Operates on the sections as they are at click time, so sections a page
+    adds or gates later are covered without registering them."""
+
+    def __init__(self, scope: QtWidgets.QWidget, parent=None):
+        super().__init__(parent)
+        self._scope = scope
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addStretch(1)
+        self.collapse_btn = QtWidgets.QToolButton()
+        self.collapse_btn.setText("Collapse all")
+        self.expand_btn = QtWidgets.QToolButton()
+        self.expand_btn.setText("Expand all")
+        for b in (self.collapse_btn, self.expand_btn):
+            b.setAutoRaise(True)
+            b.setToolTip("Fold or unfold every section on this page. Folding hides a "
+                         "section's controls; their values are kept and still used.")
+            lay.addWidget(b)
+        self.collapse_btn.setAccessibleName("Collapse all sections on this page")
+        self.expand_btn.setAccessibleName("Expand all sections on this page")
+        self.collapse_btn.clicked.connect(lambda: self.fold_all(False))
+        self.expand_btn.clicked.connect(lambda: self.fold_all(True))
+        self.setVisible(False)
+        self._scope.installEventFilter(self)
+
+    def sections(self) -> list:
+        return [c for c in self._scope.findChildren(Collapsible)
+                if not c.isHidden() and c.parentWidget() is not None]
+
+    def fold_all(self, expanded: bool) -> None:
+        for c in self.sections():
+            c.set_expanded(expanded)
+
+    def refresh(self) -> None:
+        want = len(self.sections()) >= 2
+        if want != self.isVisibleTo(self.parentWidget()):
+            self.setVisible(want)
+
+    def eventFilter(self, obj, event):
+        # See _FollowGate.eventFilter: this must never raise (PyQt6 aborts on it).
+        try:
+            if obj is self._scope and event.type() in (QtCore.QEvent.Type.LayoutRequest,
+                                                       QtCore.QEvent.Type.Show,
+                                                       QtCore.QEvent.Type.ChildAdded):
+                QtCore.QTimer.singleShot(0, self._refresh_safely)
+        except (AttributeError, RuntimeError):
+            pass
+        return False
+
+    def _refresh_safely(self) -> None:
+        try:
+            self.refresh()
+        except (AttributeError, RuntimeError):   # the page was destroyed first
+            pass
 
 
 #: What a terminal page's final button is called when pressing it does NOTHING but
