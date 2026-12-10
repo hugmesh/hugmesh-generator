@@ -1968,6 +1968,14 @@ TOR_ONION_DOMAINS ?=
 # rule targets (tag:mesh_<id>); ^[a-z0-9][a-z0-9-]{0,62}$.
 HEADSCALE       ?=
 HEADSCALE_MESH_ID ?= hugmesh-local
+# HEADSCALE_SERVER_URL — the login server headscale advertises and tokens carry, when
+# the mesh is reached on ANOTHER port than PUBLIC_HTTPS_PORT: a mesh published
+# through a tunnel answers on https://hs.<domain> (443), and :$(PUBLIC_HTTPS_PORT) is a
+# port on this host only. https://<host>[:<port>], the host inside DOMAIN. Empty =
+# https://hs.<domain>:$(PUBLIC_HTTPS_PORT), as before. A node behind Cloudflare's proxy
+# still cannot register (it does not pass tailscale's Upgrade request): give hs. a
+# DNS-only record, or join over Tor (TOR=1, docs/LOCAL-MESH-HEADSCALE.md).
+HEADSCALE_SERVER_URL ?=
 # TTS=1 — edge-ai-tts (Piper TTS + visemes; compose.edge-ai-tts.yaml, DEFAULT-OFF)
 TTS             ?=
 # POISONER=1 — the AI MEDIA CLOAK worker (hugmesh-media-poisoner;
@@ -2134,7 +2142,12 @@ STACK_TOR_ANUBIS_UPSTREAM := hugmesh-anubis-onion:8923
 # either way, since Chromium treats localhost as secure. A caller's own
 # ANUBIS_COOKIE_SECURE wins, like TOR_ONION_UPSTREAM.
 STACK_TOR_ANUBIS_COOKIE_ENV := $(if $(strip $(ANUBIS_COOKIE_SECURE)),, ANUBIS_COOKIE_SECURE='false')
-STACK_TOR_ENV := $(if $(strip $(TOR)), TOR_SOCKS_HOST_PORT='$(TOR_SOCKS_HOST_PORT)'$(if $(strip $(ANUBIS)),$(if $(strip $(TOR_ONION_UPSTREAM)),, TOR_ONION_UPSTREAM='$(STACK_TOR_ANUBIS_UPSTREAM)')$(STACK_TOR_ANUBIS_COOKIE_ENV),),)
+# HEADSCALE=1 TOR=1: headscale gets a door on the mesh's onion (onion port 8080,
+# tests/stack/tor/entrypoint.sh), so a node can join with the login server
+# http://<onion>:8080 through Tor (`make stack-onion` prints it). A caller's own
+# TOR_ONION_HEADSCALE_UPSTREAM wins, like TOR_ONION_UPSTREAM.
+STACK_TOR_HEADSCALE_ENV := $(if $(strip $(HEADSCALE)),$(if $(strip $(TOR_ONION_HEADSCALE_UPSTREAM)),, TOR_ONION_HEADSCALE_UPSTREAM='hugmesh-headscale:8080'),)
+STACK_TOR_ENV := $(if $(strip $(TOR)), TOR_SOCKS_HOST_PORT='$(TOR_SOCKS_HOST_PORT)'$(if $(strip $(ANUBIS)),$(if $(strip $(TOR_ONION_UPSTREAM)),, TOR_ONION_UPSTREAM='$(STACK_TOR_ANUBIS_UPSTREAM)')$(STACK_TOR_ANUBIS_COOKIE_ENV),)$(STACK_TOR_HEADSCALE_ENV),)
 # SAMPLE DOMAINS — a local lane always has a second name to sign in on. When `make stack-up`
 # runs and nobody recorded a domain (the Studio writes tests/stack/.looks/by-host/ only for
 # domains it recorded), studio/hugmesh_studio/core/look_serving.py seeds two,
@@ -2267,7 +2280,9 @@ STACK_MESH_TOKEN_DIR := tests/stack/.mesh-token
 STACK_HEADSCALE_COMPOSE := tests/stack/compose.headscale.yaml
 STACK_HEADSCALE_PROFILE := $(if $(strip $(HEADSCALE)), --profile headscale,)
 STACK_HEADSCALE_FLAGS := $(if $(strip $(HEADSCALE)), -f $(STACK_HEADSCALE_COMPOSE),)
-STACK_HEADSCALE_ENV := $(if $(strip $(HEADSCALE)), HUGMESH_DOMAIN='$(STACK_HUGMESH_DOMAIN)' HEADSCALE_MESH_ID='$(HEADSCALE_MESH_ID)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)',)
+STACK_HEADSCALE_ENV := $(if $(strip $(HEADSCALE)), HUGMESH_DOMAIN='$(STACK_HUGMESH_DOMAIN)' HEADSCALE_MESH_ID='$(HEADSCALE_MESH_ID)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)'$(if $(strip $(HEADSCALE_SERVER_URL)), HEADSCALE_SERVER_URL='$(HEADSCALE_SERVER_URL)',),)
+# The login server headscale advertises and tokens carry, for the stack-up summary.
+STACK_HEADSCALE_LOGIN := $(if $(strip $(HEADSCALE_SERVER_URL)),$(HEADSCALE_SERVER_URL),https://hs.$(STACK_HUGMESH_DOMAIN):$(PUBLIC_HTTPS_PORT))
 STACK_HEADSCALE_DEP := $(if $(strip $(HEADSCALE)),stack-mesh-token-key,)
 STACK_ROUTE_ACCESS_ENV := ROUTE_ACCESS_DB_PASSWORD="$$(bash tests/stack/gen-route-access-env.sh --read)" 
 # The local stack's per-role passwords (hugmesh-generator#857): every Postgres role
@@ -2592,7 +2607,7 @@ stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-clone s
 	@echo "    (Casdoor, tuwunel and Mastodon listen on $${STACK_BIND_ADDR:-127.0.0.1} only; Casdoor's admin password is CASDOOR_ADMIN_PASSWORD in tests/stack/.env once make stack-seed has run)"
 	@echo "    (https uses the per-machine CA $(STACK_TLS_DIR)/ca.crt - import it to trust, or accept the browser warning)"
 	@echo "    Logs: make stack-logs   Down: make stack-down"
-	$(if $(strip $(HEADSCALE)),@echo "    Tailnet control server (HEADSCALE=1): https://hs.$(STACK_HUGMESH_DOMAIN):$(PUBLIC_HTTPS_PORT)  |  token issuer fingerprint: make stack-mesh-token-key",)
+	$(if $(strip $(HEADSCALE)),@echo "    Tailnet control server (HEADSCALE=1): $(STACK_HEADSCALE_LOGIN)  |  token issuer fingerprint: make stack-mesh-token-key$(if $(strip $(TOR)),  |  over Tor: make stack-onion,)",)
 
 # The post-seed registration note, chosen at PARSE time by
 # SEED_COMPLETE_REGISTRATION (a command-line assignment and an environment
@@ -2807,7 +2822,10 @@ stack-onion: ## print the local mesh's Tor .onion address (needs `make stack-up 
 	else \
 	  echo "stack-onion: (docker CLI absent — cannot confirm hugmesh-tor is running; the address below is only as current as $$f)" >&2; \
 	fi; \
-	echo "https://$$onion/"
+	echo "https://$$onion/"; \
+	if command -v docker >/dev/null 2>&1 && [ -n "$$($(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) --profile headscale ps -q --status running hugmesh-headscale 2>/dev/null)" ]; then \
+	  echo "stack-onion: tailnet login server over Tor (HEADSCALE=1): http://$$onion:$${TOR_ONION_HEADSCALE_PORT:-8080}" >&2; \
+	fi
 
 # stack-e2e-tor: the @via:onion Gherkin scenario(s), driven THROUGH TOR. The
 # browser dials the onion via hugmesh-tor-client's SOCKS5 port, so the request
