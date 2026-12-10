@@ -1564,6 +1564,22 @@ print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
 PYEOF
 )"
 fi
+# The user-bff mints each user's Mastodon account as <localpart>@<domain>. The
+# manifest defaults the domain to hugmesh.net; a later duplicate env entry wins in
+# Kubernetes, so the override is appended (a name-free target: the container name
+# is brand-renamed, the manifest has exactly one Deployment).
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application user-bff-api >/dev/null 2>&1; then
+  log "KIND_DOMAIN=${KIND_DOMAIN} — user-bff Mastodon email domain follows it"
+  kubectl -n "${ARGOCD_NS}" patch application user-bff-api --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env/-",
+        "value": {"name": "APP_HS_TOKEN_MASTODON_EMAIL_DOMAIN", "value": d}}]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
 log "Waiting up to 5m for curated Applications to reach Synced/Healthy (best-effort)"
 deadline=$((SECONDS + 300))
 while [ "${SECONDS}" -lt "${deadline}" ]; do
