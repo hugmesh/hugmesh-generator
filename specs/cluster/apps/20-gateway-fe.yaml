@@ -697,6 +697,21 @@ spec:
             uri: https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080
             filters:
               - SetPath=/api/federation/vanity
+          # --- install-state projection the host shell reads to grey-out services ---
+          # GET /api/federation/capabilities is PUBLIC (the gateway's CanonicalSeed
+          # lists it as an FE row with PUBLIC access, and its SecurityConfig
+          # PUBLIC_PATHS permits it). The shell calls it SAME-ORIGIN
+          # (environment.federationApiBase is ''), i.e. THIS gateway, not be-gateway.
+          # Without this route the request fell through to the frontend-host catch-all
+          # below, which answered 200 text/html (the SPA index). The shell cannot
+          # parse that as a capability list, treats every optional service as not
+          # installed, and greys out Mastodon, Matrix, Forum and Games for everyone,
+          # superadmin included, with "not available on this deployment" — while the
+          # services themselves were up. MORE SPECIFIC than the catch-all, so it is
+          # declared before it. Direct hop (like vanity): federation-api permitAll's it.
+          - id: federation-capabilities
+            uri: https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080
+            path: /api/federation/capabilities
           # …then the hugmesh.net Angular host catches everything else
           # (the apex + any path the routes above did not claim).
           - id: frontend-host
