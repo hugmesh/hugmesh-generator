@@ -918,6 +918,14 @@ if ! grep -q 'HTTPRoute' <<<"${_excl}"; then
     deploy/argocd-repo-server >/dev/null 2>&1 || true
 fi
 
+# Poll the mesh git every 30s (default 180s + jitter). Argo only deploys what it has noticed:
+# a commit merged into the git the cluster serves reached the apps minutes later, which reads as
+# "my change did not deploy". Every Application but the two with manual PostSync hooks
+# auto-syncs, so 30s is the whole delay between a merge and the rollout. The repo is local (the
+# in-cluster git daemon), so the extra fetches cost nothing on the network.
+kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
+  -p '{"data":{"timeout.reconciliation":"30s","timeout.reconciliation.jitter":"10s"}}' >/dev/null
+
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
 # pack, so on a slow egress path (the first clone of this large repo through a VPN tunnel)
