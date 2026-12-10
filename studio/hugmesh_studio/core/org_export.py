@@ -826,11 +826,7 @@ def rename_rules(cfg: ExportConfig, repo_names) -> list[tuple[re.Pattern, str, s
     for name in sorted(set(repo_names), key=lambda n: (-len(n), n)):
         target = repo_target_name(name, cfg)
         if target != name:
-            # `charts/<name>` is a Helm chart DIRECTORY that happens to share the repository's
-            # name (specs/cluster/charts/hugmesh-gateway). Directories are not renamed, so a
-            # path into one must keep its name or every Application that points at it dies
-            # with "app path does not exist" (kind lane, 2026-12-09).
-            rx = re.compile(r"(?<!charts/)" + _TOKEN_BEFORE + re.escape(name) + _TOKEN_AFTER)
+            rx = re.compile(_TOKEN_BEFORE + re.escape(name) + _TOKEN_AFTER)
             _RULE_NEEDLE[rx] = name
             rules.append((rx, target, f"repository name {name} -> {target}"))
     for rule in cfg.rename_map.get("tokens") or []:
