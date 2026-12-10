@@ -1,0 +1,43 @@
+#!/bin/bash
+# hugmesh-dial-shell — the ONE thing the BFF dial account may run (hugmesh-generator#367,
+# operator decision 2026-12-10: a forced command, no sudo, no sudoers.d entry).
+#
+# sshd runs this for the dial user through `ForceCommand` (written by provision.sh,
+# provision_dial_user, to sshd_config.d/60-hugmesh-dial.conf). It runs as the dial user,
+# never as root, and only two requests are served:
+#
+#   * no command (the in-UI terminal asks for a shell): an interactive login shell of
+#     the dial user, which is unprivileged;
+#   * the desktop one-click install, exactly `flatpak install -y <ref>` with a plain
+#     flatpak ref. This is the default of app.desktop.remote-install.command in
+#     admin-bff; a different template needs this allowlist extended on purpose.
+#
+# Anything else is refused with exit 126 and a syslog line. The requested command is
+# never passed to a shell: the one allowed form is split by hand and executed with
+# `exec` so a ref cannot add a second command.
+set -u
+
+refuse() {
+    echo "hugmesh-dial-shell: refused: $1" >&2
+    logger -t hugmesh-dial-shell -p auth.notice "refused dial command: $1" 2>/dev/null || true
+    exit 126
+}
+
+[ "$(id -u)" != 0 ] || refuse "will not run as root"
+
+cmd="${SSH_ORIGINAL_COMMAND-}"
+if [ -z "${cmd}" ]; then
+    exec "${SHELL:-/bin/bash}" -l
+fi
+
+# `flatpak install -y <ref>`: single spaces, one ref of flatpak-name characters, no
+# leading dash (no option injection).
+if [[ "${cmd}" =~ ^flatpak\ install\ -y\ ([A-Za-z0-9._:/@=+-]+)$ ]]; then
+    ref="${BASH_REMATCH[1]}"
+    case "${ref}" in
+        -*) refuse "flatpak ref may not start with a dash" ;;
+    esac
+    exec flatpak install -y -- "${ref}"
+fi
+
+refuse "command not allowed for the dial account"
