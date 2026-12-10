@@ -881,13 +881,6 @@ export async function mastodonAccountId(page: Page): Promise<string> {
  * feeds at post time, so that ordering needs no backfill and no polling for it.
  */
 export async function mastodonFollow(page: Page, accountId: string): Promise<void> {
-  // Akkoma rate-limits follow operations per account ({"error":"Throttled"}, HTTP 429; the
-  // upstream default is a handful per 10 s). The abuse limit is product behaviour, so the test
-  // waits the window out instead of the server being loosened to make a fast test pass.
-  let r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
-  for (let attempt = 0; attempt < 4 && r.status() === 429; attempt++) {
-    await page.waitForTimeout(11_000);
-    r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
-  }
+  const r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
   await hsproxyOk(page, r, `follow mastodon account ${accountId}`);
 }

@@ -50,48 +50,48 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | admin@hugmesh.net            | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | admin@hugmesh.net            | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | alice@gmail.com              | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | alice@gmail.com              | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | alice@gmail.com              | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | alice@gmail.com              | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | alice@gmail.com              | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | bob@gmail.com                | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | bob@gmail.com                | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | bob@gmail.com                | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | bob@gmail.com                | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | bob@gmail.com                | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | carol@gmail.com              | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | carol@gmail.com              | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | carol@gmail.com              | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | carol@gmail.com              | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | carol@gmail.com              | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | dave@gmail.com               | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | dave@gmail.com               | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | dave@gmail.com               | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | dave@gmail.com               | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | dave@gmail.com               | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | dragoneer                    | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | dragoneer                    | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | dragoneer                    | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | dragoneer                    | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | dragoneer                    | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | dragoneer                    | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | dragoneer                    | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | dragoneer                    | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | dragoneer                    | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | dragoneer                    | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | dragoneer                    | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | dragoneer                    | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | dragoneer                    | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | dragoneer                    | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | dragoneer                    | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-admin                    | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
@@ -266,30 +266,30 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-user                     | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
       | eve@gmail.com                | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | eve@gmail.com                | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | eve@gmail.com                | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | eve@gmail.com                | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | eve@gmail.com                | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | frank@gmail.com              | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | frank@gmail.com              | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | frank@gmail.com              | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | frank@gmail.com              | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | frank@gmail.com              | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | rbac-approved@gmail.com      | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
-      | rbac-approved@gmail.com      | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | rbac-approved@gmail.com      | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
       | rbac-approved@gmail.com      | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | rbac-approved@gmail.com      | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | rbac-login-user@gmail.com    | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |

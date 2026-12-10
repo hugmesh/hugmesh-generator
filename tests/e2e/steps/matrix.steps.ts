@@ -247,22 +247,10 @@ Then('on my peer\'s page every message is attributed to its own sender', async (
   const own = sent.find((m) => m.handle === viewer.handle);
   expect(own, `${viewer.handle} sent nothing in this room, so there is no own-message label to compare against`).toBeTruthy();
   const ownLabel = await labelOf(own!.body);
-  // The label is the sender's DISPLAY NAME when the profile has one (an earlier profile scenario
-  // sets a random one and the accounts persist), else the mxid localpart. Resolve the current
-  // display name from the profile API so either is a correct attribution.
-  const displayNameOf = async (mxid: string): Promise<string> => {
-    const r = await viewer.page.request.get(`${HS}/_matrix/client/v3/profile/${encodeURIComponent(mxid)}`);
-    if (!r.ok()) return '';
-    return String(((await r.json()) as { displayname?: string }).displayname ?? '');
-  };
   for (const m of sent) {
     const label = await labelOf(m.body);
-    const dn = await displayNameOf(m.mxid);
-    expect(
-      label.includes(localpart(m.mxid)) || (dn !== '' && label.includes(dn)),
-      `"${m.body}" is attributed to ${m.handle} on ${viewer.handle}'s page (label "${label}", `
-      + `localpart "${localpart(m.mxid)}", display name "${dn}")`,
-    ).toBe(true);
+    expect(label, `"${m.body}" is attributed to ${m.handle} on ${viewer.handle}'s page`)
+      .toContain(localpart(m.mxid));
     if (m.handle !== viewer.handle) {
       expect(label, `another member's message is never labelled like ${viewer.handle}'s own`).not.toBe(ownLabel);
     }
@@ -282,13 +270,7 @@ Then('each of my peers sees a pending Matrix invite from me and accepts it in th
         // The rendered inviter is the m.room.member invite event's SENDER — my
         // mxid. Display-name resolution may fall back to it; the mxid is the
         // lane-portable assertion.
-        // The text is the inviter's DISPLAY NAME when the profile has one; the element's
-        // title attribute always carries the mxid, so accept either.
-        const inviterEl = p.page.getByTestId(`invite-inviter-${roomId}`);
-        await expect.poll(async () =>
-          ((await inviterEl.textContent()) ?? '').includes(inviter)
-            || (await inviterEl.getAttribute('title')) === inviter,
-          { message: `the invite shows ${inviter} (as text or as the title attribute)` }).toBe(true);
+        await expect(p.page.getByTestId(`invite-inviter-${roomId}`)).toContainText(inviter);
         await p.page.getByTestId(`btn-accept-invite-${roomId}`).click();
         await expect(p.page.getByTestId(`invite-item-${roomId}`)).toHaveCount(0);
         await expect(p.page.getByTestId(`room-item-${roomId}`)).toBeVisible();

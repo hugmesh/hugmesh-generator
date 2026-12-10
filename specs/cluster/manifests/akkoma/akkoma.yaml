@@ -25,10 +25,6 @@ metadata:
 data:
   config.exs: |
     import Config
-    # tzdata's release updater tries to write /opt/akkoma/lib/tzdata-*/priv/latest_remote_poll.txt,
-    # which is read-only here (non-root, read-only root fs): it crashed and restarted every 3 s,
-    # filling the log. The bundled timezone data ships in the release; no runtime poll is needed.
-    config :tzdata, :autoupdate, :disabled
     config :pleroma, Pleroma.Web.Endpoint,
       url: [host: System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net"), scheme: "https", port: 443],
       http: [ip: {0, 0, 0, 0}, port: 4000],

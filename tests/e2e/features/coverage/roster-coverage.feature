@@ -39,11 +39,11 @@ Feature: The persona roster the coverage matrix iterates
     Examples:
       | role                         | lanes                          | effective_roles                                       | registration_complete |
       | admin@hugmesh.net            | extra-personas-sh              | ROLE_ADMIN,ROLE_USER                                  | true                  |
-      | alice@gmail.com              | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | bob@gmail.com                | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | carol@gmail.com              | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | dave@gmail.com               | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | dragoneer                    | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
+      | alice@gmail.com              | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | bob@gmail.com                | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | carol@gmail.com              | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | dave@gmail.com               | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | dragoneer                    | extra-personas-sh              | ROLE_USER                                             | true                  |
       | e2e-admin                    | seed-accounts-sh+ts-catalogue  | ROLE_ADMIN,ROLE_USER                                  | true                  |
       | e2e-adminonly                | seed-accounts-sh+ts-catalogue  | ROLE_ADMIN,ROLE_USER                                  | true                  |
       | e2e-banned                   | extra-personas-sh              | ROLE_USER                                             | true                  |
@@ -63,9 +63,9 @@ Feature: The persona roster the coverage matrix iterates
       | e2e-pending                  | seed-accounts-sh+ts-catalogue  | (none)                                                | false                 |
       | e2e-superadmin               | extra-personas-sh+ts-catalogue | ROLE_SUPERADMIN                                       | true                  |
       | e2e-user                     | seed-accounts-sh+ts-catalogue  | ROLE_USER                                             | true                  |
-      | eve@gmail.com                | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | frank@gmail.com              | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
-      | rbac-approved@gmail.com      | extra-personas-sh              | ROLE_MASTODON,ROLE_MATRIX,ROLE_USER                   | true                  |
+      | eve@gmail.com                | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | frank@gmail.com              | extra-personas-sh              | ROLE_USER                                             | true                  |
+      | rbac-approved@gmail.com      | extra-personas-sh              | ROLE_USER                                             | true                  |
       | rbac-login-user@gmail.com    | extra-personas-sh              | ROLE_USER                                             | true                  |
       | rbac-pending@gmail.com       | extra-personas-sh              | ROLE_USER                                             | true                  |
       | rbac-plain@gmail.com         | extra-personas-sh              | ROLE_USER                                             | true                  |
