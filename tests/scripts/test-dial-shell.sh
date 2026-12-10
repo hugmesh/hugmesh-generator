@@ -19,7 +19,13 @@ cat >"${T}/shell" <<'S'
 #!/bin/bash
 echo "SHELL $*"
 S
-chmod +x "${T}/bin/flatpak" "${T}/bin/logger" "${T}/shell"
+# `id -u` is stubbed so the suite behaves the same whether CI runs it as root (alpine) or not.
+cat >"${T}/bin/id" <<'S'
+#!/bin/bash
+[ "$1" = "-u" ] && { echo "${FAKE_UID:-1000}"; exit 0; }
+exec /usr/bin/id "$@"
+S
+chmod +x "${T}/bin/flatpak" "${T}/bin/logger" "${T}/shell" "${T}/bin/id"
 P=0; F=0
 ok(){ P=$((P+1)); echo "  PASS $*"; }; bad(){ F=$((F+1)); echo "  FAIL $*"; }
 
@@ -34,7 +40,6 @@ run() {
   fi
 }
 
-[ "$(id -u)" != 0 ] || { echo "run as a normal user (the wrapper refuses root)"; exit 2; }
 
 run
 [ "${rc}" = 0 ] && [ "${out}" = "SHELL -l" ] && ok "no command: an interactive login shell" || bad "no command: rc=${rc} out=${out}"
@@ -70,7 +75,8 @@ refused "sudo" "sudo -n true"
 
 # the wrapper is the sole entry: refuses to run as root
 if [ -x /usr/bin/fakeroot ]; then :; fi
-grep -q 'will not run as root' "${W}" && ok "the wrapper refuses uid 0" || bad "no uid-0 refusal"
+FAKE_UID=0 run "flatpak install -y org.example.App"
+{ [ "${rc}" = 126 ] && ! grep -q . "${T}/log.flatpak" 2>/dev/null; } && ok "the wrapper refuses uid 0 (rc 126)" || bad "no uid-0 refusal: rc=${rc} out=${out}"
 [ -x "${W}" ] && ok "the wrapper is executable" || bad "wrapper not executable"
 
 echo "== done: ${P} passed, ${F} failed =="
