@@ -7,7 +7,10 @@ the saved config and the front door's files cannot disagree: the slug rule is th
 match what the shell reads (12 entries, a title of at most 60 characters).
 
 A page is a ``dict`` with three string keys: ``slug``, ``title`` and ``html`` (the body, written
-by the operator and shown by the shell in a fully sandboxed iframe, never inline).
+by the operator and shown by the shell in a fully sandboxed iframe, never inline), and an
+optional fourth, ``audience``, who may open it (see ``AUDIENCES``; absent means ``public``).
+The shell lists and routes a page by audience. That is a navigation rule, not access control:
+the page file is a static asset, so a page must never hold anything secret.
 """
 from __future__ import annotations
 
@@ -15,6 +18,8 @@ import html as _html
 import json
 import re
 from typing import Any, Iterable, Mapping
+
+from . import markdown_lite
 
 #: The shell's slug rule, character for character.
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -25,6 +30,11 @@ TITLE_MAX = 60
 #: it rides the saved config and the mesh manifest.
 HTML_MAX = 64 * 1024
 KEYS = ("slug", "title", "html")
+#: Who may open a page. ``public``: anyone, signed in or not. ``guests``: only signed-out
+#: visitors. ``members``: any signed-in account. ``mod`` / ``admin`` / ``superadmin``: that
+#: role or above. The shell's own rule (``pages.service.ts``), word for word.
+AUDIENCES = ("public", "guests", "members", "mod", "admin", "superadmin")
+DEFAULT_AUDIENCE = "public"
 
 
 def slugify(title: str) -> str:
@@ -57,6 +67,9 @@ def page_problem(page: Mapping[str, Any]) -> str:
         return f"page {slug!r}: the body is longer than {HTML_MAX // 1024} KiB"
     if "\x00" in body:
         return f"page {slug!r}: the body has a NUL byte"
+    aud = page.get("audience", DEFAULT_AUDIENCE)
+    if aud not in AUDIENCES:
+        return f"page {slug!r}: the audience must be one of {', '.join(AUDIENCES)}"
     return ""
 
 
@@ -89,22 +102,31 @@ def clean(pages: Any) -> list[dict[str, str]]:
     for row in pages if isinstance(pages, (list, tuple)) else []:
         if not isinstance(row, Mapping):
             continue
-        out.append({"slug": str(row.get("slug") or ""),
-                    "title": str(row.get("title") or "").strip(),
-                    "html": str(row.get("html") or "")})
+        item = {"slug": str(row.get("slug") or ""),
+                "title": str(row.get("title") or "").strip(),
+                "html": str(row.get("html") or "")}
+        aud = str(row.get("audience") or DEFAULT_AUDIENCE)
+        if aud != DEFAULT_AUDIENCE:                 # omit when default, like every other field
+            item["audience"] = aud                  # (an unknown value stays, so it is reported)
+        out.append(item)
     return out
 
 
 def index_json_text(pages: Iterable[Mapping[str, Any]]) -> str:
     """``assets/pages/index.json`` as the shell reads it: slug and title only (the HTML is in
     its own file), in the order the domain set."""
-    rows = [{"slug": p["slug"], "title": p["title"].strip()} for p in pages]
+    rows = []
+    for p in pages:
+        row = {"slug": p["slug"], "title": p["title"].strip()}
+        if p.get("audience", DEFAULT_AUDIENCE) != DEFAULT_AUDIENCE:
+            row["audience"] = p["audience"]
+        rows.append(row)
     return json.dumps({"pages": rows}, indent=2, ensure_ascii=False) + "\n"
 
 
 # ── editing a list (shared by the GUI editor and the text face) ───────────────────────────
-USAGE = ("pages: pg add SLUG TITLE... | pg title SLUG TITLE... | pg text SLUG TEXT... | "
-         "pg html SLUG @FILE | pg rm SLUG | pg up SLUG | pg down SLUG | pg list")
+USAGE = ("pages: pg add SLUG TITLE... | pg title SLUG TITLE... | pg text SLUG TEXT... | pg md SLUG MARKDOWN... | "
+         "pg html SLUG @FILE | pg audience SLUG WHO | pg rm SLUG | pg up SLUG | pg down SLUG | pg list")
 
 
 def _find(pages: list[dict[str, str]], slug: str) -> int:
@@ -133,9 +155,11 @@ def update(pages: list[dict[str, str]], which: str, /, **fields: str) -> list[di
         raise ValueError(f"no page {which!r}")
     rows = [dict(p) for p in pages]
     for k, v in fields.items():
-        if k not in KEYS:
+        if k not in (*KEYS, "audience"):
             raise ValueError(f"unknown page field {k!r}")
         rows[i][k] = (v or "").strip() if k != "html" else (v or "")
+        if k == "audience" and rows[i][k] == DEFAULT_AUDIENCE:
+            del rows[i][k]
     problems = pages_problems(rows)
     if problems:
         raise ValueError(problems[0])
@@ -181,11 +205,23 @@ def apply_command(pages: list[dict[str, str]], line: str,
             return update(pages, slug, title=rest), f"{slug!r} retitled"
         if verb == "text":
             return update(pages, slug, html=text_to_html(rest)), f"{slug!r} body set"
+        if verb == "md":
+            # one line of Markdown, "\n" for a line break (a long body comes from a file below)
+            return (update(pages, slug, html=markdown_lite.to_html(rest.replace("\\n", "\n"))),
+                    f"{slug!r} body set from Markdown")
         if verb == "html":
             if not rest.startswith("@") or read_file is None:
                 return pages, "pg html SLUG @FILE reads the body from a file"
-            body = read_file(rest[1:])
-            return update(pages, slug, html=body), f"{slug!r} body read from {rest[1:]}"
+            path = rest[1:]
+            body = read_file(path)
+            if path.lower().endswith((".md", ".markdown")):
+                body = markdown_lite.to_html(body)
+            return update(pages, slug, html=body), f"{slug!r} body read from {path}"
+        if verb == "audience":
+            who = rest.strip().lower()
+            if who not in AUDIENCES:
+                return pages, f"audience is one of: {', '.join(AUDIENCES)}"
+            return update(pages, slug, audience=who), f"{slug!r} is now for: {who}"
         if verb == "rm":
             return remove(pages, slug), f"removed {slug!r}"
         if verb in ("up", "down"):
