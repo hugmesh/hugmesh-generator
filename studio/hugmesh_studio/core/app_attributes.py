@@ -302,3 +302,16 @@ def apply_command(attrs: Mapping[str, Mapping[str, Any]], apps: list[str],
     except ValueError as exc:
         return clean(cur), str(exc)
     return clean(cur), USAGE
+
+
+# ── the shared contract ────────────────────────────────────────────────────────────────────
+#: The canonical, committed copy of ``SCHEMAS`` that the admin BFF vendors (generator issue
+#: #1319: one contract, so Studio, BFF and UI cannot disagree). A test pins it to ``SCHEMAS``.
+SCHEMAS_JSON_RELPATH = "specs/app-attributes/schemas.json"
+
+
+def schemas_json() -> str:
+    """``SCHEMAS`` as the contract file's text (stable key order, newline-terminated)."""
+    import json
+    return json.dumps({"version": 1, "apps": SCHEMAS}, indent=2, sort_keys=True,
+                      ensure_ascii=False) + "\n"

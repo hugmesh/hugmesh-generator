@@ -164,3 +164,12 @@ def test_the_text_commands_set_reset_and_list_in_words():
         same, msg = aa.apply_command(a, apps, bad)
         assert same == a and words in msg, (bad, msg)
     assert "no apps chosen" in aa.apply_command({}, [], "list")[1]
+
+
+def test_the_committed_contract_file_is_exactly_the_schemas():
+    """The BFF vendors specs/app-attributes/schemas.json; edit SCHEMAS and regenerate it with
+    ``python -c "from hugmesh_studio.core import app_attributes as a; print(a.schemas_json(), end='')"``."""
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, aa.SCHEMAS_JSON_RELPATH), encoding="utf-8") as fh:
+        assert fh.read() == aa.schemas_json()
