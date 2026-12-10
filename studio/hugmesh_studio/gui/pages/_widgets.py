@@ -6,6 +6,8 @@ established ``from ..wizard import _file_picker, _row`` import.
 """
 from __future__ import annotations
 
+import weakref
+
 from ..qt import Qt, QtCore, QtWidgets
 from ...core.device_catalog import STATUS_BADGE_TEXT
 from ..styles import muted
@@ -44,6 +46,13 @@ class NoWheelComboBox(QtWidgets.QComboBox):
             event.ignore()   # propagate: the scroll belongs to the view, not the value
 
 
+#: Every live Collapsible. FoldBar asks THIS, not Qt's child list: enumerating
+#: ``children()``/``findChildren()`` makes Shiboken wrap every child, and a child that is
+#: half destroyed (a finished scan thread being deleted) aborts the interpreter, which is
+#: how the CI qt shards died. Weak, so a collected section simply drops out.
+_LIVE_SECTIONS: "weakref.WeakSet" = weakref.WeakSet()
+
+
 class Collapsible(QtWidgets.QWidget):
     """A titled section whose CONTENT can be collapsed to just its header row.
 
@@ -75,6 +84,7 @@ class Collapsible(QtWidgets.QWidget):
     def __init__(self, title: str, content: QtWidgets.QWidget, expanded: bool = True,
                  parent=None):
         super().__init__(parent)
+        _LIVE_SECTIONS.add(self)
         self.content = content
         self.toggle = QtWidgets.QToolButton()
         self.toggle.setCheckable(True)
@@ -224,27 +234,25 @@ class FoldBar(QtWidgets.QWidget):
         self.collapse_btn.clicked.connect(lambda: self.fold_all(False))
         self.expand_btn.clicked.connect(lambda: self.fold_all(True))
         self.setVisible(False)
-        # The deferred refresh is a timer OWNED BY THIS BAR, not the static
-        # single-shot helper: that one runs its callback after the bar (or the page it
-        # scans) was torn down, and findChildren() on a half-destroyed scope aborts the
-        # process under PySide6 (CI qt shards segfaulted in sections()). A child timer
-        # dies with the bar, so the callback can only run while both still exist.
-        self._timer = QtCore.QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(0)
-        self._timer.timeout.connect(self._refresh_safely)
         self._scope.installEventFilter(self)
         self._scope.destroyed.connect(self._scope_gone)
 
     def _scope_gone(self, *_args) -> None:
         self._scope = None
-        self._timer.stop()
 
     def sections(self) -> list:
         if self._scope is None:
             return []
-        return [c for c in self._scope.findChildren(Collapsible)
-                if not c.isHidden() and c.parentWidget() is not None]
+        out = []
+        scope = self._scope
+        for c in list(_LIVE_SECTIONS):
+            try:
+                if (not c.isHidden() and c.parentWidget() is not None
+                        and scope.isAncestorOf(c)):
+                    out.append(c)
+            except RuntimeError:                 # its C++ object is already gone
+                continue
+        return out
 
     def fold_all(self, expanded: bool) -> None:
         for c in self.sections():
@@ -261,7 +269,7 @@ class FoldBar(QtWidgets.QWidget):
             if obj is self._scope and event.type() in (QtCore.QEvent.Type.LayoutRequest,
                                                        QtCore.QEvent.Type.Show,
                                                        QtCore.QEvent.Type.ChildAdded):
-                self._timer.start()
+                QtCore.QTimer.singleShot(0, self._refresh_safely)
         except (AttributeError, RuntimeError):
             pass
         return False

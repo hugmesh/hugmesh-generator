@@ -30,9 +30,12 @@ def _scope_with_sections(n=2):
     return scope
 
 
-def test_the_refresh_is_not_a_bare_singleshot():
+def test_sections_never_enumerates_qt_children():
+    """findChildren()/children() wrap every child for Python; a half-destroyed one aborts
+    the interpreter (CI qt shards), so the scan must use the registry and isAncestorOf."""
     src = open(_widgets.__file__, encoding="utf-8").read()
-    assert "QTimer.singleShot" not in src
+    body = src[src.index("    def sections(self)"):src.index("    def fold_all")]
+    assert "findChildren" not in body and ".children()" not in body
 
 
 def test_the_bar_shows_for_two_sections_and_hides_for_one(app):
@@ -48,18 +51,24 @@ def test_the_bar_shows_for_two_sections_and_hides_for_one(app):
     assert bar.isVisibleTo(host)
 
 
-def test_a_pending_refresh_never_runs_after_the_bar_is_deleted(app, monkeypatch):
-    calls = []
-    monkeypatch.setattr(FoldBar, "refresh", lambda self: calls.append(1))
+def test_a_pending_refresh_after_the_bar_is_deleted_is_harmless(app):
     scope = _scope_with_sections(2)
     bar = FoldBar(scope)
     QtCore.QCoreApplication.sendEvent(scope, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest))
-    assert bar._timer.isActive()                       # a refresh is queued ...
-    bar.deleteLater()                                  # ... and the bar goes first
+    bar.deleteLater()                                  # a refresh is queued, the bar goes first
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
     for _ in range(5):
-        app.processEvents()
-    assert calls == []
+        app.processEvents()                            # must not raise or abort
+
+
+def test_sections_ignores_a_section_whose_object_is_gone(app):
+    scope = _scope_with_sections(3)
+    bar = FoldBar(scope)
+    first = scope.layout().itemAt(0).widget()
+    first.setParent(None)
+    first.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert len(bar.sections()) == 2
 
 
 def test_a_deleted_scope_is_let_go_and_sections_is_empty(app):
@@ -71,4 +80,3 @@ def test_a_deleted_scope_is_let_go_and_sections_is_empty(app):
     for _ in range(5):
         app.processEvents()
     assert bar.sections() == []
-    assert not bar._timer.isActive()
