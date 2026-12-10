@@ -245,6 +245,11 @@ spec:
           - id: matrix-wellknown
             uri: https://tuwunel-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /.well-known/matrix/client,/.well-known/matrix/server
+          # Mastodon streaming is a WebSocket: it needs a wss:// route (the https://
+          # route below strips Upgrade). Declared before /api/v1/**.
+          - id: mastodon-streaming
+            uri: wss://akkoma-proxy.{{BRAND}}-backend.svc.cluster.local:4443
+            path: /api/v1/streaming,/api/v1/streaming/**
           - id: mastodon-client-api
             uri: https://akkoma-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /api/v1/**,/api/v2/**
