@@ -415,7 +415,14 @@ if isinstance(env, list):
 k = 'TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX'
 if k not in env:
     sys.exit("%s is not set on the compose tuwunel service" % k)
-if env[k] != "":
+import re
+v = env[k]
+# An app attribute may feed it: "${HUG_ATTR_<KEY>:-}" is the empty string whenever the
+# variable is unset (compose's default form), so it counts; a NON-empty default or no
+# default at all does not.
+if isinstance(v, str) and re.fullmatch(r'\$\{HUG_ATTR_[A-Z0-9_]+:-\}', v):
+    v = ""
+if v != "":
     sys.exit("%s is %r, not the empty string" % (k, env[k]))
 PY
 }
@@ -449,9 +456,12 @@ NEG="$(mktemp)"
 grep -v 'TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:' "$COMPOSE_REAL" > "$NEG"
 if suffix_compose "$NEG" >/dev/null 2>&1; then r=1; else r=0; fi
 check $r "negative control: compose key deleted -> the compose check goes red"
-sed 's/TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""/TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:/' "$COMPOSE_REAL" > "$NEG"
+sed 's/\(TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:\) *".*"/\1/' "$COMPOSE_REAL" > "$NEG"
 if suffix_compose "$NEG" >/dev/null 2>&1; then r=1; else r=0; fi
 check $r "negative control: compose value nulled (bare KEY:) -> the compose check goes red"
+sed 's/\(TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:\) *".*"/\1 "${HUG_ATTR_TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:-💕}"/' "$COMPOSE_REAL" > "$NEG"
+if suffix_compose "$NEG" >/dev/null 2>&1; then r=1; else r=0; fi
+check $r "negative control: an app-attribute default that is NOT empty -> the compose check goes red"
 grep -v '^ *new_user_displayname_suffix = ' "$CLUSTER_TUWUNEL" > "$NEG"
 if suffix_cluster "$NEG" >/dev/null 2>&1; then r=1; else r=0; fi
 check $r "negative control: cluster key deleted -> the cluster check goes red"
