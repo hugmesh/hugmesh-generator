@@ -138,7 +138,7 @@ from ..qt import Qt, QtCore, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._scroll import scrollable
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
-from ...core import plain_words
+from ...core import plain_words, public_pages
 from ...core import golive_ready, golive_tokens
 from ...tui.brand_step import brand_view
 from ...core.domain_services import (
@@ -374,6 +374,10 @@ class DomainServicesBody:
         #: ``_selection``: it is a field of its own, never a service slug.
         self._greeter: dict[str, bool] = {}
         self._greeter_box: QtWidgets.QCheckBox | None = None
+        #: domain name -> its PUBLIC STATIC PAGES (``Domain.pages``: dicts of slug/title/html),
+        #: kept apart from ``_selection`` like ``_tor`` (core/public_pages.py owns the rules).
+        self._pages: dict[str, list[dict[str, str]]] = {}
+        self._pages_loading = False
         #: domain name -> its "Go live when ready" provider ("" = off), #1201. The
         #: working value, recorded onto Domain.go_live / cluster_domain_go_live by
         #: _record — the _tor rule. (``self._golive`` is the Go-Live WIZARD window.)
@@ -468,6 +472,58 @@ class DomainServicesBody:
         front_door_block.addWidget(self.front_door_table)
         front_door_block.addWidget(self.tor_note)
         lay.addLayout(front_door_block)
+
+        # ── the domain's PUBLIC STATIC PAGES: menu entries with a page, shown to everyone ──
+        # Written to the domain's host-shell copy by Host (look_serving). The rules (slug,
+        # limits, order) are core/public_pages.py, which the TUI's `pg` command shares.
+        self.pages_box = QtWidgets.QGroupBox("Public pages")
+        self.pages_box.setAccessibleName("Public pages for this domain")
+        pg = QtWidgets.QGridLayout(self.pages_box)
+        self.pages_intro = QtWidgets.QLabel(
+            "Menu entries with a static page, listed for everyone (also visitors who have not "
+            "signed in), kept in this domain's own web shell. Up to "
+            f"{public_pages.MAX_PAGES}.")
+        self.pages_intro.setWordWrap(True)
+        self.pages_intro.setStyleSheet(muted())
+        self.pages_list = QtWidgets.QListWidget()
+        self.pages_list.setAccessibleName("Pages in the menu, in order")
+        self.pages_list.setMaximumHeight(110)
+        self.pages_slug = QtWidgets.QLineEdit()
+        self.pages_slug.setPlaceholderText("address, e.g. about-us")
+        self.pages_slug.setAccessibleName("Page address")
+        self.pages_title = QtWidgets.QLineEdit()
+        self.pages_title.setPlaceholderText("menu title, e.g. About us")
+        self.pages_title.setAccessibleName("Page menu title")
+        self.pages_body = QtWidgets.QPlainTextEdit()
+        self.pages_body.setPlaceholderText("the page, as HTML (shown in a sandbox: no scripts)")
+        self.pages_body.setAccessibleName("Page body (HTML)")
+        self.pages_body.setMaximumHeight(130)
+        self.pages_add = QtWidgets.QPushButton("Add page")
+        self.pages_remove = QtWidgets.QPushButton("Remove")
+        self.pages_up = QtWidgets.QPushButton("Move up")
+        self.pages_down = QtWidgets.QPushButton("Move down")
+        self.pages_note = QtWidgets.QLabel("")
+        self.pages_note.setWordWrap(True)
+        self.pages_note.setStyleSheet(muted())
+        pg.addWidget(self.pages_intro, 0, 0, 1, 4)
+        pg.addWidget(self.pages_list, 1, 0, 1, 4)
+        pg.addWidget(self.pages_add, 2, 0)
+        pg.addWidget(self.pages_remove, 2, 1)
+        pg.addWidget(self.pages_up, 2, 2)
+        pg.addWidget(self.pages_down, 2, 3)
+        pg.addWidget(self.pages_slug, 3, 0, 1, 2)
+        pg.addWidget(self.pages_title, 3, 2, 1, 2)
+        pg.addWidget(self.pages_body, 4, 0, 1, 4)
+        pg.addWidget(self.pages_note, 5, 0, 1, 4)
+        self.pages_list.currentRowChanged.connect(self._pages_pick)
+        self.pages_slug.editingFinished.connect(self._pages_edit_slug)
+        self.pages_title.editingFinished.connect(self._pages_edit_title)
+        self.pages_body.textChanged.connect(self._pages_edit_body)
+        self.pages_add.clicked.connect(self._pages_new)
+        self.pages_remove.clicked.connect(self._pages_delete)
+        self.pages_up.clicked.connect(lambda: self._pages_move(-1))
+        self.pages_down.clicked.connect(lambda: self._pages_move(1))
+        lay.addWidget(self.pages_box)
 
         # ── "Go live when ready" (#1201) — image builds of a mesh only ─────────────
         # Right under the front door: it is also about how the domain is REACHED. A
@@ -643,6 +699,7 @@ class DomainServicesBody:
             self._reviewed = set()
             self._tor = {}
             self._greeter = {}
+            self._pages = {}
             self._glr = {}
             self._index = 0
             self._cfg_seen = cfg
@@ -680,6 +737,11 @@ class DomainServicesBody:
         self._greeter = {name: (self._greeter[name] if name in self._greeter
                                 else bool(getattr(rows.get(name), "public_greeter", False)))
                          for name in self._names if name != self._own_name}
+        # The public pages, the same rule (own domain: none; a surviving name keeps its working
+        # list, a new one starts from a COPY of what the config carries).
+        self._pages = {name: (self._pages[name] if name in self._pages
+                              else public_pages.clean(getattr(rows.get(name), "pages", None)))
+                       for name in self._names if name != self._own_name}
         # "Go live when ready" (#1201), the _tor rule: a surviving name keeps its working
         # answer, a new one starts from what the config carries (own domain included).
         self._glr = {name: (self._glr[name] if name in self._glr
@@ -723,6 +785,7 @@ class DomainServicesBody:
             self.front_door_table.clear()
             self._tor_item = self._tor_box = None
             self._greeter_box = None
+            self.pages_box.setVisible(False)
             self.tor_note.setText("")
             self.other_table.clear()
             self._other_rows = {}
@@ -899,6 +962,7 @@ class DomainServicesBody:
                 f"{slug} is not domain-scoped and must not be offered per domain"
             self._front_door_row(name)
         self._greeter_row(name)
+        self._pages_show(name)
         self._paint_tor_note()
         fit_table(self.table)
         fit_table(self.front_door_table)
@@ -1157,6 +1221,127 @@ class DomainServicesBody:
             name = self.current_domain()
         return bool(self._tor.get(name, False))
 
+    # ---- the public pages editor (all guarded: a Qt slot must never raise) ----------------
+    def _pages_current(self) -> list[dict[str, str]] | None:
+        name = self.current_domain()
+        return self._pages.get(name)
+
+    def _pages_say(self, text: str, ok: bool = True) -> None:
+        self.pages_note.setStyleSheet(muted() if ok else "color: #a05000;")
+        self.pages_note.setText(text)
+
+    def _pages_show(self, name: str) -> None:
+        """Fill the editor for ``name``; hidden for the mesh's own domain (not served by Host)."""
+        pages = self._pages.get(name)
+        self.pages_box.setVisible(pages is not None)
+        if pages is not None:
+            self._pages_reload(0)
+            self._pages_say("")
+
+    def _pages_reload(self, select: int | str) -> None:
+        """Rebuild the list from the current domain's pages and select a row (an index, or a
+        slug; out of range selects nothing). The ONE place the list is repopulated."""
+        pages = self._pages_current() or []
+        self._pages_loading = True
+        try:
+            self.pages_list.clear()
+            for p in pages:
+                self.pages_list.addItem(f"{p['title']}  ·  /p/{p['slug']}")
+            row = (next((i for i, p in enumerate(pages) if p["slug"] == select), -1)
+                   if isinstance(select, str) else min(select, len(pages) - 1))
+            self._pages_fill(row)
+        finally:
+            self._pages_loading = False
+
+    def _pages_fill(self, row: int) -> None:
+        pages = self._pages_current() or []
+        has = 0 <= row < len(pages)
+        if has:
+            self.pages_list.setCurrentRow(row)
+        p = pages[row] if has else {"slug": "", "title": "", "html": ""}
+        self.pages_slug.setText(p["slug"])
+        self.pages_title.setText(p["title"])
+        self.pages_body.setPlainText(p["html"])
+        for w in (self.pages_slug, self.pages_title, self.pages_body,
+                  self.pages_remove, self.pages_up, self.pages_down):
+            w.setEnabled(has)
+        self.pages_add.setEnabled(len(pages) < public_pages.MAX_PAGES)
+
+    def _pages_slug_now(self) -> str:
+        pages, row = self._pages_current() or [], self.pages_list.currentRow()
+        return pages[row]["slug"] if 0 <= row < len(pages) else ""
+
+    def _pages_apply(self, fn) -> bool:
+        """Run one core edit on the current domain's list; say why when it refuses. True when
+        it was applied. The caller then reloads the list (it knows which row to keep)."""
+        name = self.current_domain()
+        pages = self._pages.get(name)
+        if pages is None or self._pages_loading:
+            return False
+        try:
+            self._pages[name] = fn(pages)
+            self._pages_say("")
+            return True
+        except ValueError as exc:
+            self._pages_say(str(exc), False)
+        except Exception as exc:                 # noqa: BLE001 - a Qt slot must never raise
+            self._pages_say(f"could not change the page: {type(exc).__name__}", False)
+        return False
+
+    def _pages_pick(self, row: int) -> None:
+        if not self._pages_loading:
+            self._pages_loading = True
+            try:
+                self._pages_fill(row)
+            finally:
+                self._pages_loading = False
+
+    def _pages_new(self) -> None:
+        pages = self._pages_current() or []
+        n = len(pages) + 1
+        while any(p["slug"] == f"page-{n}" for p in pages):
+            n += 1
+        slug = f"page-{n}"
+        self._pages_apply(lambda ps: public_pages.add(ps, slug, f"Page {n}"))
+        self._pages_reload(slug)
+
+    def _pages_delete(self) -> None:
+        slug = self._pages_slug_now()
+        if slug and self._pages_apply(lambda ps: public_pages.remove(ps, slug)):
+            self._pages_reload(self.pages_list.currentRow())
+
+    def _pages_move(self, delta: int) -> None:
+        slug = self._pages_slug_now()
+        if slug:
+            self._pages_apply(lambda ps: public_pages.move(ps, slug, delta))
+            self._pages_reload(slug)
+
+    def _pages_edit_slug(self) -> None:
+        old, new = self._pages_slug_now(), self.pages_slug.text().strip()
+        if old and new != old:
+            ok = self._pages_apply(lambda ps: public_pages.update(ps, old, slug=new))
+            self._pages_reload(new if ok else old)
+
+    def _pages_edit_title(self) -> None:
+        slug, title = self._pages_slug_now(), self.pages_title.text().strip()
+        cur = next((p for p in self._pages_current() or [] if p["slug"] == slug), None)
+        if cur is not None and cur["title"] != title:
+            self._pages_apply(lambda ps: public_pages.update(ps, slug, title=title))
+            self._pages_reload(slug)
+
+    def _pages_edit_body(self) -> None:
+        slug = self._pages_slug_now()
+        if slug and not self._pages_loading:
+            body = self.pages_body.toPlainText()
+            self._pages_apply(lambda ps: public_pages.update(ps, slug, html=body))
+
+    def pages(self, name: str | None = None) -> list[dict[str, str]]:
+        """The pages recorded for ``name`` (the current domain by default): the API tests and
+        the wizard read the page through, the twin of ``public_greeter``."""
+        if name is None:
+            name = self.current_domain()
+        return [dict(p) for p in self._pages.get(name, [])]
+
     def public_greeter(self, name: str | None = None) -> bool:
         """Whether ``name`` (the current domain by default) has the public greeter on in
         this walk — the API tests read the row through."""
@@ -1199,6 +1384,8 @@ class DomainServicesBody:
                 d.tor = bool(self._tor[name])
             if name in self._greeter:
                 d.public_greeter = bool(self._greeter[name])
+            if name in self._pages:
+                d.pages = [dict(p) for p in self._pages[name]]
         # "Go live when ready" (#1201): rows and the implicit own domain, by name.
         if golive_ready.applies(cfg, self._brand_route()):
             for name, prov in self._glr.items():

@@ -100,3 +100,96 @@ def index_json_text(pages: Iterable[Mapping[str, Any]]) -> str:
     its own file), in the order the domain set."""
     rows = [{"slug": p["slug"], "title": p["title"].strip()} for p in pages]
     return json.dumps({"pages": rows}, indent=2, ensure_ascii=False) + "\n"
+
+
+# ── editing a list (shared by the GUI editor and the text face) ───────────────────────────
+USAGE = ("pages: pg add SLUG TITLE... | pg title SLUG TITLE... | pg text SLUG TEXT... | "
+         "pg html SLUG @FILE | pg rm SLUG | pg up SLUG | pg down SLUG | pg list")
+
+
+def _find(pages: list[dict[str, str]], slug: str) -> int:
+    return next((i for i, p in enumerate(pages) if p["slug"] == slug), -1)
+
+
+def add(pages: list[dict[str, str]], slug: str, title: str,
+        html: str = "") -> list[dict[str, str]]:
+    """``pages`` plus one new page; raises ValueError with the reason (never a partial add)."""
+    slug, title = (slug or "").strip(), (title or "").strip()
+    if _find(pages, slug) >= 0:
+        raise ValueError(f"there is already a page {slug!r}")
+    new = {"slug": slug, "title": title,
+           "html": html or f"<p>{_html.escape(title)}</p>"}
+    problems = pages_problems([*pages, new])
+    if problems:
+        raise ValueError(problems[0])
+    return [*pages, new]
+
+
+def update(pages: list[dict[str, str]], which: str, /, **fields: str) -> list[dict[str, str]]:
+    """``pages`` with the page ``which`` (by slug) changed: title, html, or slug itself;
+    ValueError says why not."""
+    i = _find(pages, which)
+    if i < 0:
+        raise ValueError(f"no page {which!r}")
+    rows = [dict(p) for p in pages]
+    for k, v in fields.items():
+        if k not in KEYS:
+            raise ValueError(f"unknown page field {k!r}")
+        rows[i][k] = (v or "").strip() if k != "html" else (v or "")
+    problems = pages_problems(rows)
+    if problems:
+        raise ValueError(problems[0])
+    return rows
+
+
+def remove(pages: list[dict[str, str]], slug: str) -> list[dict[str, str]]:
+    if _find(pages, slug) < 0:
+        raise ValueError(f"no page {slug!r}")
+    return [dict(p) for p in pages if p["slug"] != slug]
+
+
+def move(pages: list[dict[str, str]], slug: str, delta: int) -> list[dict[str, str]]:
+    """The page one place up (-1) or down (+1) in the menu; the ends stay put."""
+    i = _find(pages, slug)
+    if i < 0:
+        raise ValueError(f"no page {slug!r}")
+    rows = [dict(p) for p in pages]
+    j = max(0, min(len(rows) - 1, i + delta))
+    rows.insert(j, rows.pop(i))
+    return rows
+
+
+def apply_command(pages: list[dict[str, str]], line: str,
+                  read_file=None) -> tuple[list[dict[str, str]], str]:
+    """One text-face command over a page list: ``(new_pages, message)``. Never raises: a
+    refusal returns the list unchanged and the reason as the message. ``read_file(path)`` is
+    the caller's reader for ``html SLUG @FILE`` (None = files are not offered)."""
+    parts = (line or "").split()
+    verb = parts[0].lower() if parts else "list"
+    try:
+        if verb == "list":
+            return pages, ("; ".join(f"{p['slug']} ({p['title']})" for p in pages)
+                           or "no pages yet. " + USAGE)
+        if len(parts) < 2:
+            return pages, USAGE
+        slug, rest = parts[1], " ".join(parts[2:])
+        if verb == "add":
+            if not rest:
+                return pages, "give the page a title: pg add SLUG TITLE..."
+            return add(pages, slug, rest), f"added {slug!r}; set its body with pg text / pg html"
+        if verb == "title":
+            return update(pages, slug, title=rest), f"{slug!r} retitled"
+        if verb == "text":
+            return update(pages, slug, html=text_to_html(rest)), f"{slug!r} body set"
+        if verb == "html":
+            if not rest.startswith("@") or read_file is None:
+                return pages, "pg html SLUG @FILE reads the body from a file"
+            body = read_file(rest[1:])
+            return update(pages, slug, html=body), f"{slug!r} body read from {rest[1:]}"
+        if verb == "rm":
+            return remove(pages, slug), f"removed {slug!r}"
+        if verb in ("up", "down"):
+            return move(pages, slug, -1 if verb == "up" else 1), f"moved {slug!r} {verb}"
+    except (ValueError, OSError) as exc:
+        return pages, str(exc)
+    return pages, USAGE
