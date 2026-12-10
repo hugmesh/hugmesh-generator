@@ -261,7 +261,7 @@ spec:
                   [ "$code" = 200 ] || [ "$code" = 401 ]
             initialDelaySeconds: 45
             periodSeconds: 15
-            timeoutSeconds: 10
+            timeoutSeconds: 5
             # 8 x 15s: a CPU-starved single-node cluster (kind next to an image build)
             # stalled the sh+curl probe for >45s, the gateway was killed while healthy,
             # and the whole front door returned 502 until it restarted.

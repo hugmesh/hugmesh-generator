@@ -1136,6 +1136,9 @@ data = {
             "clientId": "app-admin-bff",
             "clientSecret": app_secrets["admin-bff"],
         },
+        # casdoor-app-secrets: the akkoma/tuwunel admin-sync and domainlock Jobs (ns
+        # hugmesh-backend) read Casdoor role membership with these OAuth2 credentials.
+        "casdoor-app-secrets": app_secrets,
         # bff-internal-token: shared back-channel auth token (INTERNAL_TOKEN).
         # Mounted in BOTH hugmesh-backend (user-bff) and hugmesh-frontend
         # (fe-gateway); the frontend entry is added below.
