@@ -449,14 +449,14 @@ def test_slow_scan_never_blocks_the_main_thread(monkeypatch, qapp, wiz):
     build.device_table.refresh()
     assert time.monotonic() - t0 < 0.5                   # returned instantly (debounced)
     # let the debounce fire and the worker launch — the GUI thread keeps pumping
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline and \
             build.device_table.refresh_btn.text() != "Scanning…":
         qapp.processEvents()
         time.sleep(0.01)
     assert build.device_table.refresh_btn.text() == "Scanning…"
     release.set()                                        # scan completes off-thread
-    deadline = time.monotonic() + 20.0       # CI runs two test files at once per shard
+    deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline and \
             build.device_table.refresh_btn.text() != "Refresh":
         qapp.processEvents()

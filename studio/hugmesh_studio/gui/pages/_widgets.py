@@ -6,8 +6,6 @@ established ``from ..wizard import _file_picker, _row`` import.
 """
 from __future__ import annotations
 
-import weakref
-
 from ..qt import Qt, QtCore, QtWidgets
 from ...core.device_catalog import STATUS_BADGE_TEXT
 from ..styles import muted
@@ -46,13 +44,6 @@ class NoWheelComboBox(QtWidgets.QComboBox):
             event.ignore()   # propagate: the scroll belongs to the view, not the value
 
 
-#: Every live Collapsible. FoldBar asks THIS, not Qt's child list: enumerating
-#: ``children()``/``findChildren()`` makes Shiboken wrap every child, and a child that is
-#: half destroyed (a finished scan thread being deleted) aborts the interpreter, which is
-#: how the CI qt shards died. Weak, so a collected section simply drops out.
-_LIVE_SECTIONS: "weakref.WeakSet" = weakref.WeakSet()
-
-
 class Collapsible(QtWidgets.QWidget):
     """A titled section whose CONTENT can be collapsed to just its header row.
 
@@ -84,7 +75,6 @@ class Collapsible(QtWidgets.QWidget):
     def __init__(self, title: str, content: QtWidgets.QWidget, expanded: bool = True,
                  parent=None):
         super().__init__(parent)
-        _LIVE_SECTIONS.add(self)
         self.content = content
         self.toggle = QtWidgets.QToolButton()
         self.toggle.setCheckable(True)
@@ -235,24 +225,10 @@ class FoldBar(QtWidgets.QWidget):
         self.expand_btn.clicked.connect(lambda: self.fold_all(True))
         self.setVisible(False)
         self._scope.installEventFilter(self)
-        self._scope.destroyed.connect(self._scope_gone)
-
-    def _scope_gone(self, *_args) -> None:
-        self._scope = None
 
     def sections(self) -> list:
-        if self._scope is None:
-            return []
-        out = []
-        scope = self._scope
-        for c in list(_LIVE_SECTIONS):
-            try:
-                if (not c.isHidden() and c.parentWidget() is not None
-                        and scope.isAncestorOf(c)):
-                    out.append(c)
-            except RuntimeError:                 # its C++ object is already gone
-                continue
-        return out
+        return [c for c in self._scope.findChildren(Collapsible)
+                if not c.isHidden() and c.parentWidget() is not None]
 
     def fold_all(self, expanded: bool) -> None:
         for c in self.sections():
