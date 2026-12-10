@@ -139,12 +139,4 @@ for f in "$REPO"/build-*-stage4.sh; do
 done
 echo "=== R. host mesa_clc seed carries the panfrost/asahi flags the sysroot mesa asks for ==="
 if grep -q "dev-util/mesa_clc video_cards_panfrost video_cards_asahi" "$REPO/scripts/_portage-config-lib.sh"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
-echo "=== S. every ARM board ships the librsvg sysroot-path hook and the builder copies env subdirs ==="
-for f in "$REPO"/build-*-stage4.sh; do
-  case "$f" in *x86*) continue;; esac
-  b="$(basename "$f" -stage4.sh)"; b="${b#build-}"
-  if grep -q '^pre_src_compile()' "$REPO/specs-$b/portage/env/gnome-base/librsvg" \
-     && grep -q '^post_src_compile()' "$REPO/specs-$b/portage/env/gnome-base/librsvg" \
-     && grep -q '^cp -R "${SPECS_DIR}/portage/env/gnome-base" "${SYSROOT}/etc/portage/env/"' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
-done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

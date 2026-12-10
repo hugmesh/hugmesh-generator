@@ -3834,7 +3834,6 @@ fi
 # Plain (non-templated) per-package env files, e.g. python-cross.conf. The .tmpl
 # env files (cross-go.conf) are rendered separately just below.
 cp "${SPECS_DIR}/portage/env/"*.conf                      "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
-cp -R "${SPECS_DIR}/portage/env/gnome-base" "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
 # Per-package user patches auto-applied by eapply_user (called from each ebuild's
 # default src_prepare). cross_emerge runs with PORTAGE_CONFIGROOT=${SYSROOT}, so
 # portage reads them from ${SYSROOT}/etc/portage/patches/<cat>/<pkg>/.

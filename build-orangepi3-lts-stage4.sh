@@ -1629,7 +1629,6 @@ pcs_sync_dir "${SPECS_DIR}/portage/package.mask" "${SYSROOT}/etc/portage/package
 # scripts/patch-portage-file-copy.py.
 pcs_quiet_sendfile_noise "${SYSROOT}"
 cp "${SPECS_DIR}/portage/env/"*.conf               "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
-cp -R "${SPECS_DIR}/portage/env/gnome-base" "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
 render_template "${SPECS_DIR}/portage/make.conf.tmpl" "${SYSROOT}/etc/portage/make.conf"
 # Derive PYTHON_TARGETS/PYTHON_SINGLE_TARGET from the seed's own installed
 # interpreter set (superset invariant — never a frozen literal). Fails the
