@@ -178,6 +178,11 @@ fi
 # what tests/scripts/test-kind-profile-app-closure.sh checks: delete
 # 01-metrics-server.yaml from that row and the closure gate goes red. Duplicate
 # files across selected rows are collapsed by the parse below.
+# The rows after keda in KIND_ADDON_MAP below are the rest of the mesh payload
+# (operator decision 2026-12-10: kind runs the WHOLE mesh, across multiple domains,
+# not a slice). One slug per tier so a lane can take them one at a time while it is
+# being brought up; KIND_ADDONS=all takes every row. (Comments cannot live INSIDE the
+# map: it is a string, and a '#' line would be read as a slug.)
 KIND_ADDON_MAP="
 metrics-server  01-metrics-server.yaml
 keda            01-metrics-server.yaml 01b-keda.yaml
@@ -188,6 +193,18 @@ remote-fragment 41-remote-fragment.yaml
 matrix          30-tuwunel.yaml
 akkoma          30-akkoma.yaml
 phpbb           30-phpbb.yaml
+gateways        20-gateway-be.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 05a-signup-gate.yaml 29a-egress-proxy.yaml 29b-federation-modules-gate.yaml 00b-cassandra-init.yaml 20-gateway-fe.yaml 00-cassandra.yaml
+mesh-bff        34c-mesh-bff-db.yaml 34d-mesh-bff-api.yaml
+character-forge 38b-character-forge-bff-db.yaml 39b-character-forge-bff-api.yaml 49b-character-studio-ui.yaml 49c-character-forge-ui.yaml
+games           06-casdoor-games.yaml 50-games.yaml 50a-games-ui.yaml 13c-games-instances.yaml 13a-optional-services.yaml 13-service-catalog.yaml 30-akkoma.yaml
+headscale       07-headscale-svc.yaml
+media           51-media-poisoner.yaml 52-owncast.yaml 53-tube.yaml
+docs-ui         48-api-docs.yaml 49d-superadmin-service-catalog-ui.yaml 22-gateway-superadmin.yaml 00b-cassandra-init.yaml 20-gateway-be.yaml 20-gateway-fe.yaml 20-gateway-pki.yaml 00-cassandra.yaml
+catalog         13-service-catalog.yaml 13a-optional-services.yaml 13d-optional-services-operator.yaml 54-service-catalog-builder.yaml 30-hugmesh-apis.yaml 17-backing-service-endpoints.yaml 31a-admin-bff-platform-capability-rbac.yaml 30-akkoma.yaml 30-phpbb.yaml 52-owncast.yaml 53-tube.yaml 55-velero.yaml 56-velero-config.yaml 00-cassandra.yaml 29a-egress-proxy.yaml 00b-cassandra-init.yaml
+analytics       35-analytics-clickhouse.yaml 35-analytics-discovery.yaml 35-analytics-kafka.yaml 36-observability.yaml
+edge-ai         54-edge-ai.yaml 55-edge-ai-analysis.yaml 55b-edge-ai-tts.yaml
+platform        09-forgejo.yaml 09-lan-dns.yaml 02-binhost.yaml 60-image-builder.yaml 99-test-runner.yaml 23-headwind.yaml 24-attestation-server.yaml 13b-node-storage.yaml 13e-egress-vpn.yaml 55-velero.yaml 56-velero-config.yaml 00-cassandra.yaml 13a-optional-services.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 29a-egress-proxy.yaml 30-phpbb.yaml 54-service-catalog-builder.yaml 00b-cassandra-init.yaml 13-service-catalog.yaml 20-gateway-be.yaml 20-gateway-fe.yaml 30-akkoma.yaml
+policy          00-prod-hygiene.yaml 08-networkpolicy.yaml 08a-networkpolicy-egress.yaml 08b-networkpolicy-tor.yaml 16-reserved-prefixes-policy.yaml 16a-securitycontext-policy.yaml 00a-cassandra-hardening.yaml 01c-autoscaling-latency.yaml 00-cassandra.yaml 00b-cassandra-init.yaml 01b-keda.yaml 15-kyverno.yaml 14-workload-console-rbac.yaml 23-headwind.yaml 24-attestation-server.yaml 36-observability.yaml 01-metrics-server.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 30-phpbb.yaml 20-gateway-be.yaml 20-gateway-fe.yaml
 "
 # DEFAULT ON — and metrics-server is why the default is not empty. The seven HPAs
 # are ALREADY applied and already inert; shipping the add-on opt-in would make
@@ -244,6 +261,12 @@ ADDON_SELECTED=()
 # closure gate red for a reason that has nothing to do with closure. The literal
 # declarations (CORE_APPS, SSO_APPS) own that suffix; accumulators must not.
 ADDON_APP_FILES=()
+# `all` = every slug in the map: the whole mesh payload (operator decision 2026-12-10).
+# Expanded HERE, before the loop, so the map stays the one list and a new row is
+# picked up without touching this line.
+case ",${KIND_ADDONS}," in *,all,*)
+  KIND_ADDONS="$(echo "${KIND_ADDONS}" | tr ',' '\n' | grep -vx all | tr '\n' ',')$(addon_slugs | tr '\n' ',')" ;;
+esac
 for _slug in ${KIND_ADDONS//,/ }; do
   _files="$(addon_files "${_slug}")"
   if [ -z "${_files}" ]; then
