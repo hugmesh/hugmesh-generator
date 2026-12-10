@@ -1,0 +1,253 @@
+#!/bin/bash
+# hugmesh-mesh-menu — the on-node operator console for the WHOLE mesh this node belongs to
+# (hugmesh-generator#1200, the on-node half).
+#
+# An operator who ssh'es into any mesh node runs this to see every node of that mesh and
+# to hop to one. It works ONLY from what this node was PROVISIONED with: its /etc/hugmesh
+# files and its tailnet membership (the KEYS stick ran `tailscale up --ssh` at first boot).
+# It needs no Studio build-session folder, so it works the same on a node built anywhere.
+#
+# WHERE THE MESH COMES FROM
+#   * `tailscale status --json` on this node: itself plus every peer the mesh's headscale
+#     shows it, with each one's tailnet address, whether it is online, and when it was last
+#     seen. That is the whole mesh as this node is allowed to see it.
+#   * On the node that RUNS headscale (the pki node) `headscale nodes list -o json` adds the
+#     nodes that are registered but this node has no peer entry for (expired, never online).
+#
+# HOPPING TO A NODE
+#   `ssh NODE [USER]` goes over the tailnet. When the peer runs Tailscale SSH (it was brought
+#   up with --ssh, the provisioned default) it uses `tailscale ssh`, which the mesh's headscale
+#   SSH policy authorises: no key file from anywhere. Otherwise it runs plain `ssh` to the
+#   peer's tailnet address. A name that matches no node is refused (exit 2): a typo must never
+#   connect somewhere else.
+#
+# VERBS (CLI parity with the menu)
+#   hugmesh-mesh-menu                 the menu (whiptail on a real TTY; NO_TUI=1 forces prompts)
+#   hugmesh-mesh-menu self            this node: name, role, tailnet address, control server, posture
+#   hugmesh-mesh-menu nodes [--json]  every node of the mesh
+#   hugmesh-mesh-menu ssh NODE [USER] connect to NODE (host name, MagicDNS name or tailnet IP)
+#   hugmesh-mesh-menu go-live         the go-live menu (hugmesh-go-live-menu)
+#
+# EXIT: 0 ok; 2 usage or unknown/offline node; 3 no tailnet (tailscale absent or not running).
+#
+# ENV SEAMS (tests): MM_TAILSCALE, MM_HEADSCALE, MM_SSH (commands), MM_ETC (default
+# /etc/hugmesh), MM_GO_LIVE_MENU (default: sibling script, else PATH).
+#
+# Interactive, so no `set -e` (whiptail Cancel and read EOF return non-zero benignly).
+set -uo pipefail
+
+ETC="${MM_ETC:-/etc/hugmesh}"
+TS="${MM_TAILSCALE:-tailscale}"
+HS="${MM_HEADSCALE:-headscale}"
+SSH_CMD="${MM_SSH:-ssh}"
+_self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+
+if [ -t 2 ]; then C_YEL=$'\033[33m'; C_BLD=$'\033[1m'; C_RST=$'\033[0m'; else C_YEL=''; C_BLD=''; C_RST=''; fi
+warn() { printf '%s[mesh-menu]%s %s\n' "${C_YEL}" "${C_RST}" "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+first_line() { [ -r "$1" ] && tr -d '\r' < "$1" | head -1 | tr -d '[:space:]'; }
+
+# ── tailnet data ─────────────────────────────────────────────────────────────────────
+TS_JSON=""
+load_status() {
+    have "${TS%% *}" || { warn "tailscale is not installed on this node: it is not a mesh member, so there is no mesh to show."; return 3; }
+    have jq || { warn "jq is missing; showing tailscale's own table instead."; ${TS} status; return 3; }
+    TS_JSON="$(${TS} status --json 2>/dev/null)" || TS_JSON=""
+    local state; state="$(printf '%s' "${TS_JSON}" | jq -r '.BackendState // ""' 2>/dev/null)"
+    if [ "${state}" != "Running" ]; then
+        warn "this node is not connected to its mesh (tailscale state: ${state:-unknown}). Check 'tailscale status'; the control server is $(first_line "${ETC}/headscale-url" || echo 'not recorded')."
+        return 3
+    fi
+}
+
+# One TSV row per node: name, dns, ip, online(yes/no/self), last-seen, os, tailscale-ssh(yes/no), tags
+node_rows() {
+    printf '%s' "${TS_JSON}" | jq -r '
+      def row($n; $self): [
+        ($n.HostName // "?"),
+        (($n.DNSName // "") | rtrimstr(".")),
+        (($n.TailscaleIPs // [])[0] // "-"),
+        (if $self then "self" elif ($n.Online // false) then "yes" else "no" end),
+        (if $self or ($n.Online // false) then "-" else (($n.LastSeen // "") | sub("\\.[0-9]+"; "") | sub("Z$"; "Z")) end),
+        ($n.OS // "-"),
+        (if (($n.sshHostKeys // []) | length) > 0 then "yes" else "no" end),
+        ((($n.Tags // []) | map(sub("^tag:"; "")) | join(",")) | if . == "" then "-" else . end)
+      ] | @tsv;
+      (row(.Self; true)), ((.Peer // {}) | to_entries | sort_by(.value.HostName // "") | .[] | row(.value; false))'
+}
+
+# Nodes headscale has registered that this node has no peer row for (pki node only).
+headscale_extra() {
+    have "${HS%% *}" || return 0
+    local known hs
+    known="$(node_rows | cut -f3 | sort -u)"
+    hs="$(${HS} nodes list -o json 2>/dev/null)" || return 0
+    printf '%s' "${hs}" | jq -r '
+      .[]? | [(.given_name // .givenName // .name // "?"),
+              ((.ip_addresses // .ipAddresses // [])[0] // "-"),
+              (if (.online // false) then "yes" else "no" end)] | @tsv' 2>/dev/null \
+      | while IFS=$'\t' read -r name ip online; do
+            grep -qxF "${ip}" <<<"${known}" || printf '%s\t%s\t%s\n' "${name}" "${ip}" "${online}"
+        done
+}
+
+# ── verbs ────────────────────────────────────────────────────────────────────────────
+cmd_self() {
+    local role ctl transport posture ip
+    role="$(first_line "${ETC}/role")"; ctl="$(first_line "${ETC}/headscale-url")"
+    transport="$(first_line "${ETC}/mesh-control-transport")"
+    if [ -e "${ETC}/go-live" ] || [ "$(first_line "${ETC}/release-state")" = public ]; then posture="public (live)"; else posture="internal"; fi
+    ip="-"; have "${TS%% *}" && ip="$(${TS} ip -4 2>/dev/null | head -1)"
+    printf 'node            %s\n' "$(hostname 2>/dev/null || echo '?')"
+    printf 'role            %s\n' "${role:-not recorded}"
+    printf 'tailnet address %s\n' "${ip:--}"
+    printf 'control server  %s\n' "${ctl:-not recorded}"
+    printf 'control path    %s\n' "${transport:-lan (default)}"
+    printf 'posture         %s\n' "${posture}"
+    if [ -r "${ETC}/domain-go-live" ]; then
+        printf 'go live when ready: %s\n' "$(grep -vcE '^\s*(#|$)' "${ETC}/domain-go-live") domain(s); see: hugmesh-go-live-at-ready --status"
+    fi
+}
+
+cmd_nodes() {
+    load_status || return $?
+    if [ "${1:-}" = "--json" ]; then
+        node_rows | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")
+            | {name: .[0], dns: .[1], ip: .[2], online: .[3], last_seen: .[4], os: .[5], tailscale_ssh: (.[6] == "yes"), tags: .[7]})'
+        return 0
+    fi
+    local total online
+    total="$(node_rows | wc -l | tr -d ' ')"; online="$(node_rows | awk -F'\t' '$4 != "no"' | wc -l | tr -d ' ')"
+    printf '%sThe mesh as this node sees it: %s node(s), %s online%s\n' "${C_BLD}" "${total}" "${online}" "${C_RST}"
+    { printf 'NODE\tTAILNET IP\tONLINE\tLAST SEEN\tOS\tTAGS\n'
+      node_rows | awk -F'\t' 'BEGIN{OFS="\t"} {print $1, $3, $4, $5, $6, $8}'; } | column -t -s $'\t' 2>/dev/null \
+      || node_rows
+    local extra; extra="$(headscale_extra)"
+    if [ -n "${extra}" ]; then
+        printf '\nRegistered with this node'"'"'s headscale but not visible as a peer:\n'
+        printf '%s\n' "${extra}" | awk -F'\t' '{printf "  %s  %s  online=%s\n", $1, $2, $3}'
+    fi
+}
+
+# Resolve NODE to one row; refuse no match or an ambiguous one.
+resolve_node() {
+    local want="$1" rows
+    rows="$(node_rows | awk -F'\t' -v w="${want}" '
+        { short=$2; sub(/\..*/, "", short) }
+        $1 == w || $2 == w || short == w || $3 == w')"
+    local n; n="$(printf '%s' "${rows}" | grep -c . || true)"
+    if [ "${n}" -eq 0 ]; then warn "no node named '${want}' in this mesh. See: hugmesh-mesh-menu nodes"; return 2; fi
+    if [ "${n}" -gt 1 ]; then warn "'${want}' matches ${n} nodes; use the tailnet IP instead."; return 2; fi
+    printf '%s' "${rows}"
+}
+
+cmd_ssh() {
+    local want="${1:-}" user="${2:-${SUDO_USER:-${USER:-admin}}}"
+    [ -n "${want}" ] || { warn "usage: hugmesh-mesh-menu ssh NODE [USER]"; return 2; }
+    load_status || return $?
+    local row; row="$(resolve_node "${want}")" || return 2
+    local name ip online seen tsssh
+    name="$(cut -f1 <<<"${row}")"; ip="$(cut -f3 <<<"${row}")"; online="$(cut -f4 <<<"${row}")"
+    seen="$(cut -f5 <<<"${row}")"; tsssh="$(cut -f7 <<<"${row}")"
+    if [ "${online}" = self ]; then warn "'${name}' is this node."; return 2; fi
+    if [ "${online}" = no ]; then warn "'${name}' (${ip}) is offline; last seen ${seen}."; return 2; fi
+    if [ "${tsssh}" = yes ]; then
+        echo "connecting to ${name} (${ip}) as ${user} over Tailscale SSH (authorised by the mesh's SSH policy)" >&2
+        ${TS} ssh "${user}@${ip}"
+    else
+        echo "connecting to ${name} (${ip}) as ${user} with ssh over the tailnet (the peer does not run Tailscale SSH)" >&2
+        ${SSH_CMD} "${user}@${ip}"
+    fi
+}
+
+cmd_go_live() {
+    local m="${MM_GO_LIVE_MENU:-}"
+    [ -n "${m}" ] || { [ -x "${_self_dir}/hugmesh-go-live-menu" ] && m="${_self_dir}/hugmesh-go-live-menu"; }
+    [ -n "${m}" ] || m="$(command -v hugmesh-go-live-menu 2>/dev/null)"
+    [ -n "${m}" ] || { warn "hugmesh-go-live-menu is not installed on this node."; return 2; }
+    bash "${m}"
+}
+
+# ── the menu ─────────────────────────────────────────────────────────────────────────
+HAVE_TUI=0
+if [ -z "${NO_TUI:-}" ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && have whiptail; then HAVE_TUI=1; fi
+WT="HugMesh mesh"
+
+ui_menu() {
+    local title="$1" prompt="$2"; shift 2
+    if [ "${HAVE_TUI}" = 1 ]; then
+        whiptail --title "${WT} — ${title}" --notags --menu "${prompt}" 22 78 12 "$@" 3>&1 1>&2 2>&3; return $?
+    fi
+    local -a tags=() items=(); local i choice
+    while [ "$#" -ge 2 ]; do tags+=("$1"); items+=("$2"); shift 2; done
+    printf '\n%s== %s ==%s\n%b\n' "${C_BLD}" "${title}" "${C_RST}" "${prompt}" >&2
+    for i in "${!items[@]}"; do printf '  %2d) %s\n' "$((i+1))" "${items[$i]}" >&2; done
+    printf '   q) back\n' >&2
+    while true; do
+        read -r -p "choice: " choice || return 1
+        { [ "${choice}" = q ] || [ -z "${choice}" ]; } && return 1
+        if [[ "${choice}" =~ ^[0-9]+$ ]] && [ "${choice}" -ge 1 ] && [ "${choice}" -le "${#tags[@]}" ]; then
+            printf '%s' "${tags[$((choice-1))]}"; return 0
+        fi
+        warn "enter 1-${#tags[@]} or q"
+    done
+}
+ui_text() {
+    local title="$1" text="$2"
+    if [ "${HAVE_TUI}" = 1 ]; then whiptail --title "${WT} — ${title}" --scrolltext --msgbox "${text}" 24 100; return 0; fi
+    printf '\n%s== %s ==%s\n%s\n' "${C_BLD}" "${title}" "${C_RST}" "${text}" >&2
+    read -r -p "press Enter…" _ || true
+}
+ui_input() {
+    local title="$1" text="$2" def="$3" val
+    if [ "${HAVE_TUI}" = 1 ]; then
+        val="$(whiptail --title "${WT} — ${title}" --inputbox "${text}" 10 78 "${def}" 3>&1 1>&2 2>&3)" || return 1
+        printf '%s' "${val}"; return 0
+    fi
+    read -r -p "${text} [${def}]: " val || return 1
+    printf '%s' "${val:-${def}}"
+}
+
+connect_screen() {
+    load_status || { read -r -p "press Enter…" _ || true; return 0; }
+    local -a items=(); local name ip online seen os ts tags label
+    while IFS=$'\t' read -r name _ ip online seen os ts tags; do
+        [ "${online}" = self ] && continue
+        if [ "${online}" = yes ]; then label="${name}  ${ip}  online  ${os}"; else label="${name}  ${ip}  offline since ${seen}"; fi
+        items+=("${ip}" "${label}")
+    done < <(node_rows)
+    [ "${#items[@]}" -gt 0 ] || { ui_text "Connect" "This node has no peers in its mesh yet."; return 0; }
+    local pick user
+    pick="$(ui_menu "Connect" "Pick a node to open a shell on (over the tailnet):" "${items[@]}")" || return 0
+    user="$(ui_input "Connect" "User on that node" "${SUDO_USER:-${USER:-admin}}")" || return 0
+    clear 2>/dev/null || true
+    cmd_ssh "${pick}" "${user}"
+    read -r -p "session ended; press Enter to return to the menu…" _ || true
+}
+
+main_menu() {
+    local c
+    while true; do
+        c="$(ui_menu "$(hostname 2>/dev/null || echo node)" "The mesh this node belongs to, from this node's own provisioning." \
+            nodes   "Show every node in the mesh" \
+            connect "Connect to a node (ssh over the tailnet)" \
+            self    "This node: role, address, control server, posture" \
+            golive  "Go live (the go-live menu)")" || return 0
+        case "${c}" in
+            nodes)   ui_text "Nodes" "$(cmd_nodes 2>&1)" ;;
+            connect) connect_screen ;;
+            self)    ui_text "This node" "$(cmd_self 2>&1)" ;;
+            golive)  cmd_go_live ;;
+        esac
+    done
+}
+
+case "${1:-}" in
+    "")           main_menu ;;
+    self)         cmd_self ;;
+    nodes|ls)     shift; cmd_nodes "$@" ;;
+    ssh|connect)  shift; cmd_ssh "$@" ;;
+    go-live)      cmd_go_live ;;
+    -h|--help|help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//' ;;
+    *)            warn "unknown verb '$1' (self | nodes [--json] | ssh NODE [USER] | go-live)"; exit 2 ;;
+esac
