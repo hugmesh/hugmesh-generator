@@ -233,6 +233,6 @@ spec:
         # casdoor-app-secrets holds the OAuth2 client used to read role membership;
         # tuwunel-admin holds a privileged Matrix access token (key "token").
         - name: casdoor
-          secret: { secretName: casdoor-app-secrets }
+          secret: { secretName: role-sync-casdoor }
         - name: matrix
           secret: { secretName: tuwunel-admin }

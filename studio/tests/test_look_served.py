@@ -630,6 +630,15 @@ def test_a_domains_pages_are_written_for_the_door_to_serve_by_host(gen, fake_mak
     assert not os.path.isdir(os.path.join(_looks(gen), "by-host", "shop.example", "assets"))
 
 
+def test_a_pages_audience_reaches_the_served_index_and_an_unknown_one_is_never_served(gen, fake_make):
+    import json
+    LocalMeshBootstrap(gen, _pages_cfg([dict(ABOUT, audience="members"), dict(RULES, audience="root")]))._stack_node().start()
+    d = _pdir(gen, "blog.example")
+    assert json.loads(_read(d, "index.json")) == {"pages": [
+        {"slug": "about-us", "title": "About us", "audience": "members"}]}
+    assert sorted(os.listdir(d)) == ["about-us.html", "index.json"]       # the bad audience is not served
+
+
 def test_a_page_that_is_dropped_or_renamed_is_gone_at_the_next_start(gen, fake_make):
     LocalMeshBootstrap(gen, _pages_cfg([ABOUT, RULES]))._stack_node().start()
     LocalMeshBootstrap(gen, _pages_cfg([RULES]))._stack_node().start()

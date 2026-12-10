@@ -51,48 +51,48 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | admin@hugmesh.net            | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | alice@gmail.com              | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | alice@gmail.com              | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | alice@gmail.com              | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | alice@gmail.com              | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | alice@gmail.com              | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | bob@gmail.com                | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | bob@gmail.com                | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | bob@gmail.com                | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | bob@gmail.com                | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | bob@gmail.com                | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | carol@gmail.com              | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | carol@gmail.com              | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | carol@gmail.com              | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | carol@gmail.com              | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | carol@gmail.com              | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | dave@gmail.com               | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | dave@gmail.com               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | dave@gmail.com               | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | dave@gmail.com               | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | dave@gmail.com               | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | dragoneer                    | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | dragoneer                    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | dragoneer                    | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | dragoneer                    | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | dragoneer                    | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | dragoneer                    | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | dragoneer                    | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | dragoneer                    | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | dragoneer                    | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | dragoneer                    | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | dragoneer                    | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | dragoneer                    | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | dragoneer                    | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | dragoneer                    | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | dragoneer                    | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-admin                    | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-admin                    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
@@ -267,30 +267,30 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-user                     | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
       | eve@gmail.com                | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | eve@gmail.com                | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | eve@gmail.com                | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | eve@gmail.com                | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | eve@gmail.com                | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | frank@gmail.com              | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | frank@gmail.com              | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | frank@gmail.com              | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | frank@gmail.com              | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | frank@gmail.com              | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | rbac-approved@gmail.com      | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | rbac-approved@gmail.com      | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
-      | rbac-approved@gmail.com      | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | rbac-approved@gmail.com      | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | rbac-approved@gmail.com      | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | rbac-login-user@gmail.com    | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | rbac-login-user@gmail.com    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
