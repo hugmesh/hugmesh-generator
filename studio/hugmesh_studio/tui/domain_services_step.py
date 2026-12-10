@@ -54,6 +54,8 @@ where Enter and ``b`` go. Same catalogue, same recording, same gate.
 """
 from __future__ import annotations
 
+import os
+
 from ..core.domain_services import (
     DOCKER_SERVICES_HELP, DOMAIN_CATALOGUE, ENFORCEMENT_NOTE, OTHER_SCOPE_HEADERS,
     SCOPE_BINDS, route_shows_enforcement_note, scope_where,
@@ -64,7 +66,7 @@ from ..core.domain_services import (
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
     reviewed_names, tor_row_state,
 )
-from ..core import plain_words
+from ..core import plain_words, public_pages
 from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
@@ -139,6 +141,8 @@ def service_table(domain) -> tuple[list[str], list[list[str]]]:
 #: (catalogue + carried-over slugs) never shift under it.
 TOR_COMMAND = "t"
 GREETER_COMMAND = "g"
+#: ``pg ...``: the domain's public static pages (core/public_pages.py owns the commands)
+PAGES_COMMAND = "pg"
 
 
 def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[str]]]:
@@ -403,7 +407,8 @@ class DomainServicesScreen:
                        f"{'s' if len(doms) != 1 else ''} configured.")
         out.append("commands: NUMBER=toggle that service · "
                    + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
-                      f"{GREETER_COMMAND}=toggle the public greeter · ")
+                      f"{GREETER_COMMAND}=toggle the public greeter · "
+                      f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · ")
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
                          if golive_tokens.needs_token(golive_ready.get(cfg, d.name))
@@ -578,6 +583,22 @@ class DomainServicesScreen:
                 return
             d.tor = not bool(getattr(d, "tor", False))
             j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
+            return
+        if word == PAGES_COMMAND:
+            # the domain's public static pages: Domain.pages, edited through the one command
+            # layer the GUI editor shares. The mesh's own domain is not served by Host.
+            if d.name == _own_name(self.cfg(j)):
+                j.status = (f"{d.name} is this mesh's own domain — its pages are not served "
+                            "by Host")
+                return
+
+            def _read(path: str) -> str:
+                with open(os.path.expanduser(path), encoding="utf-8") as fh:
+                    return fh.read(public_pages.HTML_MAX + 1)
+
+            # the ORIGINAL line, not the lowercased verb: titles and bodies keep their case
+            d.pages, j.status = public_pages.apply_command(
+                list(getattr(d, "pages", None) or []), line.partition(" ")[2], read_file=_read)
             return
         if verb == GREETER_COMMAND:
             # the public greeter: Domain.public_greeter, never optional_services. The mesh's
