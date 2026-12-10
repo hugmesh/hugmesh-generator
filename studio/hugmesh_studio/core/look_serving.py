@@ -129,7 +129,7 @@ class ServedBrand:
     look: dict = field(default_factory=dict)   # ONLY the fields it changes
     port: int = 0                   # its make view loopback port
     public_greeter: bool = False    # its anonymous landing page is the public greeter
-    pages: tuple = ()               # its public static pages, each (slug, title, html)
+    pages: tuple = ()               # its public static pages, each (slug, title, html, audience)
 
     @property
     def serves_from_disk(self) -> bool:
@@ -191,7 +191,8 @@ def _served_pages(raw) -> tuple:
     for page in public_pages.clean(raw):
         if (not public_pages.page_problem(page) and page["slug"] not in {q[0] for q in keep}
                 and len(keep) < public_pages.MAX_PAGES):
-            keep.append((page["slug"], page["title"], page["html"]))
+            keep.append((page["slug"], page["title"], page["html"],
+                         page.get("audience", public_pages.DEFAULT_AUDIENCE)))
     return tuple(keep)
 
 
@@ -332,7 +333,8 @@ def _write_pages(folder: str, brand: ServedBrand, written: list[str]) -> None:
         return
     pdir = os.path.join(folder, PAGES_REL)
     os.makedirs(pdir)
-    rows = [{"slug": slug, "title": title, "html": html} for slug, title, html in brand.pages]
+    rows = [{"slug": slug, "title": title, "html": html, "audience": audience}
+            for slug, title, html, audience in brand.pages]
     index = os.path.join(pdir, "index.json")
     with open(index, "w", encoding="utf-8") as fh:
         fh.write(public_pages.index_json_text(rows))
