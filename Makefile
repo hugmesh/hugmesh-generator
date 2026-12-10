@@ -1319,15 +1319,18 @@ qemu-matrix-enumerate: ## dry-run enumerate every matrix row + its launcher/size
 # every node behind its own per-run qcow2 overlay — the golden images are NEVER
 # written (and overlays are never committed back: `qemu-img commit` against a
 # live device silently rewrites the golden artifact). Opt-in like qemu-matrix.
-qemu-mesh: ## boot a 3-node emulated k8s cluster (opt-in; HUGMESH_QEMU_MESH=1; CP_ROLE=pki WORKER_ROLE=be IMG=…)
+qemu-mesh: ## boot a 3-node emulated k8s cluster (opt-in; HUGMESH_QEMU_MESH=1; CP_ROLE=pki WORKER_ROLE=be IMG=…; mixed: ARCHES=pi,pi,x86 ROLES=pki,backend,backend-gpu PI_WORK_DIR=…)
 	HUGMESH_QEMU_MESH=$(if $(HUGMESH_QEMU_MESH),$(HUGMESH_QEMU_MESH),1) \
 	  $(SUDO) tests/qemu/mesh-cluster.sh -w "$(WORK_DIR)" \
 	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),) \
+	  $(if $(ARCHES),--arches $(ARCHES),) $(if $(ROLES),--roles $(ROLES),) \
+	  $(if $(PI_WORK_DIR),--pi-work-dir "$(PI_WORK_DIR)",) \
 	  $(if $(IMG),--img "$(IMG)",)
 
 qemu-mesh-enumerate: ## plan the 3-node emulated cluster (L2 spec, MACs/IPs, ports, launcher argv; nothing boots)
 	tests/qemu/mesh-cluster.sh --dry-run \
-	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),)
+	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),) \
+	  $(if $(ARCHES),--arches $(ARCHES),) $(if $(ROLES),--roles $(ROLES),)
 
 # Host-side registry mirror for the emulated cluster's CNI (issue #516): Calico
 # (pinned by specs/cluster/apps/01-calico.yaml) + the Tigera operator chart +
@@ -1573,6 +1576,18 @@ kind-tunnel-status: ## is the kind lane's tunnel running AND connected to the Cl
 
 kind-tunnel-check: ## offline: pin the kind tunnel's refusals, argv and secret handling (stubbed docker/curl; no cluster, no network)
 	bash tests/scripts/test-kind-tunnel.sh
+
+kind-anubis: ## put the Anubis proof-of-work gate in front of the kind lane's domain door (run before make kind-tunnel)
+	bash scripts/kind-anubis.sh up
+
+kind-anubis-down: ## send the domain door back to the look door and remove Anubis
+	bash scripts/kind-anubis.sh down
+
+kind-anubis-status: ## read-only: is the gate there, and does a browser request get the challenge? (non-zero when not)
+	bash scripts/kind-anubis.sh status
+
+kind-anubis-check: ## offline: pin kind-anubis (stubbed kubectl/curl; no cluster, no network)
+	bash tests/scripts/test-kind-anubis.sh
 
 kind-tor-check: ## offline: pin the kind onion door (torrc 443 -> 127.0.0.1:8443, the Ingress extraHost render, no sudo)
 	bash tests/scripts/test-kind-tor.sh
