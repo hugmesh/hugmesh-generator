@@ -90,7 +90,7 @@ cat > "${WORK}/hs.json" <<'EOF'
 EOF
 out="$(MM_HEADSCALE="${BIN}/headscale" run nodes 2>&1)"
 if grep -q "not visible as a peer" <<<"${out}" && grep -qE 'old-node +100\.64\.0\.7 +online=no' <<<"${out}" \
-   && ! grep -A5 'not visible' <<<"${out}" | grep -q 'worker-a'; then
+   && ! grep -A5 'not visible' <<<"${out}" | grep 'worker-a' >/dev/null; then
     ok "(c) headscale-registered nodes without a peer row are listed separately (and only those)"
 else bad "(c) headscale extras wrong:"$'\n'"${out}"; fi
 rm -f "${WORK}/hs.json"

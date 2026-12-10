@@ -87,7 +87,7 @@ headscale_extra() {
               ((.ip_addresses // .ipAddresses // [])[0] // "-"),
               (if (.online // false) then "yes" else "no" end)] | @tsv' 2>/dev/null \
       | while IFS=$'\t' read -r name ip online; do
-            printf '%s\n' "${known}" | grep -qxF "${ip}" || printf '%s\t%s\t%s\n' "${name}" "${ip}" "${online}"
+            grep -qxF "${ip}" <<<"${known}" || printf '%s\t%s\t%s\n' "${name}" "${ip}" "${online}"
         done
 }
 
