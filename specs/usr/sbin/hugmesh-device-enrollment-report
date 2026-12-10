@@ -93,8 +93,22 @@ main() {
     local args=(-sS -m 15 --fail -X POST -H 'Content-Type: application/json' -d "${body}")
     [ -f "${ca}" ] && args+=(--cacert "${ca}")
     args+=(--cert "${cert}" --key "${key}")
+    # hugmesh-generator#748: present this node's own narrow ROLE_NODE_REPORT bearer token when
+    # it is configured (per-device Casdoor client); otherwise the legacy mTLS-only call.
+    local nrt hdrf=""
+    nrt="$(hugmesh-node-report-token 2>/dev/null)" || nrt=""
+    if [ -n "${nrt}" ]; then
+        hdrf="$(umask 077; mktemp 2>/dev/null)" || hdrf=""
+        if [ -n "${hdrf}" ]; then
+            printf 'Authorization: Bearer %s\n' "${nrt}" > "${hdrf}"
+            args+=(-H "@${hdrf}")
+        fi
+    fi
 
-    if curl "${args[@]}" "${url}" >/dev/null 2>&1; then
+    local ok=0
+    curl "${args[@]}" "${url}" >/dev/null 2>&1 && ok=1
+    [ -n "${hdrf}" ] && rm -f "${hdrf}"
+    if [ "${ok}" -eq 1 ]; then
         mkdir -p "$(dirname "${MARKER}")" 2>/dev/null || true
         : > "${MARKER}" 2>/dev/null || true
         log "self-reported fp=${fp} host=${host:-<unset>} mesh=${mesh:-<unset>} to ${url}"
