@@ -333,10 +333,13 @@ DOCKER_RUN = docker run --rm --privileged \
   -e HUGMESH_SELINUX_MODE -e HUGMESH_SELINUX_MODULES -e HUGMESH_SELINUX_TYPE -e HUGMESH_SELINUX_ENFORCE_GATE \
   $(NVD_DOCKER) $(CA_DOCKER_MOUNTS) $(CA_DOCKER_ENV) $(IMAGE)
 
-# ensure-image — auto-build the builder image if it is missing.
-ensure-image: ## auto-build the builder image if it is missing
-	@docker image inspect $(IMAGE) >/dev/null 2>&1 \
-	  || { echo "==> builder image '$(IMAGE)' missing — building it (first run is LONG)"; $(MAKE) docker-image; }
+# ensure-image — build the builder image when it is missing OR stale (#854). docker-image
+# stamps the image with a hash of Dockerfile.build and the files it COPYs; an image without
+# that stamp, or with another recipe's, is rebuilt (Docker's layer cache keeps every layer
+# before the first changed line). See scripts/ensure-builder-image.sh. The recipe line
+# carries $(MAKE), so under `make -n` the check runs and the build is only printed.
+ensure-image: ## build the builder image if it is missing or was built from another Dockerfile.build
+	@'$(CURDIR)/scripts/ensure-builder-image.sh' '$(IMAGE)' -- $(MAKE) --no-print-directory docker-image
 
 # chown-artifacts — after a NATIVE (root) build, hand the artifacts back to the
 # invoking host user so host-side qemu/flash/read need no sudo. HOST_UID is set
@@ -1271,8 +1274,12 @@ image-inventory: ## regenerate docs/catalog/image-inventory.json + docs/IMAGE-IN
 # aarch64 cross-toolchain stage; ARM targets then fail their prerequisite
 # check inside it — see Dockerfile.build). Default 1 = the full image.
 CROSSDEV ?= 1
+# The recipe-sha256 label is what ensure-image compares (#854); keep it on every build. A
+# recipe that cannot be hashed stops the build: an unstamped image would be rebuilt every run.
 docker-image: ## build the self-contained Gentoo builder image (LONG first time: cross-toolchain; CROSSDEV=0 = x86-only)
-	docker build -f Dockerfile.build --build-arg CROSSDEV=$(CROSSDEV) -t $(IMAGE) .
+	recipe="$$('$(CURDIR)/scripts/ensure-builder-image.sh' --hash)" && \
+	  docker build -f Dockerfile.build --build-arg CROSSDEV=$(CROSSDEV) \
+	  --label org.hugmesh.builder.recipe-sha256="$$recipe" -t $(IMAGE) .
 
 # admin-bff-api's image-gen k8s Job worker (docker/Dockerfile.image-gen +
 # docker/build-image.sh). Layers on top of $(IMAGE) (run `make docker-image`
