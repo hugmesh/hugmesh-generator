@@ -137,4 +137,6 @@ for f in "$REPO"/build-*-stage4.sh; do
   if grep -q '^>=gnome-base/librsvg-2.62.4' "$REPO/specs-$b/portage/package.mask/librsvg" \
      && grep -q '^pcs_sync_dir "${SPECS_DIR}/portage/package.mask" "${SYSROOT}/etc/portage/package.mask"' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
+echo "=== R. host mesa_clc seed carries the panfrost/asahi flags the sysroot mesa asks for ==="
+if grep -q "dev-util/mesa_clc video_cards_panfrost video_cards_asahi" "$REPO/scripts/_portage-config-lib.sh"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

@@ -4716,7 +4716,7 @@ provision_vault() {
             # cannot start. Namespaces are also created by ArgoCD (CreateNamespace);
             # ensuring them here is idempotent.
             local gen_ns
-            for gen_ns in hugmesh-pki hugmesh-backend hugmesh-frontend; do
+            for gen_ns in hugmesh-pki hugmesh-backend hugmesh-frontend devops; do
                 KUBECONFIG="${kc}" kubectl create namespace "${gen_ns}" \
                     --dry-run=client -o yaml 2>/dev/null | KUBECONFIG="${kc}" kubectl apply -f - 2>/dev/null \
                     || warn "could not ensure namespace ${gen_ns}"
@@ -4769,7 +4769,7 @@ provision_vault() {
         # (key ca.crt) in their namespace. Only the CERT is published (no CA key) —
         # the cert is public trust material. Seed it alongside the vault-token.
         local ca_ns
-        for ca_ns in vault hugmesh-pki hugmesh-backend hugmesh-frontend; do
+        for ca_ns in vault hugmesh-pki hugmesh-backend hugmesh-frontend devops; do
             KUBECONFIG="${kc}" kubectl create namespace "${ca_ns}" \
                 --dry-run=client -o yaml 2>/dev/null | KUBECONFIG="${kc}" kubectl apply -f - 2>/dev/null \
                 || warn "could not ensure namespace ${ca_ns}"

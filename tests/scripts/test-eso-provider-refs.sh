@@ -428,6 +428,8 @@ echo "-- 4a) the set of annotated exemptions is pinned, so none can be added qui
 # bootstrap-kind.sh — which is exactly the shape of an annotation written to
 # bury a regression. Verified: with a tuple-only key that attack passed.
 EXPECTED_EXEMPTIONS="$(cat <<'EOF'
+Secret devops/vault-ca specs/etc/keys-provision/provision.sh
+Secret devops/vault-token specs/etc/keys-provision/provision.sh
 Secret hugmesh-backend/vault-ca specs/etc/keys-provision/provision.sh
 Secret hugmesh-backend/vault-token specs/etc/keys-provision/provision.sh
 Secret hugmesh-frontend/vault-ca specs/etc/keys-provision/provision.sh
