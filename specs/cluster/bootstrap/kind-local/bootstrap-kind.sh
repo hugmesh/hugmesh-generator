@@ -1785,7 +1785,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────
 log "Seeding per-namespace generator credentials (vault-ca + vault-token)"
 
-GEN_NAMESPACES="hugmesh-pki hugmesh-backend hugmesh-frontend"
+GEN_NAMESPACES="hugmesh-pki hugmesh-backend hugmesh-frontend devops"
 
 # The CA that actually signs Vault's listener cert. vault-tls-init copies this
 # very file to /vault/tls/ca.crt when it signs, so trusting it is trusting the
