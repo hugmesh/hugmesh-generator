@@ -397,19 +397,10 @@ report_step() {
     tok_file="$(read_env BFF_INTERNAL_TOKEN_FILE 2>/dev/null)" || tok_file=""
     [ -n "${tok_file}" ] || tok_file="${INTERNAL_TOKEN_DEFAULT}"
     tok=""
-    # hugmesh-generator#748: prefer this node's own narrow ROLE_NODE_REPORT bearer token (a
-    # per-device Casdoor client) over the mesh-wide internal token; fall back when the node
-    # is not configured for it.
-    nrt="$(HUGMESH_NODE_ROOT="${R}" hugmesh-node-report-token 2>/dev/null)" || nrt=""
-    if [ -n "${nrt}" ]; then
-        ( umask 077; printf 'Authorization: Bearer %s\n' "${nrt}" > "${hdr}" ) 2>/dev/null
-        args+=(-H "@${hdr}")
-        tok="bearer"
-    fi
-    [ -z "${tok}" ] && [ -r "${R}${tok_file}" ] && tok="$(tr -d '[:space:]' < "${R}${tok_file}" 2>/dev/null)" \
-        && [ -n "${tok}" ] && { ( umask 077; printf 'X-Internal-Token: %s\n' "${tok}" > "${hdr}" ) 2>/dev/null; args+=(-H "@${hdr}"); }
+    [ -r "${R}${tok_file}" ] && tok="$(tr -d '[:space:]' < "${R}${tok_file}" 2>/dev/null)"
     if [ -n "${tok}" ]; then
-        :
+        ( umask 077; printf 'X-Internal-Token: %s\n' "${tok}" > "${hdr}" ) 2>/dev/null
+        args+=(-H "@${hdr}")
     else
         warn "no internal service token at ${tok_file} (node.env BFF_INTERNAL_TOKEN_FILE) — the report is sent without X-Internal-Token; an ARMED admin-bff answers 401"
     fi

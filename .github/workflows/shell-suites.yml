@@ -652,7 +652,6 @@ jobs:
             tests/scripts/test-superadmin-bff-reachability.sh
             tests/scripts/test-tools-path-lib.sh
             tests/scripts/test-tor-export-sync.sh
-            tests/scripts/test-node-report-token.sh
             tests/scripts/test-tor-node-contract.sh
             tests/scripts/test-tor-node-rotation.sh
             tests/scripts/test-udev-coldplug-guard.sh

@@ -87,14 +87,12 @@ echo "-- contract: mTLS /bff/internal path (NO JWT) + best-effort provision hook
 grep -q '/bff/internal/device-enrollment/self-report' "${SCRIPT}" \
     && ok "targets the mTLS /bff/internal/** self-report path (no JWT)" \
     || bad "self-report path not /bff/internal/**"
-# Presents an mTLS client cert (Layer-B transport). hugmesh-generator#748: the ONLY bearer it may
-# send is the node's own narrow ROLE_NODE_REPORT token from hugmesh-node-report-token (a per-device
-# client credential) -- never a human JWT, a session token or the shared internal token.
+# Presents an mTLS client cert (Layer-B transport), never a bearer token. We only flag
+# an ACTUAL bearer/token in a curl/header line — the prose "NO JWT" in comments is fine.
 grep -q -- '--cert' "${SCRIPT}" \
-    && grep -q 'hugmesh-node-report-token' "${SCRIPT}" \
-    && ! grep -Eqi 'bff_token=|X-Internal-Token|--header[^#]*bearer' "${SCRIPT}" \
-    && ok "mTLS client cert; bearer only from the narrow node-report token helper" \
-    || bad "self-report auth is not mTLS + the narrow node-report token only"
+    && ! grep -Eqi 'authorization:[[:space:]]*bearer|-H[^#]*bearer|bff_token=|--header[^#]*bearer' "${SCRIPT}" \
+    && ok "presents an mTLS client cert, never a JWT/bearer token" \
+    || bad "self-report uses a JWT/bearer (should be mTLS only)"
 grep -q 'hugmesh-device-enrollment-report' "${PROVISION}" \
     && ok "provision.sh invokes the one-shot self-report" \
     || bad "provision.sh does NOT invoke the self-report"
