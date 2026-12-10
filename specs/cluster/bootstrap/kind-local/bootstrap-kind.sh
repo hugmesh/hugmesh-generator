@@ -897,6 +897,27 @@ while read -r res; do
   { [ -z "${ops}" ] || [ "${ops}" = "[]" ]; } || kubectl -n "${ARGOCD_NS}" patch "${res}" --type json -p "${ops}" >/dev/null 2>&1 || true
 done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o name 2>/dev/null)
 
+# Gateway API HTTPRoute is inert on kind. character-studio and character-forge ship an
+# HTTPRoute (the live mesh routes through Spring Cloud Gateway), and `kustomize build` renders
+# it without the CRD, but Argo's sync discovers the group first and refuses the WHOLE
+# Application ("failed to discover server resources for group version
+# gateway.networking.k8s.io/v1") when no Gateway API CRDs are installed, so both UIs stayed
+# Missing while the capability list called character-studio installed. Exclude the kind.
+_excl="$(kubectl -n "${ARGOCD_NS}" get configmap argocd-cm -o jsonpath='{.data.resource\.exclusions}' 2>/dev/null || true)"
+if ! grep -q 'HTTPRoute' <<<"${_excl}"; then
+  log "ArgoCD: excluding the inert Gateway API HTTPRoute (no CRDs on kind)"
+  _excl="${_excl%$'\n'}"$'\n''- apiGroups:
+  - gateway.networking.k8s.io
+  kinds:
+  - HTTPRoute
+  clusters:
+  - "*"'
+  kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
+    -p "$(jq -nc --arg v "${_excl}" '{data:{"resource.exclusions":$v}}')" >/dev/null
+  kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller \
+    deploy/argocd-repo-server >/dev/null 2>&1 || true
+fi
+
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
 # pack, so on a slow egress path (the first clone of this large repo through a VPN tunnel)
