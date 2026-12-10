@@ -186,6 +186,7 @@ wiki            34a-wiki-bff-db.yaml 34b-wiki-bff-api.yaml 49a-wiki-ui.yaml
 forum           38-forum-bff-db.yaml 39-forum-bff-api.yaml 49-forum-ui.yaml
 remote-fragment 41-remote-fragment.yaml
 matrix          30-tuwunel.yaml
+akkoma          30-akkoma.yaml
 phpbb           30-phpbb.yaml
 "
 # DEFAULT ON — and metrics-server is why the default is not empty. The seven HPAs

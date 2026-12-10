@@ -89,11 +89,14 @@ data:
       enabled: System.get_env("AKKOMA_SMTP_RELAY", "") != "",
       adapter: Swoosh.Adapters.SMTP,
       relay: System.get_env("AKKOMA_SMTP_RELAY"),
-      port: String.to_integer(System.get_env("AKKOMA_SMTP_PORT") || "587"),
+      # An EMPTY value counts as unset: the akkoma-smtp Secret exists with every key
+      # blank when no mail provider is configured, and "" is truthy in Elixir, so
+      # `"" || "587"` stayed "" and String.to_integer("") crashed the boot.
+      port: String.to_integer(case System.get_env("AKKOMA_SMTP_PORT") do p when p in [nil, ""] -> "587"; p -> p end),
       username: System.get_env("AKKOMA_SMTP_USER"),
       password: System.get_env("AKKOMA_SMTP_PASSWORD"),
       # tls: "always" => :always (STARTTLS), "if_available" or "never" honored too.
-      tls: String.to_atom(System.get_env("AKKOMA_SMTP_TLS") || "if_available"),
+      tls: String.to_atom(case System.get_env("AKKOMA_SMTP_TLS") do t when t in [nil, ""] -> "if_available"; t -> t end),
       auth: :always,
       retries: 2
     config :pleroma, :instance,
@@ -270,6 +273,8 @@ spec:
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
@@ -285,6 +290,8 @@ spec:
         - name: proxy-conf
           configMap: { name: akkoma-proxy-nginx }
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
+        - name: proxy-run
+          emptyDir: {}
         - name: proxy-pki
           secret:
             secretName: akkoma-proxy-mtls
