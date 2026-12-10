@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|129|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|130|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -112,9 +112,12 @@ APPS=(
 # Job's ingest-only Casdoor machine account, hugmesh-generator#507 finding 25).
 # 151/149/129: +1 for the hugmesh-backend copy of casdoor-app-secrets (hugmesh/casdoor-apps) that the
 # akkoma/tuwunel admin-sync jobs mount.
-EXP_TOTAL=151      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=149       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=129     # ... carried by apps/04 (files listed in its kustomization resources)
+# 152/150/130: role-sync-casdoor (hugmesh/casdoor-apps, property role-sync) in hugmesh-backend REPLACES that
+# casdoor-app-secrets copy (net 0) and hugmesh-forum gets its own (+1): the dedicated Casdoor client the
+# admin-sync jobs read role membership with.
+EXP_TOTAL=152      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=150       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=130     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=16    # ... in files NOT listed in resources: azure-intune 3 (commented out,
