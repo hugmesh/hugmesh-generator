@@ -224,9 +224,25 @@ class FoldBar(QtWidgets.QWidget):
         self.collapse_btn.clicked.connect(lambda: self.fold_all(False))
         self.expand_btn.clicked.connect(lambda: self.fold_all(True))
         self.setVisible(False)
+        # The deferred refresh is a timer OWNED BY THIS BAR, not the static
+        # single-shot helper: that one runs its callback after the bar (or the page it
+        # scans) was torn down, and findChildren() on a half-destroyed scope aborts the
+        # process under PySide6 (CI qt shards segfaulted in sections()). A child timer
+        # dies with the bar, so the callback can only run while both still exist.
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._refresh_safely)
         self._scope.installEventFilter(self)
+        self._scope.destroyed.connect(self._scope_gone)
+
+    def _scope_gone(self, *_args) -> None:
+        self._scope = None
+        self._timer.stop()
 
     def sections(self) -> list:
+        if self._scope is None:
+            return []
         return [c for c in self._scope.findChildren(Collapsible)
                 if not c.isHidden() and c.parentWidget() is not None]
 
@@ -245,7 +261,7 @@ class FoldBar(QtWidgets.QWidget):
             if obj is self._scope and event.type() in (QtCore.QEvent.Type.LayoutRequest,
                                                        QtCore.QEvent.Type.Show,
                                                        QtCore.QEvent.Type.ChildAdded):
-                QtCore.QTimer.singleShot(0, self._refresh_safely)
+                self._timer.start()
         except (AttributeError, RuntimeError):
             pass
         return False
