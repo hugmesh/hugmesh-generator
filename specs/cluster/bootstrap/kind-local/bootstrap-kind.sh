@@ -2328,6 +2328,15 @@ if [ -r "${REPO_ROOT}/scripts/kind-doctor.sh" ]; then
   echo
 fi
 
+# ArgoCD credential for the admin-bff (the admin console's ArgoCD page). Non-fatal:
+# the mesh runs without it, but the page stays empty, so say so loudly instead of
+# staying quiet. Needs ArgoCD, Vault and ESO up, which they are by this point.
+if [ -r "${SCRIPT_DIR}/seed-argocd-effector-token.sh" ]; then
+  BRAND="${BRAND:-hugmesh}" ARGOCD_NS="${ARGOCD_NS}" \
+    bash "${SCRIPT_DIR}/seed-argocd-effector-token.sh" \
+    || echo "WARNING: could not seed the ArgoCD token — the admin console's ArgoCD page will be empty until seed-argocd-effector-token.sh succeeds" >&2
+fi
+
 log "Done. Cluster '${CLUSTER_NAME}' is left running for the next validation step."
 echo "    kubeconfig context: kind-${CLUSTER_NAME}"
 echo "    ArgoCD admin password: kubectl -n ${ARGOCD_NS} get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
