@@ -1521,6 +1521,30 @@ for f in ${ADDON_APP_FILES[@]+"${ADDON_APP_FILES[@]}"}; do
     exit 1; }
   APP_NAMES+=("${addon_app_name}")
 done
+# ── KIND_DOMAIN — the brand domain for the pieces that bake a hostname in ─────
+# The manifests carry hugmesh.net. Ingress hosts are handled by
+# scripts/kind-local-domains.sh, but a Matrix homeserver's server_name is part of
+# every user id and room id and is REFUSED on a database that was created under a
+# different name ("Database belongs to hugmesh.net; configured server name is X").
+# So a branded kind lane has to set it BEFORE the first user exists. tuwunel reads
+# TUWUNEL_* environment variables over its config file, so the Application's
+# kustomize patches add them; nothing in the shared manifests changes.
+# Unset (the default) leaves every Application exactly as shipped.
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application tuwunel >/dev/null 2>&1; then
+  case "${KIND_DOMAIN}" in *[!a-z0-9.-]*|.*|*.|"") echo "FATAL: KIND_DOMAIN must be a lowercase dotted hostname, got '${KIND_DOMAIN}'" >&2; exit 1 ;; esac
+  log "KIND_DOMAIN=${KIND_DOMAIN} — tuwunel server_name and .well-known follow it"
+  kubectl -n "${ARGOCD_NS}" patch application tuwunel --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env/-", "value": {"name": n, "value": v}}
+       for n, v in (("TUWUNEL_SERVER_NAME", d),
+                    ("TUWUNEL_WELL_KNOWN__CLIENT", "https://" + d),
+                    ("TUWUNEL_WELL_KNOWN__SERVER", d + ":443"))]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment", "name": "tuwunel"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
 log "Waiting up to 5m for curated Applications to reach Synced/Healthy (best-effort)"
 deadline=$((SECONDS + 300))
 while [ "${SECONDS}" -lt "${deadline}" ]; do
