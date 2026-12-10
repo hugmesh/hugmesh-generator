@@ -26,13 +26,13 @@ data:
   config.exs: |
     import Config
     config :pleroma, Pleroma.Web.Endpoint,
-      url: [host: "mastodon.hugmesh.net", scheme: "https", port: 443],
+      url: [host: System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net"), scheme: "https", port: 443],
       http: [ip: {0, 0, 0, 0}, port: 4000],
       secret_key_base: System.get_env("SECRET_KEY_BASE"),
       signing_salt: System.get_env("SIGNING_SALT")
     config :pleroma, :instance,
       name: "HugMesh",
-      email: "admin@hugmesh.net",
+      email: System.get_env("AKKOMA_ADMIN_EMAIL", "admin@hugmesh.net"),
       registrations_open: false
     # Uploads base_url. REQUIRED: without it `pleroma start` raises "No base_url
     # set for uploads" (Pleroma.Config.DeprecationWarnings.check_uploader_base_url_set)
@@ -53,7 +53,7 @@ data:
     # origin, so a script in it cannot read this origin's cookies or storage. What is
     # left is a browser or client that ignores the CSP; a separate media host would
     # stop that too. images/akkoma/README.md, "Media host".
-    config :pleroma, Pleroma.Upload, base_url: "https://mastodon.hugmesh.net/media/"
+    config :pleroma, Pleroma.Upload, base_url: "https://#{System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net")}/media/"
     # --- DOMAIN-LOCK MRF (homeserver.domainlock.enabled) — GATED / SHIPS DARK ---
     # The custom ForceLocalForUsers MRF (images/akkoma/mrf/, compiled into
     # hugmesh-akkoma by images/akkoma/Dockerfile) is the AUTHORITATIVE Mastodon leg

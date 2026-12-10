@@ -1546,6 +1546,24 @@ print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
 PYEOF
 )"
 fi
+# Akkoma advertises its host in every API document and in media URLs; its config
+# reads AKKOMA_HOST (default mastodon.hugmesh.net). A kind lane has one front door,
+# so the Mastodon API lives at the domain itself, like the Matrix discovery above.
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application akkoma >/dev/null 2>&1; then
+  log "KIND_DOMAIN=${KIND_DOMAIN} — akkoma host follows it"
+  kubectl -n "${ARGOCD_NS}" patch application akkoma --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+# The akkoma container takes its settings through envFrom and has NO env list, so
+# `env/-` would fail; adding the whole list is correct only while it has none,
+# so re-check this if that Deployment ever gains an env list.
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env",
+        "value": [{"name": n, "value": v} for n, v in (("AKKOMA_HOST", d), ("AKKOMA_ADMIN_EMAIL", "admin@" + d))]}]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment", "name": "akkoma"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
 log "Waiting up to 5m for curated Applications to reach Synced/Healthy (best-effort)"
 deadline=$((SECONDS + 300))
 while [ "${SECONDS}" -lt "${deadline}" ]; do
