@@ -1577,6 +1577,18 @@ kind-tunnel-status: ## is the kind lane's tunnel running AND connected to the Cl
 kind-tunnel-check: ## offline: pin the kind tunnel's refusals, argv and secret handling (stubbed docker/curl; no cluster, no network)
 	bash tests/scripts/test-kind-tunnel.sh
 
+kind-anubis: ## put the Anubis proof-of-work gate in front of the kind lane's domain door (run before make kind-tunnel)
+	bash scripts/kind-anubis.sh up
+
+kind-anubis-down: ## send the domain door back to the look door and remove Anubis
+	bash scripts/kind-anubis.sh down
+
+kind-anubis-status: ## read-only: is the gate there, and does a browser request get the challenge? (non-zero when not)
+	bash scripts/kind-anubis.sh status
+
+kind-anubis-check: ## offline: pin kind-anubis (stubbed kubectl/curl; no cluster, no network)
+	bash tests/scripts/test-kind-anubis.sh
+
 kind-tor-check: ## offline: pin the kind onion door (torrc 443 -> 127.0.0.1:8443, the Ingress extraHost render, no sudo)
 	bash tests/scripts/test-kind-tor.sh
 
