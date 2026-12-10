@@ -63,6 +63,7 @@ FULL_ROW = dict(
     signin_methods=["password", "discord"],
     go_live="cloudflare-tunnel",
     public_greeter=True,
+    app_attributes={"akkoma": {"instance_name": "Ours"}},
     # per-domain identity-provider settings (2026-10-21)
     idp_settings={"provider": "oidc", "issuer": "https://id.shop.example",
                   "client_id": "shop-app", "jwks": "https://id.shop.example/keys"},

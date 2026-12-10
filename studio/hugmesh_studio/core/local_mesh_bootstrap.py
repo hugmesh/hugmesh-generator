@@ -45,7 +45,7 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
-from . import (brand_model, domain_reach, look_serving, own_casdoor, platform_info,
+from . import (app_attributes, brand_model, domain_reach, look_serving, own_casdoor, platform_info,
                reach_apply, theme)
 from .config import DOMAIN_FIELDS, IDP_CHOICES, IDP_LABELS, _IDP_CLIENT_ID_RE, _IDP_URL_RE, \
     clean_signin_methods, domain_signin_problems, effective_signin, github_org_problem, \
@@ -226,6 +226,12 @@ def _domain_record(x: dict) -> dict:
         elif k == "issuer_port":
             if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 rec["issuer_port"] = v
+        elif k == "app_attributes":
+            # the apps' editable settings: only what the declared schemas accept, and only
+            # what differs from a default (a saved mesh is lenient: a bad value is left out)
+            keep = app_attributes.clean(v)
+            if keep:
+                rec["app_attributes"] = keep
         elif isinstance(v, dict):
             if v:
                 rec[k] = dict(v)
@@ -894,6 +900,7 @@ class LocalMeshBootstrap:
                               own_idp_domains=self.cfg.own_idp_domains,
                               kind_addons=self.cfg.kind_addons,
                               tor_domains=self.tor_domains(),
+                              app_env=self.app_env()[0],
                               external_idp_domains=self.external_idp_domains(),
                               superbrand_look=self.superbrand_look(),
                               look_brands=self.look_brands(),
@@ -945,6 +952,12 @@ class LocalMeshBootstrap:
             seen.add(s.issuer)
             out.append((name, s.issuer, brand_model.brand_id(r)))
         return out
+
+    def app_env(self) -> tuple[dict[str, str], list[str]]:
+        """``(stack variables, notes)`` for the recorded domains' app ATTRIBUTES
+        (core/app_attributes.lane_env). The lane runs one copy of each app, so a setting two
+        domains both edit takes the first domain's value and the note says so."""
+        return app_attributes.lane_env(self.cfg.domains or ())
 
     def tor_domains(self) -> list[tuple[str, str, str]]:
         """``[(name, slug, tenant), ...]`` — the recorded domains with their OWN Tor

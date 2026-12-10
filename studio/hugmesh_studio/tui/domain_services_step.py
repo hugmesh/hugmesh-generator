@@ -64,7 +64,7 @@ from ..core.domain_services import (
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
     reviewed_names, tor_row_state,
 )
-from ..core import plain_words
+from ..core import app_attributes, plain_words
 from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
@@ -139,6 +139,8 @@ def service_table(domain) -> tuple[list[str], list[list[str]]]:
 #: (catalogue + carried-over slugs) never shift under it.
 TOR_COMMAND = "t"
 GREETER_COMMAND = "g"
+#: ``as list|set|reset ...``: the apps' editable settings (core/app_attributes.py owns them)
+SETTINGS_COMMAND = "as"
 
 
 def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[str]]]:
@@ -404,6 +406,7 @@ class DomainServicesScreen:
         out.append("commands: NUMBER=toggle that service · "
                    + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
                       f"{GREETER_COMMAND}=toggle the public greeter · ")
+                   + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
                          if golive_tokens.needs_token(golive_ready.get(cfg, d.name))
@@ -578,6 +581,13 @@ class DomainServicesScreen:
                 return
             d.tor = not bool(getattr(d, "tor", False))
             j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
+            return
+        if word == SETTINGS_COMMAND:
+            # the apps' editable settings: Domain.app_attributes, through the one command layer the
+            # GUI group's rules come from. The ORIGINAL line, so typed values keep their case.
+            d.app_attributes, j.status = app_attributes.apply_command(
+                dict(getattr(d, "app_attributes", None) or {}), list(getattr(d, "optional_services", None) or []),
+                line.partition(" ")[2])
             return
         if verb == GREETER_COMMAND:
             # the public greeter: Domain.public_greeter, never optional_services. The mesh's

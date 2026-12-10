@@ -149,10 +149,12 @@ services:
       DB_PASS: ${AKKOMA_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
       # Akkoma derives every federated URL from these; they must match the host
       # the instance is reached on or ActivityPub ids are generated wrong.
-      INSTANCE_NAME: "HugMesh Test (Akkoma)"
+      # INSTANCE_NAME / ADMIN_EMAIL / NOTIFY_EMAIL are app ATTRIBUTES the Studio can set per
+      # domain (studio core/app_attributes.py); the defaults are the values this file always had.
+      INSTANCE_NAME: "${HUG_ATTR_AKKOMA_INSTANCE_NAME:-HugMesh Test (Akkoma)}"
       DOMAIN: "localhost"
-      ADMIN_EMAIL: admin@hugmesh.local
-      NOTIFY_EMAIL: admin@hugmesh.local
+      ADMIN_EMAIL: "${HUG_ATTR_AKKOMA_ADMIN_EMAIL:-admin@hugmesh.local}"
+      NOTIFY_EMAIL: "${HUG_ATTR_AKKOMA_NOTIFY_EMAIL:-admin@hugmesh.local}"
     depends_on:
       akkoma-db: { condition: service_healthy }
     volumes:

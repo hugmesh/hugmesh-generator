@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import json_files, roles
+from . import app_attributes, json_files, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -3320,6 +3320,10 @@ class Domain:
     # shell reads it once at start; hugmesh-host-shell#219). OMIT-WHEN-FALSE like ``tor``,
     # so a config, record and manifest that never opt in keep their bytes.
     public_greeter: bool = False
+    # The editable settings of the domain's apps (core/app_attributes.py owns the schemas):
+    # ``{app: {key: value}}``, ONLY values that differ from the app's default, secrets by
+    # reference (a secret's NAME, never its value). OMIT-WHEN-EMPTY.
+    app_attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 #: Every field a brand row carries, in declaration order — THE key list every copy
@@ -3331,7 +3335,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 #: that does not use them is written exactly as before the field existed.
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
-                                           "signin_methods", "go_live", "public_greeter")
+                                           "signin_methods", "go_live", "public_greeter", "app_attributes")
 
 
 # ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
@@ -3699,6 +3703,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
         f = Domain.__dataclass_fields__[k]
         if k in ("tor", "public_greeter"):
             kw[k] = v is True
+        elif k == "app_attributes":
+            kw[k] = app_attributes.clean(v)
         elif k == "issuer_port":
             kw[k] = v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
         elif f.type in ("dict[str, Any]",):
@@ -4388,6 +4394,14 @@ class ImageConfig:
             raise ValueError(
                 f"domain {kw.get('name', '')!r}: public_greeter must be true or false, got {pg!r}")
         kw["public_greeter"] = pg
+        # The apps' editable settings: junk fails loudly at load, with the reason in words.
+        raw = kw.get("app_attributes")
+        if raw not in (None, "", {}) and not isinstance(raw, dict):
+            raise ValueError(f"domain {kw.get('name', '')!r}: app_attributes must be a mapping")
+        why = app_attributes.all_problems(raw)
+        if why:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {why[0]}")
+        kw["app_attributes"] = app_attributes.clean(raw)
         # "Go live when ready" (#1201): absent/null = off; junk fails loudly at load.
         gl = kw.get("go_live") or ""
         problem = go_live_problem(gl)
