@@ -1234,17 +1234,24 @@ class DomainServicesBody:
         """Fill the editor for ``name``; hidden for the mesh's own domain (not served by Host)."""
         pages = self._pages.get(name)
         self.pages_box.setVisible(pages is not None)
-        if pages is None:
-            return
+        if pages is not None:
+            self._pages_reload(0)
+            self._pages_say("")
+
+    def _pages_reload(self, select: int | str) -> None:
+        """Rebuild the list from the current domain's pages and select a row (an index, or a
+        slug; out of range selects nothing). The ONE place the list is repopulated."""
+        pages = self._pages_current() or []
         self._pages_loading = True
         try:
             self.pages_list.clear()
             for p in pages:
                 self.pages_list.addItem(f"{p['title']}  ·  /p/{p['slug']}")
-            self._pages_fill(0 if pages else -1)
+            row = (next((i for i, p in enumerate(pages) if p["slug"] == select), -1)
+                   if isinstance(select, str) else min(select, len(pages) - 1))
+            self._pages_fill(row)
         finally:
             self._pages_loading = False
-        self._pages_say("")
 
     def _pages_fill(self, row: int) -> None:
         pages = self._pages_current() or []
@@ -1264,100 +1271,69 @@ class DomainServicesBody:
         pages, row = self._pages_current() or [], self.pages_list.currentRow()
         return pages[row]["slug"] if 0 <= row < len(pages) else ""
 
-    def _pages_apply(self, fn, *, refill: bool = True) -> None:
-        """Run one core edit on the current domain's list; say why when it refuses."""
+    def _pages_apply(self, fn) -> bool:
+        """Run one core edit on the current domain's list; say why when it refuses. True when
+        it was applied. The caller then reloads the list (it knows which row to keep)."""
         name = self.current_domain()
         pages = self._pages.get(name)
         if pages is None or self._pages_loading:
-            return
+            return False
         try:
             self._pages[name] = fn(pages)
             self._pages_say("")
+            return True
         except ValueError as exc:
             self._pages_say(str(exc), False)
         except Exception as exc:                 # noqa: BLE001 - a Qt slot must never raise
             self._pages_say(f"could not change the page: {type(exc).__name__}", False)
-        if refill:
-            row = self.pages_list.currentRow()
-            self._pages_loading = True
-            try:
-                self.pages_list.clear()
-                for p in self._pages[name]:
-                    self.pages_list.addItem(f"{p['title']}  ·  /p/{p['slug']}")
-                self._pages_fill(min(row, len(self._pages[name]) - 1))
-            finally:
-                self._pages_loading = False
+        return False
 
     def _pages_pick(self, row: int) -> None:
-        if self._pages_loading:
-            return
-        self._pages_loading = True
-        try:
-            self._pages_fill(row)
-        finally:
-            self._pages_loading = False
+        if not self._pages_loading:
+            self._pages_loading = True
+            try:
+                self._pages_fill(row)
+            finally:
+                self._pages_loading = False
 
     def _pages_new(self) -> None:
         pages = self._pages_current() or []
         n = len(pages) + 1
         while any(p["slug"] == f"page-{n}" for p in pages):
             n += 1
-        self._pages_apply(lambda ps: public_pages.add(ps, f"page-{n}", f"Page {n}"), refill=False)
-        pages = self._pages_current() or []
-        self._pages_loading = True
-        try:
-            self.pages_list.clear()
-            for p in pages:
-                self.pages_list.addItem(f"{p['title']}  ·  /p/{p['slug']}")
-            self._pages_fill(len(pages) - 1)
-        finally:
-            self._pages_loading = False
+        slug = f"page-{n}"
+        self._pages_apply(lambda ps: public_pages.add(ps, slug, f"Page {n}"))
+        self._pages_reload(slug)
 
     def _pages_delete(self) -> None:
         slug = self._pages_slug_now()
-        if slug:
-            self._pages_apply(lambda ps: public_pages.remove(ps, slug))
+        if slug and self._pages_apply(lambda ps: public_pages.remove(ps, slug)):
+            self._pages_reload(self.pages_list.currentRow())
 
     def _pages_move(self, delta: int) -> None:
         slug = self._pages_slug_now()
         if slug:
-            self._pages_apply(lambda ps: public_pages.move(ps, slug, delta), refill=False)
-            self._pages_refresh_keep(slug)
-
-    def _pages_refresh_keep(self, slug: str) -> None:
-        pages = self._pages_current() or []
-        self._pages_loading = True
-        try:
-            self.pages_list.clear()
-            for p in pages:
-                self.pages_list.addItem(f"{p['title']}  ·  /p/{p['slug']}")
-            self._pages_fill(next((i for i, p in enumerate(pages) if p["slug"] == slug), -1))
-        finally:
-            self._pages_loading = False
+            self._pages_apply(lambda ps: public_pages.move(ps, slug, delta))
+            self._pages_reload(slug)
 
     def _pages_edit_slug(self) -> None:
-        old = self._pages_slug_now()
-        new = self.pages_slug.text().strip()
+        old, new = self._pages_slug_now(), self.pages_slug.text().strip()
         if old and new != old:
-            self._pages_apply(lambda ps: public_pages.update(ps, old, slug=new), refill=False)
-            self._pages_refresh_keep(new if any(p["slug"] == new for p in self._pages_current() or []) else old)
+            ok = self._pages_apply(lambda ps: public_pages.update(ps, old, slug=new))
+            self._pages_reload(new if ok else old)
 
     def _pages_edit_title(self) -> None:
-        slug = self._pages_slug_now()
-        title = self.pages_title.text().strip()
-        pages = self._pages_current() or []
-        cur = next((p for p in pages if p["slug"] == slug), None)
+        slug, title = self._pages_slug_now(), self.pages_title.text().strip()
+        cur = next((p for p in self._pages_current() or [] if p["slug"] == slug), None)
         if cur is not None and cur["title"] != title:
-            self._pages_apply(lambda ps: public_pages.update(ps, slug, title=title), refill=False)
-            self._pages_refresh_keep(slug)
+            self._pages_apply(lambda ps: public_pages.update(ps, slug, title=title))
+            self._pages_reload(slug)
 
     def _pages_edit_body(self) -> None:
-        if self._pages_loading:
-            return
         slug = self._pages_slug_now()
-        if slug:
+        if slug and not self._pages_loading:
             body = self.pages_body.toPlainText()
-            self._pages_apply(lambda ps: public_pages.update(ps, slug, html=body), refill=False)
+            self._pages_apply(lambda ps: public_pages.update(ps, slug, html=body))
 
     def pages(self, name: str | None = None) -> list[dict[str, str]]:
         """The pages recorded for ``name`` (the current domain by default): the API tests and
