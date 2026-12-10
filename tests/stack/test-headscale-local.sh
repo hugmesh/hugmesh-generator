@@ -150,7 +150,7 @@ ctx = b.get("context") if isinstance(b, dict) else b
 want_labels = {
     "net.hugmesh.role": "headscale",
     "net.hugmesh.headscale.user": "hugmesh",
-    "net.hugmesh.headscale.login-server": "https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}",
+    "net.hugmesh.headscale.login-server": "${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}",
     "net.hugmesh.headscale.domain": "${HUGMESH_DOMAIN:-hugmesh.net}",
     "net.hugmesh.headscale.key-tags": "tag:hugmesh",
 }
@@ -207,7 +207,7 @@ want_env = {
     "APP_MESH_TOKEN_HEADSCALE_API_KEY_PATH": "/run/hugmesh-headscale/admin-bff.apikey",
     "APP_MESH_TOKEN_HEADSCALE_USER": "hugmesh",
     "APP_MESH_TOKEN_MESH": "${HEADSCALE_MESH_ID:-hugmesh-local}",
-    "APP_MESH_TOKEN_LOGIN_SERVERS": "${HUGMESH_DOMAIN:-hugmesh.net}=https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}",
+    "APP_MESH_TOKEN_LOGIN_SERVERS": "${HUGMESH_DOMAIN:-hugmesh.net}=${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}",
     "APP_MESH_TOKEN_ISSUER_KEY_PATH": "/run/secrets/mesh_token_issuer",
 }
 for k, v in want_env.items():
@@ -376,6 +376,29 @@ case "$(mkn stack-up)" in
     *"mesh-token issuer fingerprint"*) bad "a PLAIN stack-up runs stack-mesh-token-key (it must be HEADSCALE=1 only)" ;;
     *) ok "a plain stack-up does not touch the issuer key" ;;
 esac
+# HEADSCALE_SERVER_URL reaches headscale (and with it the overlay's token setting)
+# only when set; HEADSCALE=1 TOR=1 opens headscale's onion door, and neither knob
+# alone does.
+case "${hsup}" in
+    *HEADSCALE_SERVER_URL=*) bad "HEADSCALE=1 alone exports HEADSCALE_SERVER_URL (empty must keep the old URL)" ;;
+    *) ok "HEADSCALE=1 alone leaves HEADSCALE_SERVER_URL unset (server_url stays https://hs.<domain>:<port>)" ;;
+esac
+mkn stack-up HEADSCALE=1 HEADSCALE_SERVER_URL=https://hs.acme.example DOMAIN=acme.example \
+    | grep -a -F "HEADSCALE_SERVER_URL='https://hs.acme.example'" >/dev/null \
+    && ok "HEADSCALE_SERVER_URL is threaded to compose" || bad "HEADSCALE_SERVER_URL is not threaded to compose"
+door="TOR_ONION_HEADSCALE_UPSTREAM='hugmesh-headscale:8080'"
+mkn stack-up HEADSCALE=1 TOR=1 | grep -a -F "${door}" >/dev/null \
+    && ok "HEADSCALE=1 TOR=1 opens headscale's door on the onion" || bad "HEADSCALE=1 TOR=1 does not set ${door}"
+for knobs in "TOR=1" "HEADSCALE=1"; do
+    # shellcheck disable=SC2086
+    case "$(mkn stack-up ${knobs})" in
+        *TOR_ONION_HEADSCALE_UPSTREAM=*) bad "${knobs} alone sets TOR_ONION_HEADSCALE_UPSTREAM" ;;
+        *) ok "${knobs} alone opens no headscale onion door" ;;
+    esac
+done
+mkn stack-up HEADSCALE=1 TOR=1 TOR_ONION_HEADSCALE_UPSTREAM=10.9.9.9:8080 | grep -a -F "${door}" >/dev/null \
+    && bad "a caller's own TOR_ONION_HEADSCALE_UPSTREAM is overridden" \
+    || ok "a caller's own TOR_ONION_HEADSCALE_UPSTREAM wins"
 
 # ── 5. stack-mesh-token-key, for real ────────────────────────────────────────
 echo "-- 5) stack-mesh-token-key (run into a temp dir) --"
@@ -513,6 +536,27 @@ refuse "an upper-case mesh id" HEADSCALE_MESH_ID=Bad_ID
 refuse "a mesh id with a quote" 'HEADSCALE_MESH_ID=a"b'
 refuse "an ssh user with a space" 'HEADSCALE_SSH_USER=a b'
 refuse "a renewal window longer than the key lifetime" HEADSCALE_APIKEY_RENEW_DAYS=91
+# HEADSCALE_SERVER_URL: the login server of a mesh reached through a tunnel (443),
+# not on the front door's host port. https, inside the domain, no path.
+r3d="${WORK}/r3"; mkdir -p "${r3d}"
+if render "${r3d}" HUGMESH_DOMAIN=acme.example PUBLIC_HTTPS_PORT=8488 HEADSCALE_SERVER_URL=https://hs.acme.example/ >/dev/null 2>&1 \
+        && grep -qx 'server_url: https://hs.acme.example' "${r3d}/config.yaml"; then
+    ok "HEADSCALE_SERVER_URL replaces the front door's port in server_url (trailing / dropped)"
+else
+    bad "HEADSCALE_SERVER_URL did not become server_url ($(grep '^server_url' "${r3d}/config.yaml" 2>/dev/null))"
+fi
+r4d="${WORK}/r4"; mkdir -p "${r4d}"
+render "${r4d}" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=https://acme.example:9443 >/dev/null 2>&1 \
+    && grep -qx 'server_url: https://acme.example:9443' "${r4d}/config.yaml" \
+    && ok "HEADSCALE_SERVER_URL may be the domain itself, with a port" \
+    || bad "HEADSCALE_SERVER_URL https://acme.example:9443 was not rendered"
+refuse "an http HEADSCALE_SERVER_URL" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=http://hs.acme.example
+refuse "a HEADSCALE_SERVER_URL outside the domain" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=https://hs.other.example
+refuse "a HEADSCALE_SERVER_URL that only ends like the domain" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=https://evilacme.example
+refuse "a HEADSCALE_SERVER_URL with a path" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=https://hs.acme.example/x
+refuse "a HEADSCALE_SERVER_URL with a bad port" HUGMESH_DOMAIN=acme.example HEADSCALE_SERVER_URL=https://hs.acme.example:70000
+refuse "an onion HEADSCALE_SERVER_URL (the onion has its own door)" HUGMESH_DOMAIN=acme.example \
+    HEADSCALE_SERVER_URL=http://jhbnhua6kdvln3elglvmwjddbhqeobiunswe4xzu5xij2dlb2fwx6fad.onion
 ep_code="$(sed -e 's/[[:space:]]#.*$//' -e '/^[[:space:]]*#/d' "${EP}")"
 case "${ep_code}" in
     *"set -x"*|*"set -o xtrace"*|*"-o xtrace"*) bad "the entrypoint enables xtrace (it would print the API key)" ;;
@@ -596,7 +640,9 @@ PY
     control "key-tags label widened to tag:superadmin" tests/stack/compose.local.yaml \
         'net.hugmesh.headscale.key-tags: tag:hugmesh' 'net.hugmesh.headscale.key-tags: tag:superadmin'
     control "login-server label pinned to a literal port" tests/stack/compose.local.yaml \
-        'net.hugmesh.headscale.login-server: https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}' 'net.hugmesh.headscale.login-server: https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:8488'
+        'net.hugmesh.headscale.login-server: ${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}' 'net.hugmesh.headscale.login-server: ${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:8488}'
+    control "tokens ignore HEADSCALE_SERVER_URL (they would name the unreachable port)" tests/stack/compose.headscale.yaml \
+        '=${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}' '=https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}'
     control "mesh-token env moved into compose.local.yaml's admin-bff" tests/stack/compose.local.yaml \
         '      APP_MFA_FACTOR_KEY:' '      APP_MESH_TOKEN_ENABLED: "true"'"${NL}"'      APP_MFA_FACTOR_KEY:'
     control "policy template mounted read-write" tests/stack/compose.local.yaml \

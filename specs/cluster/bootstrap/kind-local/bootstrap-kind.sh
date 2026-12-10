@@ -872,6 +872,23 @@ while read -r kind_ name; do
   kubectl -n "${ARGOCD_NS}" patch "${kind_}" "${name}" --type merge -p "${PATCH}" >/dev/null 2>&1 || true
 done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null)
 
+# Probe headroom. The upstream manifest probes with 1-5s timeouts and 3 failures; on a
+# single-node kind next to an image build (load 10 on 6 cores) the repo-server and server
+# miss those, get killed while healthy, and every Application drops to "Unknown".
+# 15s / 8 failures for liveness, 10s for readiness, on every Argo workload.
+while read -r res; do
+  [ -n "${res}" ] || continue
+  ops="$(kubectl -n "${ARGOCD_NS}" get "${res}" -o json | jq -c '
+    [.spec.template.spec.containers | to_entries[] | . as $c |
+      (if $c.value.livenessProbe then
+        [{op:"add",path:"/spec/template/spec/containers/\($c.key)/livenessProbe/timeoutSeconds",value:15},
+         {op:"add",path:"/spec/template/spec/containers/\($c.key)/livenessProbe/failureThreshold",value:8}] else [] end) +
+      (if $c.value.readinessProbe then
+        [{op:"add",path:"/spec/template/spec/containers/\($c.key)/readinessProbe/timeoutSeconds",value:10}] else [] end)
+    ] | add // []')"
+  { [ -z "${ops}" ] || [ "${ops}" = "[]" ]; } || kubectl -n "${ARGOCD_NS}" patch "${res}" --type json -p "${ops}" >/dev/null 2>&1 || true
+done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o name 2>/dev/null)
+
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
 # pack, so on a slow egress path (the first clone of this large repo through a VPN tunnel)

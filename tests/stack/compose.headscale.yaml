@@ -39,7 +39,8 @@ services:
       APP_MESH_TOKEN_HEADSCALE_API_KEY_PATH: /run/hugmesh-headscale/admin-bff.apikey
       APP_MESH_TOKEN_HEADSCALE_USER: hugmesh
       APP_MESH_TOKEN_MESH: ${HEADSCALE_MESH_ID:-hugmesh-local}
-      APP_MESH_TOKEN_LOGIN_SERVERS: ${HUGMESH_DOMAIN:-hugmesh.net}=https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}
+      # The same login server headscale advertises (its HEADSCALE_SERVER_URL rule).
+      APP_MESH_TOKEN_LOGIN_SERVERS: ${HUGMESH_DOMAIN:-hugmesh.net}=${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}
       APP_MESH_TOKEN_ISSUER_KEY_PATH: /run/secrets/mesh_token_issuer
     volumes:
       - headscale-admin-key:/run/hugmesh-headscale:ro

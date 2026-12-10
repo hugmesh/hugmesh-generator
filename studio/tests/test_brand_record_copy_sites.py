@@ -64,6 +64,7 @@ FULL_ROW = dict(
     go_live="cloudflare-tunnel",
     public_greeter=True,
     app_attributes={"akkoma": {"instance_name": "Ours"}},
+    pages=[{"slug": "about-us", "title": "About us", "html": "<p>Hello</p>"}],
     # per-domain identity-provider settings (2026-10-21)
     idp_settings={"provider": "oidc", "issuer": "https://id.shop.example",
                   "client_id": "shop-app", "jwks": "https://id.shop.example/keys"},
