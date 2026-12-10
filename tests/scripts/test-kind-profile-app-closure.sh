@@ -100,8 +100,6 @@ EXEMPT_KEYS=(
   "03a-harbor.yaml -> 12-cloudflared.yaml"
   "03a-harbor.yaml -> 20-gateway-pki.yaml"
   "03a-harbor.yaml -> 22-gateway-superadmin.yaml"
-  "60-image-builder.yaml -> 00-app-of-apps-waved.yaml"
-  "00-prod-hygiene.yaml -> 00-app-of-apps-waved.yaml"
   "15-kyverno.yaml -> 16-reserved-prefixes-policy.yaml"
 )
 EXEMPT_WHY=(
@@ -109,8 +107,6 @@ EXEMPT_WHY=(
   "PROD-EDGE REASONING, not a dependency: 03a explains why it takes the nginx-internal class by noting that apps/12-cloudflared.yaml (the public tunnel) maps only the apex + api./matrix./mastodon. hosts, so registry.* is never handed to it. cloudflared is not applied on kind and Harbor does not read anything it creates."
   "ANALOGY: 'This mirrors the pki/superadmin gateways (apps/20-gateway-pki.yaml, apps/22-gateway-superadmin.yaml), the platform's existing convention for every other identity/control-plane-tier hostname.' A naming convention, cited to justify a namespace choice. Neither gateway is applied by any kind profile and Harbor consumes nothing from them."
   "ANALOGY: the second half of the pki/superadmin convention cited above."
-  "COMMENT MENTION, not a dependency: 60-image-builder's header cites the prod waved root to explain that its exclude names only itself. kind applies its own curated roots, never 00-app-of-apps-waved, which is the production sync-hook topology."
-  "COMMENT MENTION, not a dependency: 00-prod-hygiene says the PROD waved root wires its hook. kind does not run that root; the hygiene Application applies standalone."
   "REVERSE DIRECTION, not a missing bootstrap: kyverno is the policy ENGINE and 16-reserved-prefixes-policy is one CONSUMER of it. The dependency runs 16 -> 15; 15's header names 16 only to explain why the engine was introduced at all. Kyverno needs nothing from it. Verified live 2026-08-22: kyverno runs Synced/Healthy on the kind cluster serving workload-console-rbac's deploy-provenance ClusterPolicy while 16-reserved-prefixes-policy is not applied there at all. NOTE THE REAL CONSEQUENCE, which this exemption does NOT paper over: the reserved-prefix vanity-collision rule is therefore UNENFORCED on kind. That predates this list gaining kyverno — the profile has never applied 16 — and adding it is a separate decision, because it is another Enforce ClusterPolicy whose blast radius on a local cluster has not been measured."
 )
 
@@ -221,17 +217,9 @@ app_manifest_name() {
 # closure exemptions: an entry that stops matching an applied file FAILS.
 WAIT_EXEMPT_KEYS=(
   "05b-casdoor-domains.yaml"
-  "13-service-catalog.yaml"
-  "13a-optional-services.yaml"
-  "13b-node-storage.yaml"
-  "13c-games-instances.yaml"
 )
 WAIT_EXEMPT_WHY=(
   "NOT an Application: it is an ApplicationSet, so \`kubectl get application casdoor-domains\` never resolves and it cannot appear in a wait list built on that verb. It also ships with ZERO generator list elements, so it produces no child Applications to wait for either — bootstrap-kind.sh applies it ONLY so apply_core_app's sed retargets the GitHub repoURL/targetRevision literals inside its TEMPLATE (the issue-#48 contract). There is nothing here whose failure could be hidden."
-  "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
-  "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
-  "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
-  "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
 )
 wait_exempt_reason() { # <file> -> prints reason, or empty
   local k="$1" i

@@ -245,11 +245,6 @@ spec:
           - id: matrix-wellknown
             uri: https://tuwunel-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /.well-known/matrix/client,/.well-known/matrix/server
-          # Mastodon streaming is a WebSocket: it needs a wss:// route (the https://
-          # route below strips Upgrade). Declared before /api/v1/**.
-          - id: mastodon-streaming
-            uri: wss://akkoma-proxy.{{BRAND}}-backend.svc.cluster.local:4443
-            path: /api/v1/streaming,/api/v1/streaming/**
           - id: mastodon-client-api
             uri: https://akkoma-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /api/v1/**,/api/v2/**
@@ -270,12 +265,6 @@ spec:
             uri: https://{{BRAND}}-federation-api.{{BRAND}}-backend.svc.cluster.local:8080
             filters:
               - SetPath=/api/federation/vanity
-          # Install-state list the host shell reads same-origin (see the primary
-          # table's note): without this route it falls through to the SPA catch-all
-          # and every optional service is greyed out.
-          - id: federation-capabilities
-            uri: https://{{BRAND}}-federation-api.{{BRAND}}-backend.svc.cluster.local:8080
-            path: /api/federation/capabilities
           - id: frontend-host
             uri: http://{{BRAND}}-host-shell.{{BRAND}}-frontend.svc.cluster.local:80
             path: /**

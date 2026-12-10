@@ -613,16 +613,6 @@ spec:
           # why these sit at the front-door root. /.well-known/nodeinfo +
           # /nodeinfo/2.0 are deliberately NOT added: crawler/directory discovery,
           # read by no client login step.
-          # The Mastodon streaming API is a WEBSOCKET (/api/v1/streaming?stream=...).
-          # Spring Cloud Gateway only proxies an Upgrade on a ws:// or wss:// route;
-          # on the https:// route below it strips the hop-by-hop Upgrade/Connection
-          # headers, so Akkoma answered 426 Upgrade Required and clients (the Akkoma
-          # web UI on a phone, native apps) never got a live timeline. DECLARED FIRST:
-          # first matching route wins, and /api/v1/** below would otherwise take it.
-          # The homeserver proxy still demands the gateway's client cert on this hop.
-          - id: mastodon-streaming
-            uri: wss://akkoma-proxy.hugmesh-backend.svc.cluster.local:4443
-            path: /api/v1/streaming,/api/v1/streaming/**
           - id: mastodon-client-api
             uri: https://akkoma-proxy.hugmesh-backend.svc.cluster.local:4443
             path: /api/v1/**,/api/v2/**
@@ -707,21 +697,6 @@ spec:
             uri: https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080
             filters:
               - SetPath=/api/federation/vanity
-          # --- install-state projection the host shell reads to grey-out services ---
-          # GET /api/federation/capabilities is PUBLIC (the gateway's CanonicalSeed
-          # lists it as an FE row with PUBLIC access, and its SecurityConfig
-          # PUBLIC_PATHS permits it). The shell calls it SAME-ORIGIN
-          # (environment.federationApiBase is ''), i.e. THIS gateway, not be-gateway.
-          # Without this route the request fell through to the frontend-host catch-all
-          # below, which answered 200 text/html (the SPA index). The shell cannot
-          # parse that as a capability list, treats every optional service as not
-          # installed, and greys out Mastodon, Matrix, Forum and Games for everyone,
-          # superadmin included, with "not available on this deployment" — while the
-          # services themselves were up. MORE SPECIFIC than the catch-all, so it is
-          # declared before it. Direct hop (like vanity): federation-api permitAll's it.
-          - id: federation-capabilities
-            uri: https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080
-            path: /api/federation/capabilities
           # …then the hugmesh.net Angular host catches everything else
           # (the apex + any path the routes above did not claim).
           - id: frontend-host

@@ -414,12 +414,6 @@ spec:
             # APP_HS_TOKEN_* pair explicitly for exactly this reason.
             - { name: APP_HS_TOKEN_MATRIX_URL,   value: "https://tuwunel-proxy.hugmesh-backend.svc.cluster.local:4443" }
             - { name: APP_HS_TOKEN_MASTODON_URL, value: "https://akkoma-proxy.hugmesh-backend.svc.cluster.local:4443" }
-            # The email the broker gives each minted Mastodon/Akkoma account is
-            # <localpart>@<this domain>. UNSET makes every mint fail closed with a 503
-            # ("mastodon mint refused: app.hs-token.mastodon-email-domain is unset"), so
-            # no signed-in user could reach /bff/user/mastodon/** at all. compose sets
-            # the same variable (tests/stack/compose.local.yaml). KIND_DOMAIN overrides it.
-            - { name: APP_HS_TOKEN_MASTODON_EMAIL_DOMAIN, value: "hugmesh.net" }
             # Outbound mTLS client identity for the homeserver-proxy calls — mirrors
             # the MEDIA_PROXY_* / federation outbound-mTLS pattern: present the in-pod
             # keystore.p12 (this service's cluster-CA cert) + validate the proxy's

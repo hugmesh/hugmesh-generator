@@ -174,20 +174,6 @@ IMAGES=(
   # when Public is turned on (apps/29-federation-api.yaml, with its DB at
   # apps/28-federation-db.yaml).
   "hugmesh-federation-api=${REGISTRY}/hugmesh-federation-api:main=java"
-  # ── The services the KIND_ADDONS rows put on a cluster (bootstrap-kind.sh) ─────
-  # Each row there (mod, wiki, forum, remote-fragment, mesh, ...) deploys an
-  # Application whose image has to exist on the node. Before these were listed here
-  # the only way to get them was to retag the Docker lane's images by hand, which a
-  # clean `make kind-images` could never reproduce.
-  "hugmesh-mod-bff-api=${REGISTRY}/hugmesh-mod-bff-api:main=java"
-  "hugmesh-mod-ui=${REGISTRY}/hugmesh-mod-ui:main="
-  "hugmesh-wiki-bff-api=${REGISTRY}/hugmesh-wiki-bff-api:main=java"
-  "hugmesh-wiki-ui=${REGISTRY}/hugmesh-wiki-ui:main="
-  "hugmesh-forum-bff-api=${REGISTRY}/hugmesh-forum-bff-api:main=java"
-  "hugmesh-forum-ui=${REGISTRY}/hugmesh-forum-ui:main="
-  "hugmesh-remote-fragment=${REGISTRY}/hugmesh-remote-fragment:main=java"
-  "hugmesh-mesh-bff-api=${REGISTRY}/hugmesh-mesh-bff-api:main=java"
-  "hugmesh-character-forge-bff-api=${REGISTRY}/hugmesh-character-forge-bff-api:main=java"
 )
 
 # ONLY=<repo>[,<repo>...] — rebuild a SUBSET instead of all of them.

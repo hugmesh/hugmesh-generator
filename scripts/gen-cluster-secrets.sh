@@ -509,9 +509,7 @@ BFF_INTERNAL_TOKEN="$(openssl rand -hex 32)"
 # phpbb-db-app-auth ExternalSecrets resolve them.
 PHPBB_DB_PASSWORD="$(openssl rand -base64 24)"
 PHPBB_DB_APP_PASSWORD="$(openssl rand -base64 24)"
-# phpBB rejects an admin password over 30 characters (headless install: "The password
-# you entered is too long. The maximum length is 30"); base64 of 24 bytes is 32.
-PHPBB_ADMIN_PASSWORD="$(rand_urlsafe 18)"
+PHPBB_ADMIN_PASSWORD="$(openssl rand -base64 24)"
 
 # Headwind MDM (self-hosted Android device-management server, DEFAULT-OFF
 # optional-service, ns hugmesh-pki). headwind-db OWNER role `headwind` —
@@ -1136,9 +1134,6 @@ data = {
             "clientId": "app-admin-bff",
             "clientSecret": app_secrets["admin-bff"],
         },
-        # casdoor-app-secrets: the akkoma/tuwunel admin-sync and domainlock Jobs (ns
-        # hugmesh-backend) read Casdoor role membership with these OAuth2 credentials.
-        "casdoor-app-secrets": app_secrets,
         # bff-internal-token: shared back-channel auth token (INTERNAL_TOKEN).
         # Mounted in BOTH hugmesh-backend (user-bff) and hugmesh-frontend
         # (fe-gateway); the frontend entry is added below.

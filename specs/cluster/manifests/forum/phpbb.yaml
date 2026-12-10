@@ -273,13 +273,10 @@ spec:
             httpGet: { path: /api/v1/hugmesh/health, port: http }
             initialDelaySeconds: 30
             periodSeconds: 15
-            timeoutSeconds: 5     # the 1s default fails under CPU contention (kind shares one node)
           livenessProbe:
             httpGet: { path: /api/v1/hugmesh/health, port: http }
             initialDelaySeconds: 60
             periodSeconds: 20
-            timeoutSeconds: 5     # a 1s probe timeout got a healthy Apache SIGWINCH-killed every ~2 min under load
-            failureThreshold: 6
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 768Mi }

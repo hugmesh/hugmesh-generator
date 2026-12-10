@@ -59,14 +59,12 @@ Feature: Only a per-platform ACCESS role reaches the Matrix or Mastodon backend
     Given I am signed in as the persona for this scenario
     Then the Matrix hsproxy refuses me the homeserver backend
 
-    # Only personas the seed gives NO social role. alice/bob/dragoneer and the other
-    # shell-roster handles are NOT here: tests/e2e-extra-personas.sh grants them
-    # ROLE_MATRIX and ROLE_MASTODON on purpose (the ad-hoc UI suites sign in as them to
-    # use chat and the timeline), so the wall correctly lets them through. Listing
-    # them as "refused" made this scenario fail on every freshly seeded stack.
     Examples:
       | role            |
       | e2e-user        |
+      | alice@gmail.com |
+      | bob@gmail.com   |
+      | dragoneer       |
 
   Scenario Outline: <role> reaches the Mastodon backend through the hsproxy @role:<role> @service:akkoma @layer:bff
     Given I am signed in as the persona for this scenario
@@ -81,8 +79,8 @@ Feature: Only a per-platform ACCESS role reaches the Matrix or Mastodon backend
     Given I am signed in as the persona for this scenario
     Then the Mastodon hsproxy refuses me the homeserver backend
 
-    # Same rule as the Matrix table above: only a persona the seed leaves without
-    # ROLE_MASTODON belongs here.
     Examples:
       | role            |
       | e2e-user        |
+      | alice@gmail.com |
+      | dragoneer       |
