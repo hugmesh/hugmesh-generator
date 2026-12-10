@@ -1,0 +1,4 @@
+# gnome-base/librsvg-2.62.4 (~arm64) fails the ROOT cross build: the gdk-pixbuf loader crate links -lrsvg-2
+# before the meson build dir has it ("cannot find -lrsvg-2", measured rpi-desktop 2026-12-09). 2.62.3 is
+# stable on arm64 and not affected; drop this once a newer librsvg cross-builds.
+>=gnome-base/librsvg-2.62.4

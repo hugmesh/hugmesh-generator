@@ -34,6 +34,34 @@ property of the images.
 | 10 | `scripts/gen-provision-keys.sh`, `sshd_config.d/hardened.conf` | SSH host/user keys + KEX | **Ed25519** keys, `curve25519-sha256` KEX | Ed25519 keys unchanged; KEX gains **`sntrup761x25519-sha512`** (additive; classical `curve25519-sha256[@libssh.org]` kept as fallback) | **Yes** | IMPLEMENTED 2026-07-15 and verified (see the "PQC SSH key exchange" entry). `gen-provision-keys.sh` sets no client-side `KexAlgorithms` list, so it needs no change. |
 | 11 | `specs/etc/kubernetes/kubelet-config.yaml` | kubelet TLS cipher suites | ECDHE + AES-GCM (incl. SHA384) | unchanged | No (classical) | Already AEAD and forward-secret. Tightening to TLS 1.3 only is tracked with the apiserver TLS posture. |
 | 12 | `scripts/gen-provision-keys.sh` (KEYS-USB `users.json` hashes), `build-*-stage4.sh` `--local-pass`, shared `scripts/_passhash-lib.sh` | **/etc/shadow password KDF** on the baked images (the offline-crack surface of a stolen device or image) | `openssl passwd -6` (SHA-512 crypt, `$6$` — CPU-only) | **yescrypt (`$y$`, memory-hard, libxcrypt default cost)** via shared `ph_crypt_hash`, generated with python3+ctypes against the host libcrypt and **round-trip self-verified before use**; falls back to `$6$` (`openssl passwd -6 -stdin`) on hosts whose libcrypt lacks yescrypt, the same idiom as row 3's `FP_HASH` | n/a (KDF) | IMPLEMENTED 2026-07-16, verified end to end (see the "/etc/shadow password KDF" entry). Consumers take the hash VERBATIM (`chpasswd -e` in `specs/etc/keys-provision/provision.sh` and `specs/etc/local.d/01-firstboot.start.tmpl`), and `provision.sh` already listed `$y$` as an accepted `device_password_hash` format, so no image-side change was needed. |
+| 13 | `tests/stack/tls-front/default.conf`, `tests/stack/compose.local.yaml` | Local-stack HTTPS front door key exchange | nginx default groups (classical) | **`ssl_ecdh_curve X25519MLKEM768:X25519:secp384r1`** on all three server blocks; front image `nginx:1.29-alpine` (OpenSSL 3.5) | **Yes (hybrid KEM)** | Measured 2026-12-09: nginx 1.29 negotiates `X25519MLKEM768` with an `openssl s_client -groups X25519MLKEM768` client and falls back to X25519 / secp384r1 for classical clients; nginx 1.27 (OpenSSL 3.3) REFUSES TO START on the directive, so the image bump and the directive travel together (pinned by `studio/tests/test_tls_front_pq.py`). Certificates stay classical (see the followup on PQC signatures). |
+
+## Post-quantum inventory, 2026-12-09 (every classical primitive found, and its status)
+
+Two threats, two urgencies. **Key exchange** is exposed to "harvest now, decrypt later", so a
+hybrid KEM (X25519 + ML-KEM) matters first. **Signatures and certificates** can only be forged once
+a quantum computer exists, so they move when verifiers support it. A 256-bit symmetric key
+(AES-256-GCM, SHA-384/512, SHA3) keeps >= 128-bit strength against Grover and needs no change; the
+"4096-bit" figures in the rows above apply to RSA, which is classical either way.
+
+| Where | Primitive | Status | Blocker / next step |
+|---|---|---|---|
+| Local-stack HTTPS front door | TLS 1.3 key exchange | **Hybrid X25519MLKEM768 first** (row 13) | none |
+| Gateway (Java) | TLS key exchange | Gated (`keystore.pqcGroups`) | JDK registering the hybrid group (row 7) |
+| In-cluster nginx (akkoma, tuwunel, games-portal, edge-ai) | TLS key exchange | classical (default groups) | image bump to nginx >= 1.29 per manifest, then `ssl_ecdh_curve`; an older OpenSSL refuses to start on the directive, so image and directive must move together |
+| SSH (sshd) | key exchange | **Hybrid sntrup761x25519-sha512** (row 10) | none |
+| SSH host / user keys | Ed25519 signatures | classical | OpenSSH ML-DSA support not released |
+| Cluster / Vault PKI certificates | RSA-4096 / ECDSA P-384, SHA-384 | classical, strong today | PQC certificate signatures (ML-DSA) need JDK, Vault and client support |
+| Let's Encrypt / public certificates | RSA / ECDSA | classical | CAs issue no PQC certificates yet |
+| Device registry + mesh-trust provenance | detached Ed25519 signatures (`registry-pub.ed25519`, `foreign-provenance-pub.ed25519`) | classical | candidate for a hybrid Ed25519 + ML-DSA-87 detached signature (OpenSSL 3.5 can verify ML-DSA); needs the BFF signer and every verifier script changed together |
+| WireGuard / Tailscale / headscale | Curve25519 handshake | classical | no PQ in headscale/Tailscale; Rosenpass is the only deployed PQ layer for WireGuard |
+| Tor onion services | Ed25519 v3 | classical | protocol-level, outside this repo |
+| Android auditor release key | ECDSA P-256 | classical | Android signing has no PQC scheme |
+| Studio encrypted mesh export | AES-256-GCM, scrypt, **ML-KEM-1024** | **post-quantum** | none (python-cryptography >= 47) |
+
+New code in this repo uses ML-KEM-1024 / AES-256-GCM / SHA-384+ by default; a classical-only
+primitive is added only where the verifier cannot yet accept anything else, and is listed above.
+
 
 ## Centralised knobs (crypto agility)
 

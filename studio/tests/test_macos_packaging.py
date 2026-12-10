@@ -443,3 +443,15 @@ def test_the_self_check_report_cli(tmp_path, capsys):
     assert checker.main(["--self-check-report", str(path)]) == 1
     with pytest.raises(SystemExit):
         checker.main([])                                 # neither an app nor a report
+
+
+def test_the_bundle_seed_self_check_runs_outside_any_checkout():
+    """A checkout in the working directory outranks the bundle's own generator copy, so a
+    self-check run from the repository can never prove the .dmg carries its seed (the
+    0.6.1-beta.2 release left both .dmg files unproven by exactly that)."""
+    code = _code(SCRIPT)
+    smoke = code[code.index("phase_smoke()"):code.index("phase_gui()")]
+    line = [ln for ln in smoke.splitlines() if "self-check-seed" in ln and "--self-check" in ln]
+    assert line, "the bundle-seed self-check is gone"
+    assert line[0].lstrip().startswith('(cd "$SMOKE_HOME" &&'), line[0]
+    assert "--generator-dir" not in line[0]

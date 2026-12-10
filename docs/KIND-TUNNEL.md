@@ -56,3 +56,13 @@ Only one lane should be a hostname's origin at a time: pointing the route at the
 takes it off the Docker lane's `https-front`.
 
 Guard: `make kind-tunnel-check` (`tests/scripts/test-kind-tunnel.sh`, offline, stubbed docker/curl).
+
+## Put the Anubis gate in front first
+
+`make kind-tunnel` publishes the kind lane's door to the internet. The Docker and QEMU lanes put the Anubis
+proof-of-work gate in front of their public door (`ANUBIS=1`, the prod default); the kind lane's SSO slice does not
+install it. Run `make kind-anubis` BEFORE `make kind-tunnel`: it applies the generator's own Anubis manifest with its
+target set to the per-domain look door and sends every domain Ingress through it. `make kind-anubis-status` fails
+(exit 2) when a browser-looking request to the door is answered without the challenge. The shipped policy lets
+`/login`, `/bff/login` and the health paths through, so API sign-in keeps working. `make kind-anubis-down` undoes it.
+

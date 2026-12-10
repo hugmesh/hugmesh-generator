@@ -748,7 +748,7 @@ services:
   hugmesh-https-front:
     restart: unless-stopped
     <<: *amd64
-    image: nginx:1.27-alpine
+    image: nginx:1.29-alpine
     volumes:
       - ./tls-front/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./.tls-front:/etc/hugmesh-tls:ro
