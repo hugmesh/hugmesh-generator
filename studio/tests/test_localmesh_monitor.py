@@ -875,6 +875,29 @@ def test_a_scaling_table_with_nothing_connected_refuses_instead_of_doing_nothing
         qapp.processEvents()
 
 
+def test_has_receiver_answers_under_the_binding_in_use(qapp):
+    """The probe behind the refusal above must ANSWER, not fall into its fail-open
+    branch. PySide6's ``QObject.receivers`` refuses a SignalInstance (TypeError), and
+    PySide6 is the binding every Studio package ships, so a probe that only tried
+    ``receivers`` said "wired" for every mount and the refusal was dead there."""
+    w = mw.MeshMonitorWidget(scaling=True)
+    try:
+        assert mw.has_receiver(w, w.scale_requested) is False
+        assert mw.has_receiver(w, w.domain_action_requested) is False
+
+        def sink(key, n):
+            pass
+        w.scale_requested.connect(sink)
+        assert mw.has_receiver(w, w.scale_requested) is True
+        # one signal's receiver is not another's
+        assert mw.has_receiver(w, w.domain_action_requested) is False
+        w.scale_requested.disconnect(sink)
+        assert mw.has_receiver(w, w.scale_requested) is False
+    finally:
+        w.deleteLater()
+        qapp.processEvents()
+
+
 # ── which object a press actually touches ──────────────────────────────────────────
 
 def test_the_scale_target_is_the_deployment_never_the_replicaset():
@@ -1492,8 +1515,8 @@ def test_the_pages_own_monitor_mounts_the_replicas_column_and_wires_it(qapp, pag
     _settle(qapp, page)
     cell = page.monitor.scale_cell("kind/hugmesh/gw-1")
     assert cell is not None, "the page did not paint a Replicas strip for a scalable row"
-    # a receiver exists (the same protected-method probe the widget's _apply uses)
-    assert page.monitor.receivers(page.monitor.scale_requested) >= 1
+    # a receiver exists (the same probe the widget's _apply uses, under either binding)
+    assert mw.has_receiver(page.monitor, page.monitor.scale_requested)
     # …and pressing Apply with a target that differs never lands on the NO_SINK line
     cell.plus.click()
     cell.apply.click()

@@ -325,8 +325,8 @@ def _wait(qapp, pred, timeout_s=8.0):
 
 def test_the_page_wires_both_signals(page):
     mon = page.monitor
-    assert mon.receivers(mon.domain_action_requested) > 0
-    assert mon.receivers(mon.onion_open_requested) > 0
+    assert mw.has_receiver(mon, mon.domain_action_requested)
+    assert mw.has_receiver(mon, mon.onion_open_requested)
 
 
 def test_the_page_runs_a_domain_action_off_thread_and_shows_its_answer(
