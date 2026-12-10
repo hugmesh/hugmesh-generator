@@ -3669,10 +3669,6 @@ bake_host_firewall() {
     chmod +x "${SYSROOT}/usr/sbin/hugmesh-go-live-cli"
     cp "${SHARED_SPECS}/usr/sbin/hugmesh-go-live-menu"         "${SYSROOT}/usr/sbin/hugmesh-go-live-menu"
     chmod +x "${SYSROOT}/usr/sbin/hugmesh-go-live-menu"
-    # The on-node mesh console (#1200): every node of this mesh, and ssh to one, from the
-    # node's own provisioning (no Studio session folder).
-    cp "${SHARED_SPECS}/usr/sbin/hugmesh-mesh-menu"            "${SYSROOT}/usr/sbin/hugmesh-mesh-menu"
-    chmod +x "${SYSROOT}/usr/sbin/hugmesh-mesh-menu"
     cp "${SHARED_SPECS}/usr/lib/hugmesh/go-live-providers.sh"  "${SYSROOT}/usr/lib/hugmesh/go-live-providers.sh"
     # ── Cloud-deploy wizard: go-live's SIBLING driver+registry (plan/apply/status/
     #    destroy of a PACKAGED x86 image onto aws-ec2/azure-image/openshift-cnv/
