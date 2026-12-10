@@ -1218,7 +1218,8 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # ci-gates unit: +1 gated, +1 total — tests/scripts/test-catalog-internal-consistency.sh
 # (shell-suites.yml alpine job, orphan-guards-verify). PREMERGE_UNGATED untouched.
 # MEASURED with GUARD_PREMERGE=0 on origin/main 32251755 plus this change: 280 of 323.
-PREMERGE_BASELINE="${GUARD_PREMERGE:-280}"
+# Integration batch-20261210b: MEASURED with GUARD_PREMERGE=0 on the combined tree: 303 of 346.
+PREMERGE_BASELINE="${GUARD_PREMERGE:-303}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
