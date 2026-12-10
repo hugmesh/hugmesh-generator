@@ -33,7 +33,16 @@ data:
     config :pleroma, :instance,
       name: "HugMesh",
       email: System.get_env("AKKOMA_ADMIN_EMAIL", "admin@hugmesh.net"),
-      registrations_open: false
+      # ON at the homeserver for the same reason as tuwunel: the BFF brokers create each
+      # user's account through POST /api/v1/accounts. Closed, every mint fails. The only
+      # door is akkoma-proxy, which refuses the sign-up endpoints unless the caller's
+      # client certificate is a BFF's.
+      registrations_open: true
+    # Sign-up is machine-to-machine here (the BFF brokers, behind the proxy's
+    # client-certificate gate), so the human CAPTCHA that Akkoma enables by default
+    # ("Invalid CAPTCHA (Missing parameter: captcha_solution)") can only ever refuse
+    # the broker. The protection against abuse is the proxy gate, not a CAPTCHA.
+    config :pleroma, Pleroma.Captcha, enabled: false
     # Uploads base_url. REQUIRED: without it `pleroma start` raises "No base_url
     # set for uploads" (Pleroma.Config.DeprecationWarnings.check_uploader_base_url_set)
     # and exits, so the pod crash-loops. images/akkoma/smoke-test.sh boots THIS
@@ -147,6 +156,22 @@ data:
     events { worker_connections 1024; }
     http {
       access_log off;
+      # Who is calling: 1 when the verified client certificate is a BFF's (a brand
+      # prefix, then user-bff-api or admin-bff-api, in the backend namespace), else 0.
+      # The gateways (fe/be) carry their own certificates and never match.
+      map $ssl_client_s_dn $hs_caller_is_bff {
+        default 0;
+        "~*CN=[a-z0-9]+-(user|admin)-bff-api\.hugmesh-backend\.svc\.cluster\.local" 1;
+      }
+      # Sign-up is the one thing only a BFF may do. The public front door routes
+      # /api/v1/** here through the gateway certificate, so without this anyone on the
+      # internet could create an account (registrations_open is true above).
+      map "$request_method:$uri:$hs_caller_is_bff" $hs_register_denied {
+        default 0;
+        "POST:/api/v1/accounts:0" 1;
+        "POST:/api/account/register:0" 1;
+        "POST:/api/v1/pleroma/accounts/register:0" 1;
+      }
       server {
         listen 4443 ssl;
         # Server identity (Vault-PKI/ESO akkoma-proxy-mtls).
@@ -159,6 +184,7 @@ data:
         ssl_protocols TLSv1.2 TLSv1.3;
         # Forward verified traffic to akkoma in the same pod (localhost:4000).
         location / {
+          if ($hs_register_denied) { return 403; }
           proxy_pass http://127.0.0.1:4000;
           proxy_set_header Host              $host;
           proxy_set_header X-Real-IP         $remote_addr;
