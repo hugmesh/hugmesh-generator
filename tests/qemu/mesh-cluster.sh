@@ -84,6 +84,11 @@ WORKER_ROLE="backend"          # image role for the two joining nodes
 IMG=""                         # ONE golden .img for all three nodes (optional)
 CP_IMG=""                      # per-kind golden overrides (optional)
 WORKER_IMG=""
+# Mixed-architecture clusters: one launcher per node. Default is the landed all-x86
+# behaviour (launch-x86.sh x3), byte-identical when --arches/--roles are not given.
+ARCHES=(x86 x86 x86)           # per node: x86 -> launch-x86.sh, pi -> launch-pi.sh
+ROLES=("" "" "")               # per node image role; empty = --cp-role / --worker-role
+PI_WORK_DIR=""                 # artifact dir for the Pi nodes (default: -w); Pi and x86 builds live apart
 MEM=""                         # empty = launcher default
 SMP=""
 MESH_NET="239.118.72.1:47301"  # shared UDP-mcast L2 every node joins (--mesh-net SPEC)
@@ -121,6 +126,13 @@ Usage: $0 [OPTIONS]
   -w, --work-dir D   artifact dir the launcher autodetects .imgs from
       --cp-role R    control-plane image role. Default: ${CP_ROLE}
       --worker-role R  joining nodes' image role. Default: ${WORKER_ROLE}
+      --arches A,B,C  per-node architecture, x86 or pi (default x86,x86,x86). A Pi
+                     node boots through launch-pi.sh (qemu-system-aarch64, TCG: slow).
+      --roles R,R,R  per-node image role (overrides --cp-role/--worker-role), e.g.
+                     pki,backend,backend-gpu for a Pi control plane + a Pi worker + an
+                     x86 GPU/AI worker. Empty entries keep the default.
+      --pi-work-dir D  artifact dir the Pi nodes autodetect their .img from
+                     (default: --work-dir)
       --img FILE     ONE golden .img for all three nodes (skips autodetect)
       --cp-img FILE / --worker-img FILE   per-kind golden overrides
       --run-dir D    per-run artifact dir. Default: ${REPO_DIR}/out/qemu-runs/mesh/<ts>
@@ -156,6 +168,9 @@ while [[ $# -gt 0 ]]; do
         --cp-role)        CP_ROLE="$2"; shift 2 ;;
         --worker-role)    WORKER_ROLE="$2"; shift 2 ;;
         --img)            IMG="$2"; shift 2 ;;
+        --arches)         IFS=, read -r -a ARCHES <<<"$2"; shift 2 ;;
+        --roles)          IFS=, read -r -a ROLES <<<"$2"; shift 2 ;;
+        --pi-work-dir)    PI_WORK_DIR="$2"; shift 2 ;;
         --cp-img)         CP_IMG="$2"; shift 2 ;;
         --worker-img)     WORKER_IMG="$2"; shift 2 ;;
         --run-dir)        RUN_DIR="$2"; shift 2 ;;
@@ -224,7 +239,10 @@ skip_out() {
 # --mesh-id derivation (52:54:00:6d:65:NN) and the nmconnection profiles bind
 # the static IPs to exactly these MACs, so IP identity survives NIC reordering.
 NODE_KIND=(cp worker worker)
-node_role()     { [ "$1" -eq 1 ] && echo "${CP_ROLE}" || echo "${WORKER_ROLE}"; }
+node_role()     { if [ -n "${ROLES[$(( $1 - 1 ))]:-}" ]; then echo "${ROLES[$(( $1 - 1 ))]}"
+                  elif [ "$1" -eq 1 ]; then echo "${CP_ROLE}"; else echo "${WORKER_ROLE}"; fi; }
+node_arch()     { echo "${ARCHES[$(( $1 - 1 ))]:-x86}"; }
+node_launcher() { case "$(node_arch "$1")" in pi) echo launch-pi.sh ;; *) echo launch-x86.sh ;; esac; }
 node_img()      { if [ "$1" -eq 1 ]; then echo "${CP_IMG:-${IMG}}"; else echo "${WORKER_IMG:-${IMG}}"; fi; }
 node_hostname() { if [ "$1" -eq 1 ]; then echo "hugmesh-mesh-cp"; else echo "hugmesh-mesh-w$1"; fi; }
 node_dir()      { echo "${RUN_DIR}/node$1-${NODE_KIND[$(( $1 - 1 ))]}"; }
@@ -287,6 +305,13 @@ load_identities() { # <file>
 }
 [ -z "${IDENTITIES}" ] || load_identities "${IDENTITIES}"
 
+# The per-node lists must describe exactly the three nodes this driver boots.
+[ "${#ARCHES[@]}" -eq 3 ] || die "--arches needs exactly 3 entries (x86 or pi each), got ${#ARCHES[@]}"
+for _a in "${ARCHES[@]}"; do
+    case "${_a}" in x86|pi) ;; *) die "--arches: '${_a}' is not x86 or pi" ;; esac
+done
+[ "${#ROLES[@]}" -le 3 ] || die "--roles takes at most 3 entries, got ${#ROLES[@]}"
+
 CP_IP=""        # resolved below once (node_ip 1)
 CP_IP="$(node_ip 1)"
 
@@ -305,8 +330,8 @@ if ${DRY_RUN}; then
             "$(node_mac "${i}")" "$(node_ip "${i}")" \
             "$(node_ssh_port "${i}")" "$((UI_BASE + i))" "$((HTTP_BASE + i))" \
             "$((API_BASE + i))" "$((HS_BASE + i))"
-        printf '       launch-x86.sh -r %s --mesh-net %s --mesh-mac %s --keys-img <node%d>/keys.img --run-dir <node%d>/launch\n' \
-            "$(node_role "${i}")" "${MESH_NET}" "$(node_mac "${i}")" "${i}" "${i}"
+        printf '       %s -r %s --mesh-net %s --mesh-mac %s --keys-img <node%d>/keys.img --run-dir <node%d>/launch\n' \
+            "$(node_launcher "${i}")" "$(node_role "${i}")" "${MESH_NET}" "$(node_mac "${i}")" "${i}" "${i}"
     done
     echo "markers: cp='Running kubeadm init' -> 'First control plane initialised' -> '=== keys-provision complete ==='"
     echo "         workers='Joined cluster (' (fail: 'kubeadm join failed against')"
@@ -328,9 +353,20 @@ if [ "${HUGMESH_QEMU_MESH:-}" != "1" ]; then
 fi
 # The stub-launcher seam (MESH_LAUNCH_CMD) replaces qemu for the hermetic
 # wiring test, so the real qemu binary is only required on the genuine boot path.
-if [ -z "${MESH_LAUNCH_CMD:-}" ] && ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+# Each node's architecture needs its own emulator: x86 rows qemu-system-x86_64, Pi
+# rows qemu-system-aarch64. The first missing one is the one named.
+need_qemu=""
+for _a in "${ARCHES[@]}"; do
+    case "${_a}" in
+        pi)  command -v qemu-system-aarch64 >/dev/null 2>&1 || need_qemu="qemu-system-aarch64" ;;
+        x86) command -v qemu-system-x86_64  >/dev/null 2>&1 || need_qemu="qemu-system-x86_64" ;;
+        *)   die "--arches: '${_a}' is not x86 or pi" ;;
+    esac
+    [ -z "${need_qemu}" ] || break
+done
+if [ -z "${MESH_LAUNCH_CMD:-}" ] && [ -n "${need_qemu}" ]; then
     skip_out no-qemu \
-        "qemu-system-x86_64 is not on PATH, so the boot path cannot run on this host even though HUGMESH_QEMU_MESH=1 asked for it. NOTHING WAS BOOTED OR ASSERTED."
+        "${need_qemu} is not on PATH, so the boot path cannot run on this host even though HUGMESH_QEMU_MESH=1 asked for it. NOTHING WAS BOOTED OR ASSERTED."
     exit 0    # DECLARED POLICY (see the GATING block in the header) — a skip is not a failure.
 fi
 command -v openssl >/dev/null 2>&1 || die "missing openssl (needed to mint the offline cluster CA)"
@@ -543,13 +579,17 @@ launch_node() { # <idx>
         --timeout "${TIMEOUT}"
     )
     [ -n "${img}" ]      && args+=(--img "${img}")
-    [ -n "${WORK_DIR}" ] && args+=(-w "${WORK_DIR}")
+    if [ "$(node_arch "${idx}")" = pi ] && [ -n "${PI_WORK_DIR}" ]; then
+        args+=(-w "${PI_WORK_DIR}")
+    elif [ -n "${WORK_DIR}" ]; then
+        args+=(-w "${WORK_DIR}")
+    fi
     [ -n "${MEM}" ]      && args+=(--mem "${MEM}")
     [ -n "${SMP}" ]      && args+=(--smp "${SMP}")
     if [ -n "${MESH_LAUNCH_CMD:-}" ]; then
         ${MESH_LAUNCH_CMD} -r "${role}" "${args[@]}"
     else
-        bash "${SCRIPT_DIR}/launch-x86.sh" -r "${role}" "${args[@]}"
+        bash "${SCRIPT_DIR}/$(node_launcher "${idx}")" -r "${role}" "${args[@]}"
     fi
 }
 
