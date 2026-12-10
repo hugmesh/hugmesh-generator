@@ -557,3 +557,71 @@ def test_the_fallback_emission_rule_when_argv_cannot_be_built():
     assert _path_emitted("grub_theme", arm, None) is False
     assert _path_emitted("brand_profile", arm, None) is True
     assert _path_emitted("keyzip", arm, set()) is True
+
+
+# ── #911: the argv gate is pinned; a path with a colon is mounted, not split ────────────
+def test_the_argv_gate_decides_when_the_argv_can_be_built(tmp_path):
+    """The emitted-field gate reads the real argv; the platform-table fallback is only for
+    a config whose argv cannot be built. They disagree on a stale ``unaffiliated`` flag
+    riding an ARM config (the flag is x86-only in emission, so ``--config`` IS emitted):
+    the fallback would skip the brand profile, and the container would be handed a host
+    path it cannot see ("config file not found"). A gate that always answered "cannot
+    tell" passed the whole suite before this test (#911)."""
+    from hugmesh_studio.core.build_driver import _emitted_path_fields, _path_emitted
+    prof = tmp_path / "acme.conf"
+    prof.write_text('BRAND="acme"\n')
+    cfg = ImageConfig(platform="rpi5", role="backend", mode="mesh", env="test")
+    cfg.unaffiliated = True                                   # stale, from an x86 config
+    cfg.brand_profile = str(prof)
+    assert f"--config {prof}" in " ".join(cfg.to_cli_args())
+    emitted = _emitted_path_fields(cfg)
+    assert emitted is not None and "brand_profile" in emitted
+    assert _path_emitted("brand_profile", cfg, None) is False   # what the fallback says
+    cmd = _driver().command(cfg, backend="docker")
+    mounts = [a for a in cmd if a.startswith(f"{prof}:")]
+    assert len(mounts) == 1 and mounts[0].endswith("/acme.conf:ro"), mounts
+    assert str(prof) not in _inner(cmd)
+
+
+def _mount_fields(arg: str) -> dict[str, str]:
+    """A ``--mount`` value read the way docker reads it (CSV, then key=value)."""
+    import csv
+    row = next(csv.reader([arg]))
+    return dict(f.split("=", 1) if "=" in f else (f, "") for f in row)
+
+
+def test_an_outside_path_with_a_colon_is_mounted_with_mount_not_split_by_v(tmp_path):
+    """``-v /data/a:b/acme.conf:/assets/..:ro`` is three-plus fields; docker would bind the
+    wrong source. The colon path rides ``--mount`` with the exact source (#911)."""
+    d = tmp_path / "brands:2026"
+    d.mkdir()
+    prof = d / "acme.conf"
+    prof.write_text('BRAND="acme"\n')
+    cfg = ImageConfig(platform="rpi5", role="backend", mode="mesh", env="test")
+    cfg.brand_profile = str(prof)
+    cmd = _driver().command(cfg, backend="docker")
+    assert not any(a.startswith(f"{prof}:") for a in cmd), "a colon path still rides -v"
+    k = cmd.index("--mount")
+    f = _mount_fields(cmd[k + 1])
+    assert f["type"] == "bind" and "readonly" in f, f
+    assert f["source"] == os.path.realpath(prof), f
+    assert f["target"].startswith("/assets/") and f["target"].endswith("/acme.conf"), f
+    assert f"--config {f['target']}" in _inner(cmd)
+
+
+def test_bind_ro_quotes_commas_and_quotes_and_keeps_v_for_every_plain_path():
+    bind = BuildDriver._bind_ro
+    # unchanged spelling for every path without a stray colon (every golden argv)
+    assert bind("/home/a/theme", "/assets/3/theme") == ["-v", "/home/a/theme:/assets/3/theme:ro"]
+    assert bind("/home/a,b/x", "/assets/1/x") == ["-v", "/home/a,b/x:/assets/1/x:ro"]
+    # a Windows drive prefix is not a stray colon
+    assert bind("C:\\Users\\a\\x.conf", "/assets/0/x.conf")[0] == "-v"
+    assert bind("D:/brands/x.conf", "/assets/0/x.conf")[0] == "-v"
+    # a colon anywhere else, in the source or in the container path
+    a = bind("/data/a:b,c\"d/x.conf", "/assets/5/x.conf")
+    assert a[0] == "--mount"
+    f = _mount_fields(a[1])
+    assert f["source"] == "/data/a:b,c\"d/x.conf" and f["target"] == "/assets/5/x.conf", f
+    a = bind("/data/x:y.conf", "/assets/5/x:y.conf")
+    assert a[0] == "--mount" and _mount_fields(a[1])["target"] == "/assets/5/x:y.conf"
+    assert bind("C:\\data\\x:y.conf", "/assets/5/x.conf")[0] == "--mount"
