@@ -2402,8 +2402,9 @@ STACK_ANUBIS_FRONT_FLAGS := $(if $(strip $(ANUBIS)),-f $(STACK_ANUBIS_FRONT_COMP
 STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)
 COMPOSE_CMD   ?= docker compose
 # ── private-maven cold-build wiring (see tests/stack/m2-bootstrap.sh) ──
-# Four Java services (admin/user/mod-bff, federation-api) resolve org-PRIVATE
-# systems.hugmesh:* maven artifacts at image-build time. `make
+# The Java services (every *-bff-api, federation-api, hugmesh-api and the gateway
+# trio; tests/stack/compose.m2-local.yaml lists them) resolve org-PRIVATE
+# net.hugmesh:* maven artifacts at image-build time. `make
 # stack-m2-bootstrap` builds those artifacts FROM SOURCE into a persistent
 # cache and serves them from a local registry container, writing
 # $(STACK_M2_ENV) (gitignored). Whenever that env file exists, every
@@ -2510,7 +2511,7 @@ stack-clone: ## clone/update all hugmesh repos into ./.stack-src (idempotent; ST
 stack-mastodon-env: ## generate or self-heal the Mastodon env file (idempotent; never clobbers set keys)
 	@bash tests/stack/gen-mastodon-env.sh
 
-stack-m2-bootstrap: ## COLD-BUILD prereq: build the private systems.hugmesh maven artifacts FROM SOURCE + serve them from a local registry container
+stack-m2-bootstrap: ## COLD-BUILD prereq: build the private net.hugmesh maven artifacts FROM SOURCE + serve them from a local registry container
 	bash tests/stack/m2-bootstrap.sh
 
 # Idempotent: mints only when the leaf is absent, so an existing CA (one the
