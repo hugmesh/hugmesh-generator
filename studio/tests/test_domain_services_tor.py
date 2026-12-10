@@ -885,10 +885,6 @@ def _sandbox(tmp_path, domains, map_dir=True):
          'if [ -d "$last" ]; then e=exists; else e=missing; fi\n'
          'echo "$* [$e]" >> "$STUB_CHOWN"\n'
          "exit 0\n")
-    # The entrypoint resolves upstream names before tor starts (tor 0.4.9 takes
-    # addresses only). This resolver echoes the name back, so the torrc keeps the
-    # names these assertions spell; tests/stack/tor_flip_wiring.py proves the real one.
-    _exe(tmp_path / "bin" / "resolve", '#!/bin/sh\necho "$1"\n')
     # A SLOW cp for the per-domain readouts only: if the primary were published
     # before them, the moment it appears would find them missing — deterministically,
     # not by a millisecond race.
@@ -907,7 +903,6 @@ def _sandbox(tmp_path, domains, map_dir=True):
         "HUGMESH_TOR_TORRC": str(tmp_path / "torrc"),
         "HUGMESH_TOR_BIN": str(tmp_path / "bin" / "tor"),
         "HUGMESH_TOR_MAP_DIR": str(tmp_path / "map"),
-        "HUGMESH_TOR_RESOLVER": str(tmp_path / "bin" / "resolve"),
         "STUB_OUT": str(tmp_path / "out"), "STUB_MAP": str(tmp_path / "map"),
         "STUB_SEEN": str(tmp_path / "seen"),
         "STUB_CHOWN": str(tmp_path / "chown.log"),

@@ -56,30 +56,8 @@
 # Paths a test can point elsewhere (tests/stack/tor_flip_wiring.py and
 # studio/tests/test_domain_services_tor.py run this script against a stub tor):
 # HUGMESH_TOR_DATA_DIR, HUGMESH_TOR_OUT_DIR, HUGMESH_TOR_TORRC, HUGMESH_TOR_BIN,
-# HUGMESH_TOR_MAP_DIR, and HUGMESH_TOR_RESOLVER (a command that prints the IPv4
-# address of the name it is given; see "UPSTREAM NAMES" below). Their defaults are the
-# container paths and getent, and nothing in compose sets them.
-#
-# UPSTREAM NAMES (hugmesh-generator, 2026-12-09). Tor 0.4.9 refuses a host NAME in
-# HiddenServicePort ("Unparseable address in hidden service port configuration") and
-# exits; 0.4.8 resolved the name once, when it parsed the torrc. alpine 3.20 now ships
-# 0.4.9, so a rebuilt image wrote `HiddenServicePort 80 hugmesh-fe-gateway:8080`, tor
-# refused it, and the mesh had no onion at all. So this script resolves each upstream
-# name to an IPv4 address itself, once, before tor starts (the same moment tor used
-# to), retrying for HUGMESH_TOR_RESOLVE_WAIT_S seconds while the upstream starts. An
-# IPv4 literal is used as given. A web upstream that never resolves stops the start
-# (no onion is better than one that points nowhere); the headscale door's upstream
-# only drops that door, with a warning.
-#
-# THE HEADSCALE DOOR (TOR_ONION_HEADSCALE_UPSTREAM, set by `make stack-up HEADSCALE=1
-# TOR=1`). One more HiddenServicePort on the mesh's own onion, onion port
-# TOR_ONION_HEADSCALE_PORT (default 8080), straight to headscale's plain listener. The
-# :80 and :443 doors cannot carry it: :80 is the web front door and :443's certificate
-# does not name the onion, so tailscale refuses it. Plain http is enough inside an
-# onion: Tor authenticates the service by its address and encrypts the circuit, and
-# tailscale's control protocol is encrypted end to end on top. A joining node's login
-# server is then http://<onion>:8080 (docs/LOCAL-MESH-HEADSCALE.md, "Over Tor").
-# Per-domain onions do not get this door: the tailnet is the mesh's, not a brand's.
+# HUGMESH_TOR_MAP_DIR. Their defaults are the container paths and nothing in compose
+# sets them.
 set -eu
 
 ROLE="${HUGMESH_TOR_ROLE:-onion}"
@@ -295,67 +273,6 @@ if [ "${MODE}" = "rotate" ]; then
   exit "$rc"
 fi
 
-# ── upstream names -> addresses (see "UPSTREAM NAMES" at the top) ──────────────
-RESOLVE_WAIT_S="${HUGMESH_TOR_RESOLVE_WAIT_S:-60}"
-case "$RESOLVE_WAIT_S" in
-  ''|*[!0-9]*) echo "[hugmesh-tor] FATAL: HUGMESH_TOR_RESOLVE_WAIT_S '${RESOLVE_WAIT_S}' is not a number of seconds" >&2; exit 2 ;;
-esac
-HEADSCALE_UPSTREAM="${TOR_ONION_HEADSCALE_UPSTREAM:-}"
-HEADSCALE_PORT="${TOR_ONION_HEADSCALE_PORT:-8080}"
-# resolve_ipv4 NAME: the first IPv4 address of NAME on stdout, or nothing.
-resolve_ipv4() {
-  if [ -n "${HUGMESH_TOR_RESOLVER:-}" ]; then
-    "$HUGMESH_TOR_RESOLVER" "$1" 2>/dev/null || true
-    return 0
-  fi
-  # One lookup of a name Docker's DNS does not know can take seconds (it is forwarded
-  # upstream), so each is capped; the wait below is measured on the clock, not in tries.
-  timeout 5 getent hosts "$1" 2>/dev/null \
-    | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1; exit }' || true
-}
-# to_target HOST:PORT: ADDRESS:PORT on stdout, or exit 1 once RESOLVE_WAIT_S seconds
-# have passed.
-to_target() {
-  _host="${1%:*}"
-  _port="${1##*:}"
-  case "$_port" in ''|*[!0-9]*) return 1 ;; esac
-  case "$_host" in
-    ''|*[!0-9.]*) ;;
-    *) echo "$1"; return 0 ;;
-  esac
-  _until=$(( $(date +%s) + RESOLVE_WAIT_S ))
-  while :; do
-    _addr="$(resolve_ipv4 "$_host" | head -n 1)"
-    if [ -n "$_addr" ]; then
-      echo "${_addr}:${_port}"
-      return 0
-    fi
-    [ "$(date +%s)" -lt "$_until" ] || return 1
-    sleep 1
-  done
-}
-UPSTREAM_ADDR="$(to_target "$UPSTREAM")" || {
-  echo "[hugmesh-tor] FATAL: the onion's :80 upstream '${UPSTREAM}' did not resolve to an IPv4 address within ${RESOLVE_WAIT_S}s; tor 0.4.9 takes addresses only" >&2
-  exit 1
-}
-TLS_UPSTREAM_ADDR="$(to_target "$TLS_UPSTREAM")" || {
-  echo "[hugmesh-tor] FATAL: the onion's :443 upstream '${TLS_UPSTREAM}' did not resolve to an IPv4 address within ${RESOLVE_WAIT_S}s; tor 0.4.9 takes addresses only" >&2
-  exit 1
-}
-HEADSCALE_LINE=""
-if [ -n "$HEADSCALE_UPSTREAM" ]; then
-  case "$HEADSCALE_PORT" in
-    80|443|''|*[!0-9]*)
-      echo "[hugmesh-tor] REFUSED TOR_ONION_HEADSCALE_PORT '${HEADSCALE_PORT}' (a port number other than 80 and 443, which are the web doors); no headscale door" >&2 ;;
-    *)
-      if HEADSCALE_ADDR="$(to_target "$HEADSCALE_UPSTREAM")"; then
-        HEADSCALE_LINE="HiddenServicePort $HEADSCALE_PORT $HEADSCALE_ADDR"
-      else
-        echo "[hugmesh-tor] WARNING: the headscale upstream '${HEADSCALE_UPSTREAM}' did not resolve within ${RESOLVE_WAIT_S}s; the onion starts without its headscale door" >&2
-      fi ;;
-  esac
-fi
-
 mkdir -p "$HS_DIR" "$OUT_DIR"
 # Every per-domain readout and the host map (#582) go first, by the #581 rule below:
 # a domain dropped from TOR_ONION_DOMAINS since the last start must not keep
@@ -382,16 +299,11 @@ User tor
 SocksPort 0
 HiddenServiceDir $HS_DIR
 HiddenServiceVersion 3
-HiddenServicePort 80 $UPSTREAM_ADDR
-HiddenServicePort 443 $TLS_UPSTREAM_ADDR
+HiddenServicePort 80 $UPSTREAM
+HiddenServicePort 443 $TLS_UPSTREAM
 Log notice stdout
 Log notice file $NOTICE_LOG
 TORRC_EOF
-# The headscale door, on the mesh's own onion only (see the top of this file).
-if [ -n "$HEADSCALE_LINE" ]; then
-  printf '%s\n' "# headscale's door: a joining node's login server is http://<onion>:${HEADSCALE_PORT}" \
-    "$HEADSCALE_LINE" >> "$TORRC"
-fi
 
 # One more stanza per Tor domain (#582): its own key, the SAME two upstreams.
 if [ -n "$DOMAIN_LINES" ]; then
@@ -405,7 +317,7 @@ if [ -n "$DOMAIN_LINES" ]; then
     # spelling of each directive (tests/stack/test-tor-flip-wiring.sh mutates it).
     printf '%s\n' "# domain onion '$slug' -> tenant '$tenant' (hugmesh-generator#582)" \
       "HiddenServiceDir $DOMAIN_HS_ROOT/$slug" "HiddenServiceVersion 3" \
-      "HiddenServicePort 80 $UPSTREAM_ADDR" "HiddenServicePort 443 $TLS_UPSTREAM_ADDR" >> "$TORRC"
+      "HiddenServicePort 80 $UPSTREAM" "HiddenServicePort 443 $TLS_UPSTREAM" >> "$TORRC"
   done
   # tor (after `User tor`) must own every key directory it serves.
   chown -R tor:tor "$DOMAIN_HS_ROOT"
@@ -441,7 +353,7 @@ all_minted() {
     done
     cp "$HS_DIR/hostname" "$OUT_DIR/hostname"
     chmod 644 "$OUT_DIR/hostname" 2>/dev/null || true
-    echo "[hugmesh-tor] onion published for :80->${UPSTREAM} (${UPSTREAM_ADDR}) :443->${TLS_UPSTREAM} (${TLS_UPSTREAM_ADDR})${HEADSCALE_LINE:+ :${HEADSCALE_PORT}->headscale} -> $(cat "$OUT_DIR/hostname")"
+    echo "[hugmesh-tor] onion published for :80->${UPSTREAM} :443->${TLS_UPSTREAM} -> $(cat "$OUT_DIR/hostname")"
   else
     echo "[hugmesh-tor] WARNING: hostname not minted within 120s" >&2
   fi

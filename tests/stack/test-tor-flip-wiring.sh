@@ -233,7 +233,7 @@ PY
 
 control N17-no-https-port T10-readout-lifecycle <<PY
 ${MUT_LIB}
-sub("tests/stack/tor/entrypoint.sh", "HiddenServicePort 443 \$TLS_UPSTREAM_ADDR\n", "")
+sub("tests/stack/tor/entrypoint.sh", "HiddenServicePort 443 \$TLS_UPSTREAM\n", "")
 PY
 
 control N18-crash-status-swallowed T10-readout-lifecycle <<PY
@@ -393,7 +393,7 @@ PY
 # ── #627: the Anubis gate's cookies on the onion's http door (T16) ───────────
 control N48-cookie-flip-unthreaded T16-anubis-onion-cookie <<PY
 ${MUT_LIB}
-sub("Makefile", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)')\$(STACK_TOR_ANUBIS_COOKIE_ENV),)\$(STACK_TOR_HEADSCALE_ENV),)", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)'),)\$(STACK_TOR_HEADSCALE_ENV),)")
+sub("Makefile", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)')\$(STACK_TOR_ANUBIS_COOKIE_ENV),),)", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)'),),)")
 PY
 
 control N49-cookie-compose-literal T16-anubis-onion-cookie <<PY
@@ -418,7 +418,7 @@ PY
 
 control N53-cookie-flip-on-tor-alone T16-anubis-onion-cookie <<PY
 ${MUT_LIB}
-sub("Makefile", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)')\$(STACK_TOR_ANUBIS_COOKIE_ENV),)\$(STACK_TOR_HEADSCALE_ENV),)", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)'),)\$(STACK_TOR_ANUBIS_COOKIE_ENV)\$(STACK_TOR_HEADSCALE_ENV),)")
+sub("Makefile", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)')\$(STACK_TOR_ANUBIS_COOKIE_ENV),),)", "TOR_ONION_UPSTREAM='\$(STACK_TOR_ANUBIS_UPSTREAM)'),)\$(STACK_TOR_ANUBIS_COOKIE_ENV),)")
 PY
 
 control N54-cookie-var-renamed-one-side T16-anubis-onion-cookie <<PY
@@ -470,17 +470,6 @@ import os
 os.makedirs(root + "/tests/e2e/steps/lib", exist_ok=True)
 open(root + "/tests/e2e/steps/lib/leak4.ts", "w").write("export const leak4 = () => fetch('https://localhost:8488/bff/session');\n")
 sub("tests/e2e/steps/onion-session.ts", "import { effectiveRoles } from '../specs/rbac-route-access';", "import { effectiveRoles } from '../specs/rbac-route-access';\nimport { leak4 } from '../steps/lib/leak4';")
-PY
-
-# ── T17: tor 0.4.9 refuses a host name in HiddenServicePort ──
-control N62-upstream-name-in-torrc T17-upstream-addresses <<PY
-${MUT_LIB}
-sub("tests/stack/tor/entrypoint.sh", "HiddenServicePort 80 \$UPSTREAM_ADDR\n", "HiddenServicePort 80 \$UPSTREAM\n")
-PY
-
-control N63-headscale-door-on-the-web-port T17-upstream-addresses <<PY
-${MUT_LIB}
-sub("tests/stack/tor/entrypoint.sh", 'HEADSCALE_PORT="\${TOR_ONION_HEADSCALE_PORT:-8080}"', 'HEADSCALE_PORT="\${TOR_ONION_HEADSCALE_PORT:-80}"')
 PY
 
 # ── the mechanism wrapper (#585): its verdict logic, not only its existence ──

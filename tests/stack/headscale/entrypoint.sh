@@ -5,8 +5,7 @@
 # In order:
 #   1. Render /etc/headscale/config.yaml from config.yaml.tmpl:
 #      server_url https://hs.<HUGMESH_DOMAIN>:<PUBLIC_HTTPS_PORT> (the HTTPS front
-#      door's hs. virtual host; that is the login server a token names), or
-#      HEADSCALE_SERVER_URL when the mesh is reached on another port (a tunnel).
+#      door's hs. virtual host; that is the login server a token names).
 #   2. Render /etc/headscale/policy.hujson from the DEVICE template,
 #      specs/etc/headscale/policy.hujson.tmpl, mounted read-only. Its two splice
 #      markers get what specs/usr/sbin/gen-headscale-policy.sh gives a node whose
@@ -81,31 +80,7 @@ case "${PUBLIC_DERP}" in
     *) die "HEADSCALE_PUBLIC_DERP '${PUBLIC_DERP}' must be true or false" ;;
 esac
 
-# HEADSCALE_SERVER_URL: the login server a joining node is told, when it is NOT the
-# front door's own port. A mesh published through a tunnel is reached on the
-# tunnel's port (https://hs.<domain>, port 443), not on PUBLIC_HTTPS_PORT, which is
-# a port on THIS host only; advertising :8488 there sent every join to a port
-# nothing outside answers. https only, its host the domain or a name under it (the
-# rule admin-bff's mesh-token settings enforce), no path. A Tor onion is not set
-# here: an onion join uses the onion's own headscale door (tests/stack/tor/
-# entrypoint.sh) and needs no server_url of its own.
-SERVER_URL_OVERRIDE="${HEADSCALE_SERVER_URL:-}"
-SERVER_URL_OVERRIDE="${SERVER_URL_OVERRIDE%/}"
-if [ -n "${SERVER_URL_OVERRIDE}" ]; then
-    [[ "${SERVER_URL_OVERRIDE}" =~ ^https://([a-z0-9.-]+)(:([1-9][0-9]{0,4}))?$ ]] \
-        || die "HEADSCALE_SERVER_URL '${SERVER_URL_OVERRIDE}' must be https://<host>[:<port>] (lower case, no path)"
-    OVERRIDE_HOST="${BASH_REMATCH[1]}"
-    OVERRIDE_PORT="${BASH_REMATCH[3]}"
-    { [ -z "${OVERRIDE_PORT}" ] || [ "${OVERRIDE_PORT}" -le 65535 ]; } \
-        || die "HEADSCALE_SERVER_URL '${SERVER_URL_OVERRIDE}' has a port outside 1..65535"
-    case "${OVERRIDE_HOST}" in
-        "${DOMAIN}"|*".${DOMAIN}") ;;
-        *) die "HEADSCALE_SERVER_URL host '${OVERRIDE_HOST}' is outside the access domain '${DOMAIN}' (tokens refuse it)" ;;
-    esac
-    SERVER_URL="${SERVER_URL_OVERRIDE}"
-else
-    SERVER_URL="https://hs.${DOMAIN}:${PORT}"
-fi
+SERVER_URL="https://hs.${DOMAIN}:${PORT}"
 MESH_TAG="tag:mesh_${MESH_ID}"
 
 # ── 1. config ────────────────────────────────────────────────────────────────
