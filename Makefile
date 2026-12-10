@@ -1319,18 +1319,15 @@ qemu-matrix-enumerate: ## dry-run enumerate every matrix row + its launcher/size
 # every node behind its own per-run qcow2 overlay — the golden images are NEVER
 # written (and overlays are never committed back: `qemu-img commit` against a
 # live device silently rewrites the golden artifact). Opt-in like qemu-matrix.
-qemu-mesh: ## boot a 3-node emulated k8s cluster (opt-in; HUGMESH_QEMU_MESH=1; CP_ROLE=pki WORKER_ROLE=be IMG=…; mixed: ARCHES=pi,pi,x86 ROLES=pki,backend,backend-gpu PI_WORK_DIR=…)
+qemu-mesh: ## boot a 3-node emulated k8s cluster (opt-in; HUGMESH_QEMU_MESH=1; CP_ROLE=pki WORKER_ROLE=be IMG=…)
 	HUGMESH_QEMU_MESH=$(if $(HUGMESH_QEMU_MESH),$(HUGMESH_QEMU_MESH),1) \
 	  $(SUDO) tests/qemu/mesh-cluster.sh -w "$(WORK_DIR)" \
 	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),) \
-	  $(if $(ARCHES),--arches $(ARCHES),) $(if $(ROLES),--roles $(ROLES),) \
-	  $(if $(PI_WORK_DIR),--pi-work-dir "$(PI_WORK_DIR)",) \
 	  $(if $(IMG),--img "$(IMG)",)
 
 qemu-mesh-enumerate: ## plan the 3-node emulated cluster (L2 spec, MACs/IPs, ports, launcher argv; nothing boots)
 	tests/qemu/mesh-cluster.sh --dry-run \
-	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),) \
-	  $(if $(ARCHES),--arches $(ARCHES),) $(if $(ROLES),--roles $(ROLES),)
+	  $(if $(CP_ROLE),--cp-role $(CP_ROLE),) $(if $(WORKER_ROLE),--worker-role $(WORKER_ROLE),)
 
 # Host-side registry mirror for the emulated cluster's CNI (issue #516): Calico
 # (pinned by specs/cluster/apps/01-calico.yaml) + the Tigera operator chart +

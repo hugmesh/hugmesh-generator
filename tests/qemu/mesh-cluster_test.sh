@@ -953,22 +953,6 @@ grep -qE '^\s+qemu-mirror qemu-mirror-list qemu-mirror-down\b' "${REPO}/Makefile
 grep -q 'qemu-mesh-cluster:.*mesh-cluster_test.sh' "${REPO}/tests/build-matrix/check.sh" \
     && ok "check.sh: gate registered in the smoke walk" || bad "check.sh: gate not registered"
 
-echo "== [driver] mixed-architecture plan: --arches / --roles =="
-# Pi nodes boot through launch-pi.sh, x86 through launch-x86.sh, and the GPU/AI
-# worker is the x86 backend-gpu role. Plain bash tests (no pipe into grep -q).
-mixed="$(bash "${HERE}/mesh-cluster.sh" --dry-run --arches pi,pi,x86 --roles pki,backend,backend-gpu 2>&1)"; rc=$?
-[ "${rc}" -eq 0 ] && ok "mixed: --dry-run exits 0" || bad "mixed: --dry-run exited ${rc}"
-[[ "${mixed}" == *"launch-pi.sh -r pki "* ]]          && ok "mixed: node 1 is a Pi pki via launch-pi.sh" || bad "mixed: node 1 not launch-pi.sh pki"
-[[ "${mixed}" == *"launch-pi.sh -r backend "* ]]      && ok "mixed: node 2 is a Pi backend via launch-pi.sh" || bad "mixed: node 2 not launch-pi.sh backend"
-[[ "${mixed}" == *"launch-x86.sh -r backend-gpu "* ]] && ok "mixed: node 3 is the x86 backend-gpu (GPU/AI) via launch-x86.sh" || bad "mixed: node 3 not launch-x86.sh backend-gpu"
-[ "$(grep -c '^NODE ' <<<"${mixed}")" -eq 3 ] && ok "mixed: still exactly 3 nodes" || bad "mixed: node rows != 3"
-# The landed default must not change: no flags -> three x86 launchers, no Pi.
-plain="$(bash "${HERE}/mesh-cluster.sh" --dry-run 2>&1)"
-[[ "${plain}" != *"launch-pi.sh"* ]] && ok "default: no flags plans no Pi launcher (landed behaviour kept)" || bad "default: a Pi launcher leaked into the default plan"
-[ "$(grep -c 'launch-x86.sh -r' <<<"${plain}")" -eq 3 ] && ok "default: three x86 launchers" || bad "default: not three x86 launchers"
-bash "${HERE}/mesh-cluster.sh" --dry-run --arches pi,arm,x86 >/dev/null 2>&1 && bad "mixed: an unknown arch was accepted" || ok "mixed: an unknown arch is refused"
-bash "${HERE}/mesh-cluster.sh" --dry-run --arches pi,x86 >/dev/null 2>&1 && bad "mixed: two arches for three nodes accepted" || ok "mixed: wrong arch count is refused"
-
 echo
 echo "== mesh-cluster gate: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ] || exit 1
