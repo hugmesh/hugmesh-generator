@@ -71,10 +71,7 @@ suite() { # <lib>  -> runs every case against that library copy
   for where in head middle tail; do
     cp "${k}/sealed/keys.hmkeys" "${k}/t.hmkeys"; local sz off; sz=$(stat -c %s "${k}/t.hmkeys")
     case "${where}" in head) off=400;; middle) off=$((sz / 2));; tail) off=$((sz - 40));; esac
-    # Flip the byte (xor 0xff), never overwrite it with a constant: a constant equals the
-    # original about 1 time in 256, which leaves the bundle intact and the unseal succeeds.
-    local orig; orig=$(dd if="${k}/t.hmkeys" bs=1 skip="${off}" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
-    printf "\\x$(printf '%02x' $(( orig ^ 255 )))" | dd of="${k}/t.hmkeys" bs=1 seek="${off}" conv=notrunc 2>/dev/null
+    printf '\x5a' | dd of="${k}/t.hmkeys" bs=1 seek="${off}" conv=notrunc 2>/dev/null
     rm -rf "${k}/ram3"; mkdir -p "${k}/ram3"
     run "${lib}" hm_unseal_keys "${k}/t.hmkeys" "${k}/sealed/unlock.pem" "${k}/ram3"
     [ "${RC}" -ne 0 ] && [ -z "$(ls -A "${k}/ram3")" ] && ok "a byte changed near the ${where} is refused and nothing is extracted" \
