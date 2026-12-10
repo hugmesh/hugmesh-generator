@@ -1924,9 +1924,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # runs on _saved_probe, off-thread — the widget itself only renders.
         self.saved_meshes = SavedMeshesWidget(self)
         self.saved_meshes.generator_dir = self.generator_dir
-        # the encrypted export reads the key from the form; an import fills it back in
-        self.saved_meshes.auth_key_provider = lambda: self.auth_key.text().strip()
-        self.saved_meshes.auth_key_imported.connect(self.auth_key.setText)
         self.saved_section = collapsible("Saved meshes", self.saved_meshes,
                                          expanded=False)
         self.saved_meshes.section = self.saved_section

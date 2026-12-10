@@ -49,7 +49,7 @@ import socket
 from dataclasses import dataclass, field
 
 from ..qt import QtCore, QtGui, QtWidgets, Signal
-from ...core import mesh_export, platform_info
+from ...core import platform_info
 from ...core import saved_meshes as sm
 from ...core import vaults
 from ...core.local_mesh_bootstrap import LocalMeshBootstrap
@@ -208,8 +208,6 @@ class _Row:
 class SavedMeshesWidget(QtWidgets.QWidget):
     #: (SavedMesh, mode) — mode is saved_meshes.MODE_START / MODE_RESEED.
     start_requested = Signal(object, str)
-    #: An import carried a tailnet auth key: the page puts it in its (never-saved) field.
-    auth_key_imported = Signal(str)
     #: SavedMesh — "Load into the form" only; nothing runs.
     load_requested = Signal(object)
     #: list[SavedMesh] — the page owns the QThread (own_probe/probe_running).
@@ -364,45 +362,6 @@ class SavedMeshesWidget(QtWidgets.QWidget):
             btns.addWidget(b, 0, col)
         btns.setColumnStretch(5, 1)
         lay.addLayout(btns)
-
-        # ENCRYPTED EXPORT / IMPORT (inline, no dialog): one sealed file carrying the mesh AND
-        # every secret it needs (tailnet key, credentials, vault keys, VPN conf), so it starts
-        # on another machine at once. AES-256-GCM under a passphrase; an ML-KEM-1024 key file
-        # (post-quantum) makes opening need that key too. core/mesh_export.py is the rules.
-        self.xfer_note = QtWidgets.QLabel("")
-        self.xfer_note.setWordWrap(True)
-        self.xfer_note.setVisible(False)
-        self.xfer_note.setAccessibleName("Encrypted export and import status")
-        xfer = QtWidgets.QGridLayout()
-        self.xfer_path = QtWidgets.QLineEdit()
-        self.xfer_path.setPlaceholderText("file, e.g. ~/my-mesh" + mesh_export.EXTENSION)
-        self.xfer_path.setAccessibleName("Encrypted export file")
-        self.xfer_pass = QtWidgets.QLineEdit()
-        self.xfer_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.xfer_pass.setPlaceholderText("passphrase (12+ characters)")
-        self.xfer_pass.setAccessibleName("Export passphrase")
-        self.xfer_key = QtWidgets.QLineEdit()
-        self.xfer_key.setPlaceholderText(
-            "post-quantum key file (ML-KEM-1024): the PUBLIC one to export, the PRIVATE one to import")
-        self.xfer_key.setAccessibleName("ML-KEM-1024 key file")
-        self.export_btn = QtWidgets.QPushButton("Export selected (encrypted)")
-        self.export_btn.clicked.connect(self._export)
-        self.import_btn = QtWidgets.QPushButton("Import (encrypted)")
-        self.import_btn.clicked.connect(self._import)
-        self.newkey_btn = QtWidgets.QPushButton("New post-quantum key pair")
-        self.newkey_btn.setToolTip("Writes <name>" + mesh_export.KEY_EXTENSION + " (private, "
-                                   "0600) and <name>" + mesh_export.KEY_PUB_EXTENSION
-                                   + " next to the file path above.")
-        self.newkey_btn.clicked.connect(self._new_keypair)
-        xfer.addWidget(self.xfer_path, 0, 0, 1, 3)
-        xfer.addWidget(self.xfer_pass, 1, 0, 1, 3)
-        xfer.addWidget(self.xfer_key, 2, 0, 1, 3)
-        xfer.addWidget(self.export_btn, 3, 0)
-        xfer.addWidget(self.import_btn, 3, 1)
-        xfer.addWidget(self.newkey_btn, 3, 2)
-        xfer.setColumnStretch(3, 1)
-        lay.addLayout(xfer)
-        lay.addWidget(self.xfer_note)
 
         # DESTRUCTIVE ROW — the vaults_dialog inline confirm: type the record's
         # label to arm Delete. Only the RECORD (and its own credential-copy dir)
@@ -971,93 +930,6 @@ class SavedMeshesWidget(QtWidgets.QWidget):
         self.confirm.clear()
         self.set_note(f"Deleted the record '{r.label}'. Nothing else was touched.")
         self.refresh()
-
-    # ---- encrypted export / import (inline; all rules live in core/mesh_export.py) ----------
-    #: Where the tailnet auth key comes from at export time; the page replaces this with its
-    #: own form field (the saved record never holds the key).
-    auth_key_provider = staticmethod(lambda: os.environ.get("TS_AUTHKEY", ""))
-
-    def _xfer_say(self, text: str, ok: bool = True) -> None:
-        self.xfer_note.setStyleSheet("color: gray;" if ok else "color: #a05000;")
-        self.xfer_note.setText(text)
-        self.xfer_note.setVisible(bool(text))
-
-    def _xfer_inputs(self):
-        path = os.path.expanduser(self.xfer_path.text().strip())
-        key = os.path.expanduser(self.xfer_key.text().strip())
-        return path, self.xfer_pass.text(), key
-
-    def _export(self) -> None:
-        try:
-            r = self.selected()
-            path, pw, key = self._xfer_inputs()
-            if r is None or r.rec is None:
-                return self._xfer_say("Select a saved mesh first.", False)
-            if not path:
-                return self._xfer_say("Type the file to write.", False)
-            if os.path.exists(path):
-                return self._xfer_say(f"{path} already exists; pick a new name.", False)
-            pub = mesh_export.read_key_file(key) if key else b""
-            text = mesh_export.export_text(
-                r.rec.to_dict(), generator_dir=self.generator_dir,
-                auth_key=str(self.auth_key_provider() or ""), passphrase=pw, recipient_public=pub)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            self._xfer_say(f"Wrote {path} (encrypted"
-                           + (", post-quantum key required to open" if pub else "")
-                           + "). Keep the passphrase" + (" and your private key" if pub else "")
-                           + " safe: this file starts the whole mesh.")
-        except (mesh_export.ExportError, OSError) as exc:
-            self._xfer_say(f"Export failed: {exc}", False)
-        except Exception as exc:        # a Qt slot must never raise
-            self._xfer_say(f"Export failed: {type(exc).__name__}", False)
-
-    def _import(self) -> None:
-        try:
-            path, pw, key = self._xfer_inputs()
-            if not path:
-                return self._xfer_say("Type the file to import.", False)
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read()
-            priv = mesh_export.read_key_file(key) if key else b""
-            dest = os.path.join(sm.meshes_dir(), "imported-secrets",
-                                sm.new_id())
-            rec, auth = mesh_export.import_record(text, pw, dest_root=dest, recipient_private=priv)
-            saved = sm.SavedMesh.from_dict(rec)
-            if not sm.save(saved):
-                return self._xfer_say("The mesh was opened but could not be saved here.", False)
-            self.refresh()
-            self._xfer_say(
-                f"Imported as {saved.label or saved.id}. Secret files were restored under {dest} "
-                "(owner-only). Its tailnet auth key is NOT saved to disk: "
-                + ("it is in the export; the Auth key field was filled."
-                   if auth else "the export carried none; enter one before starting."))
-            if auth:
-                self.auth_key_imported.emit(auth)
-        except (mesh_export.ExportError, OSError) as exc:
-            self._xfer_say(f"Import failed: {exc}", False)
-        except Exception as exc:
-            self._xfer_say(f"Import failed: {type(exc).__name__}", False)
-
-    def _new_keypair(self) -> None:
-        try:
-            base = os.path.expanduser(self.xfer_path.text().strip())
-            if not base:
-                return self._xfer_say("Type a file name first; the key pair is written beside it.",
-                                      False)
-            stem = base[:-len(mesh_export.EXTENSION)] if base.endswith(mesh_export.EXTENSION) else base
-            pub, priv = mesh_export.generate_recipient_keypair()
-            mesh_export.write_key_file(stem + mesh_export.KEY_EXTENSION, priv, private=True)
-            mesh_export.write_key_file(stem + mesh_export.KEY_PUB_EXTENSION, pub, private=False)
-            self.xfer_key.setText(stem + mesh_export.KEY_PUB_EXTENSION)
-            self._xfer_say(f"Wrote {stem + mesh_export.KEY_PUB_EXTENSION} (share it) and "
-                           f"{stem + mesh_export.KEY_EXTENSION} (private: keep it; it is needed to "
-                           "import). The public key is filled in above.")
-        except (mesh_export.ExportError, OSError) as exc:
-            self._xfer_say(f"Could not make the key pair: {exc}", False)
-        except Exception as exc:
-            self._xfer_say(f"Could not make the key pair: {type(exc).__name__}", False)
 
     def _reveal(self) -> None:
         d = sm.meshes_dir()
