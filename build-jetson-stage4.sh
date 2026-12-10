@@ -1799,6 +1799,7 @@ pcs_sync_dir "${SPECS_DIR}/portage/package.mask" "${SYSROOT}/etc/portage/package
 # scripts/patch-portage-file-copy.py.
 pcs_quiet_sendfile_noise "${SYSROOT}"
 cp "${SPECS_DIR}/portage/env/"*.conf                "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
+cp -R "${SPECS_DIR}/portage/env/gnome-base" "${SYSROOT}/etc/portage/env/" 2>/dev/null || true
 # Per-package user patches auto-applied by eapply_user (called from each ebuild's
 # default src_prepare). cross_emerge runs with PORTAGE_CONFIGROOT=${SYSROOT}, so
 # portage reads them from ${SYSROOT}/etc/portage/patches/<cat>/<pkg>/.
