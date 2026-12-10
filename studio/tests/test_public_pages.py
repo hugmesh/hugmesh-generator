@@ -102,3 +102,52 @@ def test_a_saved_config_with_a_bad_page_says_which_problem():
     d["domains"][0]["pages"] = [dict(OK, slug="Bad Slug")]
     with pytest.raises(ValueError, match="lowercase letters"):
         ImageConfig.from_dict(d)
+
+
+# ── editing ────────────────────────────────────────────────────────────────────────────────
+def test_add_update_remove_move_keep_the_rules():
+    p = pp.add([], "about-us", "About us")
+    assert p == [{"slug": "about-us", "title": "About us", "html": "<p>About us</p>"}]
+    p = pp.add(p, "rules", "Rules", "<p>x</p>")
+    with pytest.raises(ValueError, match="already"):
+        pp.add(p, "rules", "Again")
+    with pytest.raises(ValueError, match="lowercase"):
+        pp.add(p, "Bad Slug", "T")
+    with pytest.raises(ValueError, match="at most 12"):
+        pp.add([dict(OK, slug=f"p{i}") for i in range(12)], "extra", "E")
+    assert pp.update(p, "rules", title=" Ground rules ")[1]["title"] == "Ground rules"
+    assert pp.update(p, "rules", slug="house")[1]["slug"] == "house"
+    with pytest.raises(ValueError, match="needs a title"):
+        pp.update(p, "rules", title=" ")
+    with pytest.raises(ValueError, match="unknown page field"):
+        pp.update(p, "rules", colour="red")
+    assert [q["slug"] for q in pp.move(p, "rules", -1)] == ["rules", "about-us"]
+    assert [q["slug"] for q in pp.move(p, "about-us", -1)] == ["about-us", "rules"]   # end stays
+    assert [q["slug"] for q in pp.remove(p, "about-us")] == ["rules"]
+    with pytest.raises(ValueError, match="no page"):
+        pp.remove(p, "ghost")
+    assert p[0]["slug"] == "about-us"                  # inputs are never mutated
+
+
+def test_the_text_commands_edit_a_list_and_refuse_in_words():
+    pages, msg = pp.apply_command([], "add about-us About us")
+    assert msg.startswith("added") and pages[0]["title"] == "About us"
+    pages, _ = pp.apply_command(pages, "text about-us Hello & welcome\n\nBe kind")
+    assert pages[0]["html"] == "<p>Hello &amp; welcome</p>" or "<p>Hello &amp; welcome" in pages[0]["html"]
+    pages, msg = pp.apply_command(pages, "html about-us @f.html", read_file=lambda p: "<h2>Hi</h2>")
+    assert pages[0]["html"] == "<h2>Hi</h2>" and "f.html" in msg
+    same, msg = pp.apply_command(pages, "html about-us @f.html")
+    assert same == pages and "reads the body" in msg
+    same, msg = pp.apply_command(pages, "html about-us @f.html", read_file=lambda p: (_ for _ in ()).throw(OSError("nope")))
+    assert same == pages and "nope" in msg
+    pages, _ = pp.apply_command(pages, "add rules Rules")
+    pages, _ = pp.apply_command(pages, "up rules")
+    assert [p["slug"] for p in pages] == ["rules", "about-us"]
+    pages, msg = pp.apply_command(pages, "rm rules")
+    assert [p["slug"] for p in pages] == ["about-us"] and "removed" in msg
+    for bad, words in (("add", "pg add"), ("add x", "title"), ("rm ghost", "no page"),
+                       ("add BAD t", "lowercase"), ("frobnicate x", "pages:")):
+        same, msg = pp.apply_command(pages, bad)
+        assert same == pages and words in msg, (bad, msg)
+    assert "about-us (About us)" in pp.apply_command(pages, "list")[1]
+    assert "no pages yet" in pp.apply_command([], "")[1]
