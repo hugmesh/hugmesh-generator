@@ -856,8 +856,13 @@ log "Installing ArgoCD (${ARGOCD_VERSION}) into namespace '${ARGOCD_NS}'"
 # value limit ("metadata.annotations: Too long"). Server-side apply doesn't
 # use that annotation at all, so it doesn't hit the limit; --force-conflicts
 # makes re-runs (idempotency) safe even if a previous run used plain apply.
+# imagePullPolicy Always -> IfNotPresent: the upstream manifest re-pulls from quay.io on EVERY
+# pod start. The images are tag-pinned, and the first time the node's DNS or egress blinked,
+# every Argo pod (controller, repo-server, server, dex) went ImagePullBackOff and all GitOps
+# stopped. An image already on the node must be enough to restart.
 curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
   | sed "s/namespace: argocd/namespace: ${ARGOCD_NS}/g" \
+  | sed 's/imagePullPolicy: Always/imagePullPolicy: IfNotPresent/' \
   | kubectl apply -n "${ARGOCD_NS}" --server-side --force-conflicts -f -
 
 log "Pinning ArgoCD components to kubernetes.io/arch=amd64 (matches the real x86_64-only ArgoCD host)"
