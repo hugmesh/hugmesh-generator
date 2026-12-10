@@ -251,7 +251,12 @@ for spec in "akkoma-config|$akkoma_manifest" "akkoma-peer-config|$peer_manifest"
     bad "$cm: cannot read config.exs from $manifest: ${shipped:-missing file}"
     continue
   fi
-  host="$(printf '%s\n' "$shipped" | sed -n 's/.*url: \[host: "\([^"]*\)".*/\1/p' | head -n 1)"
+  # The host is either a literal (`host: "x"`) or, since the kind lane brands it per
+  # deployment, `host: System.get_env("AKKOMA_HOST", "x")` -- this container sets no
+  # AKKOMA_HOST, so the default "x" is what must be served.
+  host="$(printf '%s\n' "$shipped" | sed -n \
+    -e 's/.*url: \[host: "\([^"]*\)".*/\1/p' \
+    -e 's/.*url: \[host: System\.get_env("AKKOMA_HOST", "\([^"]*\)").*/\1/p' | head -n 1)"
   # a fresh database, as a new cluster's PVC is
   docker exec "$db" psql -q -U akkoma -d postgres -c 'DROP DATABASE IF EXISTS akkoma WITH (FORCE)' >/dev/null
   docker exec "$db" psql -q -U akkoma -d postgres -c 'CREATE DATABASE akkoma OWNER akkoma' >/dev/null
