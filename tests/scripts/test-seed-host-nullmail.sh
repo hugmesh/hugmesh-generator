@@ -130,4 +130,11 @@ echo "=== P. frite pre-creates wtmp/lastlog before the SELinux label pass (gate 
 f="$REPO/build-frite-stage4.sh"
 w="$(grep -n 'for _lrec in wtmp lastlog' "$f" | head -1 | cut -d: -f1)"; l="$(grep -n '^SLX_PROBE_TABLE=' "$f" | head -1 | cut -d: -f1)"
 if [ -n "$w" ] && [ -n "$l" ] && [ "$w" -lt "$l" ]; then echo "  PASS frite"; else echo "  FAIL frite"; fail=1; fi
+echo "=== Q. every ARM board masks librsvg-2.62.4 (cross link failure) and syncs package.mask ==="
+for f in "$REPO"/build-*-stage4.sh; do
+  case "$f" in *x86*) continue;; esac
+  b="$(basename "$f" -stage4.sh)"; b="${b#build-}"
+  if grep -q '^>=gnome-base/librsvg-2.62.4' "$REPO/specs-$b/portage/package.mask/librsvg" \
+     && grep -q '^pcs_sync_dir "${SPECS_DIR}/portage/package.mask" "${SYSROOT}/etc/portage/package.mask"' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
+done
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
