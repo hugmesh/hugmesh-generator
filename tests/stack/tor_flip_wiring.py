@@ -1023,17 +1023,26 @@ check("T16-anubis-onion-cookie", not problems, "; ".join(problems))
 # ── T17: upstream names become addresses before tor starts; the headscale door ──
 # Tor 0.4.9 (alpine 3.20 today) refuses a host NAME in HiddenServicePort and exits,
 # so a rebuilt image served no onion at all. The entrypoint resolves the names itself.
-def run_onion(tag: str, resolver_body: str | None, **env_extra) -> dict:
+def run_onion(tag: str, resolver_body: str | None, until_tor_starts: bool = False,
+              **env_extra) -> dict:
     """Start the entrypoint in a sandbox; return what it did once the onion is
-    published, or once it exits on its own (then ``rc`` is set)."""
+    published, or once it exits on its own (then ``rc`` is set). With
+    ``until_tor_starts`` it returns as soon as tor is started: the torrc is whole by
+    then, and a multi-domain start never publishes under the one-onion stub."""
     sbx = sandbox(tag)
     if resolver_body is not None:
         write_exe(os.path.join(sbx["dir"], "bin", "resolve"), resolver_body)
+    started = os.path.join(sbx["dir"], "tor-started")
+    if until_tor_starts:
+        tor = os.path.join(sbx["dir"], "bin", "tor")
+        os.rename(tor, tor + ".stub")
+        write_exe(tor, '#!/bin/sh\n: > "%s"\nexec "%s.stub" "$@"\n' % (started, tor))
     sbx["env"].update(env_extra)
     proc = subprocess.Popen(["sh", ENTRY], env=sbx["env"], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     out_file = os.path.join(sbx["dir"], "out", "hostname")
-    wait_for(lambda: read(out_file) == NEW_ONION or proc.poll() is not None, 15.0)
+    wait_for(lambda: read(out_file) == NEW_ONION or proc.poll() is not None
+             or (until_tor_starts and os.path.exists(started)), 15.0)
     # Read BEFORE stopping it: the entrypoint removes the readout when it stops (#581).
     published = read(out_file) == NEW_ONION
     rc = proc.poll()
@@ -1052,8 +1061,30 @@ def run_onion(tag: str, resolver_body: str | None, **env_extra) -> dict:
 MAPPED = ('#!/bin/sh\n'
           'case "$1" in up80.test) echo 10.0.0.80 ;; up443.test) echo 10.0.0.43 ;;\n'
           '  hs.test) echo 10.0.0.88 ;; esac\n')
+# The seven starts run side by side: each costs ~3 s of the entrypoint's 1 s polling, and
+# the whole model runs once per mutation in test-tor-flip-wiring.sh (~70 times), so run in
+# series they pushed that CI leg past its 40-minute limit. Each has its own sandbox.
+from concurrent.futures import ThreadPoolExecutor
+_T17 = {
+    "map": ("t17-map", MAPPED, {}),
+    "literal": ("t17-literal", '#!/bin/sh\necho asked >> "$(dirname "$0")/../asked"\n',
+                {"TOR_ONION_UPSTREAM": "10.1.2.3:8080", "TOR_ONION_TLS_UPSTREAM": "10.1.2.4:8443"}),
+    "unresolved": ("t17-unresolved", "#!/bin/sh\nexit 0\n", {"HUGMESH_TOR_RESOLVE_WAIT_S": "1"}),
+    "headscale": ("t17-headscale", MAPPED, {"TOR_ONION_HEADSCALE_UPSTREAM": "hs.test:8080",
+                                            "TOR_ONION_DOMAINS": "brandb=brandb",
+                                            "until_tor_starts": True}),
+    "headscale-unresolved": ("t17-headscale-unresolved", MAPPED,
+                             {"TOR_ONION_HEADSCALE_UPSTREAM": "nowhere.test:8080",
+                              "HUGMESH_TOR_RESOLVE_WAIT_S": "1"}),
+    "headscale-port": ("t17-headscale-port", MAPPED, {"TOR_ONION_HEADSCALE_UPSTREAM": "hs.test:8080",
+                                                      "TOR_ONION_HEADSCALE_PORT": "443"}),
+    "no-headscale": ("t17-no-headscale", MAPPED, {}),
+}
+with ThreadPoolExecutor(max_workers=len(_T17)) as _pool:
+    _futs = {k: _pool.submit(run_onion, tag, body, **extra) for k, (tag, body, extra) in _T17.items()}
+    T17 = {k: f.result() for k, f in _futs.items()}
 problems = []
-r = run_onion("t17-map", MAPPED)
+r = T17["map"]
 for want in ("HiddenServicePort 80 10.0.0.80:8080", "HiddenServicePort 443 10.0.0.43:8443"):
     if want not in r["torrc"]:
         problems.append("names were not resolved into the torrc: no `%s` in %r" % (want, r["torrc"]))
@@ -1062,19 +1093,17 @@ if any("up80.test" in ln or "up443.test" in ln for ln in r["torrc"]):
 if not r["published"]:
     problems.append("with resolvable upstreams the onion was not published: %s" % r["log"][-300:])
 # an address literal is used as given: the resolver must not even be asked
-r = run_onion("t17-literal", '#!/bin/sh\necho asked >> "$(dirname "$0")/../asked"\n',
-              TOR_ONION_UPSTREAM="10.1.2.3:8080", TOR_ONION_TLS_UPSTREAM="10.1.2.4:8443")
+r = T17["literal"]
 if "HiddenServicePort 80 10.1.2.3:8080" not in r["torrc"] or r["asked"]:
     problems.append("an IPv4 literal upstream was not passed through untouched (asked=%r, torrc=%r)"
                     % (r["asked"], r["torrc"]))
 # a web upstream that never resolves stops the start, and tor never runs
-r = run_onion("t17-unresolved", "#!/bin/sh\nexit 0\n", HUGMESH_TOR_RESOLVE_WAIT_S="1")
+r = T17["unresolved"]
 if r["rc"] in (None, 0) or "FATAL" not in r["log"] or r["torrc"]:
     problems.append("an upstream that never resolves did not stop the start before tor "
                     "(rc=%r, torrc=%r, log=%r)" % (r["rc"], r["torrc"], r["log"][-200:]))
 # the headscale door: on the mesh's own onion only, never on a domain's
-r = run_onion("t17-headscale", MAPPED, TOR_ONION_HEADSCALE_UPSTREAM="hs.test:8080",
-              TOR_ONION_DOMAINS="brandb=brandb")
+r = T17["headscale"]
 doors = [ln for ln in r["torrc"] if ln.startswith("HiddenServicePort 8080 ")]
 if doors != ["HiddenServicePort 8080 10.0.0.88:8080"]:
     problems.append("TOR_ONION_HEADSCALE_UPSTREAM should add exactly one door on the primary "
@@ -1082,18 +1111,16 @@ if doors != ["HiddenServicePort 8080 10.0.0.88:8080"]:
 elif r["torrc"].index(doors[0]) > next(
         (i for i, ln in enumerate(r["torrc"]) if ln.startswith("# domain onion")), 10 ** 6):
     problems.append("the headscale door landed in a domain's stanza, not the mesh's own onion")
-r = run_onion("t17-headscale-unresolved", MAPPED, TOR_ONION_HEADSCALE_UPSTREAM="nowhere.test:8080",
-              HUGMESH_TOR_RESOLVE_WAIT_S="1")
+r = T17["headscale-unresolved"]
 if not r["published"] or any(ln.startswith("HiddenServicePort 8080") for ln in r["torrc"]) \
         or "WARNING" not in r["log"]:
     problems.append("an unresolvable headscale upstream must drop only that door, with a "
                     "warning (published=%r, log=%r)" % (r["published"], r["log"][-200:]))
-r = run_onion("t17-headscale-port", MAPPED, TOR_ONION_HEADSCALE_UPSTREAM="hs.test:8080",
-              TOR_ONION_HEADSCALE_PORT="443")
+r = T17["headscale-port"]
 if any(ln.startswith("HiddenServicePort 443 10.0.0.88") for ln in r["torrc"]) \
         or "REFUSED" not in r["log"]:
     problems.append("TOR_ONION_HEADSCALE_PORT=443 was not refused (it would shadow the web door)")
-r = run_onion("t17-no-headscale", MAPPED)
+r = T17["no-headscale"]
 if any(ln.startswith("HiddenServicePort 8080") for ln in r["torrc"]):
     problems.append("a stack without TOR_ONION_HEADSCALE_UPSTREAM grew a headscale door")
 check("T17-upstream-addresses", not problems, "; ".join(problems))
