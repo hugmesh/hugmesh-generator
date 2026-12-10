@@ -9,10 +9,14 @@ import pytest
 
 from hugmesh_studio.core import mesh_export, vaults
 from hugmesh_studio.core import saved_meshes as sm
-from hugmesh_studio.gui.qt import QtWidgets
+try:                                    # the Qt-free pytest job has no binding: skip, don't error
+    from hugmesh_studio.gui.qt import QtWidgets
+except ImportError:                     # pragma: no cover - exercised only without Qt
+    QtWidgets = None
 
-pytestmark = pytest.mark.skipif(bool(mesh_export.unavailable_reason()),
-                                reason="needs python-cryptography>=47")
+pytestmark = pytest.mark.skipif(
+    QtWidgets is None or bool(mesh_export.unavailable_reason()),
+    reason="needs a Qt binding and python-cryptography>=47")
 PW = "correct horse battery"
 
 
