@@ -599,6 +599,7 @@ jobs:
             tests/scripts/test-kind-doctor.sh
             tests/scripts/test-kind-halt.sh
             tests/scripts/test-kind-tunnel.sh
+            tests/scripts/test-kind-anubis.sh
             tests/scripts/test-kind-up-halted-refusal.sh
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh
