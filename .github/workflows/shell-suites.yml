@@ -613,6 +613,7 @@ jobs:
             tests/scripts/test-mesh-extension-pool.sh
             tests/scripts/test-mesh-extension-role-gate.sh
             tests/scripts/test-mesh-extension-state-volume.sh
+            tests/scripts/test-mesh-menu.sh
             tests/scripts/test-no-duplicate-env.sh
             tests/scripts/test-no-literal-vault-brand-prose.sh
             tests/scripts/test-node-telemetry-off.sh
