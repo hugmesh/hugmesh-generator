@@ -44,12 +44,19 @@
 # WHAT THIS PINS, offline, over specs/cluster/manifests (no cluster, no network):
 #   For every Deployment whose container carries SPRING_R2DBC_URL +
 #   SPRING_R2DBC_USERNAME:
-#     (1) the role named by SPRING_R2DBC_USERNAME is created with an explicit
-#         CONNECTION LIMIT in the initdb of the database the URL's host names
-#         (manifests/<db>/initdb/*.sh); a role without a limit is FAIL (the
-#         budget would be unbounded and this test could not reason about it);
+#     (1) the role named by SPRING_R2DBC_USERNAME is created once, with an
+#         explicit CONNECTION LIMIT, in the initdb of the database the URL's host
+#         names (manifests/<db>/initdb/*); the limit in force is the LAST
+#         CREATE/ALTER ROLE ... CONNECTION LIMIT in the order Postgres runs the
+#         scripts (file name, then position), so a later ALTER ROLE counts; a
+#         role without a limit is FAIL (the budget would be unbounded and this
+#         test could not reason about it); an r2dbc:pool: URL is FAIL (its pool
+#         sizes live in the URL, not in the variables below, and the PR #683
+#         review found the image refuses the URL plus the variables at start-up);
 #     (2) that database's entrypoint sets -c max_connections=N; missing is FAIL;
-#     (3) replicas_max = the maxReplicas of the HorizontalPodAutoscaler whose
+#     (3) replicas_max = the LARGEST of the maxReplicas of the
+#         HorizontalPodAutoscaler and the maxReplicaCount of every KEDA
+#         ScaledObject (KEDA's default 100 when it names none) whose
 #         scaleTargetRef names the Deployment, else the Deployment's
 #         spec.replicas, else 1 — and every HorizontalPodAutoscaler under
 #         manifests must name a Deployment that exists there, or a typo in a
@@ -59,29 +66,35 @@
 #         (an integer, or a percentage rounded UP; Kubernetes' default is 25 %
 #         when the Deployment names none; strategy Recreate adds none; any other
 #         spelling is FAIL);
-#     (5) pool_max = SPRING_R2DBC_POOL_MAX_SIZE from the container env, else 10
-#         (the default Spring Boot 4.0.7 applies when the property is absent,
-#         measured on 2026-09-30 from the Boot jar's metadata and a live context;
-#         it is an ASSUMPTION this test cannot re-check, which is why every BFF
-#         sets the variable explicitly);
-#     (6) pool_initial = SPRING_R2DBC_POOL_INITIAL_SIZE, else 10 (same default);
+#     (5) pool_max = SPRING_R2DBC_POOL_MAX_SIZE from the container env; leaving
+#         it unset is FAIL (the Spring Boot 4.0.7 default of 10, measured on
+#         2026-09-30, is an ASSUMPTION this test cannot re-check, so a Boot
+#         upgrade that moved it would pass unseen);
+#     (6) pool_initial = SPRING_R2DBC_POOL_INITIAL_SIZE, likewise required;
 #         pool_initial <= pool_max, or r2dbc-pool refuses to build the pool and
 #         the pod never becomes ready;
-#     (7) (replicas_max + surge) x pool_max <= rolconnlimit          (per role)
+#     (7) (replicas_max + surge) x pool_max <= rolconnlimit   (per Deployment),
+#         and the sum of (7)'s left side over every Deployment that logs in as
+#         the same role <= rolconnlimit                         (per role)
 #     (8) sum(rolconnlimit of every role a Deployment uses) + superuser reserved
 #         (3, Postgres' default) <= max_connections                 (per database)
 #   Zero candidate Deployments is FAIL: a census that finds nothing has lost the
 #   tree, not proved it clean.
 #
-# KNOWN GAPS (changes this test cannot catch; the mutation battery in the pull
-# request did not close them): a Deployment that reaches its database role under
-# another variable name than SPRING_R2DBC_URL + SPRING_R2DBC_USERNAME is not a
-# candidate and is skipped silently (only "no candidates at all" is a FAIL); a
-# Boot upgrade that changes the pool default is not detected for a service that
-# leaves the variable unset (only hugmesh-federation-api does); an HPA, replica
-# count, strategy or environment supplied by a kustomize overlay or a Helm
-# chart outside specs/cluster/manifests/<service>/*.yaml is not read; and
-# live replica counts (a hand scale, a Studio scale) are not manifests.
+# FIXTURE BATTERY (#684): after the real tree, the file builds one small tree per
+# gap the PR #683 reviews found (a later ALTER ROLE, two Deployments on one role,
+# a KEDA ScaledObject with or without the plain HPA, an r2dbc:pool: URL, a pool
+# left to the Boot default) and asserts each is red, beside green controls. The
+# version of this file before #684 was green on all ten red cases.
+#
+# KNOWN GAPS (changes this test cannot catch): a Deployment that reaches its
+# database role under another variable name than SPRING_R2DBC_URL +
+# SPRING_R2DBC_USERNAME is not a candidate and is skipped silently (only "no
+# candidates at all" is a FAIL); a role limit set outside initdb (by hand, by a
+# migration, by an operator) is not read; an HPA, ScaledObject, replica count,
+# strategy or environment supplied by a kustomize overlay or a Helm chart
+# outside specs/cluster/manifests/<dir>/*.yaml is not read; and live replica
+# counts (a hand scale, a Studio scale) are not manifests.
 #
 # OUT OF SCOPE, and why: pods that terminate slowly keep their connections for
 # a moment while their replacements start (this sum assumes they let go before
@@ -106,7 +119,10 @@ command -v python3 >/dev/null 2>&1 || { echo "  FAIL python3 not available"; exi
 python3 -c 'import yaml' 2>/dev/null || { echo "  FAIL PyYAML is required (pip install pyyaml / apk add py3-yaml)"; exit 2; }
 [ -d "${REPO}/specs/cluster/manifests" ] || { echo "  FAIL ${REPO}/specs/cluster/manifests is not a directory"; exit 2; }
 
-REPO="${REPO}" python3 - <<'PY'
+# analyse ROOT — the census and the inequalities over ROOT/specs/cluster/manifests.
+# Prints PASS/FAIL lines and "N passed / M failed"; exit 1 on any FAIL.
+analyse() {
+REPO="$1" python3 - <<'PY'
 import math, os, re, sys, glob
 import yaml
 
@@ -131,6 +147,7 @@ def load_all(path):
 
 deployments = []   # (path, doc)
 hpas = []          # (path, doc)
+scaledobjects = [] # (path, doc) KEDA ScaledObjects (autoscaling-latency/ and anywhere else)
 for path in sorted(glob.glob(os.path.join(MAN, "*", "*.yaml"))):
     for doc in load_all(path):
         k = doc.get("kind")
@@ -138,6 +155,10 @@ for path in sorted(glob.glob(os.path.join(MAN, "*", "*.yaml"))):
             deployments.append((path, doc))
         elif k == "HorizontalPodAutoscaler":
             hpas.append((path, doc))
+        elif k == "ScaledObject":
+            scaledobjects.append((path, doc))
+
+KEDA_DEFAULT_MAX = 100      # KEDA's maxReplicaCount when a ScaledObject names none
 
 def env_value(container, name):
     for e in container.get("env") or []:
@@ -175,18 +196,50 @@ def hpa_max_for(dep_name, dep_ns):
             hits.append((path, (h.get("spec") or {}).get("maxReplicas")))
     return hits
 
+def keda_max_for(dep_name, dep_ns):
+    """maxReplicaCount of every KEDA ScaledObject that scales the Deployment (gap 3 of
+    #684). KEDA compiles a ScaledObject into an HPA of its own at run time, so the
+    manifest's hpa.yaml is not the only ceiling: following autoscaling-latency's
+    README (delete the plain HPA) must not drop the service to "1 replica"."""
+    hits = []
+    for path, so in scaledobjects:
+        ref = (so.get("spec") or {}).get("scaleTargetRef") or {}
+        ns = (so.get("metadata") or {}).get("namespace")
+        if (ref.get("kind") or "Deployment") == "Deployment" and ref.get("name") == dep_name \
+                and (ns is None or dep_ns is None or ns == dep_ns):
+            mx = (so.get("spec") or {}).get("maxReplicaCount", KEDA_DEFAULT_MAX)
+            hits.append((path, mx))
+    return hits
+
+_ROLE_STMT = r"(CREATE|ALTER)\s+(?:ROLE|USER)\s+(?:IF\s+EXISTS\s+)?\"?%s\"?(?![\w$])([^;]*);"
+
 def role_limit(db_dir, role):
-    """CONNECTION LIMIT N on the CREATE ROLE <role> line of the db's initdb scripts."""
-    found = []
+    """The role's CONNECTION LIMIT after the db's initdb scripts have run.
+
+    Returns (creates, limit, source): ``creates`` lists every CREATE ROLE/USER of
+    the role as (file, limit-or-None); ``limit`` is the CONNECTION LIMIT in force
+    once every script has run, in the order Postgres runs them (file name order,
+    then position in the file), so a later ``ALTER ROLE ... CONNECTION LIMIT`` wins
+    over the CREATE (gap 1 of #684); ``source`` names the statement that set it.
+    A statement that names no CONNECTION LIMIT leaves the limit as it was."""
+    creates, limit, source = [], None, None
     for sh in sorted(glob.glob(os.path.join(db_dir, "initdb", "*"))):
         try:
             text = open(sh, errors="replace").read()
         except OSError:
             continue
-        for m in re.finditer(r"CREATE\s+ROLE\s+%s\b([^;]*);" % re.escape(role), text):
-            lim = re.search(r"CONNECTION\s+LIMIT\s+(-?\d+)", m.group(1))
-            found.append((os.path.relpath(sh, REPO), int(lim.group(1)) if lim else None))
-    return found
+        rel = os.path.relpath(sh, REPO)
+        for m in re.finditer(_ROLE_STMT % re.escape(role), text, re.IGNORECASE):
+            verb = m.group(1).upper()
+            lim = re.search(r"CONNECTION\s+LIMIT\s+(-?\d+)", m.group(2), re.IGNORECASE)
+            value = int(lim.group(1)) if lim else None
+            if verb == "CREATE":
+                creates.append((rel, value))
+            if value is not None:
+                limit = value
+                line = text.count("\n", 0, m.start()) + 1
+                source = "%s:%d (%s ROLE)" % (rel, line, verb)
+    return creates, limit, source
 
 def db_max_connections(db_dir):
     found = []
@@ -202,6 +255,7 @@ def db_max_connections(db_dir):
     return found
 
 per_db = {}   # db_dir -> list of (dep, role, limit)
+per_role = {} # (db host, role) -> {"limit": N, "users": [(deployment label, peak connections)]}
 candidates = 0
 for path, dep in deployments:
     meta = dep.get("metadata") or {}
@@ -214,22 +268,32 @@ for path, dep in deployments:
             continue
         candidates += 1
         label = "%s (%s)" % (dep_name, os.path.relpath(path, REPO))
-        m = re.match(r"r2dbc:(?:pool:)?postgresql://(?:[^@/]*@)?([^:/]+)", url)
+        m = re.match(r"r2dbc:(pool:)?postgresql://(?:[^@/]*@)?([^:/?]+)", url)
         if not m:
             bad("%s: SPRING_R2DBC_URL %r is not a postgresql R2DBC URL this test understands" % (label, url)); continue
+        # Gap 4 of #684: an r2dbc:pool: URL builds its pool from the URL's own options,
+        # and Spring Boot does not apply spring.r2dbc.pool.* to it; the PR #683 review
+        # found the image refuses to start with both. Either way this test would read
+        # sizes the pod does not use, so the combination is refused here, offline.
+        if m.group(1):
+            set_env = [n for n in ("SPRING_R2DBC_POOL_MAX_SIZE", "SPRING_R2DBC_POOL_INITIAL_SIZE")
+                       if env_value(c, n) is not None]
+            if set_env:
+                bad("%s: SPRING_R2DBC_URL is an r2dbc:pool: URL AND the container sets %s: the URL builds its own pool, so the variables are not the pool the pod runs (the image refuses this pair at start-up). Use r2dbc:postgresql:// with the variables." % (label, ", ".join(set_env))); continue
+            bad("%s: SPRING_R2DBC_URL is an r2dbc:pool: URL: its pool sizes live in the URL, which this test does not read. Use r2dbc:postgresql:// with SPRING_R2DBC_POOL_MAX_SIZE / _INITIAL_SIZE." % label); continue
+        m = re.match(r"r2dbc:postgresql://(?:[^@/]*@)?([^:/?]+)", url)
         host = m.group(1).split(".")[0]
         db_dir = os.path.join(MAN, host)
         if not os.path.isdir(db_dir):
             bad("%s: database host %r has no manifests/%s directory to read limits from" % (label, host, host)); continue
 
-        limits = role_limit(db_dir, role)
-        if not limits:
+        creates, lim, lim_file = role_limit(db_dir, role)
+        if not creates:
             bad("%s: role %r is not created by manifests/%s/initdb (no CREATE ROLE line)" % (label, role, host)); continue
-        if len(limits) > 1:
-            bad("%s: role %r is created %d times under manifests/%s/initdb: %s" % (label, role, len(limits), host, limits)); continue
-        lim_file, lim = limits[0]
+        if len(creates) > 1:
+            bad("%s: role %r is created %d times under manifests/%s/initdb: %s" % (label, role, len(creates), host, creates)); continue
         if lim is None or lim < 0:
-            bad("%s: role %r in %s has no CONNECTION LIMIT (unbounded: the budget cannot be reasoned about)" % (label, role, lim_file)); continue
+            bad("%s: role %r in %s has no CONNECTION LIMIT (unbounded: the budget cannot be reasoned about)" % (label, role, lim_file or creates[0][0])); continue
 
         mcs = db_max_connections(db_dir)
         if not mcs:
@@ -239,11 +303,15 @@ for path, dep in deployments:
         hpa_hits = hpa_max_for(dep_name, dep_ns)
         if len(hpa_hits) > 1:
             bad("%s: %d HorizontalPodAutoscalers target it: %s" % (label, len(hpa_hits), hpa_hits)); continue
-        if hpa_hits:
-            hpa_file, replicas_max = hpa_hits[0]
-            if not isinstance(replicas_max, int):
-                bad("%s: %s has no integer maxReplicas" % (label, os.path.relpath(hpa_file, REPO))); continue
-            src = "HPA %s maxReplicas" % os.path.relpath(hpa_file, REPO)
+        keda_hits = keda_max_for(dep_name, dep_ns)
+        sources = [("HPA %s maxReplicas" % os.path.relpath(f, REPO), v) for f, v in hpa_hits] + \
+                  [("KEDA ScaledObject %s maxReplicaCount" % os.path.relpath(f, REPO), v) for f, v in keda_hits]
+        if any(not isinstance(v, int) or isinstance(v, bool) for _, v in sources):
+            bad("%s: an autoscaler has no integer ceiling: %s" % (label, sources)); continue
+        if sources:
+            # The LARGEST ceiling: whichever autoscaler ends up owning the Deployment
+            # (KEDA's own HPA, or the plain one), the budget must hold at its top.
+            src, replicas_max = max(sources, key=lambda sv: sv[1])
         else:
             replicas_max = spec.get("replicas", 1)
             if replicas_max is None: replicas_max = 1
@@ -257,6 +325,11 @@ for path, dep in deployments:
         except ValueError:
             bad("%s: SPRING_R2DBC_POOL_*_SIZE is not an integer (max=%r initial=%r)" % (label, raw_max, raw_init)); continue
         pool_src = "env" if raw_max is not None else "r2dbc-pool DEFAULT (no SPRING_R2DBC_POOL_MAX_SIZE)"
+        # Gap 5 of #684: the default of 10 is a Spring Boot fact this test cannot
+        # re-check, so a Boot upgrade that raised it would pass here unseen. Every
+        # candidate names its pool explicitly instead.
+        if raw_max is None or raw_init is None:
+            bad("%s: the container leaves %s unset, so its pool size is Spring Boot's default, which a Boot upgrade can change unseen; set both explicitly" % (label, " and ".join(n for n, v in (("SPRING_R2DBC_POOL_MAX_SIZE", raw_max), ("SPRING_R2DBC_POOL_INITIAL_SIZE", raw_init)) if v is None)))
 
         if pool_init > pool_max:
             bad("%s: SPRING_R2DBC_POOL_INITIAL_SIZE %d > SPRING_R2DBC_POOL_MAX_SIZE %d: r2dbc-pool refuses to build the pool" % (label, pool_init, pool_max))
@@ -275,6 +348,7 @@ for path, dep in deployments:
 
         per_db.setdefault(host, {"max_conn": max_conn, "mc_src": mcs, "roles": {}})
         per_db[host]["roles"][role] = lim
+        per_role.setdefault((host, role), {"limit": lim, "users": []})["users"].append((label, need))
 
 if candidates == 0:
     bad("no Deployment under specs/cluster/manifests carries SPRING_R2DBC_URL + SPRING_R2DBC_USERNAME: the census found nothing (tree moved?)")
@@ -296,6 +370,20 @@ for path, h in hpas:
     else:
         bad("HPA %s targets Deployment %r, which no manifest under specs/cluster/manifests defines (typo? the budget for that service would fall back to 1 replica)" % (os.path.relpath(path, REPO), ref.get("name")))
 
+# Gap 2 of #684: two Deployments that log in as the SAME role share its CONNECTION
+# LIMIT, so each can pass (7) while together they exceed it. Their peaks are summed:
+# both may roll out, or sit at their ceilings, at once.
+for (host, role) in sorted(per_role):
+    r = per_role[(host, role)]
+    if len(r["users"]) < 2:
+        continue
+    total = sum(n for _, n in r["users"])
+    shares = " + ".join("%d (%s)" % (n, l.split(" ")[0]) for l, n in r["users"])
+    if total <= r["limit"]:
+        ok("role %s on %s is shared by %d Deployments: %s = %d <= CONNECTION LIMIT %d" % (role, host, len(r["users"]), shares, total, r["limit"]))
+    else:
+        bad("role %s on %s is shared by %d Deployments: %s = %d > CONNECTION LIMIT %d: each fits alone, together they do not" % (role, host, len(r["users"]), shares, total, r["limit"]))
+
 for host in sorted(per_db):
     d = per_db[host]
     total = sum(d["roles"].values()) + SUPERUSER_RESERVED
@@ -307,3 +395,146 @@ for host in sorted(per_db):
 print("\n%d passed / %d failed" % (P, F))
 sys.exit(1 if F else 0)
 PY
+}
+
+# A tree given by BUDGET_ROOT is analysed alone (the negative control above).
+if [ -n "${BUDGET_ROOT:-}" ]; then
+  analyse "${REPO}"
+  exit $?
+fi
+
+echo "== the real tree: ${REPO}/specs/cluster/manifests"
+analyse "${REPO}"
+real_rc=$?
+
+# =============================================================================
+# FIXTURE BATTERY (hugmesh-generator#684): one small tree per gap the PR #683
+# reviews found. The base tree is green; each mutation must turn it red, and each
+# control beside it must stay green, so a check that stops biting, or starts
+# refusing everything, is a named failure here.
+# =============================================================================
+work="$(mktemp -d "${TMPDIR:-/tmp}/db-budget-fixtures.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+fx_pass=0; fx_fail=0
+
+# base DIR — one database (limit 20, max_connections 60) and one BFF at
+# (6 HPA + 2 surge) x pool 2 = 16 <= 20.
+base() {
+  local m="$1/specs/cluster/manifests"
+  mkdir -p "$m/app-db/initdb" "$m/app-bff"
+  cat > "$m/app-db/initdb/10-roles.sh" <<'SH'
+psql <<SQL
+CREATE ROLE app_app LOGIN PASSWORD 'x' CONNECTION LIMIT 20;
+SQL
+SH
+  cat > "$m/app-db/deployment.yaml" <<'Y'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: app-db, namespace: hb}
+spec:
+  template:
+    spec:
+      containers:
+        - name: db
+          args: ["-c", "max_connections=60"]
+Y
+  bff "$m/app-bff/deployment.yaml" app-bff 2 1 "r2dbc:postgresql://app-db.hb.svc:5432/app"
+  cat > "$m/app-bff/hpa.yaml" <<'Y'
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: app-bff, namespace: hb}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: app-bff}
+  minReplicas: 2
+  maxReplicas: 6
+Y
+}
+
+# bff FILE NAME POOL_MAX POOL_INITIAL URL [REPLICAS] — a Deployment logging in as
+# app_app; an empty POOL_MAX / POOL_INITIAL leaves that variable out.
+bff() {
+  {
+    printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: %s, namespace: hb}\nspec:\n' "$2"
+    [ -n "${6:-}" ] && printf '  replicas: %s\n' "$6"
+    printf '  template:\n    spec:\n      containers:\n        - name: app\n          env:\n'
+    printf '            - {name: SPRING_R2DBC_URL, value: "%s"}\n' "$5"
+    printf '            - {name: SPRING_R2DBC_USERNAME, value: app_app}\n'
+    [ -n "$3" ] && printf '            - {name: SPRING_R2DBC_POOL_MAX_SIZE, value: "%s"}\n' "$3"
+    [ -n "$4" ] && printf '            - {name: SPRING_R2DBC_POOL_INITIAL_SIZE, value: "%s"}\n' "$4"
+  } > "$1"
+}
+
+# scaledobject FILE MAX — a KEDA ScaledObject on app-bff; an empty MAX leaves
+# maxReplicaCount out (KEDA's default, 100).
+scaledobject() {
+  mkdir -p "$(dirname "$1")"
+  {
+    printf 'apiVersion: keda.sh/v1alpha1\nkind: ScaledObject\nmetadata: {name: app-bff-latency, namespace: hb}\nspec:\n'
+    printf '  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: app-bff}\n  minReplicaCount: 2\n'
+    [ -n "$2" ] && printf '  maxReplicaCount: %s\n' "$2"
+  } > "$1"
+}
+
+# expect WANT(green|red) LABEL GREP — build a fresh base tree, let the caller's
+# `mutate` function change it, analyse it; a red case must also print GREP.
+expect() {
+  local want="$1" label="$2" grep_for="${3:-}" t out rc
+  t="$(mktemp -d "${work}/t.XXXXXX")"
+  base "$t"; mutate "$t/specs/cluster/manifests"
+  out="$(analyse "$t" 2>&1)"; rc=$?
+  if [ "$want" = green ] && [ "$rc" = 0 ]; then
+    fx_pass=$((fx_pass + 1)); echo "  PASS fixture green: ${label}"
+  elif [ "$want" = red ] && [ "$rc" != 0 ] && { [ -z "$grep_for" ] || grep -q -- "$grep_for" <<<"$out"; }; then
+    fx_pass=$((fx_pass + 1)); echo "  PASS fixture red: ${label}"
+  else
+    fx_fail=$((fx_fail + 1)); echo "  FAIL fixture ${label}: wanted ${want}, analyser rc ${rc}"
+    sed 's/^/      /' <<<"$out" | grep -E "FAIL|passed" | head -6
+  fi
+}
+
+echo
+echo "== fixture battery"
+mutate() { :; }
+expect green "the base tree (16 <= 20)"
+
+# Gap 1: a later ALTER ROLE ... CONNECTION LIMIT is the limit in force.
+mutate() { printf 'psql -c "ALTER ROLE app_app CONNECTION LIMIT 10;"\n' > "$1/app-db/initdb/20-tighten.sh"; }
+expect red "a later ALTER ROLE lowers the limit to 10 (16 > 10)" "CONNECTION LIMIT 10"
+mutate() { printf 'psql -c "ALTER ROLE app_app WITH CONNECTION LIMIT 30;"\n' > "$1/app-db/initdb/20-loosen.sh"; }
+expect green "a later ALTER ROLE raising it to 30 is read too"
+mutate() { printf 'psql -c "ALTER ROLE app_app CONNECTION LIMIT 10;"\n' > "$1/app-db/initdb/05-early.sh"; }
+expect green "an ALTER that runs BEFORE the CREATE is overridden by it (file order)"
+mutate() { printf 'psql -c "ALTER ROLE app_app CONNECTION LIMIT -1;"\n' > "$1/app-db/initdb/20-unbound.sh"; }
+expect red "a later ALTER ROLE ... CONNECTION LIMIT -1 unbounds it" "no CONNECTION LIMIT"
+
+# Gap 2: two Deployments on one role are summed.
+mutate() { bff "$1/app-bff/worker.yaml" app-worker 2 1 "r2dbc:postgresql://app-db.hb.svc:5432/app" 2; }
+expect red "a second Deployment on the same role: 16 + 6 = 22 > 20, each fits alone" "together they do not"
+mutate() { bff "$1/app-bff/worker.yaml" app-worker 1 1 "r2dbc:postgresql://app-db.hb.svc:5432/app" 1; }
+expect green "a second Deployment that fits the remainder: 16 + 2 = 18 <= 20"
+
+# Gap 3: a KEDA ScaledObject is a replica source, with or without the plain HPA.
+mutate() { rm "$1/app-bff/hpa.yaml"; scaledobject "$1/autoscaling-latency/app-bff-scaledobject.yaml" 10; }
+expect red "the HPA deleted, KEDA scales to 10: (10 + 3) x 2 = 26 > 20" "KEDA ScaledObject"
+mutate() { scaledobject "$1/autoscaling-latency/app-bff-scaledobject.yaml" 10; }
+expect red "KEDA beside the HPA with a higher ceiling: the larger one counts" "KEDA ScaledObject"
+mutate() { rm "$1/app-bff/hpa.yaml"; scaledobject "$1/autoscaling-latency/app-bff-scaledobject.yaml" ""; }
+expect red "a ScaledObject with no maxReplicaCount is KEDA's 100, not 1" "maxReplicaCount"
+mutate() { rm "$1/app-bff/hpa.yaml"; scaledobject "$1/autoscaling-latency/app-bff-scaledobject.yaml" 6; }
+expect green "the HPA replaced by a ScaledObject with the same ceiling of 6"
+
+# Gap 4: an r2dbc:pool: URL is refused, with or without the variables.
+mutate() { bff "$1/app-bff/deployment.yaml" app-bff 2 1 "r2dbc:pool:postgresql://app-db.hb.svc:5432/app"; }
+expect red "an r2dbc:pool: URL plus the pool variables" "r2dbc:pool: URL AND"
+mutate() { bff "$1/app-bff/deployment.yaml" app-bff "" "" "r2dbc:pool:postgresql://app-db.hb.svc:5432/app?maxSize=2"; }
+expect red "an r2dbc:pool: URL alone (its sizes are in the URL, unread)" "r2dbc:pool: URL"
+
+# Gap 5: the pool sizes must be named, never the Boot default.
+mutate() { bff "$1/app-bff/deployment.yaml" app-bff "" "" "r2dbc:postgresql://app-db.hb.svc:5432/app" 1; rm "$1/app-bff/hpa.yaml"; }
+expect red "no pool variables at all, even where the default would fit" "SPRING_R2DBC_POOL_MAX_SIZE and SPRING_R2DBC_POOL_INITIAL_SIZE unset"
+mutate() { bff "$1/app-bff/deployment.yaml" app-bff 2 "" "r2dbc:postgresql://app-db.hb.svc:5432/app"; }
+expect red "the max named but the initial size left to the default" "SPRING_R2DBC_POOL_INITIAL_SIZE unset"
+
+echo
+echo "fixture battery: ${fx_pass} passed / ${fx_fail} failed"
+[ "${real_rc}" = 0 ] && [ "${fx_fail}" = 0 ]
