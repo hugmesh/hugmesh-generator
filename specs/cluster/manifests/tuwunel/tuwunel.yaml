@@ -184,6 +184,12 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: tuwunel }
     spec:
+      # tuwunel reads EVERY TUWUNEL_* environment variable as configuration. With
+      # service links on, the Service named "tuwunel" injects TUWUNEL_PORT=tcp://<ip>:8008
+      # (and TUWUNEL_SERVICE_*), which is not a valid port, so the server dies at
+      # start with: data did not match any variant of untagged enum Either for
+      # key "PORT". The pod never needs the injected variables.
+      enableServiceLinks: false
       nodeSelector:
         hugmesh.net/backend: "true"
       securityContext:
@@ -244,6 +250,8 @@ spec:
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
@@ -255,6 +263,8 @@ spec:
           persistentVolumeClaim: { claimName: tuwunel-data }
         - name: proxy-conf
           configMap: { name: tuwunel-proxy-nginx }
+        - name: proxy-run
+          emptyDir: {}
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
         - name: proxy-pki
           secret:
