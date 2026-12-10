@@ -298,10 +298,10 @@ What each flag needs before it does anything:
    REVOKED`. Rows are not written by hand: an image build seeds one as `PENDING`
    when its ingest reports the device's host key and dial public-key fingerprint
    (the image-gen worker takes `DEVICE_ID` and `VAULT_REF` from the Job env and
-   reports them back verbatim, and sends no `k8sSecretName`; it sends **no host
-   key** today, `hostKeyPub`/`hostKeyFp` are null, because no channel carries a
-   per-device host private key into a build, so no build seeds a row yet:
-   hugmesh-admin-bff-api#53),
+   reports them back verbatim, and sends no `k8sSecretName`; it reports the **host key** (`hostKeyPub` /
+   `hostKeyFp`, derived from a read-only per-build Secret mounted at `/secrets/host`)
+   only when that Secret is present, otherwise they are null and no build seeds a row:
+   hugmesh-admin-bff-api#53 provides the Job mount, generator#368),
    and a **SUPERADMIN** activates it with a step-up
    (`POST /bff/superadmin/desktop/dials/{deviceId}/activate`; `422` for an
    unpinned row or a `root`/blank dial user). Activation answers `503` while the
