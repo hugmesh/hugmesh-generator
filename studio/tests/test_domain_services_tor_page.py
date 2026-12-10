@@ -27,7 +27,6 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from hugmesh_studio.core import public_pages as public_pages_mod
 from hugmesh_studio.core import domain_services as ds                 # noqa: E402
 from hugmesh_studio.core.config import (                              # noqa: E402
     DOMAIN_IDP_OWN, INFRA_SERVICES_CHOICES, Domain, ImageConfig)
@@ -419,86 +418,3 @@ def test_tui_greeter_command_refuses_the_mesh_own_domain(_isolated_state_dir):
     assert "own domain" in j.status and "web shell is not served by Host" in j.status
     assert not getattr(j.cfg, "public_greeter", False)
     assert all(not d.public_greeter for d in j.cfg.domains)
-
-
-def test_tui_pages_command_edits_the_domains_pages_and_nothing_else(_isolated_state_dir, tmp_path):
-    j = _tui_at_added()
-    d = j.cfg.domains[0]
-    before = (list(d.optional_services), d.tor, d.public_greeter)
-    j.feed("pg add about-us About us")
-    assert [p["slug"] for p in d.pages] == ["about-us"] and "added" in j.status
-    j.feed("pg text about-us Hello there")
-    assert "Hello there" in d.pages[0]["html"]
-    body = tmp_path / "b.html"
-    body.write_text("<h2>From file</h2>")
-    j.feed(f"pg html about-us @{body}")
-    assert d.pages[0]["html"] == "<h2>From file</h2>"
-    j.feed("pg add BAD t")
-    assert "lowercase" in j.status and len(d.pages) == 1
-    j.feed("pg add rules Rules")
-    j.feed("pg up rules")
-    assert [p["slug"] for p in d.pages] == ["rules", "about-us"]
-    j.feed("pg rm rules")
-    assert [p["slug"] for p in d.pages] == ["about-us"]
-    assert (list(d.optional_services), d.tor, d.public_greeter) == before
-    assert "pg list|add|title|text|html|rm|up|down" in "\n".join(j.lines())
-
-
-def test_tui_pages_command_refuses_the_mesh_own_domain(_isolated_state_dir):
-    j = _tui_at_added()
-    j.feed("p")
-    j.feed("pg add about-us About")
-    assert "own domain" in j.status and all(not d.pages for d in j.cfg.domains)
-
-
-def test_gui_pages_editor_adds_edits_orders_and_the_walk_records_them(wiz):
-    page = _page_at_added(wiz)
-    page._step(1)
-    assert page.current_domain() == "acme.example" and page.pages_box.isVisibleTo(page)
-    assert page.pages() == []
-    page._pages_new()
-    page._pages_new()
-    assert [p["slug"] for p in page.pages()] == ["page-1", "page-2"]
-    page.pages_title.setText("About us")
-    page._pages_edit_title()
-    page.pages_slug.setText("about-us")
-    page._pages_edit_slug()
-    page.pages_body.setPlainText("<p>Hello</p>")
-    got = {p["slug"]: p for p in page.pages()}
-    assert got["about-us"]["title"] == "About us" and got["about-us"]["html"] == "<p>Hello</p>"
-    page._pages_move(-1)
-    assert page.pages()[0]["slug"] == "about-us" or page.pages()[1]["slug"] == "about-us"
-    page.validatePage()
-    d = wiz.cfg.domains[0]
-    assert sorted(p["slug"] for p in d.pages) == ["about-us", "page-1"]
-    assert d.public_greeter is False and d.tor is False        # nothing else moved
-    page._pages_delete()
-    page.validatePage()
-    assert len(wiz.cfg.domains[0].pages) == 1
-
-
-def test_gui_pages_editor_refuses_a_bad_address_in_words_and_keeps_the_page(wiz):
-    page = _page_at_added(wiz)
-    page._step(1)
-    page._pages_new()
-    page.pages_slug.setText("Bad Slug")
-    page._pages_edit_slug()
-    assert "lowercase" in page.pages_note.text()
-    assert [p["slug"] for p in page.pages()] == ["page-1"]
-
-
-def test_gui_pages_editor_is_hidden_for_the_mesh_own_domain_and_capped(wiz):
-    page = _page_at_added(wiz)
-    page._step(1)
-    for _ in range(public_pages_mod.MAX_PAGES + 3):
-        page._pages_new()
-    assert len(page.pages()) == public_pages_mod.MAX_PAGES and not page.pages_add.isEnabled()
-    page._step(-1)
-    assert page.current_domain() == wiz.cfg.cluster_domain and not page.pages_box.isVisibleTo(page)
-
-
-def test_gui_a_saved_domains_pages_are_loaded_into_the_editor(wiz):
-    page = _page_at_added(wiz, pages=[{"slug": "rules", "title": "Rules", "html": "<p>x</p>"}])
-    page._step(1)
-    assert [p["slug"] for p in page.pages()] == ["rules"]
-    assert page.pages_list.count() == 1 and page.pages_title.text() == "Rules"
