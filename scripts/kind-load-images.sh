@@ -252,31 +252,4 @@ for triple in "${IMAGES[@]}"; do
   kind load docker-image "${ref}" --name "${CLUSTER_NAME}"
 done
 
-# ── The games + api-docs add-ons (KIND_ADDONS=games, docs-ui) ─────────────────────────
-# Their manifests pin PUBLISHED images (the games backend by digest), which a source
-# build cannot reproduce, so those are pulled and retagged to the ref the manifest
-# renders. games-ui is not published anywhere, so it is built from the games checkout
-# (its Dockerfile and build context are the games-ui/ directory of the games repo).
-# Skipped under ONLY=, which selects from IMAGES above.
-if [ -z "${ONLY:-}" ]; then
-  PULLED=(
-    "ghcr.io/hugmesh/hugmesh-games/backend@sha256:f2142f61a782c1801de91d986182cb7eddd4b8d1a9ce1c6359ca0dd7dea3bcc9=${REGISTRY}/hugmesh-games/backend:sha-3ae21def10e8"
-    "ghcr.io/hugmesh/hugmesh-games/frontend:main=${REGISTRY}/hugmesh-games/frontend:main"
-    "ghcr.io/hugmesh/hugmesh-api-docs:main=${REGISTRY}/hugmesh-api-docs:main"
-  )
-  for pair in "${PULLED[@]}"; do
-    src="${pair%%=*}"; dst="${pair#*=}"
-    echo "==> pull ${src} -> ${dst}"
-    docker pull -q "${src}" >/dev/null
-    docker tag "${src}" "${dst}"
-    kind load docker-image "${dst}" --name "${CLUSTER_NAME}"
-  done
-  if [ -d "${STACK_SRC}/hugmesh-games/games-ui" ]; then
-    echo "==> Building ${REGISTRY}/hugmesh-games/games-ui:main from ${STACK_SRC}/hugmesh-games/games-ui"
-    docker build "${BUILD_NET_ARGS[@]}" -t "${REGISTRY}/hugmesh-games/games-ui:main" \
-      "${STACK_SRC}/hugmesh-games/games-ui"
-    kind load docker-image "${REGISTRY}/hugmesh-games/games-ui:main" --name "${CLUSTER_NAME}"
-  fi
-fi
-
 echo "==> All SSO-slice images loaded into kind cluster '${CLUSTER_NAME}'"

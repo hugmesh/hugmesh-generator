@@ -779,14 +779,6 @@ if [ "${KIND_PROFILE}" = "sso" ]; then
     hugmesh.net/role=pki \
     --overwrite >/dev/null
 fi
-# The games add-on pins every workload (portal, bff-db, cassandra, casdoor-games and its
-# Postgres) to hugmesh.net/games=true. Without the label they sit in Pending forever with
-# "didn't match Pod's node affinity/selector" while the Application reports Progressing.
-case ",${KIND_ADDONS}," in
-  *,games,*)
-    log "Labeling node '${NODE}' (games=true — KIND_ADDONS includes games)"
-    kubectl label node "${NODE}" hugmesh.net/games=true --overwrite >/dev/null ;;
-esac
 
 # ─────────────────────────────────────────────────────────────────────────
 # 3) Namespaces (plain kubectl apply, not an Application)
