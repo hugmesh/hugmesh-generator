@@ -34,6 +34,9 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+
+import pytest
 
 from hugmesh_studio.core.build_driver import (
     DOCKER_ASSET_FIELDS, DOCKER_EXTRA_ASSET_FIELDS, _PATH_ADVISORY, _PATH_MUST_EXIST,
@@ -590,6 +593,9 @@ def _mount_fields(arg: str) -> dict[str, str]:
     return dict(f.split("=", 1) if "=" in f else (f, "") for f in row)
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="a folder name cannot hold ':' on Windows; the --mount spelling "
+                           "for a Windows source is covered by the _bind_ro test below")
 def test_an_outside_path_with_a_colon_is_mounted_with_mount_not_split_by_v(tmp_path):
     """``-v /data/a:b/acme.conf:/assets/..:ro`` is three-plus fields; docker would bind the
     wrong source. The colon path rides ``--mount`` with the exact source (#911)."""
