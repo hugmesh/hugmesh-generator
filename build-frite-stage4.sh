@@ -1657,7 +1657,6 @@ cp "${SPECS_DIR}/portage/profile/package.use.force" "${SYSROOT}/etc/portage/prof
 pcs_sync_dir "${SPECS_DIR}/portage/package.accept_keywords" "${SYSROOT}/etc/portage/package.accept_keywords"
 pcs_sync_dir "${SPECS_DIR}/portage/package.use" "${SYSROOT}/etc/portage/package.use"
 pcs_sync_dir "${SPECS_DIR}/portage/package.env" "${SYSROOT}/etc/portage/package.env"
-pcs_sync_dir "${SPECS_DIR}/portage/package.mask" "${SYSROOT}/etc/portage/package.mask"
 # Quiet portage's per-file sendfile WARNING-traceback spam before the first
 # merge into this sysroot (sendfile(2) EINVALs for EVERY file merged onto the
 # eCryptfs-backed work dir; the copy always succeeded via portage's shutil
