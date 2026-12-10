@@ -52,7 +52,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
-from . import brand_look
+from . import brand_look, public_pages
 from .config import default_brand_id
 
 #: Generated folder, relative to the generator checkout. Gitignored.
@@ -72,6 +72,10 @@ _LOOK_FILES = ("hug-theme.css", "snap-theme.css")
 #: turned something ON; every other Host falls through to the gateway and the shell's own
 #: default file, which has every option off.
 SHELL_OPTIONS_NAME = "shell-options.json"
+#: The folder under a Host's folder that holds its public pages: the shell asks for
+#: ``/assets/pages/index.json`` and ``/assets/pages/<slug>.html``.
+PAGES_DIRNAME = "assets"
+PAGES_REL = os.path.join(PAGES_DIRNAME, "pages")
 
 
 def shell_options_text(brand: "ServedBrand") -> str:
@@ -125,12 +129,13 @@ class ServedBrand:
     look: dict = field(default_factory=dict)   # ONLY the fields it changes
     port: int = 0                   # its make view loopback port
     public_greeter: bool = False    # its anonymous landing page is the public greeter
+    pages: tuple = ()               # its public static pages, each (slug, title, html)
 
     @property
     def serves_from_disk(self) -> bool:
         """Does the door answer anything for this Host itself: its own look, or the
         shell options that turn the public greeter on."""
-        return self.has_own_look or self.public_greeter
+        return self.has_own_look or self.public_greeter or bool(self.pages)
 
     @property
     def has_own_look(self) -> bool:
@@ -174,8 +179,20 @@ def served_brands(domains: Iterable[Any] | None, own_name: str = "") -> list[Ser
         ids.add(bid)
         out.append(ServedBrand(name=name, bid=bid, look=look,
                                port=VIEW_PORT_BASE + len(out),
-                               public_greeter=_get(row, "public_greeter") is True))
+                               public_greeter=_get(row, "public_greeter") is True,
+                               pages=_served_pages(_get(row, "pages"))))
     return out
+
+
+def _served_pages(raw) -> tuple:
+    """The pages the door may serve: only rows the one definition accepts, once each, up to the
+    shell's limit (a slug is a file name here, so nothing else gets near the disk)."""
+    keep: list = []
+    for page in public_pages.clean(raw):
+        if (not public_pages.page_problem(page) and page["slug"] not in {q[0] for q in keep}
+                and len(keep) < public_pages.MAX_PAGES):
+            keep.append((page["slug"], page["title"], page["html"]))
+    return tuple(keep)
 
 
 def served_hosts(brands: Iterable[ServedBrand]) -> list[str]:
@@ -237,7 +254,7 @@ def _prune_look_folders(parent: str, keep: Iterable[str]) -> None:
     for entry in os.listdir(parent):
         folder = os.path.join(parent, entry)
         if (entry not in keep and os.path.isdir(folder) and not os.path.islink(folder)
-                and set(os.listdir(folder)) <= set(_LOOK_FILES) | {SHELL_OPTIONS_NAME}):
+                and set(os.listdir(folder)) <= set(_LOOK_FILES) | {SHELL_OPTIONS_NAME, PAGES_DIRNAME}):
             shutil.rmtree(folder)
 
 
@@ -289,6 +306,7 @@ def write(generator_dir: str, superbrand_look: Mapping[str, Any] | None,
             written.append(opts)
         elif os.path.isfile(opts):          # the greeter was switched off
             os.remove(opts)
+        _write_pages(folder, b, written)
     p = os.path.join(d, VIEW_NAME)
     with open(p, "w", encoding="utf-8") as fh:
         fh.write(view_rows_text(brands))
@@ -302,6 +320,28 @@ def write(generator_dir: str, superbrand_look: Mapping[str, Any] | None,
         os.remove(marker)
     _readable_by_the_door(d)
     return written
+
+
+def _write_pages(folder: str, brand: ServedBrand, written: list[str]) -> None:
+    """The domain's public pages under ``<folder>/assets/pages/``, rebuilt as a SET: what the
+    domain no longer lists is removed, so the door stops answering for it on the next request."""
+    top = os.path.join(folder, PAGES_DIRNAME)
+    if os.path.isdir(top) and not os.path.islink(top):
+        shutil.rmtree(top)
+    if not brand.pages:
+        return
+    pdir = os.path.join(folder, PAGES_REL)
+    os.makedirs(pdir)
+    rows = [{"slug": slug, "title": title, "html": html} for slug, title, html in brand.pages]
+    index = os.path.join(pdir, "index.json")
+    with open(index, "w", encoding="utf-8") as fh:
+        fh.write(public_pages.index_json_text(rows))
+    written.append(index)
+    for row in rows:
+        dst = os.path.join(pdir, row["slug"] + ".html")
+        with open(dst, "w", encoding="utf-8") as fh:
+            fh.write(row["html"])
+        written.append(dst)
 
 
 def _readable_by_the_door(root: str) -> None:
