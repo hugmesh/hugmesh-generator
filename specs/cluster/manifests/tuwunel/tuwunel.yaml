@@ -22,7 +22,15 @@ data:
     port = 8008
     database_path = "/var/lib/tuwunel"
     database_backend = "rocksdb"
-    allow_registration = false
+    # Registration is ON at the homeserver because the BFFs create each user's Matrix
+    # account through the public register endpoint (user-bff and admin-bff brokers:
+    # register, else password login). With it OFF every first-use mint fails with
+    # "Registration has been disabled" (a 502 at the BFF). It is NOT open to the world:
+    # the only door is tuwunel-proxy below, which refuses the register endpoints unless
+    # the caller's client certificate is a BFF's. tuwunel demands the explicit
+    # acknowledgement for a tokenless registration server.
+    allow_registration = true
+    yes_i_am_very_very_sure_i_want_an_open_registration_server_prone_to_abuse = true
     allow_federation = true
     # The client/server .well-known settings MOVED to the [global.well_known]
     # table at the BOTTOM of this block — see the comment there for why the flat
@@ -142,6 +150,21 @@ data:
     http {
       access_log off;
       map $http_upgrade $http_connection { default upgrade; "" close; }
+      # Who is calling: 1 when the verified client certificate is a BFF's (a brand
+      # prefix, then user-bff-api or admin-bff-api, in the backend namespace), else 0.
+      # The gateways (fe/be) carry their own certificates and never match.
+      map $ssl_client_s_dn $hs_caller_is_bff {
+        default 0;
+        "~*CN=[a-z0-9]+-(user|admin)-bff-api\.hugmesh-backend\.svc\.cluster\.local" 1;
+      }
+      # Account creation is the one thing only a BFF may do. The public front door
+      # routes /_matrix/** here through the gateway certificate, so without this
+      # anyone on the internet could register an account.
+      map "$request_uri:$hs_caller_is_bff" $hs_register_denied {
+        default 0;
+        "~^/_matrix/client/[^/?]+/register(\?.*)?:0$" 1;
+        "~^/_synapse/admin/.*:0$" 1;
+      }
       server {
         listen 4443 ssl;
         # Server identity (Vault-PKI/ESO tuwunel-proxy-mtls).
@@ -154,6 +177,7 @@ data:
         ssl_protocols TLSv1.2 TLSv1.3;
         # Forward verified traffic to tuwunel in the same pod (localhost:8008).
         location / {
+          if ($hs_register_denied) { return 403; }
           proxy_pass http://127.0.0.1:8008;
           proxy_set_header Host              $host;
           proxy_set_header X-Real-IP         $remote_addr;
@@ -184,6 +208,12 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: tuwunel }
     spec:
+      # tuwunel reads EVERY TUWUNEL_* environment variable as configuration. With
+      # service links on, the Service named "tuwunel" injects TUWUNEL_PORT=tcp://<ip>:8008
+      # (and TUWUNEL_SERVICE_*), which is not a valid port, so the server dies at
+      # start with: data did not match any variant of untagged enum Either for
+      # key "PORT". The pod never needs the injected variables.
+      enableServiceLinks: false
       nodeSelector:
         hugmesh.net/backend: "true"
       securityContext:
@@ -244,6 +274,8 @@ spec:
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
@@ -255,6 +287,8 @@ spec:
           persistentVolumeClaim: { claimName: tuwunel-data }
         - name: proxy-conf
           configMap: { name: tuwunel-proxy-nginx }
+        - name: proxy-run
+          emptyDir: {}
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
         - name: proxy-pki
           secret:

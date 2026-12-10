@@ -30,6 +30,9 @@ resources:
   # Harbor registry server cert (harbor-mtls) — SAME Vault-PKI -> ESO shape as
   # media-poisoner above, consumed by apps/03a-harbor.yaml's expose.tls.
   - harbor-externalsecrets.yaml   # harbor-mtls
+  # ArgoCD API server cert from the cluster CA (argocd-server-tls, ns devops) so the
+  # admin-bff can call ArgoCD over verified TLS.
+  - argocd-externalsecrets.yaml   # argocd-server-tls
   # Headwind MDM (managed phones) — DEFAULT-OFF optional-service (slug
   # headwind, optional-services.yaml). TWO ExternalSecrets (headwind-db-auth /
   # headwind-admin) from ONE Vault path (secret/<brand>/headwind) — OWNER role
@@ -136,6 +139,7 @@ replacements:
           kind: ExternalSecret
         reject:
           - name: admin-bff-db-mtls
+          - name: argocd-server-tls
           - name: akkoma-proxy-mtls
           - name: casdoor-app-secrets
           - name: character-forge-bff-db-mtls
