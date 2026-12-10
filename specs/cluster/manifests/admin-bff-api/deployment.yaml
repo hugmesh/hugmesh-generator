@@ -994,21 +994,6 @@ spec:
             - { name: APP_MESH_TOKEN_HEADSCALE_API_KEY_PATH, value: "/run/secrets/mesh-token/headscaleApiKey" }
             - { name: APP_MESH_TOKEN_HEADSCALE_BASE_URL,     value: "http://headscale.hugmesh-pki.svc.cluster.local:8080" }
             - { name: APP_MESH_TOKEN_HEADSCALE_USER,         value: "hugmesh" }
-            # ── Web editors for public pages + app settings (generator #1318/#1319) ──
-            # SHIPS DARK: mode `none` answers 409 "not set up". To turn on, set the mode to
-            # `pull-request`, give the optional Secret below a repo-scoped (fine-grained)
-            # token under key `token` (masked-secret flow, never in git), fill in the two
-            # repo names, and allow admin-bff's 443 egress to api.github.com in the MANUAL
-            # egress overlay (08a). The page and values repos are per deployment.
-            - { name: APP_CONTENTEDIT_MODE,                    value: "none" }
-            - { name: APP_CONTENTEDIT_PAGES_REPO,              value: "hugmesh/hugmesh-host-shell-{domain}" }
-            - { name: APP_CONTENTEDIT_ATTRIBUTES_REPO,         value: "hugmesh/hugmesh-gitops" }
-            - name: APP_CONTENTEDIT_GITHUB_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: admin-bff-contentedit-token
-                  key: token
-                  optional: true
           # Probes are HTTPS now that server.ssl is enabled. Because client-auth=need
           # rejects the TLS handshake of any caller WITHOUT a client cert, a plain
           # kubelet httpGet (which presents none) would fail — so the probe is an
