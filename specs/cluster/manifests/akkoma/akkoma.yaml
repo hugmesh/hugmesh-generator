@@ -26,14 +26,23 @@ data:
   config.exs: |
     import Config
     config :pleroma, Pleroma.Web.Endpoint,
-      url: [host: "mastodon.hugmesh.net", scheme: "https", port: 443],
+      url: [host: System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net"), scheme: "https", port: 443],
       http: [ip: {0, 0, 0, 0}, port: 4000],
       secret_key_base: System.get_env("SECRET_KEY_BASE"),
       signing_salt: System.get_env("SIGNING_SALT")
     config :pleroma, :instance,
       name: "HugMesh",
-      email: "admin@hugmesh.net",
-      registrations_open: false
+      email: System.get_env("AKKOMA_ADMIN_EMAIL", "admin@hugmesh.net"),
+      # ON at the homeserver for the same reason as tuwunel: the BFF brokers create each
+      # user's account through POST /api/v1/accounts. Closed, every mint fails. The only
+      # door is akkoma-proxy, which refuses the sign-up endpoints unless the caller's
+      # client certificate is a BFF's.
+      registrations_open: true
+    # Sign-up is machine-to-machine here (the BFF brokers, behind the proxy's
+    # client-certificate gate), so the human CAPTCHA that Akkoma enables by default
+    # ("Invalid CAPTCHA (Missing parameter: captcha_solution)") can only ever refuse
+    # the broker. The protection against abuse is the proxy gate, not a CAPTCHA.
+    config :pleroma, Pleroma.Captcha, enabled: false
     # Uploads base_url. REQUIRED: without it `pleroma start` raises "No base_url
     # set for uploads" (Pleroma.Config.DeprecationWarnings.check_uploader_base_url_set)
     # and exits, so the pod crash-loops. images/akkoma/smoke-test.sh boots THIS
@@ -53,7 +62,7 @@ data:
     # origin, so a script in it cannot read this origin's cookies or storage. What is
     # left is a browser or client that ignores the CSP; a separate media host would
     # stop that too. images/akkoma/README.md, "Media host".
-    config :pleroma, Pleroma.Upload, base_url: "https://mastodon.hugmesh.net/media/"
+    config :pleroma, Pleroma.Upload, base_url: "https://#{System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net")}/media/"
     # --- DOMAIN-LOCK MRF (homeserver.domainlock.enabled) — GATED / SHIPS DARK ---
     # The custom ForceLocalForUsers MRF (images/akkoma/mrf/, compiled into
     # hugmesh-akkoma by images/akkoma/Dockerfile) is the AUTHORITATIVE Mastodon leg
@@ -89,11 +98,14 @@ data:
       enabled: System.get_env("AKKOMA_SMTP_RELAY", "") != "",
       adapter: Swoosh.Adapters.SMTP,
       relay: System.get_env("AKKOMA_SMTP_RELAY"),
-      port: String.to_integer(System.get_env("AKKOMA_SMTP_PORT") || "587"),
+      # An EMPTY value counts as unset: the akkoma-smtp Secret exists with every key
+      # blank when no mail provider is configured, and "" is truthy in Elixir, so
+      # `"" || "587"` stayed "" and String.to_integer("") crashed the boot.
+      port: String.to_integer(case System.get_env("AKKOMA_SMTP_PORT") do p when p in [nil, ""] -> "587"; p -> p end),
       username: System.get_env("AKKOMA_SMTP_USER"),
       password: System.get_env("AKKOMA_SMTP_PASSWORD"),
       # tls: "always" => :always (STARTTLS), "if_available" or "never" honored too.
-      tls: String.to_atom(System.get_env("AKKOMA_SMTP_TLS") || "if_available"),
+      tls: String.to_atom(case System.get_env("AKKOMA_SMTP_TLS") do t when t in [nil, ""] -> "if_available"; t -> t end),
       auth: :always,
       retries: 2
     config :pleroma, :instance,
@@ -144,6 +156,22 @@ data:
     events { worker_connections 1024; }
     http {
       access_log off;
+      # Who is calling: 1 when the verified client certificate is a BFF's (a brand
+      # prefix, then user-bff-api or admin-bff-api, in the backend namespace), else 0.
+      # The gateways (fe/be) carry their own certificates and never match.
+      map $ssl_client_s_dn $hs_caller_is_bff {
+        default 0;
+        "~*CN=[a-z0-9]+-(user|admin)-bff-api\.hugmesh-backend\.svc\.cluster\.local" 1;
+      }
+      # Sign-up is the one thing only a BFF may do. The public front door routes
+      # /api/v1/** here through the gateway certificate, so without this anyone on the
+      # internet could create an account (registrations_open is true above).
+      map "$request_method:$uri:$hs_caller_is_bff" $hs_register_denied {
+        default 0;
+        "POST:/api/v1/accounts:0" 1;
+        "POST:/api/account/register:0" 1;
+        "POST:/api/v1/pleroma/accounts/register:0" 1;
+      }
       server {
         listen 4443 ssl;
         # Server identity (Vault-PKI/ESO akkoma-proxy-mtls).
@@ -156,6 +184,7 @@ data:
         ssl_protocols TLSv1.2 TLSv1.3;
         # Forward verified traffic to akkoma in the same pod (localhost:4000).
         location / {
+          if ($hs_register_denied) { return 403; }
           proxy_pass http://127.0.0.1:4000;
           proxy_set_header Host              $host;
           proxy_set_header X-Real-IP         $remote_addr;
@@ -270,6 +299,8 @@ spec:
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
@@ -285,6 +316,8 @@ spec:
         - name: proxy-conf
           configMap: { name: akkoma-proxy-nginx }
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
+        - name: proxy-run
+          emptyDir: {}
         - name: proxy-pki
           secret:
             secretName: akkoma-proxy-mtls
