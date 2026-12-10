@@ -798,29 +798,16 @@ def rename_rules(cfg: ExportConfig, repo_names) -> list[tuple[re.Pattern, str, s
     is not touched by ``hugmesh-user``), then the operator's extra rules."""
     org = cfg.org.strip()
     rules: list[tuple[re.Pattern, str, str]] = [
-        # An image repository path must be lower case (Docker and GHCR refuse anything
-        # else), while a GitHub org name is case-insensitive: image paths get the org
-        # lower-cased, links and clone URLs keep the org as written.
-        (re.compile(r"ghcr\.io/hugmesh/"), f"ghcr.io/{org.lower()}/", "image path"),
-        (re.compile(r"(?<![A-Za-z0-9_-])(?![A-Za-z0-9.-]*github\.com/)([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::[0-9]+)?)/hugmesh/(?=hugmesh-)"),
-         "\\g<1>/" + org.lower() + "/", "registry image path"),
+        (re.compile(r"ghcr\.io/hugmesh/"), f"ghcr.io/{org}/", "image path"),
         (re.compile(r"github\.com/hugmesh/"), f"github.com/{org}/", "clone URL / link"),
-        # The bare clone BASE (GIT_BASE ?= https://github.com/hugmesh, no trailing slash): the
-        # stack clone appends the repository name itself, so an unrewritten base makes every
-        # clone look for hugmesh/<exported name> (kind lane, 2026-12-09).
-        (re.compile(r"(github\.com/)hugmesh(?![A-Za-z0-9_./-])"), "\\g<1>" + org, "clone base URL"),
         (re.compile(r"github\.com:hugmesh/"), f"github.com:{org}/", "ssh clone URL"),
         (re.compile(r"maven\.pkg\.github\.com/hugmesh/"), f"maven.pkg.github.com/{org}/",
          "package registry"),
         (re.compile(r"(?<![A-Za-z0-9_@.-])hugmesh/(?=hugmesh-[A-Za-z0-9])"), f"{org}/",
          "owner/repo reference"),
-        # The owner directory a checkout is mounted under (/hugmesh/hugmesh-generator ->
-        # /<org>/<repo> by the rule above) is the git daemon's base path: it has to follow,
-        # or the daemon serves a directory that does not exist (kind lane, 2026-12-09).
-        (re.compile(r"(--base-path=/)hugmesh(?![A-Za-z0-9_-])"), "\\g<1>" + org, "git daemon base path"),
     ]
-    for rx, _rep, note in rules:
-        _RULE_NEEDLE[rx] = {"git daemon base path": "--base-path=/hugmesh", "clone base URL": "github.com/hugmesh"}.get(note, "hugmesh/")
+    for rx, _rep, _note in rules:
+        _RULE_NEEDLE[rx] = "hugmesh/"
     # longest first; equal lengths by name, so two plans of one tree list the rules
     # alike (set order follows the hash seed, which changes with every process)
     for name in sorted(set(repo_names), key=lambda n: (-len(n), n)):
