@@ -1949,6 +1949,10 @@ services:
     environment:
       TOR_ONION_UPSTREAM: ${TOR_ONION_UPSTREAM:-hugmesh-fe-gateway:8080}
       TOR_ONION_TLS_UPSTREAM: ${TOR_ONION_TLS_UPSTREAM:-hugmesh-https-front:8443}
+      # headscale's door on this onion (onion port TOR_ONION_HEADSCALE_PORT, 8080).
+      # The Makefile sets the upstream under HEADSCALE=1 TOR=1; empty = no door.
+      TOR_ONION_HEADSCALE_UPSTREAM: ${TOR_ONION_HEADSCALE_UPSTREAM:-}
+      TOR_ONION_HEADSCALE_PORT: ${TOR_ONION_HEADSCALE_PORT:-8080}
     volumes:
       - tor-onion-keys:/var/lib/tor/hugmesh-onion
       - ./tor-onion:/onion-out
@@ -2099,10 +2103,13 @@ services:
       HEADSCALE_MESH_ID: ${HEADSCALE_MESH_ID:-hugmesh-local}
       # Embedded DERP only by default; "true" ALSO lists Tailscale's public map.
       HEADSCALE_PUBLIC_DERP: ${HEADSCALE_PUBLIC_DERP:-false}
+      # The login server when the mesh is reached on another port than the front
+      # door's (a tunnel: https://hs.<domain>). Empty = https://hs.<domain>:<port>.
+      HEADSCALE_SERVER_URL: ${HEADSCALE_SERVER_URL:-}
     labels:
       net.hugmesh.role: headscale
       net.hugmesh.headscale.user: hugmesh
-      net.hugmesh.headscale.login-server: https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}
+      net.hugmesh.headscale.login-server: ${HEADSCALE_SERVER_URL:-https://hs.${HUGMESH_DOMAIN:-hugmesh.net}:${PUBLIC_HTTPS_PORT:-8488}}
       net.hugmesh.headscale.domain: ${HUGMESH_DOMAIN:-hugmesh.net}
       net.hugmesh.headscale.key-tags: tag:hugmesh
     volumes:

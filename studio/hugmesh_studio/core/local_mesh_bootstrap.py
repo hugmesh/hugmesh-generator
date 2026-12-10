@@ -46,7 +46,7 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
 from . import (app_attributes, brand_model, domain_reach, look_serving, own_casdoor, platform_info,
-               reach_apply, theme)
+               public_pages, reach_apply, theme)
 from .config import DOMAIN_FIELDS, IDP_CHOICES, IDP_LABELS, _IDP_CLIENT_ID_RE, _IDP_URL_RE, \
     clean_signin_methods, domain_signin_problems, effective_signin, github_org_problem, \
     has_external_signin, signin_methods_problem, \
@@ -226,12 +226,24 @@ def _domain_record(x: dict) -> dict:
         elif k == "issuer_port":
             if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                 rec["issuer_port"] = v
+        elif k == "pages":
+            # the domain's public static pages: only rows the one definition accepts, once
+            # each, up to the shell's limit — a saved mesh is lenient (a bad row is left out),
+            # and the Domains step is what refuses one at entry
+            keep: list[dict] = []
+            for page in public_pages.clean(v):
+                if (not public_pages.page_problem(page)
+                        and page["slug"] not in {q["slug"] for q in keep}
+                        and len(keep) < public_pages.MAX_PAGES):
+                    keep.append(page)
+            if keep:
+                rec["pages"] = keep
         elif k == "app_attributes":
             # the apps' editable settings: only what the declared schemas accept, and only
             # what differs from a default (a saved mesh is lenient: a bad value is left out)
-            keep = app_attributes.clean(v)
-            if keep:
-                rec["app_attributes"] = keep
+            attrs = app_attributes.clean(v)
+            if attrs:
+                rec["app_attributes"] = attrs
         elif isinstance(v, dict):
             if v:
                 rec[k] = dict(v)

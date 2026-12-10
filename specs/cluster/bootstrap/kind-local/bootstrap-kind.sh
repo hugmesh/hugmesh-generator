@@ -178,9 +178,33 @@ fi
 # what tests/scripts/test-kind-profile-app-closure.sh checks: delete
 # 01-metrics-server.yaml from that row and the closure gate goes red. Duplicate
 # files across selected rows are collapsed by the parse below.
+# The rows after keda in KIND_ADDON_MAP below are the rest of the mesh payload
+# (operator decision 2026-12-10: kind runs the WHOLE mesh, across multiple domains,
+# not a slice). One slug per tier so a lane can take them one at a time while it is
+# being brought up; KIND_ADDONS=all takes every row. (Comments cannot live INSIDE the
+# map: it is a string, and a '#' line would be read as a slug.)
 KIND_ADDON_MAP="
 metrics-server  01-metrics-server.yaml
 keda            01-metrics-server.yaml 01b-keda.yaml
+mod             32-mod-bff-db.yaml 33-mod-bff-api.yaml 46-mod-ui.yaml
+wiki            34a-wiki-bff-db.yaml 34b-wiki-bff-api.yaml 49a-wiki-ui.yaml
+forum           38-forum-bff-db.yaml 39-forum-bff-api.yaml 49-forum-ui.yaml
+remote-fragment 41-remote-fragment.yaml
+matrix          30-tuwunel.yaml
+akkoma          30-akkoma.yaml
+phpbb           30-phpbb.yaml
+gateways        20-gateway-be.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 05a-signup-gate.yaml 29a-egress-proxy.yaml 29b-federation-modules-gate.yaml 00b-cassandra-init.yaml 20-gateway-fe.yaml 00-cassandra.yaml
+mesh-bff        34c-mesh-bff-db.yaml 34d-mesh-bff-api.yaml
+character-forge 38b-character-forge-bff-db.yaml 39b-character-forge-bff-api.yaml 49b-character-studio-ui.yaml 49c-character-forge-ui.yaml
+games           06-casdoor-games.yaml 50-games.yaml 50a-games-ui.yaml 13c-games-instances.yaml 13a-optional-services.yaml 13-service-catalog.yaml 30-akkoma.yaml
+headscale       07-headscale-svc.yaml
+media           51-media-poisoner.yaml 52-owncast.yaml 53-tube.yaml
+docs-ui         48-api-docs.yaml 49d-superadmin-service-catalog-ui.yaml 22-gateway-superadmin.yaml 00b-cassandra-init.yaml 20-gateway-be.yaml 20-gateway-fe.yaml 20-gateway-pki.yaml 00-cassandra.yaml
+catalog         13-service-catalog.yaml 13a-optional-services.yaml 13d-optional-services-operator.yaml 54-service-catalog-builder.yaml 30-hugmesh-apis.yaml 17-backing-service-endpoints.yaml 31a-admin-bff-platform-capability-rbac.yaml 30-akkoma.yaml 30-phpbb.yaml 52-owncast.yaml 53-tube.yaml 55-velero.yaml 56-velero-config.yaml 00-cassandra.yaml 29a-egress-proxy.yaml 00b-cassandra-init.yaml
+analytics       35-analytics-clickhouse.yaml 35-analytics-discovery.yaml 35-analytics-kafka.yaml 36-observability.yaml
+edge-ai         54-edge-ai.yaml 55-edge-ai-analysis.yaml 55b-edge-ai-tts.yaml
+platform        09-forgejo.yaml 09-lan-dns.yaml 02-binhost.yaml 60-image-builder.yaml 99-test-runner.yaml 23-headwind.yaml 24-attestation-server.yaml 13b-node-storage.yaml 13e-egress-vpn.yaml 55-velero.yaml 56-velero-config.yaml 00-cassandra.yaml 13a-optional-services.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 29a-egress-proxy.yaml 30-phpbb.yaml 54-service-catalog-builder.yaml 00b-cassandra-init.yaml 13-service-catalog.yaml 20-gateway-be.yaml 20-gateway-fe.yaml 30-akkoma.yaml
+policy          00-prod-hygiene.yaml 08-networkpolicy.yaml 08a-networkpolicy-egress.yaml 08b-networkpolicy-tor.yaml 16-reserved-prefixes-policy.yaml 16a-securitycontext-policy.yaml 00a-cassandra-hardening.yaml 01c-autoscaling-latency.yaml 00-cassandra.yaml 00b-cassandra-init.yaml 01b-keda.yaml 15-kyverno.yaml 14-workload-console-rbac.yaml 23-headwind.yaml 24-attestation-server.yaml 36-observability.yaml 01-metrics-server.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 30-phpbb.yaml 20-gateway-be.yaml 20-gateway-fe.yaml
 "
 # DEFAULT ON — and metrics-server is why the default is not empty. The seven HPAs
 # are ALREADY applied and already inert; shipping the add-on opt-in would make
@@ -237,6 +261,12 @@ ADDON_SELECTED=()
 # closure gate red for a reason that has nothing to do with closure. The literal
 # declarations (CORE_APPS, SSO_APPS) own that suffix; accumulators must not.
 ADDON_APP_FILES=()
+# `all` = every slug in the map: the whole mesh payload (operator decision 2026-12-10).
+# Expanded HERE, before the loop, so the map stays the one list and a new row is
+# picked up without touching this line.
+case ",${KIND_ADDONS}," in *,all,*)
+  KIND_ADDONS="$(echo "${KIND_ADDONS}" | tr ',' '\n' | grep -vx all | tr '\n' ',')$(addon_slugs | tr '\n' ',')" ;;
+esac
 for _slug in ${KIND_ADDONS//,/ }; do
   _files="$(addon_files "${_slug}")"
   if [ -z "${_files}" ]; then
@@ -826,8 +856,13 @@ log "Installing ArgoCD (${ARGOCD_VERSION}) into namespace '${ARGOCD_NS}'"
 # value limit ("metadata.annotations: Too long"). Server-side apply doesn't
 # use that annotation at all, so it doesn't hit the limit; --force-conflicts
 # makes re-runs (idempotency) safe even if a previous run used plain apply.
+# imagePullPolicy Always -> IfNotPresent: the upstream manifest re-pulls from quay.io on EVERY
+# pod start. The images are tag-pinned, and the first time the node's DNS or egress blinked,
+# every Argo pod (controller, repo-server, server, dex) went ImagePullBackOff and all GitOps
+# stopped. An image already on the node must be enough to restart.
 curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
   | sed "s/namespace: argocd/namespace: ${ARGOCD_NS}/g" \
+  | sed 's/imagePullPolicy: Always/imagePullPolicy: IfNotPresent/' \
   | kubectl apply -n "${ARGOCD_NS}" --server-side --force-conflicts -f -
 
 log "Pinning ArgoCD components to kubernetes.io/arch=amd64 (matches the real x86_64-only ArgoCD host)"
@@ -836,6 +871,23 @@ while read -r kind_ name; do
   [ -n "${name}" ] || continue
   kubectl -n "${ARGOCD_NS}" patch "${kind_}" "${name}" --type merge -p "${PATCH}" >/dev/null 2>&1 || true
 done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+
+# Probe headroom. The upstream manifest probes with 1-5s timeouts and 3 failures; on a
+# single-node kind next to an image build (load 10 on 6 cores) the repo-server and server
+# miss those, get killed while healthy, and every Application drops to "Unknown".
+# 15s / 8 failures for liveness, 10s for readiness, on every Argo workload.
+while read -r res; do
+  [ -n "${res}" ] || continue
+  ops="$(kubectl -n "${ARGOCD_NS}" get "${res}" -o json | jq -c '
+    [.spec.template.spec.containers | to_entries[] | . as $c |
+      (if $c.value.livenessProbe then
+        [{op:"add",path:"/spec/template/spec/containers/\($c.key)/livenessProbe/timeoutSeconds",value:15},
+         {op:"add",path:"/spec/template/spec/containers/\($c.key)/livenessProbe/failureThreshold",value:8}] else [] end) +
+      (if $c.value.readinessProbe then
+        [{op:"add",path:"/spec/template/spec/containers/\($c.key)/readinessProbe/timeoutSeconds",value:10}] else [] end)
+    ] | add // []')"
+  { [ -z "${ops}" ] || [ "${ops}" = "[]" ]; } || kubectl -n "${ARGOCD_NS}" patch "${res}" --type json -p "${ops}" >/dev/null 2>&1 || true
+done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o name 2>/dev/null)
 
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
@@ -1515,6 +1567,64 @@ for f in ${ADDON_APP_FILES[@]+"${ADDON_APP_FILES[@]}"}; do
     exit 1; }
   APP_NAMES+=("${addon_app_name}")
 done
+# ── KIND_DOMAIN — the brand domain for the pieces that bake a hostname in ─────
+# The manifests carry hugmesh.net. Ingress hosts are handled by
+# scripts/kind-local-domains.sh, but a Matrix homeserver's server_name is part of
+# every user id and room id and is REFUSED on a database that was created under a
+# different name ("Database belongs to hugmesh.net; configured server name is X").
+# So a branded kind lane has to set it BEFORE the first user exists. tuwunel reads
+# TUWUNEL_* environment variables over its config file, so the Application's
+# kustomize patches add them; nothing in the shared manifests changes.
+# Unset (the default) leaves every Application exactly as shipped.
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application tuwunel >/dev/null 2>&1; then
+  case "${KIND_DOMAIN}" in *[!a-z0-9.-]*|.*|*.|"") echo "FATAL: KIND_DOMAIN must be a lowercase dotted hostname, got '${KIND_DOMAIN}'" >&2; exit 1 ;; esac
+  log "KIND_DOMAIN=${KIND_DOMAIN} — tuwunel server_name and .well-known follow it"
+  kubectl -n "${ARGOCD_NS}" patch application tuwunel --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env/-", "value": {"name": n, "value": v}}
+       for n, v in (("TUWUNEL_SERVER_NAME", d),
+                    ("TUWUNEL_WELL_KNOWN__CLIENT", "https://" + d),
+                    ("TUWUNEL_WELL_KNOWN__SERVER", d + ":443"))]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment", "name": "tuwunel"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
+# Akkoma advertises its host in every API document and in media URLs; its config
+# reads AKKOMA_HOST (default mastodon.hugmesh.net). A kind lane has one front door,
+# so the Mastodon API lives at the domain itself, like the Matrix discovery above.
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application akkoma >/dev/null 2>&1; then
+  log "KIND_DOMAIN=${KIND_DOMAIN} — akkoma host follows it"
+  kubectl -n "${ARGOCD_NS}" patch application akkoma --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+# The akkoma container takes its settings through envFrom and has NO env list, so
+# `env/-` would fail; adding the whole list is correct only while it has none,
+# so re-check this if that Deployment ever gains an env list.
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env",
+        "value": [{"name": n, "value": v} for n, v in (("AKKOMA_HOST", d), ("AKKOMA_ADMIN_EMAIL", "admin@" + d))]}]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment", "name": "akkoma"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
+# The user-bff mints each user's Mastodon account as <localpart>@<domain>. The
+# manifest defaults the domain to hugmesh.net; a later duplicate env entry wins in
+# Kubernetes, so the override is appended (a name-free target: the container name
+# is brand-renamed, the manifest has exactly one Deployment).
+if [ -n "${KIND_DOMAIN:-}" ] && kubectl -n "${ARGOCD_NS}" get application user-bff-api >/dev/null 2>&1; then
+  log "KIND_DOMAIN=${KIND_DOMAIN} — user-bff Mastodon email domain follows it"
+  kubectl -n "${ARGOCD_NS}" patch application user-bff-api --type merge -p "$(python3 - "${KIND_DOMAIN}" <<'PYEOF'
+import json, sys
+d = sys.argv[1]
+ops = [{"op": "add", "path": "/spec/template/spec/containers/0/env/-",
+        "value": {"name": "APP_HS_TOKEN_MASTODON_EMAIL_DOMAIN", "value": d}}]
+print(json.dumps({"spec": {"source": {"kustomize": {"patches": [
+    {"target": {"kind": "Deployment"}, "patch": json.dumps(ops)}]}}}}))
+PYEOF
+)"
+fi
 log "Waiting up to 5m for curated Applications to reach Synced/Healthy (best-effort)"
 deadline=$((SECONDS + 300))
 while [ "${SECONDS}" -lt "${deadline}" ]; do
@@ -1697,7 +1807,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────
 log "Seeding per-namespace generator credentials (vault-ca + vault-token)"
 
-GEN_NAMESPACES="hugmesh-pki hugmesh-backend hugmesh-frontend"
+GEN_NAMESPACES="hugmesh-pki hugmesh-backend hugmesh-frontend devops"
 
 # The CA that actually signs Vault's listener cert. vault-tls-init copies this
 # very file to /vault/tls/ca.crt when it signs, so trusting it is trusting the
@@ -2238,6 +2348,15 @@ if [ -r "${REPO_ROOT}/scripts/kind-doctor.sh" ]; then
   KIND_DOCTOR_WARN_ONLY=1 KIND_CLUSTER_NAME="${CLUSTER_NAME}" \
     bash "${REPO_ROOT}/scripts/kind-doctor.sh" || true
   echo
+fi
+
+# ArgoCD credential for the admin-bff (the admin console's ArgoCD page). Non-fatal:
+# the mesh runs without it, but the page stays empty, so say so loudly instead of
+# staying quiet. Needs ArgoCD, Vault and ESO up, which they are by this point.
+if [ -r "${SCRIPT_DIR}/seed-argocd-effector-token.sh" ]; then
+  BRAND="${BRAND:-hugmesh}" ARGOCD_NS="${ARGOCD_NS}" \
+    bash "${SCRIPT_DIR}/seed-argocd-effector-token.sh" \
+    || echo "WARNING: could not seed the ArgoCD token — the admin console's ArgoCD page will be empty until seed-argocd-effector-token.sh succeeds" >&2
 fi
 
 log "Done. Cluster '${CLUSTER_NAME}' is left running for the next validation step."

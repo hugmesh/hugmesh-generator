@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import app_attributes, json_files, roles
+from . import app_attributes, json_files, public_pages, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -3320,6 +3320,12 @@ class Domain:
     # shell reads it once at start; hugmesh-host-shell#219). OMIT-WHEN-FALSE like ``tor``,
     # so a config, record and manifest that never opt in keep their bytes.
     public_greeter: bool = False
+    # The domain's PUBLIC STATIC PAGES: the menu entries its web shell lists for everyone, each
+    # a ``{"slug", "title", "html"}`` dict (core/public_pages.py owns the rules). Written to the
+    # domain's host-shell copy as ``assets/pages/index.json`` plus one ``<slug>.html`` each
+    # (hugmesh-host-shell assets/pages/). OMIT-WHEN-EMPTY, so a config, record and manifest
+    # that never add one keep their bytes.
+    pages: list[dict[str, str]] = field(default_factory=list)
     # The editable settings of the domain's apps (core/app_attributes.py owns the schemas):
     # ``{app: {key: value}}``, ONLY values that differ from the app's default, secrets by
     # reference (a secret's NAME, never its value). OMIT-WHEN-EMPTY.
@@ -3335,7 +3341,8 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 #: that does not use them is written exactly as before the field existed.
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
-                                           "signin_methods", "go_live", "public_greeter", "app_attributes")
+                                           "signin_methods", "go_live", "public_greeter", "pages",
+                                           "app_attributes")
 
 
 # ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
@@ -3703,6 +3710,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
         f = Domain.__dataclass_fields__[k]
         if k in ("tor", "public_greeter"):
             kw[k] = v is True
+        elif k == "pages":
+            kw[k] = public_pages.clean(v)
         elif k == "app_attributes":
             kw[k] = app_attributes.clean(v)
         elif k == "issuer_port":
@@ -4394,6 +4403,15 @@ class ImageConfig:
             raise ValueError(
                 f"domain {kw.get('name', '')!r}: public_greeter must be true or false, got {pg!r}")
         kw["public_greeter"] = pg
+        # The public pages: a list of {slug, title, html}; junk fails loudly at load, with the
+        # reason in words (public_pages.pages_problems), never silently dropped.
+        pgs = public_pages.clean(kw.get("pages"))
+        if kw.get("pages") not in (None, "", []) and not isinstance(kw.get("pages"), (list, tuple)):
+            raise ValueError(f"domain {kw.get('name', '')!r}: pages must be a list")
+        problems = public_pages.pages_problems(pgs)
+        if problems:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {problems[0]}")
+        kw["pages"] = pgs
         # The apps' editable settings: junk fails loudly at load, with the reason in words.
         raw = kw.get("app_attributes")
         if raw not in (None, "", {}) and not isinstance(raw, dict):

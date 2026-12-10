@@ -67,6 +67,9 @@ def _exe(path, body):
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+_UPSTREAMS = {"TOR_ONION_UPSTREAM": "127.0.0.1:8080", "TOR_ONION_TLS_UPSTREAM": "127.0.0.1:8443"}
+
+
 @pytest.fixture
 def mesh(tmp_path):
     """A started 'container': the entrypoint running with a stub tor, two Tor domains,
@@ -86,6 +89,9 @@ def mesh(tmp_path):
         "HUGMESH_TOR_MAP_DIR": str(tmp_path / "map"),
         "HUGMESH_TOR_ROTATE_WAIT_S": "5",
         "TOR_ONION_DOMAINS": "acme-example=acme brandb=brandb",
+        # address literals: the entrypoint resolves upstream NAMES before tor starts
+        # (tor 0.4.9 takes addresses only), and the compose names resolve nowhere here
+        **_UPSTREAMS,
     })
     proc = subprocess.Popen(["sh", ENTRY], env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
@@ -195,6 +201,7 @@ def test_a_reload_that_mints_nothing_restores_the_old_key(tmp_path):
         "HUGMESH_TOR_ROTATE_WAIT_S": "2",
         "TOR_ONION_DOMAINS": "acme-example=acme",
         "STUB_NO_REMINT": "1",
+        **_UPSTREAMS,
     })
     proc = subprocess.Popen(["sh", ENTRY], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
