@@ -390,6 +390,14 @@ Where it lives: `studio/hugmesh_studio/core/look_serving.py` (`seed_samples`, `k
 `scripts/kind-local-domains.sh` (kind). Guards: `studio/tests/test_look_kind_bundle.py`,
 `tests/scripts/test-kind-local-domains.sh`.
 
+**Public greeter (per domain).** A domain with `public_greeter` on (the Studio's Domain services
+page, row "Public greeter", or the `g` command in the text face) gets `by-host/<domain>/shell-options.json`
+with `{"publicGreeter": true}`; the front door answers `/assets/shell-options.json` from there by Host and
+passes every other Host to the gateway, whose shell file has every option off. The shell
+(hugmesh-host-shell, `shell-options.json`) then sends an anonymous visitor to `/welcome`, a page of the
+public announcement cards with a Sign in link, instead of the sign-in page. Switching it off removes the
+file. The mesh's own domain is not served by Host, so it has no row; the kind lane's door is not changed.
+
 ## Alternative social backends — `PHPBB=1` / `AKKOMA=1`
 
 Two third-party servers are **options** alongside the first-party

@@ -3041,3 +3041,41 @@ def test_a_github_rename_redirect_is_not_an_existing_target(world):
     # a plain existing repository (same name back) is still 'exists', not 'create'
     again = oe.plan(cfg, stub, stamp="20260202T000000Z")
     assert next(x for x in again.repos if x.source == "hugmesh-parent").action == "exists (compared at apply)"
+
+
+def test_image_paths_get_a_lower_case_org_and_links_keep_the_case():
+    """Docker and GHCR refuse an upper-case repository path (InvalidImageName on the kind lane,
+    2026-12-09: registry.hugmesh.net/Example-Org/...); a GitHub org is case-insensitive."""
+    cfg = oe.ExportConfig(domain="mesh.example", org="Example-Org")
+    rules = oe.rename_rules(cfg, ["hugmesh-gateway"])
+    text = "\n".join([
+        "image: registry.hugmesh.net/hugmesh/hugmesh-gateway:main",
+        "image: ghcr.io/hugmesh/hugmesh-gateway:main",
+        "url: https://github.com/hugmesh/hugmesh-gateway.git",
+        "uses: hugmesh/hugmesh-gateway/.github/workflows/x.yml@main",
+    ])
+    out, _n = oe.rewrite_text(text, rules)
+    assert "image: registry.hugmesh.net/example-org/example-gateway:main" in out
+    assert "image: ghcr.io/example-org/example-gateway:main" in out
+    assert "https://github.com/Example-Org/example-gateway.git" in out
+    assert "uses: Example-Org/example-gateway/" in out
+
+
+def test_the_git_daemon_base_path_follows_the_mount_path():
+    cfg = oe.ExportConfig(domain="mesh.example", org="Example-Org")
+    rules = oe.rename_rules(cfg, ["hugmesh-generator"])
+    out, _n = oe.rewrite_text("--base-path=/hugmesh \\\nmountPath: /hugmesh/hugmesh-generator\n", rules)
+    assert "--base-path=/Example-Org " in out
+    assert "mountPath: /Example-Org/example-generator" in out
+
+
+def test_the_bare_clone_base_url_follows_the_org():
+    cfg = oe.ExportConfig(domain="mesh.example", org="Example-Org")
+    rules = oe.rename_rules(cfg, ["hugmesh-gateway"])
+    out, _n = oe.rewrite_text(
+        'GIT_BASE ?= https://github.com/hugmesh\nB="${GIT_BASE:-https://github.com/hugmesh}"\n'
+        'u=https://github.com/hugmesh/hugmesh-gateway.git\nwhat="${1:-github.com/hugmesh}"\n', rules)
+    assert "GIT_BASE ?= https://github.com/Example-Org\n" in out
+    assert 'B="${GIT_BASE:-https://github.com/Example-Org}"' in out
+    assert "https://github.com/Example-Org/example-gateway.git" in out
+    assert "github.com/hugmesh" not in out

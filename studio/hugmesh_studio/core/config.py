@@ -3314,6 +3314,12 @@ class Domain:
     # only in memory (core/golive_tokens.py) until it is written onto the KEYS sticks.
     # OMIT-WHEN-EMPTY, so every earlier row keeps its bytes.
     go_live: str = ""
+    # Does an anonymous visitor to this domain land on a PUBLIC GREETER (the public
+    # announcement cards and a Sign in link) instead of the sign-in page? Written to the
+    # domain's host-shell copy as ``shell-options.json`` ``{"publicGreeter": true}`` (the
+    # shell reads it once at start; hugmesh-host-shell#219). OMIT-WHEN-FALSE like ``tor``,
+    # so a config, record and manifest that never opt in keep their bytes.
+    public_greeter: bool = False
 
 
 #: Every field a brand row carries, in declaration order — THE key list every copy
@@ -3325,7 +3331,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 #: that does not use them is written exactly as before the field existed.
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
-                                           "signin_methods", "go_live")
+                                           "signin_methods", "go_live", "public_greeter")
 
 
 # ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
@@ -3691,7 +3697,7 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
             continue
         v = rec.get(k)
         f = Domain.__dataclass_fields__[k]
-        if k == "tor":
+        if k in ("tor", "public_greeter"):
             kw[k] = v is True
         elif k == "issuer_port":
             kw[k] = v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
@@ -4371,6 +4377,17 @@ class ImageConfig:
             t = True
             kw["optional_services"] = [x for x in svcs if x != "tor"]
         kw["tor"] = t
+        # The public greeter: a real bool or the two hand-written spellings; junk fails
+        # loudly at load (the tor rule), never coerced into either real choice.
+        pg = kw.get("public_greeter", False)
+        if isinstance(pg, str) and pg.strip().lower() in ("true", "false", ""):
+            pg = pg.strip().lower() == "true"
+        if pg is None:
+            pg = False
+        if not isinstance(pg, bool):
+            raise ValueError(
+                f"domain {kw.get('name', '')!r}: public_greeter must be true or false, got {pg!r}")
+        kw["public_greeter"] = pg
         # "Go live when ready" (#1201): absent/null = off; junk fails loudly at load.
         gl = kw.get("go_live") or ""
         problem = go_live_problem(gl)

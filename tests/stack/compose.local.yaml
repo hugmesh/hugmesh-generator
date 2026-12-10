@@ -546,6 +546,9 @@ services:
 
   hugmesh-be-gateway:
     <<: *amd64
+    # earlyoom (host) SIGTERMs the biggest-OOM-score process when RAM and swap run low. The front door and the identity
+    # store must outlive ordinary services, so they are shielded (see studio/tests/test_mesh_health.py's guard).
+    oom_score_adj: -500
     # Same "no" restart policy, same terminal-boot-crash exposure, same deliberate
     # :5 cap — the pki-gateway block above carries the full rationale for why the
     # cap is there rather than a bare `on-failure`.
@@ -621,6 +624,9 @@ services:
   # reaches the whole stack at http://localhost:${PUBLIC_HOST_PORT}.
   hugmesh-fe-gateway:
     <<: *amd64
+    # earlyoom (host) SIGTERMs the biggest-OOM-score process when RAM and swap run low. The front door and the identity
+    # store must outlive ordinary services, so they are shielded (see studio/tests/test_mesh_health.py's guard).
+    oom_score_adj: -500
     # Same "no" restart policy and the same deliberate :5 cap as pki-gateway above
     # (full rationale there). It matters most HERE: this instance is the published
     # front door, so its Exited(1) is not a degraded stack, it is a dead

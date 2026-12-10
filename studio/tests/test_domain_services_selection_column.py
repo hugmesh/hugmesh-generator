@@ -863,8 +863,9 @@ def test_the_front_door_is_laid_out_above_the_services_on_both_faces(host):
     banner = at(lambda ln: ln == tui_step.ENFORCEMENT_NOTE)
     lane = at(lambda ln: ln == "LANE")
     services = at(lambda ln: ln.split()[:2] == ["#", "selection"])
-    # title, blank, then the table's header, rule and one row, then the state line
-    assert front_door == 2 and state == front_door + 3
+    # title, blank, then the table's header, rule and two rows (the Tor front door and the
+    # public greeter), then the state line
+    assert front_door == 2 and state == front_door + 4
     assert front_door < state < banner < lane < services
     assert lines[services - 2].startswith("The services THIS domain provides")
 
