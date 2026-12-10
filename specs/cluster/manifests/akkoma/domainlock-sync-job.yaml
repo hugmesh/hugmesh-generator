@@ -149,4 +149,4 @@ spec:
         # ESO-materialized from Vault — never committed. Reuses casdoor-app-secrets
         # (the same OAuth2 client the admin-sync Job uses to read role membership).
         - name: casdoor
-          secret: { secretName: casdoor-app-secrets }
+          secret: { secretName: role-sync-casdoor }
