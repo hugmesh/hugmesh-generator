@@ -3079,3 +3079,15 @@ def test_the_bare_clone_base_url_follows_the_org():
     assert 'B="${GIT_BASE:-https://github.com/Example-Org}"' in out
     assert "https://github.com/Example-Org/example-gateway.git" in out
     assert "github.com/hugmesh" not in out
+
+
+def test_a_chart_directory_path_keeps_the_repository_name():
+    cfg = oe.ExportConfig(domain="mesh.example", org="Example-Org")
+    rules = oe.rename_rules(cfg, ["hugmesh-gateway"])
+    out, _n = oe.rewrite_text(
+        "path: specs/cluster/charts/hugmesh-gateway\n"
+        "image: registry.hugmesh.net/hugmesh/hugmesh-gateway:main\n"
+        "url: https://github.com/hugmesh/hugmesh-gateway.git\n", rules)
+    assert "path: specs/cluster/charts/hugmesh-gateway\n" in out
+    assert "registry.hugmesh.net/example-org/example-gateway:main" in out
+    assert "github.com/Example-Org/example-gateway.git" in out
