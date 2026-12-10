@@ -210,10 +210,6 @@ pcs_seed_host_mesa_clc() {
     command -v emerge >/dev/null 2>&1 || return 0
     mkdir -p /etc/portage/package.accept_keywords
     printf '%s\n' 'dev-util/mesa_clc ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-mesa-clc
-    # The sysroot mesa asks for mesa_clc[video_cards_panfrost?,video_cards_asahi?]; the host copy must carry
-    # the same flags or the resolver reports "no ebuilds built with USE flags" (measured orangepi5/4-lts).
-    mkdir -p /etc/portage/package.use
-    printf '%s\n' 'dev-util/mesa_clc video_cards_panfrost video_cards_asahi' > /etc/portage/package.use/hugmesh-host-mesa-clc
     [ -x /usr/bin/mesa_clc ] && return 0
     if emerge --noreplace --quiet --oneshot dev-util/mesa_clc >/dev/null 2>&1; then
         echo "[portage-config] seeded host dev-util/mesa_clc (mesa cross build)" >&2
