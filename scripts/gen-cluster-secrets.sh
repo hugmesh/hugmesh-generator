@@ -411,7 +411,7 @@ CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
 # the apps/users/roles structure; these secrets are injected by casdoor-init).
 # The init Job needs the admin PLAINTEXT to call the Casdoor API, so we keep it
 # alongside the -6 hash. Secrets live only in Vault / the USB bundle, never git.
-CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest role-sync harbor headscale"
+CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest harbor headscale"
 CASDOOR_APP_KV_ARGS=()
 CASDOOR_APP_JSON_ENV=()
 for _app in ${CASDOOR_APPS}; do
@@ -1136,13 +1136,9 @@ data = {
             "clientId": "app-admin-bff",
             "clientSecret": app_secrets["admin-bff"],
         },
-        # role-sync-casdoor: the dedicated Casdoor client (app-role-sync) the akkoma/tuwunel
-        # admin-sync and domainlock Jobs use to READ role membership. One client for the role
-        # reads instead of mounting every app's secret (casdoor-app-secrets) into those Jobs.
-        "role-sync-casdoor": {
-            "clientId": "app-role-sync",
-            "clientSecret": app_secrets["role-sync"],
-        },
+        # casdoor-app-secrets: the akkoma/tuwunel admin-sync and domainlock Jobs (ns
+        # hugmesh-backend) read Casdoor role membership with these OAuth2 credentials.
+        "casdoor-app-secrets": app_secrets,
         # bff-internal-token: shared back-channel auth token (INTERNAL_TOKEN).
         # Mounted in BOTH hugmesh-backend (user-bff) and hugmesh-frontend
         # (fe-gateway); the frontend entry is added below.
@@ -1269,10 +1265,6 @@ data = {
             "password": os.environ["PHPBB_DB_APP_PASSWORD"],
         },
         "casdoor-app-secrets": app_secrets,
-        "role-sync-casdoor": {
-            "clientId": "app-role-sync",
-            "clientSecret": app_secrets["role-sync"],
-        },
     },
     # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the three
     # tube ExternalSecret shapes (tube-externalsecrets.yaml): mediaKey / dek /

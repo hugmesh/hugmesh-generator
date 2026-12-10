@@ -142,4 +142,4 @@ spec:
         # ESO-materialized from Vault — never committed. casdoor-app-secrets holds
         # the OAuth2 client used to read ROLE_MOD/ROLE_ADMIN membership.
         - name: casdoor
-          secret: { secretName: role-sync-casdoor }
+          secret: { secretName: casdoor-app-secrets }

@@ -138,12 +138,6 @@ data:
         # init_data.json; admin-bff admits it on that one endpoint only), NOT to ROLE_ADMIN: a CI Job
         # must not hold the admin surface to report its own results.
         "test-ingest": "ROLE_TEST_INGEST",
-        # client-credentials machine app the homeserver/forum admin-sync Jobs use to READ
-        # Casdoor role membership (akkoma-admin-sync, akkoma-domainlock-sync, tuwunel-admin-sync,
-        # forum-admin-sync). They used to mount casdoor-app-secrets, which holds one secret PER
-        # APP and has no clientId/clientSecret files, so every run died on FileNotFoundError.
-        # get-role needs admin read, hence ROLE_ADMIN; the Secret is mounted only into those Jobs.
-        "role-sync": "ROLE_ADMIN",
         # Harbor registry web UI/API login — reuses ROLE_ADMIN rather than a
         # narrow ROLE_REGISTRY: Harbor is an internal devops tool (same posture
         # as GitLab, which is also admin-only/no-public-signup), and once a
