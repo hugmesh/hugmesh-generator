@@ -29,9 +29,10 @@
 #     forces off. The lists say so and do NOT request it; if someone does, the
 #     -modemmanager half must at least be pinned or the build dies at depgraph.
 #
-# And one Frite base-list fact: install-frite.sh --write-uboot-spi gates on
-# `command -v flashcp`, which only sys-fs/mtd-utils provides. Without the atom
-# that branch always skipped.
+# And one base-list fact for every installer that gates its --write-uboot-spi
+# write on `command -v flashcp` (Frite and the six Orange Pi installers, #868):
+# only sys-fs/mtd-utils provides flashcp, so without the atom that branch
+# always skipped.
 #
 # Pure static text checks over the specs + builders; no emerge, no network.
 # NEGATIVE CONTROLS at the end re-run this same analyser (GEN_ROOT=) against
@@ -172,18 +173,34 @@ for entry in "${PLATFORMS[@]}"; do
   fi
 done
 
-# 6. Frite: flashcp for the SPI u-boot write
-echo "-- frite installer"
-FB="${GEN}/specs-frite/portage/packages.list"
-FI="${GEN}/specs-frite/installer/install-frite.sh"
-requests "${FB}" 'sys-fs/mtd-utils' \
-  && ok "frite: sys-fs/mtd-utils (flashcp) in the base list" \
-  || bad "frite: sys-fs/mtd-utils missing from packages.list — install-frite.sh --write-uboot-spi always skips"
-if [ -f "${FI}" ] && grep -Eq 'command -v flashcp([[:space:]]|$)' "${FI}"; then
+# 6. flashcp for the SPI u-boot write, on every installer that gates on it.
+# Each specs-*/installer/install-*.sh that runs `command -v flashcp` before its
+# --write-uboot-spi write needs sys-fs/mtd-utils (the only provider of flashcp)
+# in that spec's base list, or the branch always skips. Frite was fixed first;
+# the Orange Pi lists followed in #868. Discovered, not listed, so a new
+# installer that gates on flashcp is covered the day it lands.
+echo "-- installers that gate the SPI u-boot write on flashcp"
+FLASHCP_SPECS=0
+for FI in "${GEN}"/specs-*/installer/install-*.sh; do
+  [ -f "${FI}" ] || continue
+  grep -Eq 'command -v flashcp([[:space:]]|$)' "${FI}" || continue
+  FLASHCP_SPECS=$((FLASHCP_SPECS+1))
+  spec="$(basename "$(dirname "$(dirname "${FI}")")")"
+  plat="${spec#specs-}"
+  requests "${GEN}/${spec}/portage/packages.list" 'sys-fs/mtd-utils' \
+    && ok "${plat}: sys-fs/mtd-utils (flashcp) in the base list" \
+    || bad "${plat}: sys-fs/mtd-utils missing from packages.list — $(basename "${FI}") --write-uboot-spi always skips"
+done
+# The frite installer is the one this check was born on: if it stops gating on
+# flashcp, the loop above quietly covers less, so say so.
+if grep -Eq 'command -v flashcp([[:space:]]|$)' "${GEN}/specs-frite/installer/install-frite.sh" 2>/dev/null; then
   ok "frite: install-frite.sh still gates the SPI write on flashcp (guard is live)"
 else
   bad "frite: install-frite.sh no longer gates on flashcp — retire or re-anchor this check"
 fi
+[ "${FLASHCP_SPECS}" -ge 7 ] \
+  && ok "flashcp gate found in ${FLASHCP_SPECS} installers" \
+  || bad "flashcp gate found in only ${FLASHCP_SPECS} installers (want 7: frite + six Orange Pi) — the discovery glob broke"
 
 # 7. the x86 list this mirrors is still the live contract
 X86="${GEN}/specs-x86/portage/packages-desktop.list"
@@ -212,8 +229,15 @@ if [ -z "${ARM_PKGSETS_CHILD:-}" ]; then
       [ -d "${GEN}/specs-${plat}/portage/package.use" ] \
         && cp -r "${GEN}/specs-${plat}/portage/package.use" "${d}/specs-${plat}/portage/"
     done
-    mkdir -p "${d}/specs-frite/installer"
-    cp "${GEN}/specs-frite/installer/install-frite.sh" "${d}/specs-frite/installer/"
+    # every installer that gates on flashcp, with its spec's base list (check 6)
+    local fi spec
+    for fi in "${GEN}"/specs-*/installer/install-*.sh; do
+      grep -Eq 'command -v flashcp([[:space:]]|$)' "${fi}" || continue
+      spec="$(basename "$(dirname "$(dirname "${fi}")")")"
+      mkdir -p "${d}/${spec}/installer" "${d}/${spec}/portage"
+      cp "${fi}" "${d}/${spec}/installer/"
+      cp "${GEN}/${spec}/portage/packages.list" "${d}/${spec}/portage/"
+    done
     for b in build-rpi5-stage4.sh build-jetson-stage4.sh build-frite-stage4.sh \
              build-orangepi5-stage4.sh build-orangepi4-lts-stage4.sh; do
       # only the lines the analyser reads; the builders are large
@@ -270,6 +294,8 @@ if [ -z "${ARM_PKGSETS_CHILD:-}" ]; then
     "echo gnome-extra/nm-applet >> \$T/specs-orangepi5/portage/packages-desktop.list"
   neg_case drop-mtd-utils-frite "sys-fs/mtd-utils missing" \
     "sed -i '/^sys-fs\/mtd-utils\$/d' \$T/specs-frite/portage/packages.list"
+  neg_case drop-mtd-utils-orangepi-zero3 "orangepi-zero3: sys-fs/mtd-utils missing" \
+    "sed -i '/^sys-fs\/mtd-utils\$/d' \$T/specs-orangepi-zero3/portage/packages.list"
   neg_case x86-contract-gone "x86 client list no longer declares" \
     "sed -i '/^sys-auth\/polkit\$/d' \$T/specs-x86/portage/packages-desktop.list"
 fi
