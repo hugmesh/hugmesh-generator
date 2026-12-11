@@ -28,7 +28,7 @@ done
 [ -d "${STACK_SRC}" ] || { echo "STACK_SRC ${STACK_SRC} missing — run 'make stack-clone' first" >&2; exit 1; }
 
 # The Java images (gateway, user-bff, admin-bff, federation-api) resolve org-private
-# net.hugmesh artifacts through
+# systems.hugmesh artifacts through
 # their committed settings.xml (${env.CI_API_V4_URL} group registry) — locally
 # that is the m2-bootstrap static-registry container (tests/stack/
 # m2-bootstrap.sh writes its bridge address into .m2-registry.env, the same
@@ -80,7 +80,7 @@ if [ -f "${M2_ENV}" ]; then
   . "${M2_ENV}"
   M2_ARGS=(--build-arg "CI_API_V4_URL=${CI_API_V4_URL}" --build-arg "GITLAB_GROUP_ID=${GITLAB_GROUP_ID}")
 else
-  echo "WARN: ${M2_ENV} missing — Java builds will fail to resolve net.hugmesh:*; run 'make stack-m2-bootstrap' first" >&2
+  echo "WARN: ${M2_ENV} missing — Java builds will fail to resolve systems.hugmesh:*; run 'make stack-m2-bootstrap' first" >&2
 fi
 
 # ── assert every Java checkout can actually SEE the private registry ──────────

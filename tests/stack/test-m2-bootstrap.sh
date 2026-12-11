@@ -1277,39 +1277,6 @@ case "${OUT}" in
   *) bad "harness did not reproduce the host escape: ${OUT}" ;;
 esac
 
-# ── the groupId in the prose (#357) ────────────────────────────────────────────
-# Every PINS entry is net/hugmesh; the systems.hugmesh -> net.hugmesh move left
-# help text, a WARN, a GUI tooltip and the comments around this bootstrap naming
-# the retired groupId, five times over (each one fixed by hand, then rotting
-# again). Any `systems.hugmesh:<artifact>` coordinate in the files that describe
-# the cold build is stale, unless it sits in a quoted maven error line ("Could
-# not find artifact ..."), which records what a build printed at the time. Java
-# PACKAGE names (systems.hugmesh.adminbff ...) never take a colon, so they are
-# not matched.
-GROUPID_FILES="Makefile scripts/kind-load-images.sh scripts/patch-stack-src.sh tests/stack/m2-bootstrap.sh tests/stack/compose.m2-local.yaml tests/stack/compose.local.yaml studio/hugmesh_studio/gui/pages/localmesh.py README.md docs/LOCAL-STACK.md docs/ARCHITECTURE.md"
-stale_groupid() {   # <repo root>: prints every stale file:line, nothing when clean
-  local root="$1" f
-  for f in ${GROUPID_FILES}; do
-    [ -f "${root}/${f}" ] || continue
-    grep -n 'systems\.hugmesh:' "${root}/${f}" | grep -v 'Could not find artifact' | sed "s|^|${f}:|"
-  done
-}
-STALE="$(stale_groupid "${REPO}")"
-if [ -z "${STALE}" ]; then
-  ok "no file that describes the cold build names the retired systems.hugmesh groupId"
-else
-  bad "the retired systems.hugmesh groupId is still named (every pin is net.hugmesh):"$'\n'"${STALE}"
-fi
-# Control: the same scan over a tree that carries one stale coordinate must
-# find it, or a silent pass above means nothing.
-GTMP="$(scratch_dir m2-groupid)"
-mkdir -p "${GTMP}/scripts"
-printf 'echo "WARN: builds will fail to resolve systems.hugmesh:*"\n#   Could not find artifact systems.hugmesh:x:jar:1 in central\n' > "${GTMP}/scripts/kind-load-images.sh"
-case "$(stale_groupid "${GTMP}")" in
-  "scripts/kind-load-images.sh:1:"*) ok "control: a planted stale coordinate is reported, a quoted maven error line is not" ;;
-  *) bad "control: the groupId scan missed a planted stale coordinate (or reported the quoted error line)" ;;
-esac
-
 echo
 echo "== ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

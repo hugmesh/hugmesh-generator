@@ -1994,7 +1994,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # from-scratch bring-up never needs a terminal detour.
         self.m2_btn = QtWidgets.QPushButton("Build maven prereqs (m2)")
         self.m2_btn.setToolTip(
-            "`make stack-m2-bootstrap`: builds the org-private net.hugmesh "
+            "`make stack-m2-bootstrap`: builds the org-private systems.hugmesh "
             "maven artifacts FROM SOURCE and serves them from a local registry "
             "container — required once before the FIRST (cold) stack build; "
             "readiness tells you when. Streams below; long (Spring builds).")
