@@ -325,9 +325,6 @@ GENERATOR_DIR="${GENERATOR_DIR:-/opt/hugmesh-generator}"
 # helper defined only in THIS file would be missing from the extract — which makes
 # every probed row reject and reads exactly like a real regression.
 DIAL_SECRET_DIR="${DIAL_SECRET_DIR:-/secrets/dial}"
-# The device's SSH HOST identity (hugmesh-generator#368): mounted read-only from the per-build
-# Secret image-gen-host-${BUILD_ID}; OPTIONAL. Only its public half and fingerprint are reported.
-HOST_SECRET_DIR="${HOST_SECRET_DIR:-/secrets/host}"
 SCRATCH_PARENT="${SCRATCH_PARENT:-/artifacts/.scratch}"
 DIAL_USER_DEFAULT="${DIAL_USER:-bff-dial}"
 # BUILD_IMAGE_SH_DEV_ENV_OVERRIDE is NOT part of the admin-bff-api Job
@@ -1710,35 +1707,6 @@ seed_dial_key() {
   log "dial key present: device_id=${DEVICE_ID} dial_user=${DIAL_USER_OUT} dial_pub_fp=${DIAL_PUB_FP} (private key read only, never copied out of ${DIAL_SECRET_DIR})"
 }
 seed_dial_key
-
-# ── 7b. host-key handling (#368): same contract as the dial key — read-only, derive the PUBLIC
-#    half + fingerprint, report them, never copy the private key anywhere. Not gated on
-#    SSH_KEYS_ALLOWED: the host identity is what a dialling client pins, whoever dials. ───────
-seed_host_key() {
-  host_priv_file=""
-  if [ -d "$HOST_SECRET_DIR" ]; then
-    if [ -f "${HOST_SECRET_DIR}/host_private_key" ]; then
-      host_priv_file="${HOST_SECRET_DIR}/host_private_key"
-    else
-      host_priv_file="$(find -L "$HOST_SECRET_DIR" -maxdepth 1 -type f ! -name '*.pub' ! -name '..*' 2>/dev/null | head -n1)"
-    fi
-  fi
-  if [ -z "$host_priv_file" ]; then
-    log "no host-key secret mounted at ${HOST_SECRET_DIR} — no device host key is reported for this build"
-    return 0
-  fi
-  host_pub="$(ssh-keygen -y -f "$host_priv_file" 2>/dev/null)" || {
-    warn "host key mounted at ${host_priv_file} but its public half could not be derived — no device host key is reported"
-    return 0
-  }
-  host_pub_tmp="${SCRATCH_DIR}/host_key.pub"
-  printf '%s\n' "$host_pub" > "$host_pub_tmp"
-  HOST_KEY_FP="$(ssh-keygen -lf "$host_pub_tmp" | awk '{print $2}')"
-  HOST_KEY_PUB="$host_pub"
-  rm -f "$host_pub_tmp"
-  log "host key present: host_key_fp=${HOST_KEY_FP} (private key read only, never copied out of ${HOST_SECRET_DIR})"
-}
-seed_host_key
 
 # ── 8. write the NON-SECRET keys bundle (public key + fingerprint pointers
 #    only — see header comment for why no private key material, including the

@@ -12,9 +12,11 @@
 #      VAULT_REF stays null (no invented Vault path).
 #   3  The body carries no k8sSecretName key.
 #   4  With SSH_KEYS_ALLOWED=false neither value is reported (no dial key, no row).
-#   5  With NO host-key secret mounted the worker reports hostKeyPub / hostKeyFp null (the
-#      BFF's host_key_* columns are NOT NULL, so no row is seeded). With one mounted at
-#      HOST_SECRET_DIR (#368) it reports the derived public key + fingerprint (check 5b).
+#   5  The worker reports NO device host key today (hostKeyPub / hostKeyFp null): the
+#      BFF's host_key_* columns are NOT NULL, so no row is seeded end to end until a
+#      host-identity channel exists (hugmesh-admin-bff-api#53). docs/CLIENT-IMAGES.md
+#      says so; this check keeps that sentence true, and goes red the day the worker
+#      starts sending a host key, so the doc and this check are updated together.
 #
 # No root, no network, no writes outside mktemp. Needs python3 and ssh-keygen.
 # Usage: tests/build-image-dial-identity.sh
@@ -130,19 +132,6 @@ if run_worker derived true; then
   check derived "$work/derived.body" k8sSecretName '<absent>'
   check derived "$work/derived.body" hostKeyPub 'null'
   check derived "$work/derived.body" hostKeyFp 'null'
-fi
-
-# 5b (#368): with a host key mounted the worker reports its PUBLIC half and fingerprint, and the
-# private key never appears in the body or the keys bundle.
-host="$work/host"; mkdir -p "$host"
-ssh-keygen -q -t ed25519 -N '' -f "$host/host_private_key" -C host-test >/dev/null
-want_pub="$(cut -d' ' -f1,2 "$host/host_private_key.pub")"
-want_fp="$(ssh-keygen -lf "$host/host_private_key.pub" | awk '{print $2}')"
-if run_worker hostkey true HOST_SECRET_DIR="$host"; then
-  got_pub="$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['hostKeyPub'])" "$work/hostkey.body")"
-  [ "$(printf '%s' "$got_pub" | cut -d' ' -f1,2)" = "$want_pub" ] && ok hostkey "hostKeyPub is the derived public key" || bad hostkey "hostKeyPub wrong: $got_pub"
-  check hostkey "$work/hostkey.body" hostKeyFp "\"$want_fp\""
-  if grep -q 'PRIVATE KEY' "$work/hostkey.body" "$work/hostkey.meta" 2>/dev/null; then bad hostkey "private key material leaked into the report"; else ok hostkey "no private key material in the report or bundle"; fi
 fi
 
 # 4: no dial key requested -> neither value reported
