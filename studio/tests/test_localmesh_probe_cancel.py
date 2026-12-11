@@ -234,13 +234,13 @@ def test_mesh_node_status_answers_promptly_when_stopped(hung_docker, tmp_path):
 
 # ── GUI: the probes and the page ────────────────────────────────────────────────
 
-qt = pytest.importorskip("hugmesh_studio.gui.qt",
-                         reason="no Qt binding (PySide6/PyQt6) installed")
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-
 @pytest.fixture(scope="module")
 def qapp():
+    # The importorskip lives HERE, not at module level: the Qt-free tests above must
+    # still run in the pre-merge job that installs no binding (#537's guard).
+    qt = pytest.importorskip("hugmesh_studio.gui.qt",
+                             reason="no Qt binding (PySide6/PyQt6) installed")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QtWidgets = qt.QtWidgets
     return (QtWidgets.QApplication.instance()
             or QtWidgets.QApplication(["hugmesh-studio-tests"]))
