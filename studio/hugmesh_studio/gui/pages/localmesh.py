@@ -144,7 +144,7 @@ from ...core.local_stack_node import (
     # can never name a different cluster than the verb deletes (#356).
     _kind_cluster_name as kind_cluster_name,
 )
-from ...core import mesh_monitor
+from ...core import mesh_monitor, probe_cancel
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
     describe as local_describe, domain_local_slugs, kind_addon_slugs, local_groups,
@@ -332,19 +332,35 @@ class _StatusProbe(QtCore.QThread):
 
     Emits (running, detail). Never raises: LocalStackNode.status() already folds
     every failure into StackStatus(running=False, detail=<why>), which is the
-    honest answer for "docker is not there" as much as for "nothing is up"."""
+    honest answer for "docker is not there" as much as for "nothing is up".
+
+    CANCELLABLE (#602): :meth:`cancel` kills the docker call in flight (never the
+    thread) through :mod:`core.probe_cancel`, and the probe then emits ``cancelled``
+    INSTEAD of ``result``. A stopped check established nothing, so it must not be
+    rendered as "stopped" — that is a claim about the mesh nobody made."""
     result = Signal(bool, str)
+    cancelled = Signal()
 
     def __init__(self, node, parent=None):
         super().__init__(parent)
         self._node = node
+        self._token = probe_cancel.CancelToken()
+
+    def cancel(self) -> None:
+        """Stop the check now. Safe from the GUI thread and safe to repeat."""
+        self._token.cancel()
 
     def run(self):
-        try:
-            st = self._node.status()
-            self.result.emit(bool(st.running), str(st.detail or ""))
-        except Exception as e:                      # never kill the page over a probe
-            self.result.emit(False, f"{type(e).__name__}: {e}")
+        with probe_cancel.scope(self._token):
+            try:
+                st = self._node.status()
+                out = (bool(st.running), str(st.detail or ""))
+            except Exception as e:                  # never kill the page over a probe
+                out = (False, f"{type(e).__name__}: {e}")
+        if self._token.cancelled:
+            self.cancelled.emit()
+        else:
+            self.result.emit(*out)
 
 
 class _E2EGateProbe(QtCore.QThread):
@@ -361,23 +377,37 @@ class _E2EGateProbe(QtCore.QThread):
 
     Emits the problems list (empty = ready). Never raises: e2e_ready() already folds every
     probe failure into a human sentence, and an exception escaping run() would leave the
-    button stuck in its 'checking…' state forever."""
+    button stuck in its 'checking…' state forever.
+
+    CANCELLABLE the same way as _StatusProbe (#602): after :meth:`cancel` it emits
+    ``cancelled`` instead of ``result``."""
     result = Signal(object)                     # list[str]
+    cancelled = Signal()
 
     def __init__(self, node, environment: str = "docker", parent=None):
         super().__init__(parent)
         self._node = node
+        self._token = probe_cancel.CancelToken()
         # WHICH mesh the readiness question is being asked ABOUT. Without it the
         # probe always answered for the docker compose stack, so selecting kind
         # or qemu would have greyed the Run button for reasons describing a mesh
         # the operator had not chosen.
         self._environment = environment
 
+    def cancel(self) -> None:
+        """Stop the check now. Safe from the GUI thread and safe to repeat."""
+        self._token.cancel()
+
     def run(self):
-        try:
-            self.result.emit(list(self._node.e2e_ready(self._environment)))
-        except Exception as e:                  # never kill the page over a probe
-            self.result.emit([f"the readiness probe failed: {type(e).__name__}: {e}"])
+        with probe_cancel.scope(self._token):
+            try:
+                out = list(self._node.e2e_ready(self._environment))
+            except Exception as e:              # never kill the page over a probe
+                out = [f"the readiness probe failed: {type(e).__name__}: {e}"]
+        if self._token.cancelled:
+            self.cancelled.emit()
+        else:
+            self.result.emit(out)
 
 
 class _E2ECatalogueProbe(QtCore.QThread):
@@ -709,6 +739,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         "the mesh up; its Mesh run tab reports progress. Exit closes the Studio; the mesh "
         "keeps running.")
 
+    #: How long a status check may be out before the page offers "Stop checking"
+    #: (#602). A healthy daemon answers `docker compose ps` in well under a second.
+    PROBE_HANG_MS = 8000
+
     def __init__(self, wiz):
         super().__init__()
         self.wiz = wiz
@@ -825,6 +859,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.status = _StatusLine("")
         self.status.setWordWrap(True)
         run_lay.addWidget(self.status)
+        # #602: a hung docker daemon holds each status check for its whole timeout (30 s
+        # a call, ~95 s for the e2e gate). Once a check has been out PROBE_HANG_MS this
+        # offers to stop it; pressing it kills the docker calls, never the threads.
+        self.probe_stop_btn = QtWidgets.QPushButton("Stop checking")
+        self.probe_stop_btn.setToolTip(
+            "Docker has not answered this page's status checks yet. Stop them now "
+            "instead of waiting out their timeout; the mesh's state is then shown as "
+            "not known until the next check.")
+        self.probe_stop_btn.clicked.connect(self.cancel_probes)
+        self.probe_stop_btn.setVisible(False)
+        run_lay.addWidget(self.probe_stop_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._probe_hang_timer = QtCore.QTimer(self)
+        self._probe_hang_timer.setSingleShot(True)
+        self._probe_hang_timer.setInterval(self.PROBE_HANG_MS)
+        self._probe_hang_timer.timeout.connect(self._on_probe_hang)
         # its copy above the Actions buttons (built earlier, in the bring-up section)
         if getattr(self, "action_status", None) is not None:
             self.status.add_mirror(self.action_status)
@@ -3487,6 +3536,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             self.status.set_probe("Status: checking…")
             probe = own_probe(self, "_node_probe", _StatusProbe(self.node, parent=self))
             probe.result.connect(self._on_node_status)
+            probe.cancelled.connect(self._on_node_status_cancelled)
+            self._watch_probe(probe)
             probe.start()
         self._sync_e2e_gate()
 
@@ -3494,6 +3545,49 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.status.set_probe(f"Status: {'running' if running else 'stopped'} ({detail})")
         if not self._running:
             self.stop_btn.setEnabled(running)
+
+    def _on_node_status_cancelled(self):
+        # Stop is left as it was: a stopped check says nothing either way.
+        self.status.set_probe("Status: not known (the check was stopped before "
+                              "Docker answered)")
+
+    # ---- #602: stopping a status check that Docker never answers -------------------
+    _PROBE_ATTRS = ("_node_probe", "_probe", "_e2e_probe")
+
+    def _watch_probe(self, probe) -> None:
+        """Arm the hang timer for a probe that is about to start, and hide the offer
+        again once nothing is left in flight."""
+        probe.finished.connect(self._sync_probe_stop_btn)
+        if not self._probe_hang_timer.isActive():
+            self._probe_hang_timer.start()
+
+    def _probes_in_flight(self) -> list:
+        return [getattr(self, a) for a in self._PROBE_ATTRS if probe_running(self, a)]
+
+    def _on_probe_hang(self) -> None:
+        if self._probes_in_flight():
+            self.probe_stop_btn.setVisible(True)
+
+    def _sync_probe_stop_btn(self) -> None:
+        if not self._probes_in_flight():
+            self._probe_hang_timer.stop()
+            self.probe_stop_btn.setVisible(False)
+
+    def cancel_probes(self) -> int:
+        """Stop every status check this page has in flight; returns how many.
+
+        Kills their docker calls through core.probe_cancel; the threads then finish on
+        their own within moments (the #267/#291 rule: a probe thread is never killed)."""
+        n = 0
+        for probe in self._probes_in_flight():
+            try:
+                probe.cancel()
+                n += 1
+            except RuntimeError:                # its C++ object went first
+                pass
+        self._probe_hang_timer.stop()
+        self.probe_stop_btn.setVisible(False)
+        return n
 
     def _start(self):
         self.node = LocalMeshNode(self.generator_dir, self.collect())
@@ -3612,7 +3706,17 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._probe = own_probe(self, "_probe",
                                 _StatusProbe(self.boot._stack_node(), parent=self))
         self._probe.result.connect(self._on_mesh_state)
+        self._probe.cancelled.connect(self._on_mesh_state_cancelled)
+        self._watch_probe(self._probe)
         self._probe.start()
+
+    def _on_mesh_state_cancelled(self):
+        self._mesh_up = None                    # tri-state: unknown, never a guess
+        self._mesh_state_label.setText(
+            "Mesh state: not known — the check was stopped before Docker answered.")
+        # NOT _set_verbs_enabled() as _on_mesh_state does: it re-gates e2e, which would
+        # start a fresh check against the same unanswering daemon the operator just
+        # stopped waiting for. The verbs keep the state they had.
 
     def _on_mesh_state(self, running: bool, detail: str):
         self._mesh_up = running
@@ -4018,6 +4122,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                         environment=self.e2e_environment(),
                                         parent=self))
         probe.result.connect(self._on_e2e_ready)
+        probe.cancelled.connect(lambda: self._on_e2e_ready(
+            ["the readiness check was stopped before Docker answered."]))
+        self._watch_probe(probe)
         probe.start()
 
     def _on_e2e_ready(self, problems):
