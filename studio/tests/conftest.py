@@ -124,23 +124,6 @@ def _no_node_image_meshes_up(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _host_ports_free(monkeypatch):
-    """Answer "free, nobody holds it" from the host-port probes on ANY test host
-    (hugmesh-generator#1160). Every bootstrap start asks
-    ``images_mesh.fixed_port_refusals`` whether a FIXED host port it publishes (8000
-    for Casdoor; 8008, 3000, 4000 with the social tier) is taken. The real probes bind
-    the port and ask the host's docker, so on a workstation where a compose stack
-    holds 127.0.0.1:8000, 21 tests that stub the start but not the preflight were
-    refused ("host port 8000 is already in use by ...") and failed; CI never saw it
-    because nothing holds those ports there. Tests of the refusal itself
-    (test_images_mesh.py's round 3 tests) re-pin ``port_free`` / ``port_holder`` in
-    their own body, and theirs wins."""
-    from hugmesh_studio.core import images_mesh
-    monkeypatch.setattr(images_mesh, "port_free", lambda _port: True)
-    monkeypatch.setattr(images_mesh, "port_holder", lambda _port: "")
-
-
-@pytest.fixture(autouse=True)
 def _no_save_posture_ssh(monkeypatch):
     """A mesh save reads each device's go-live posture over ssh before pausing it
     (core.emulation_save._read_device_posture). Tests fabricate device records on the
