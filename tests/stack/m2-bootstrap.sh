@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # m2-bootstrap.sh — build the PRIVATE net.hugmesh Maven artifacts FROM
 # SOURCE and serve them to `docker compose build` as a GitLab-shaped static
-# Maven registry container. This is the COLD-BUILD prerequisite for the four
-# Java services whose Dockerfiles resolve org-private artifacts
-# (hugmesh-admin-bff-api, hugmesh-user-bff-api, hugmesh-mod-bff-api,
-# hugmesh-federation-api): their committed settings.xml resolves
+# Maven registry container. This is the COLD-BUILD prerequisite for every
+# Java service whose Dockerfile resolves org-private artifacts (every
+# *-bff-api, hugmesh-federation-api, hugmesh-api and the gateway trio;
+# tests/stack/compose.m2-local.yaml is the list): their settings.xml resolves
 # net.hugmesh:* from
 #   ${env.CI_API_V4_URL}/groups/${env.GITLAB_GROUP_ID}/-/packages/maven
 # which exists only in the org's GitLab. On a dev box with no GitLab access
