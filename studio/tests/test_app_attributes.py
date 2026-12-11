@@ -1,0 +1,175 @@
+"""App attributes (core/app_attributes.py): the declared schemas, validation, omit-when-default
+storage, the preview and the docker-lane overlay."""
+from __future__ import annotations
+
+import pytest
+
+from hugmesh_studio.core import app_attributes as aa
+from hugmesh_studio.core.domain_services import DOMAIN_CATALOGUE
+
+
+def test_every_per_domain_app_has_a_declared_schema_and_the_schemas_are_sound():
+    assert set(DOMAIN_CATALOGUE) <= set(aa.SCHEMAS), "an app with no schema is a bug"
+    assert aa.schema_problems() == []
+    for app in DOMAIN_CATALOGUE:
+        assert aa.SCHEMAS[app]["note"].strip()
+
+
+def test_a_broken_schema_is_reported():
+    bad = {"x": {"note": "", "attributes": [
+        {"key": "Bad Key", "label": "L", "type": "nope", "help": "h", "restart": "later"},
+        {"key": "s", "label": "S", "type": "secretref", "default": "hunter2", "help": "h", "restart": "none"},
+        {"key": "e", "label": "E", "type": "enum", "help": "h", "restart": "none"}]}}
+    msgs = " | ".join(aa.schema_problems(bad))
+    for w in ("note", "bad or repeated key", "unknown type", "restart must", "no default", "needs choices"):
+        assert w in msgs, w
+
+
+def test_known_settings_validate_and_junk_is_refused_in_words():
+    assert aa.problems("akkoma", {"instance_name": "Our mesh", "admin_email": "a@b.example"}) == []
+    assert "no setting" in aa.problems("akkoma", {"nope": 1})[0]
+    assert "no declared settings" in aa.problems("ghost", {})[0]
+    assert "expected form" in aa.problems("akkoma", {"admin_email": "not-an-email"})[0]
+    assert "longer than 60" in aa.problems("akkoma", {"instance_name": "x" * 61})[0]
+    assert "one line" in aa.problems("akkoma", {"instance_name": "a\nb"})[0]
+    assert "on or off" in aa.problems("tuwunel", {"allow_federation": "yes"})[0]
+    assert aa.problems("tuwunel", {"allow_federation": True}) == []
+    assert "settings must be" in aa.all_problems({"akkoma": "x"})[0]
+
+
+def test_a_secret_reference_is_a_name_never_a_secret():
+    row = {"key": "api", "label": "A", "type": "secretref", "default": "", "help": "h", "restart": "none"}
+    assert aa._value_problems(row, "vault/mastodon-smtp") == []
+    for bad in ("p@ss word", "hunter2!", "", "a" * 200, "x\ny"):
+        assert aa._value_problems(row, bad), bad
+    sc = {"app": {"note": "n", "attributes": [dict(row, env="SMTP_PASSWORD")]}}
+    old = dict(aa.SCHEMAS)
+    aa.SCHEMAS.update(sc)
+    try:
+        assert aa.env_overlay("app", {"api": "vault/smtp"}) == {"HUG_ATTR_APP_API_SECRET_NAME": "vault/smtp"}
+        assert aa.preview("app", {"api": "vault/smtp"})[0]["value"] == "secret: vault/smtp"
+        assert aa.preview("app", {})[0]["value"] == "not set"
+    finally:
+        aa.SCHEMAS.clear()
+        aa.SCHEMAS.update(old)
+
+
+def test_clean_keeps_only_valid_non_default_known_values():
+    got = aa.clean({"akkoma": {"instance_name": "Ours", "admin_email": "bad", "nope": 1,
+                               "notify_email": ""},
+                    "tuwunel": {"allow_federation": False},      # == default: omitted
+                    "ghost": {"x": 1}, "games": {}, "phpbb": "junk"})
+    assert got == {"akkoma": {"instance_name": "Ours"}}
+    assert aa.clean(None) == {} and aa.clean([]) == {}
+
+
+def test_effective_and_preview_show_defaults_and_flag_changes():
+    eff = aa.effective("tuwunel", {"allow_federation": True})
+    assert eff == {"allow_federation": True, "new_user_displayname_suffix": ""}
+    rows = {r["key"]: r for r in aa.preview("tuwunel", {"allow_federation": True})}
+    assert rows["allow_federation"]["value"] == "on" and not rows["allow_federation"]["default"]
+    assert rows["new_user_displayname_suffix"]["default"] is True
+    assert aa.preview("games", {}) == [] and aa.effective("games", {}) == {}
+
+
+def test_env_overlay_is_only_the_edited_settings():
+    assert aa.env_overlay("tuwunel", {}) == {}
+    assert aa.env_overlay("tuwunel", {"allow_federation": True}) == {
+        "HUG_ATTR_TUWUNEL_ALLOW_FEDERATION": "true"}
+    assert aa.env_overlay("akkoma", {"instance_name": "Ours"}) == {
+        "HUG_ATTR_AKKOMA_INSTANCE_NAME": "Ours"}
+
+
+def test_the_lane_runs_one_copy_so_the_first_domain_wins_and_the_clash_is_named():
+    a = {"name": "a.example", "app_attributes": {"akkoma": {"instance_name": "A"}}}
+    b = {"name": "b.example", "app_attributes": {"akkoma": {"instance_name": "B",
+                                                            "admin_email": "x@b.example"}}}
+    env, notes = aa.lane_env([a, b])
+    assert env == {"HUG_ATTR_AKKOMA_INSTANCE_NAME": "A", "HUG_ATTR_AKKOMA_ADMIN_EMAIL": "x@b.example"}
+    assert len(notes) == 1 and "a.example sets it" in notes[0] and "b.example" in notes[0]
+    assert aa.lane_env([a, dict(b, name="c.example", app_attributes={"akkoma": {"instance_name": "A"}})])[1] == []
+    assert aa.lane_env([]) == ({}, [])
+
+
+def test_every_schema_row_with_an_env_is_read_by_a_compose_file_with_its_old_default():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    text = "".join(open(os.path.join(root, "tests", "stack", f), encoding="utf-8").read()
+                   for f in os.listdir(os.path.join(root, "tests", "stack"))
+                   if f.startswith("compose") and f.endswith(".yaml"))
+    for app, sc in aa.SCHEMAS.items():
+        for r in sc["attributes"]:
+            if r.get("env"):
+                d = r["default"]
+                want = "${%s:-%s}" % (aa.var_name(app, r["key"]),
+                                      "true" if d is True else "false" if d is False else d)
+                assert want in text, f"{app}.{r['key']}: compose does not read {want}"
+
+
+# ── the Domain row ─────────────────────────────────────────────────────────────────────────
+import json
+
+from hugmesh_studio.core.config import DOMAIN_OMIT_WHEN_EMPTY, Domain, ImageConfig
+
+
+def test_a_domain_that_edits_nothing_is_written_exactly_as_before():
+    assert "app_attributes" in DOMAIN_OMIT_WHEN_EMPTY
+    row = ImageConfig(domains=[Domain(name="a.example")]).to_dict()["domains"][0]
+    assert "app_attributes" not in row
+
+
+def test_app_attributes_round_trip_and_junk_fails_loudly():
+    d = Domain(name="a.example", app_attributes={"tuwunel": {"allow_federation": True}})
+    cfg = ImageConfig(domains=[d])
+    back = ImageConfig.from_dict(json.loads(json.dumps(cfg.to_dict())))
+    assert back.domains[0].app_attributes == {"tuwunel": {"allow_federation": True}}
+    raw = cfg.to_dict()
+    raw["domains"][0]["app_attributes"] = {"akkoma": {"admin_email": "nope"}}
+    with pytest.raises(ValueError, match="a.example.*expected form"):
+        ImageConfig.from_dict(raw)
+    raw["domains"][0]["app_attributes"] = "x"
+    with pytest.raises(ValueError, match="mapping"):
+        ImageConfig.from_dict(raw)
+
+
+def test_the_stack_gets_only_this_meshs_attributes_never_an_inherited_one(monkeypatch):
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    monkeypatch.setenv("HUG_ATTR_AKKOMA_INSTANCE_NAME", "from-the-shell")
+    monkeypatch.setenv("HUG_ATTR_TUWUNEL_ALLOW_FEDERATION", "true")
+    node = LocalStackNode(".", app_env={"HUG_ATTR_TUWUNEL_ALLOW_FEDERATION": "false",
+                                        "NOT_AN_ATTR": "x"})
+    env = node._build_env()
+    assert env["HUG_ATTR_TUWUNEL_ALLOW_FEDERATION"] == "false"
+    assert "HUG_ATTR_AKKOMA_INSTANCE_NAME" not in env and "NOT_AN_ATTR" not in env
+    assert "HUG_ATTR_TUWUNEL_ALLOW_FEDERATION" not in LocalStackNode(".")._build_env()
+
+
+# ── the text command ───────────────────────────────────────────────────────────────────────
+def test_the_text_commands_set_reset_and_list_in_words():
+    apps = ["akkoma", "tuwunel", "games"]
+    a, msg = aa.apply_command({}, apps, "set akkoma instance_name Our Mesh")
+    assert a == {"akkoma": {"instance_name": "Our Mesh"}} and "set" in msg
+    a, _ = aa.apply_command(a, apps, "set tuwunel allow_federation on")
+    assert a["tuwunel"] == {"allow_federation": True}
+    listing = aa.apply_command(a, apps, "list")[1]
+    assert "instance_name=Our Mesh (changed)" in listing and "allow_federation=on (changed)" in listing
+    assert "games: nothing editable" in listing
+    a, msg = aa.apply_command(a, apps, "reset akkoma instance_name")
+    assert "akkoma" not in a and "default" in msg
+    for bad, words in (("set akkoma admin_email nope", "expected form"),
+                       ("set akkoma nope x", "no setting"),
+                       ("set phpbb x y", "tick it first"),
+                       ("set tuwunel allow_federation maybe", "on or off"),
+                       ("set akkoma", "settings:"), ("frob a b c", "settings:")):
+        same, msg = aa.apply_command(a, apps, bad)
+        assert same == a and words in msg, (bad, msg)
+    assert "no apps chosen" in aa.apply_command({}, [], "list")[1]
+
+
+def test_the_committed_contract_file_is_exactly_the_schemas():
+    """The BFF vendors specs/app-attributes/schemas.json; edit SCHEMAS and regenerate it with
+    ``python -c "from hugmesh_studio.core import app_attributes as a; print(a.schemas_json(), end='')"``."""
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, aa.SCHEMAS_JSON_RELPATH), encoding="utf-8") as fh:
+        assert fh.read() == aa.schemas_json()

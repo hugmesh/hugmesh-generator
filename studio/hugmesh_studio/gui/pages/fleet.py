@@ -1188,6 +1188,26 @@ class FleetPage(QtWidgets.QWidget):
         self._update_nav()
 
 
+#: The fleet window's preferred size, before :func:`default_size` clamps it to the screen.
+PREFERRED_SIZE = (760, 700)
+
+
+def default_size(avail) -> "QtCore.QSize":
+    """The fleet window's opening size for an available screen rect: ``PREFERRED_SIZE``
+    clamped to it with the wizard's own margin (``gui.wizard.medium_size`` does the same
+    for the wizard). Pure function of the rect, so the clamp is testable against screens
+    the test host does not have.
+
+    #690: the window used to open at a fixed 760x700, so on a 1366x768 laptop at 125 %
+    scaling (a 1092x614 logical screen) its bottom, the Back / Next row, was off screen.
+    There it now opens at 760x564. Each step scrolls on its own (``_scrolled``), so the
+    window has no floor of its own to fight the clamp."""
+    from ..wizard import _MARGIN
+    w, h = PREFERRED_SIZE
+    return QtCore.QSize(min(w, int(avail.width() * _MARGIN)),
+                        min(h, int(avail.height() * _MARGIN)))
+
+
 class FleetWindow(QtWidgets.QDialog):
     """The fleet host window: non-modal from the wizard (open via
     :func:`open_fleet_window` — plain ``show()``), or its own top-level window on
@@ -1205,7 +1225,9 @@ class FleetWindow(QtWidgets.QDialog):
         # screen (the module doc's "what a person sees").
         self.page = FleetPage(generator_dir)
         lay.addWidget(self.page)
-        self.resize(760, 700)
+        # Clamped to the real screen (#690), as the wizard is; the user stays free to resize.
+        from ..wizard import _available_geometry
+        self.resize(default_size(_available_geometry()))
 
     def closeEvent(self, e):
         """Closing mid-run asks: Stop (driver.cancel(); the worker's done signal

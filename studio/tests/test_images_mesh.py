@@ -1034,6 +1034,22 @@ def test_round3_hugmesh_local_is_not_refused_over_its_own_casdoor(monkeypatch, h
     assert boot.fixed_port_refusal() == ""
 
 
+def test_1160_the_suite_never_probes_the_hosts_real_ports():
+    """hugmesh-generator#1160: conftest's ``_host_ports_free`` answers the host-port
+    probes for every test, so a port this host really holds (here a listening socket;
+    on a workstation, a running stack's Casdoor on 8000) is not seen. Without it the
+    bind test reports this port taken and every bootstrap test that starts a mesh is
+    refused by whatever the host happens to run. The refusal itself stays covered by
+    the round 3 tests above, which pin the probes to a held 8000."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+        assert images_mesh.port_free(port) is True
+        assert images_mesh.port_holder(port) == ""
+
+
 def test_round3_m2_bootstrap_is_not_refused_over_the_fixed_ports(monkeypatch):
     """The fixed-port check lives in _prepare/start_saved, not in guard_host_local:
     building the maven registry binds none of those ports."""

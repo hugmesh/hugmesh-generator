@@ -510,6 +510,28 @@ def in_flight_probes() -> tuple:
     return tuple(_IN_FLIGHT)
 
 
+def cancel_in_flight_probes() -> int:
+    """Ask every held probe that CAN be stopped to stop; returns how many were asked.
+
+    A probe opts in by having a ``cancel()`` method (the local-mesh status probes kill
+    their docker calls through ``core.probe_cancel``, #602); every other thread is left
+    to finish, as before. Wired to ``QApplication.aboutToQuit``, so a real exit is not
+    held up by a docker daemon that stopped answering. Never raises: it runs during
+    teardown, where an escaping exception aborts the process under PyQt6.
+    """
+    n = 0
+    for t in tuple(_IN_FLIGHT):
+        cancel = getattr(t, "cancel", None)
+        if not callable(cancel):
+            continue
+        try:
+            cancel()
+            n += 1
+        except Exception:                       # noqa: BLE001 — teardown never raises
+            pass
+    return n
+
+
 def hold_thread(thread):
     """Keep a background QThread alive for exactly as long as it RUNS, and nothing else.
 

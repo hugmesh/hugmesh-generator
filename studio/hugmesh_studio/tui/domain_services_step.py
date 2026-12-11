@@ -66,7 +66,7 @@ from ..core.domain_services import (
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
     reviewed_names, tor_row_state,
 )
-from ..core import plain_words, public_pages
+from ..core import app_attributes, plain_words, public_pages
 from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
@@ -143,6 +143,8 @@ TOR_COMMAND = "t"
 GREETER_COMMAND = "g"
 #: ``pg ...``: the domain's public static pages (core/public_pages.py owns the commands)
 PAGES_COMMAND = "pg"
+#: ``as list|set|reset ...``: the apps' editable settings (core/app_attributes.py owns them)
+SETTINGS_COMMAND = "as"
 
 
 def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[str]]]:
@@ -409,6 +411,7 @@ class DomainServicesScreen:
                    + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
                       f"{GREETER_COMMAND}=toggle the public greeter · "
                       f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · ")
+                   + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
                          if golive_tokens.needs_token(golive_ready.get(cfg, d.name))
@@ -599,6 +602,13 @@ class DomainServicesScreen:
             # the ORIGINAL line, not the lowercased verb: titles and bodies keep their case
             d.pages, j.status = public_pages.apply_command(
                 list(getattr(d, "pages", None) or []), line.partition(" ")[2], read_file=_read)
+            return
+        if word == SETTINGS_COMMAND:
+            # the apps' editable settings: Domain.app_attributes, through the one command layer the
+            # GUI group's rules come from. The ORIGINAL line, so typed values keep their case.
+            d.app_attributes, j.status = app_attributes.apply_command(
+                dict(getattr(d, "app_attributes", None) or {}), list(getattr(d, "optional_services", None) or []),
+                line.partition(" ")[2])
             return
         if verb == GREETER_COMMAND:
             # the public greeter: Domain.public_greeter, never optional_services. The mesh's

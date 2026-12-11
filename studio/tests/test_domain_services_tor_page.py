@@ -502,3 +502,52 @@ def test_gui_a_saved_domains_pages_are_loaded_into_the_editor(wiz):
     page._step(1)
     assert [p["slug"] for p in page.pages()] == ["rules"]
     assert page.pages_list.count() == 1 and page.pages_title.text() == "Rules"
+
+
+def test_gui_app_settings_follow_the_chosen_apps_and_the_walk_records_them(wiz):
+    page = _page_at_added(wiz)                       # acme.example provides akkoma
+    page._step(1)
+    assert page.current_domain() == "acme.example" and page.app_box.isVisibleTo(page)
+    ed = page.app_box._editors
+    assert ("akkoma", "instance_name") in ed and ("tuwunel", "allow_federation") not in ed
+    ed[("akkoma", "instance_name")].setText("Ours")
+    ed[("akkoma", "instance_name")].editingFinished.emit()
+    ed[("akkoma", "admin_email")].setText("not-an-email")
+    ed[("akkoma", "admin_email")].editingFinished.emit()
+    assert "expected form" in page.app_box.note.text()
+    assert page.app_settings() == {"akkoma": {"instance_name": "Ours"}}
+    page._boxes["tuwunel"].setChecked(True)          # a newly chosen app appears, edits kept
+    assert ("tuwunel", "allow_federation") in page.app_box._editors
+    page.app_box._editors[("tuwunel", "allow_federation")].setChecked(True)
+    page.validatePage()
+    d = wiz.cfg.domains[0]
+    assert d.app_attributes == {"akkoma": {"instance_name": "Ours"}, "tuwunel": {"allow_federation": True}}
+    assert d.public_greeter is False and d.tor is False
+
+
+def test_gui_an_app_with_nothing_editable_says_why_and_a_default_is_not_stored(wiz):
+    page = _page_at_added(wiz, app_attributes={"akkoma": {"instance_name": "Ours"}})
+    page._step(1)
+    assert page.app_settings() == {"akkoma": {"instance_name": "Ours"}}
+    page.app_box._editors[("akkoma", "instance_name")].setText("HugMesh Test (Akkoma)")
+    page.app_box._editors[("akkoma", "instance_name")].editingFinished.emit()
+    assert page.app_settings() == {}                 # back to the default: omitted
+
+
+def test_tui_settings_command_edits_the_domains_app_settings_and_nothing_else(_isolated_state_dir):
+    j = _tui_at_added()
+    d = j.cfg.domains[0]
+    j.feed("as set akkoma instance_name X")
+    assert "tick it first" in j.status and d.app_attributes == {}     # not provided yet
+    j.feed("1")                                       # tick akkoma (row 1)
+    assert "akkoma" in d.optional_services
+    before = (list(d.optional_services), d.tor, d.public_greeter)
+    j.feed("as set akkoma instance_name Our Mesh")
+    assert d.app_attributes == {"akkoma": {"instance_name": "Our Mesh"}}     # case kept
+    j.feed("as set tuwunel allow_federation on")
+    assert "tick it first" in j.status and "tuwunel" not in d.app_attributes
+    j.feed("as list")
+    assert "instance_name=Our Mesh (changed)" in j.status
+    j.feed("as reset akkoma instance_name")
+    assert d.app_attributes == {} and (list(d.optional_services), d.tor, d.public_greeter) == before
+    assert "as list|set|reset=app settings" in "\n".join(j.lines())

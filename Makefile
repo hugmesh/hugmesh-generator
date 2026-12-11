@@ -333,10 +333,13 @@ DOCKER_RUN = docker run --rm --privileged \
   -e HUGMESH_SELINUX_MODE -e HUGMESH_SELINUX_MODULES -e HUGMESH_SELINUX_TYPE -e HUGMESH_SELINUX_ENFORCE_GATE \
   $(NVD_DOCKER) $(CA_DOCKER_MOUNTS) $(CA_DOCKER_ENV) $(IMAGE)
 
-# ensure-image — auto-build the builder image if it is missing.
-ensure-image: ## auto-build the builder image if it is missing
-	@docker image inspect $(IMAGE) >/dev/null 2>&1 \
-	  || { echo "==> builder image '$(IMAGE)' missing — building it (first run is LONG)"; $(MAKE) docker-image; }
+# ensure-image — build the builder image when it is missing OR stale (#854). docker-image
+# stamps the image with a hash of Dockerfile.build and the files it COPYs; an image without
+# that stamp, or with another recipe's, is rebuilt (Docker's layer cache keeps every layer
+# before the first changed line). See scripts/ensure-builder-image.sh. The recipe line
+# carries $(MAKE), so under `make -n` the check runs and the build is only printed.
+ensure-image: ## build the builder image if it is missing or was built from another Dockerfile.build
+	@'$(CURDIR)/scripts/ensure-builder-image.sh' '$(IMAGE)' -- $(MAKE) --no-print-directory docker-image
 
 # chown-artifacts — after a NATIVE (root) build, hand the artifacts back to the
 # invoking host user so host-side qemu/flash/read need no sudo. HOST_UID is set
@@ -1271,8 +1274,12 @@ image-inventory: ## regenerate docs/catalog/image-inventory.json + docs/IMAGE-IN
 # aarch64 cross-toolchain stage; ARM targets then fail their prerequisite
 # check inside it — see Dockerfile.build). Default 1 = the full image.
 CROSSDEV ?= 1
+# The recipe-sha256 label is what ensure-image compares (#854); keep it on every build. A
+# recipe that cannot be hashed stops the build: an unstamped image would be rebuilt every run.
 docker-image: ## build the self-contained Gentoo builder image (LONG first time: cross-toolchain; CROSSDEV=0 = x86-only)
-	docker build -f Dockerfile.build --build-arg CROSSDEV=$(CROSSDEV) -t $(IMAGE) .
+	recipe="$$('$(CURDIR)/scripts/ensure-builder-image.sh' --hash)" && \
+	  docker build -f Dockerfile.build --build-arg CROSSDEV=$(CROSSDEV) \
+	  --label org.hugmesh.builder.recipe-sha256="$$recipe" -t $(IMAGE) .
 
 # admin-bff-api's image-gen k8s Job worker (docker/Dockerfile.image-gen +
 # docker/build-image.sh). Layers on top of $(IMAGE) (run `make docker-image`
@@ -2402,8 +2409,9 @@ STACK_ANUBIS_FRONT_FLAGS := $(if $(strip $(ANUBIS)),-f $(STACK_ANUBIS_FRONT_COMP
 STACK_EGRESS_FLAGS := $(if $(strip $(EGRESS_VPN)),-f $(STACK_EGRESS_COMPOSE) --profile egress-vpn,) $(if $(strip $(ANUBIS)),--profile anubis,) $(STACK_ANUBIS_FRONT_FLAGS)
 COMPOSE_CMD   ?= docker compose
 # ── private-maven cold-build wiring (see tests/stack/m2-bootstrap.sh) ──
-# Four Java services (admin/user/mod-bff, federation-api) resolve org-PRIVATE
-# systems.hugmesh:* maven artifacts at image-build time. `make
+# The Java services (every *-bff-api, federation-api, hugmesh-api and the gateway
+# trio; tests/stack/compose.m2-local.yaml lists them) resolve org-PRIVATE
+# net.hugmesh:* maven artifacts at image-build time. `make
 # stack-m2-bootstrap` builds those artifacts FROM SOURCE into a persistent
 # cache and serves them from a local registry container, writing
 # $(STACK_M2_ENV) (gitignored). Whenever that env file exists, every
@@ -2510,7 +2518,7 @@ stack-clone: ## clone/update all hugmesh repos into ./.stack-src (idempotent; ST
 stack-mastodon-env: ## generate or self-heal the Mastodon env file (idempotent; never clobbers set keys)
 	@bash tests/stack/gen-mastodon-env.sh
 
-stack-m2-bootstrap: ## COLD-BUILD prereq: build the private systems.hugmesh maven artifacts FROM SOURCE + serve them from a local registry container
+stack-m2-bootstrap: ## COLD-BUILD prereq: build the private net.hugmesh maven artifacts FROM SOURCE + serve them from a local registry container
 	bash tests/stack/m2-bootstrap.sh
 
 # Idempotent: mints only when the leaf is absent, so an existing CA (one the
@@ -3166,13 +3174,10 @@ stack-e2e-coverage-check: stack-e2e-bdd-gen ## OFFLINE: the coverage matrix is c
 #     tests/stack/test-gateway-auth-flag-parity.sh was named as one of the three
 #     and is GREEN in the real tree. DO NOT RE-MEASURE THIS LIST FROM A WORKTREE.
 #         tests/scripts/test-selected-services-only.sh         rc=1
-#         tests/scripts/test-optional-service-slug-closure.sh  rc=1
-#           (RE-MEASURED 2026-09-23, #584: until then this rc=1 was its own
-#           parser reading ZERO registry entries — INCOMPLETE, comparing
-#           nothing. It now compares, and is red on two stale controller facts
-#           filed as hugmesh-admin-bff-api#106: meshbridge enum-accepted but
-#           unmanaged, character-forge's selfHeal flag. Its verdict is
-#           position-independent when SERVICE_SRC_ROOT names the checkout tree.)
+#         (tests/scripts/test-optional-service-slug-closure.sh was rc=1 here until
+#           hugmesh-admin-bff-api#106 landed. RE-MEASURED 2026-12-10: rc=0, all 84
+#           assertions, against admin-bff main and against the layer-a pin; it is
+#           now gated pre-merge in shell-suites.yml's layer-a job, #584.)
 #         tests/scripts/test-liquibase-grant-roles.sh          rc=1
 #         tests/egress-vpn/test-secret-contract.sh             rc=1
 #         tests/scripts/test-eso-target-collisions.sh          rc=1

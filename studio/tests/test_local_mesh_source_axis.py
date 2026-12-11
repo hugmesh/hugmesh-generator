@@ -194,7 +194,7 @@ def _compose_profiled_services():
 
 def test_every_private_maven_consumer_is_wired_into_the_m2_override():
     """Every checkout whose Dockerfile takes ARG CI_API_V4_URL resolves org-private
-    systems.hugmesh:* artifacts, so a COLD build must hand EVERY service built from it
+    net.hugmesh:* artifacts, so a COLD build must hand EVERY service built from it
     the local registry via tests/stack/compose.m2-local.yaml. Two ways this drifted:
 
       * the forum/wiki/owncast/tube BFFs were added to compose.local.yaml long after
