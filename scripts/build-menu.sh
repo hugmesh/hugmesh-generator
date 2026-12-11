@@ -38,26 +38,8 @@
 # a `read` timeout > 128). We keep -u/pipefail and handle every error explicitly.
 set -uo pipefail
 
-# RESOLVE SYMLINKS FIRST (#653, the same defect #635 fixed in studio-launch.sh). The
-# first-run bootstrap installs ~/.local/bin/hugmesh-build-menu as a SYMLINK to this file,
-# and a dirname of the link's own path is ~/.local/bin, so _first-run-lib.sh and the repo
-# were looked for there and the installed command could never start. Follow the link to
-# the real file first; `readlink` WITHOUT -f (BSD/macOS), run only while the path IS a
-# link, relative targets against the link's own directory, a 40-hop cap against cycles.
-_build_menu_realpath() {
-    local p="$1" t n=0
-    while [ -L "${p}" ] && [ "${n}" -lt 40 ]; do
-        t="$(readlink -- "${p}")" || break
-        case "${t}" in
-            /*) p="${t}" ;;
-            *)  p="$(dirname -- "${p}")/${t}" ;;
-        esac
-        n=$((n+1))
-    done
-    printf '%s' "${p}"
-}
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$(_build_menu_realpath "${BASH_SOURCE[0]:-$0}")")" && pwd)"
-REPO_DIR="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # First-run bootstrap (issue #49): sourcing only defines functions; the call sits
 # in main() so `source`-ing this file for tests stays side-effect-free.
