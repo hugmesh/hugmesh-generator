@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import math
 import os
-import re
 import shlex
 import shutil
 import stat
@@ -139,16 +138,12 @@ def _swap_local_pass(argv: list[str], secret: str, path: str) -> list[str]:
 
 
 def _emitted_path_fields(cfg: ImageConfig) -> set[str] | None:
-    """Returns the NAMES of the path fields (from ``DOCKER_ASSET_FIELDS`` and
-    ``DOCKER_EXTRA_ASSET_FIELDS``) whose value this config's builder argv REALLY carries,
-    i.e. the field's flag immediately followed by the field's own value; or None when the
-    argv cannot be built at all (preflight reports that separately, and callers then fall
-    back to :func:`_path_emitted`'s platform-table rule).
-
-    Read from ``to_cli_args()`` itself, so no second copy of the emission rules
-    (unaffiliated drops the brand args, ARM never gets the x86 flags, ...) can drift from
-    the one that builds the argv. ``extra_flags`` is blanked first: a hand-typed flag there
-    is the operator's own and is never rewritten."""
+    """The path fields this config's builder argv REALLY carries — the flag followed by
+    the field's own value — read from ``to_cli_args()`` itself, so no second copy of the
+    emission rules (unaffiliated drops the brand args, ARM never gets the x86 flags, ...)
+    can drift from the one that builds the argv. ``extra_flags`` is blanked first: a
+    hand-typed flag there is the operator's own and is never rewritten. None when the
+    config's argv cannot be built at all (preflight reports that separately)."""
     import copy
     try:
         probe = copy.copy(cfg)
@@ -1080,26 +1075,6 @@ class BuildDriver:
         host = self._host_path(p)
         return "" if os.path.exists(host) else host
 
-    @staticmethod
-    def _bind_ro(src: str, dst: str) -> list[str]:
-        """The docker-run args that bind ``src`` read-only at ``dst``.
-
-        ``-v SRC:DST:ro`` splits on ``:``, so a host path holding a colon (``/data/a:b``)
-        was read as a different source and a mount mode (#911); the container path keeps
-        the file's basename, so it can hold one too. Such a pair rides
-        ``--mount type=bind,...`` instead, whose fields are comma-separated CSV: a field
-        holding a comma or a double quote is quoted, quotes doubled. Every other path keeps
-        the ``-v`` spelling, so the argv every existing build prints is unchanged. A Windows
-        drive prefix (``C:\\`` or ``C:/``) is not a stray colon: Docker reads it on ``-v``."""
-        body = src[2:] if re.match(r"[A-Za-z]:[\\/]", src) else src
-        if ":" not in body and ":" not in dst:
-            return ["-v", f"{src}:{dst}:ro"]
-
-        def csv_field(text: str) -> str:
-            return '"' + text.replace('"', '""') + '"' if ("," in text or '"' in text) else text
-        return ["--mount", ",".join(("type=bind", csv_field(f"source={src}"),
-                                     csv_field(f"target={dst}"), "readonly"))]
-
     def _docker_path(self, value: str, index: int) -> tuple[list[str], str | None]:
         """One host path value -> (extra docker args, its in-container value), or
         ``([], None)`` when it must be left exactly as it is.
@@ -1132,7 +1107,7 @@ class BuildDriver:
         if not os.path.exists(real):
             return [], None
         cpath = f"/assets/{index}/{os.path.basename(host.rstrip(os.sep))}"
-        return self._bind_ro(real, cpath), cpath
+        return ["-v", f"{real}:{cpath}:ro"], cpath
 
     def _remap_assets_for_docker(self, cfg: ImageConfig) -> tuple[list[str], ImageConfig]:
         """Mount external asset paths into the container and return (mount-args, a config
