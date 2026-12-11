@@ -83,30 +83,6 @@ from ._emulation_common import ReplicaStrip, make_table, set_cell
 from ._widgets import collapsible, own_probe, probe_running
 from .progress import _STATUS_GLYPH
 
-
-def has_receiver(obj, signal) -> bool:
-    """True when something is connected to ``signal`` on ``obj``, under either binding.
-
-    PyQt6's ``QObject.receivers`` takes the bound signal. PySide6's takes only the
-    ``SIGNAL()`` string and raises TypeError for a SignalInstance, so there the probe is
-    ``isSignalConnected`` on the signal's QMetaMethod (PyQt6 has no
-    ``QMetaMethod.fromSignal``, PySide6 has). Before this both bindings went through
-    ``receivers`` and PySide6, the binding every Studio package ships, fell into the
-    fail-open branch, so the "not wired" refusal below was never shown.
-
-    Fail-OPEN if neither probe answers: a guard that blocks a real scale would be worse
-    than the bug it guards."""
-    try:
-        return obj.receivers(signal) > 0
-    except TypeError:
-        pass
-    except Exception:                          # noqa: BLE001 — binding difference only
-        return True
-    try:
-        return bool(obj.isSignalConnected(QtCore.QMetaMethod.fromSignal(signal)))
-    except Exception:                          # noqa: BLE001 — binding difference only
-        return True
-
 # Symbolic column indices only (this page's own rule) — a test names the column it
 # reads, and inserting one stays a one-line change. _MON_COL_SCALE is APPENDED: it
 # exists only on a scaling mount, and appending is what keeps every index before it
@@ -789,7 +765,11 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         # built — the column paints, the buttons arm, Apply emits into no receiver.
         # Refuse out loud instead. Fail-OPEN if the binding will not answer: a guard
         # that blocks a real scale would be worse than the bug it guards.
-        if not has_receiver(self, self.scale_requested):
+        try:
+            wired = self.receivers(self.scale_requested) > 0
+        except Exception:                      # noqa: BLE001 — binding difference only
+            wired = True
+        if not wired:
             self.set_scale_status(self.NO_SINK)
             return
         self.scale_requested.emit(key, int(cell.target))
@@ -881,7 +861,11 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         dom = self.current_domain()
         if not dom or self._domain_busy:
             return
-        if not has_receiver(self, self.domain_action_requested):
+        try:
+            wired = self.receivers(self.domain_action_requested) > 0
+        except Exception:                      # noqa: BLE001 — binding difference only
+            wired = True
+        if not wired:
             self.set_scale_status(self.NO_DOMAIN_SINK)
             return
         self.domain_action_requested.emit(dom, verb)
