@@ -6,6 +6,9 @@ fixture on a tmpdir; the one impure function (``spawn``) is exercised against a
 plain /bin/echo-style child, which is a subprocess, not an emulator.
 """
 import os
+import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -398,3 +401,119 @@ def test_the_planner_takes_no_replica_count(plan):
     dev_fields = {f.name for f in _dc.fields(me.PlannedDevice)}
     assert dev_fields, "PlannedDevice stopped being a dataclass"
     assert not (dev_fields & {"replicas", "instance", "replica_index", "count"})
+
+
+# ── #1180: what the front door answers through the web tunnel ────────────────────
+
+
+def _serve_once(handler):
+    """A one-connection server on 127.0.0.1; returns its port. ``handler`` gets the
+    accepted socket."""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def run():
+        try:
+            conn, _ = srv.accept()
+            try:
+                handler(conn)
+            finally:
+                conn.close()
+        except OSError:
+            pass
+        finally:
+            srv.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return port
+
+
+@pytest.fixture
+def tls_ctx(tmp_path):
+    """A server TLS context with a throwaway self-signed certificate."""
+    if not shutil.which("openssl"):
+        pytest.skip("openssl is not on PATH, so no test certificate can be made")
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                     "-keyout", str(key), "-out", str(crt), "-days", "1",
+                     "-subj", "/CN=gateway.test"],
+                    check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(crt), str(key))
+    return ctx
+
+
+def _tls_http(ctx, status_line):
+    def handler(conn):
+        with ctx.wrap_socket(conn, server_side=True) as tls:
+            tls.recv(1024)
+            tls.sendall(status_line + b"\r\nContent-Length: 0\r\n\r\n")
+    return handler
+
+
+def test_the_probe_says_no_listener_when_the_tunnel_port_is_closed():
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+    srv.close()
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "no-listener", got
+    assert "tunnel did not come up" in me.describe_front_door_probe(got, port)
+
+
+def test_the_probe_says_nothing_is_behind_a_tunnel_that_accepts_and_closes():
+    """ssh -L accepts on its local port and closes the connection when the guest
+    refuses its own :443: that is "nothing listens on the gateway's :443 yet"."""
+    port = _serve_once(lambda conn: None)
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "nothing-behind", got
+    words = me.describe_front_door_probe(got, port)
+    assert "nothing listens on the gateway's own :443 yet" in words
+    assert "not Ready" in words
+
+
+def test_the_probe_reads_the_gateways_http_status(tls_ctx):
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 200 OK"))
+    got = me.probe_front_door(port, wait=0)
+    assert got == me.FrontDoorProbe("http", status=200), got
+    assert "its web UI is serving" in me.describe_front_door_probe(got, port)
+
+
+def test_a_404_names_the_domain_route_and_the_port_to_use(tls_ctx):
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 404 Not Found"))
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "http" and got.status == 404, got
+    words = me.describe_front_door_probe(got, port)
+    assert "domain-routed" in words and "hosts file" in words
+    assert f"https://<domain>:{port}/" in words
+
+
+def test_a_listener_that_does_not_speak_tls_is_a_tls_failure():
+    def handler(conn):
+        conn.recv(1024)
+        conn.sendall(b"SSH-2.0-OpenSSH_9.9\r\n" * 8)
+    port = _serve_once(handler)
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "tls-failed", got
+    assert "TLS failed" in me.describe_front_door_probe(got, port)
+
+
+def test_the_probe_never_offers_tls_older_than_1_2(tls_ctx, monkeypatch):
+    """The probe skips certificate checks (the gateway's cert names the mesh domain,
+    not 127.0.0.1), so the protocol floor is the one guard left: TLS 1.0/1.1 stay off."""
+    made = []
+    real_wrap = ssl.SSLContext.wrap_socket
+
+    def recording_wrap(self, sock, *a, **kw):
+        if not kw.get("server_side"):
+            made.append(self.minimum_version)
+        return real_wrap(self, sock, *a, **kw)
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", recording_wrap)
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 200 OK"))
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "http", got
+    assert made, "the probe made no TLS context"
+    assert all(v >= ssl.TLSVersion.TLSv1_2 for v in made), made
