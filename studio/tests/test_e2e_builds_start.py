@@ -393,10 +393,6 @@ def test_localmesh_launch_dispatches_compose_up(qapp, tmp_path, monkeypatch):
         return _Completed()
 
     monkeypatch.setattr(mesh_node_mod.subprocess, "run", _fake_run)
-    # The page's status check runs on a probe thread inside a stop-able scope, where
-    # MeshNode.status() goes through probe_cancel.run (a Popen it can kill, #602), not
-    # subprocess.run. Fake that boundary too, so `ps -q` still answers from here.
-    monkeypatch.setattr(mesh_node_mod.probe_cancel, "run", _fake_run)
 
     dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
     dlg.auth_key.setText("tskey-live")

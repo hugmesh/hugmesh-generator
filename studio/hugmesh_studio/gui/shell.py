@@ -472,9 +472,6 @@ class StudioShell(QtCore.QObject):
         try:
             app.aboutToQuit.connect(
                 lambda: build_supervisor.supervisor().cancel_all())
-            # Status probes stuck on a hung docker daemon stop at once (#602).
-            from .pages import _widgets
-            app.aboutToQuit.connect(_widgets.cancel_in_flight_probes)
             if self.server is not None:
                 app.aboutToQuit.connect(self.server.close)
         except Exception:                        # pragma: no cover - defence in depth

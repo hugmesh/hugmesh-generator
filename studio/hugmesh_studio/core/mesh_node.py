@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from . import probe_cancel, proc_text, resource_limits
+from . import proc_text, resource_limits
 
 #: The compose overlay that carries the operator's Resource limits setting onto the
 #: mesh node. Written next to the staged template on every start(), REMOVED when the
@@ -175,7 +175,7 @@ def _compose_base() -> list[str]:
     """`docker compose` (v2) if the plugin actually works, else legacy `docker-compose`."""
     if shutil.which("docker"):
         try:
-            r = probe_cancel.run(["docker", "compose", "version"], capture_output=True, timeout=8)
+            r = subprocess.run(["docker", "compose", "version"], capture_output=True, timeout=8)
             if r.returncode == 0:
                 return ["docker", "compose"]
         except (OSError, subprocess.SubprocessError):
@@ -424,8 +424,8 @@ class MeshNode:
         if not base or not os.path.exists(os.path.join(self.workdir, "docker-compose.mesh.yml")):
             return MeshStatus(running=False, detail="not started")
         try:
-            r = probe_cancel.run(self._compose("ps", "-q"), cwd=self.workdir, env=self._env(),
-                                 capture_output=True, text=True, **proc_text.TEXT_IO, timeout=30)
+            r = subprocess.run(self._compose("ps", "-q"), cwd=self.workdir, env=self._env(),
+                               capture_output=True, text=True, **proc_text.TEXT_IO, timeout=30)
             ids = [x for x in r.stdout.splitlines() if x.strip()]
             return MeshStatus(running=bool(ids), detail=f"{len(ids)} container(s)")
         except (OSError, subprocess.SubprocessError) as e:

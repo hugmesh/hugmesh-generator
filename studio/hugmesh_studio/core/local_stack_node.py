@@ -26,7 +26,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import devops_tools, e2e_catalogue, own_casdoor, platform_info, proc_group, proc_text
-from . import probe_cancel
 from . import brand_look, look_serving, resource_limits, stack_limits
 from .domain_services import TOR_SLUG_RE as _TOR_SLUG_RE_SHARED
 from .local_services import (KIND_ADDONS_ENV, KIND_ADDONS_NONE, federation_env,
@@ -331,7 +330,7 @@ def _compose_base() -> list[str]:
     """`docker compose` (v2) if the plugin actually works, else legacy `docker-compose`."""
     if shutil.which("docker"):
         try:
-            r = probe_cancel.run(["docker", "compose", "version"], capture_output=True, timeout=8)
+            r = subprocess.run(["docker", "compose", "version"], capture_output=True, timeout=8)
             if r.returncode == 0:
                 return ["docker", "compose"]
         except (OSError, subprocess.SubprocessError):
@@ -1536,15 +1535,15 @@ class LocalStackNode:
         if not base or not os.path.exists(self.compose_file):
             return ""
         try:
-            r = probe_cancel.run([*base, *self._project_args(), "-f", self.compose_file,
-                                  "ps", "-q", "hugmesh-fe-gateway"],
-                                 cwd=self.generator_dir, capture_output=True,
-                                 env=self._read_env(),
-                                 text=True, **proc_text.TEXT_IO, timeout=30)
+            r = subprocess.run([*base, *self._project_args(), "-f", self.compose_file,
+                                "ps", "-q", "hugmesh-fe-gateway"],
+                               cwd=self.generator_dir, capture_output=True,
+                               env=self._read_env(),
+                               text=True, **proc_text.TEXT_IO, timeout=30)
             cid = r.stdout.strip().splitlines()[0].strip() if r.stdout.strip() else ""
             if not cid:
                 return ""
-            r = probe_cancel.run(
+            r = subprocess.run(
                 ["docker", "inspect", "-f",
                  "{{range .Config.Env}}{{println .}}{{end}}", cid],
                 capture_output=True, text=True, **proc_text.TEXT_IO, timeout=30)
@@ -2190,10 +2189,10 @@ class LocalStackNode:
         if not base or not os.path.exists(self.compose_file):
             return StackStatus(running=False, detail="not started")
         try:
-            r = probe_cancel.run([*base, *self._project_args(), "-f", self.compose_file,
-                                  "ps", "-q"],
-                                 cwd=self.generator_dir, capture_output=True, text=True,
-                                 env=self._read_env(), **proc_text.TEXT_IO, timeout=30)
+            r = subprocess.run([*base, *self._project_args(), "-f", self.compose_file,
+                                "ps", "-q"],
+                               cwd=self.generator_dir, capture_output=True, text=True,
+                               env=self._read_env(), **proc_text.TEXT_IO, timeout=30)
             ids = [x for x in r.stdout.splitlines() if x.strip()]
             return StackStatus(running=bool(ids), detail=f"{len(ids)} container(s)")
         except (OSError, subprocess.SubprocessError) as e:
