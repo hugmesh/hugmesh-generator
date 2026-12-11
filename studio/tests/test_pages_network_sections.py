@@ -41,7 +41,7 @@ from hugmesh_studio.core.config import (                          # noqa: E402
 )
 from hugmesh_studio.core.platform_info import HostInfo            # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod               # noqa: E402
-from hugmesh_studio.gui.qt import Qt, QtWidgets                   # noqa: E402
+from hugmesh_studio.gui.qt import Qt, QtGui, QtWidgets           # noqa: E402
 from hugmesh_studio.gui.pages.network import (                    # noqa: E402
     _AI_GROUP, _BACKING_GROUP, NetworkPage,
 )
@@ -901,6 +901,19 @@ def test_the_default_release_state_is_explained_not_deleted(wiz):
         "the help was hung on the gated widget — a visit to an ARM flow will wipe it")
 
 
+def _might_be_rich_text(text: str) -> bool:
+    """Qt's own rich-text sniff under either binding: PySide6 has it on QtGui.Qt (the
+    function lives in QtGui), PyQt6 on QtCore.Qt."""
+    sniff = getattr(getattr(QtGui, "Qt", None), "mightBeRichText", None) \
+        or getattr(Qt, "mightBeRichText")
+    return bool(sniff(text))
+
+
+def test_might_be_rich_text_answers_under_the_binding_in_use():
+    assert _might_be_rich_text("<b>bold</b>") is True
+    assert _might_be_rich_text("plain words with no markup at all") is False
+
+
 def test_the_services_explainer_is_no_longer_a_wall(wiz):
     """ASK 6, "rewrite the placeholder explainer text". Three stacked grey paragraphs
     ran above the table before the operator reached a single control.
@@ -917,7 +930,7 @@ def test_the_services_explainer_is_no_longer_a_wall(wiz):
     for name, lab in notes.items():
         text = lab.text()
         assert "&lt;" not in text and "&gt;" not in text, f"{name} renders as rich text"
-        assert not Qt.mightBeRichText(text), f"{name} is still being parsed as HTML"
+        assert not _might_be_rich_text(text), f"{name} is still being parsed as HTML"
     assert len(notes["scope"].text().split()) <= 45
     assert len(notes["caveat"].text().split()) <= 25
     assert len(notes["override"].text().split()) <= 60

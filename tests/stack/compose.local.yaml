@@ -1445,7 +1445,7 @@ services:
   # while its repo was still on the pre-rename Maven coordinates
   # nothing publishes any more — an unbuildable service in the default set fails
   # `docker compose build` and takes the WHOLE local mesh down with it. That is
-  # over: the repo now parents on systems.hugmesh:hugmesh-parent:2.8.0 with zero
+  # over: the repo now parents on net.hugmesh:hugmesh-parent:2.8.0 with zero
   # pre-rename coordinates or imports, so it is an ordinary private-maven consumer
   # like its BFF siblings — wired to the local registry in compose.m2-local.yaml,
   # http-blocker patched in scripts/patch-stack-src.sh like every other repo that

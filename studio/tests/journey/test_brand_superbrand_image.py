@@ -176,11 +176,16 @@ FACES = [WindowFace, TextFace]
 
 
 # ── helpers: the build command and the builder's plan ───────────────────────────────
-def _print_command(cfg, tmp_path):
+def _print_command(cfg, tmp_path, backend="native"):
+    """The NATIVE command, whatever this host's default backend is: on a host with a
+    running Docker the default is a ``docker run ...`` line (with a random --name per
+    call), which _plan() cannot hand to the builder and which differs between two
+    calls. The brand flags are what is checked, and the native line carries them."""
     f = tmp_path / f"{cfg.brand}-cfg.json"
     f.write_text(json.dumps(cfg.to_dict()))
     run = subprocess.run(
-        [sys.executable, "-m", "hugmesh_studio", "--print-command", "--config", str(f)],
+        [sys.executable, "-m", "hugmesh_studio", "--print-command", "--backend", backend,
+         "--config", str(f)],
         cwd=STUDIO_ROOT, capture_output=True, text=True, timeout=120)
     return run
 

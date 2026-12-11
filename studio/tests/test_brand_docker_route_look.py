@@ -17,6 +17,7 @@ other wizard tests takes minutes (tests/_look.py says why), so the ``test_geom_*
 in an ordinary run and the one test at the bottom starts them in a fresh interpreter.
 """
 import os
+import re
 import subprocess
 import sys
 import types
@@ -261,12 +262,26 @@ def test_geom_a_refused_id_is_drawn_whole_beside_the_boxes(qapp, style, pt, size
 
 # ── the parent: one fresh interpreter for all of the above ───────────────────────────
 def _child_verdict(rc: int, lines: list[str]) -> str:
-    tail = lines[-1] if lines else ""
+    """The rule tests/test_brand_screens_look.py applies: a clean exit and at least one
+    geometry case that passed. A skip is not a failure: the Breeze cases skip on a host
+    without the KDE plugin (the Qt wheels carry none; tests/_look.py makes Breeze
+    optional unless HUGMESH_LOOK_REQUIRE_STYLES names it, and then a missing Breeze
+    FAILS in the child, which this still catches through the exit code)."""
     if rc != 0:
         return f"the child interpreter exited {rc}"
-    if " passed" not in tail or "failed" in tail or "error" in tail or "skipped" in tail:
-        return f"the child did not pass cleanly: {tail!r}"
+    summary = next((ln for ln in reversed(lines) if " passed" in ln), "")
+    m = re.search(r"(\d+) passed", summary)
+    if not m or int(m.group(1)) == 0:
+        return "the child ran no geometry case that passed"
     return ""
+
+
+def test_a_geometry_run_needs_a_clean_exit_and_at_least_one_passing_case():
+    assert _child_verdict(0, ["....", "24 passed, 24 skipped in 9.1s"]) == ""
+    assert _child_verdict(1, ["1 failed, 23 passed, 24 skipped in 9.1s"]) != ""
+    assert _child_verdict(0, ["48 skipped in 0.3s"]) != ""
+    assert _child_verdict(5, ["no tests ran in 0.1s"]) != ""
+    assert _child_verdict(0, []) != ""
 
 
 def test_the_docker_route_brand_step_is_drawn_whole_in_a_fresh_interpreter():
