@@ -778,6 +778,7 @@ jobs:
               tests/scripts/test-mfa-raw-jwt-posture.sh
               tests/scripts/test-mfa-required-rules.sh
               tests/scripts/test-passhash-lib.sh
+              tests/scripts/test-luks-pass-file.sh
               tests/scripts/test-standalone-login-firstboot.sh
               tests/scripts/test-subject-revocation-ttl.sh
               tests/scripts/test-pki-role-san-coverage.sh

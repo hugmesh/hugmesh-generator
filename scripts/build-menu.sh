@@ -712,17 +712,31 @@ _redacted_run_make() {
 # no extra mount is needed. Runs in the PARENT shell (build_make_cmd), never in a
 # $(...) — the dir it records must survive into launch_build, which removes it when
 # the detached build ends. Blank VALUE -> LOGIN_PASS_REL="" (no flag).
-LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""
-_stage_login_pass() {
-    local v="$1"
-    LOGIN_PASS_REL=""
-    [ -n "${v}" ] || return 0
+LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""; LUKS_PASS_REL=""
+_login_pass_dir() {
     if [ -z "${LOGIN_PASS_DIR}" ] || [ ! -d "${LOGIN_PASS_DIR}" ]; then
         ( umask 077; mkdir -p "${REPO_DIR}/.hugmesh-secrets" ) || return 1
         LOGIN_PASS_DIR="$(umask 077; mktemp -d "${REPO_DIR}/.hugmesh-secrets/login.XXXXXX")" || { LOGIN_PASS_DIR=""; return 1; }
     fi
+}
+_stage_login_pass() {
+    local v="$1"
+    LOGIN_PASS_REL=""
+    [ -n "${v}" ] || return 0
+    _login_pass_dir || return 1
     ( umask 077; printf '%s' "${v}" > "${LOGIN_PASS_DIR}/local-pass" ) || return 1
     LOGIN_PASS_REL=".hugmesh-secrets/${LOGIN_PASS_DIR##*/}/local-pass"
+}
+# _stage_luks_pass VALUE — the unattended LUKS passphrase rides the same private dir
+# as the login password (--luks-pass-file LUKS_PASS_REL), never --luks-pass on argv,
+# and is removed with it when the build ends. Blank VALUE -> LUKS_PASS_REL="".
+_stage_luks_pass() {
+    local v="$1"
+    LUKS_PASS_REL=""
+    [ -n "${v}" ] || return 0
+    _login_pass_dir || return 1
+    ( umask 077; printf '%s' "${v}" > "${LOGIN_PASS_DIR}/luks-pass" ) || return 1
+    LUKS_PASS_REL=".hugmesh-secrets/${LOGIN_PASS_DIR##*/}/luks-pass"
 }
 
 # _arm_standalone_flags — compose STANDALONE_FLAGS for the 9 ARM single-role
@@ -735,7 +749,7 @@ _stage_login_pass() {
 _arm_standalone_flags() {
     local bf=""
     [ -n "${ARM_LOCAL_PASS}" ] && [ -n "${LOGIN_PASS_REL}" ] && bf+=" --local-pass-file ${LOGIN_PASS_REL}"
-    [ -n "${ARM_LUKS_PASS}" ]  && bf+=" --luks-pass $(_shell_quote "${ARM_LUKS_PASS}")"
+    [ -n "${ARM_LUKS_PASS}" ]  && [ -n "${LUKS_PASS_REL}" ] && bf+=" --luks-pass-file ${LUKS_PASS_REL}"
     # The Desktop options (desktop_screen), before the escape hatch so it can override.
     [ -n "${DESKTOP_FLAGS}" ] && bf+=" ${DESKTOP_FLAGS}"
     [ -n "${OPT_EXTRA_FLAGS}" ] && bf+=" ${OPT_EXTRA_FLAGS}"
@@ -1053,9 +1067,9 @@ build_make_cmd() {
     RUN_MAKE=("${target}")
     # The login password for THIS target, as a private file (see _stage_login_pass).
     case "${target}" in
-        x86-standalone*) _stage_login_pass "${SA_LOCAL_PASS}" ;;
-        x86-laptop|x86-chromebook|x86-desktop) _stage_login_pass "${DESK_LOCAL_PASS}" ;;
-        *)               _stage_login_pass "${ARM_LOCAL_PASS}" ;;
+        x86-standalone*) _stage_login_pass "${SA_LOCAL_PASS}"; _stage_luks_pass "${SA_LUKS_PASS}" ;;
+        x86-laptop|x86-chromebook|x86-desktop) _stage_login_pass "${DESK_LOCAL_PASS}"; LUKS_PASS_REL="" ;;
+        *)               _stage_login_pass "${ARM_LOCAL_PASS}"; _stage_luks_pass "${ARM_LUKS_PASS}" ;;
     esac
     # The Desktop options for this target (DESKTOP_FLAGS / DESKTOP_BLOCK); nothing at
     # all unless they were opened and changed for it.
@@ -1251,7 +1265,7 @@ build_make_cmd() {
             [ "${OPT_SA_MEDIA}" = yes ] && [ -n "${OPT_SA_MEDIA_LABEL}" ] && bf+=" --media-label $(_word "${OPT_SA_MEDIA_LABEL}")"
             [ -n "${OPT_SA_USER}" ] && bf+=" --local-user $(_shell_quote "${OPT_SA_USER}")"
             [ -n "${SA_LOCAL_PASS}" ] && [ -n "${LOGIN_PASS_REL}" ] && bf+=" --local-pass-file ${LOGIN_PASS_REL}"
-            [ -n "${SA_LUKS_PASS}" ]  && bf+=" --luks-pass $(_shell_quote "${SA_LUKS_PASS}")"
+            [ -n "${SA_LUKS_PASS}" ]  && [ -n "${LUKS_PASS_REL}" ] && bf+=" --luks-pass-file ${LUKS_PASS_REL}"
             [ "${OPT_SA_KEYFILE}" != none ] && bf+=" --unlock-keyfile ${OPT_SA_KEYFILE}"
             [ "${OPT_SA_YUBIKEY}" != none ] && bf+=" --unlock-yubikey ${OPT_SA_YUBIKEY}"
             # branding theme + security stack + monolithic kernel + egress VPN.
@@ -1442,7 +1456,7 @@ launch_build() {
     if [ -n "${DESKTOP_BLOCK}" ]; then
         ui_msg "Desktop options" "Not started: ${DESKTOP_BLOCK}"
         [ -n "${LOGIN_PASS_DIR}" ] && rm -rf -- "${LOGIN_PASS_DIR}"
-        LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""; DESKTOP_BLOCK=""
+        LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""; LUKS_PASS_REL=""; DESKTOP_BLOCK=""
         return 1
     fi
     # A NATIVE build runs as root. We must NOT let an inner, no-tty `sudo` (under
@@ -1470,7 +1484,7 @@ launch_build() {
             build-menu "${LOGIN_PASS_DIR}" "${RUN_MAKE[@]}" \
             > "${runlog}" 2>&1 < /dev/null
     ) &
-    LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""   # the running build owns that dir now
+    LOGIN_PASS_DIR=""; LOGIN_PASS_REL=""; LUKS_PASS_REL=""   # the running build owns that dir now
     local pid=$!
     printf '%s\n' "${pid}" > "${PID_FILE}"
     {
