@@ -364,7 +364,6 @@ class LocalStackNode:
                  own_idp_domains: tuple[str, ...] = (),
                  kind_addons=None,
                  tor_domains=(),
-                 app_env=None,
                  external_idp_domains=(),
                  superbrand_look=None,
                  look_brands=None,
@@ -526,10 +525,6 @@ class LocalStackNode:
         # each in the gateway's host map (hugmesh-gateway#38). Empty (the default, and
         # every caller from before this existed) passes nothing new.
         self.tor_domains = tuple(tuple(e) for e in (tor_domains or ()))
-        # The domains' app ATTRIBUTES as stack variables (core/app_attributes.lane_env): the
-        # compose files read them as ${HUG_ATTR_<APP>_<KEY>:-<old value>}. Empty = nothing new.
-        self.app_env = {str(k): str(v) for k, v in (app_env or {}).items()
-                        if str(k).startswith("HUG_ATTR_")}
         # A domain's own look on the HTTPS front door (theme survey item B,
         # core/look_serving.py): the superbrand's recorded look and the added domains
         # (``look_serving.ServedBrand``, record order). At bring-up they become
@@ -1054,11 +1049,6 @@ class LocalStackNode:
             env["TOR_ONION_DOMAINS"] = tor_doms
         else:
             env.pop("TOR_ONION_DOMAINS", None)
-        # App attributes: an INHERITED HUG_ATTR_* must not change a mesh's apps (the SOCIAL/TOR
-        # rule), so they are removed and only what this mesh's domains chose is set.
-        for k in [k for k in env if k.startswith("HUG_ATTR_")]:
-            del env[k]
-        env.update(self.app_env)
         # Set explicitly ("" = off) for the same reason as SOCIAL/TOR: an
         # inherited PHPBB=1/AKKOMA=1 in the operator's shell must not silently
         # flip a stack the picker said nothing about.

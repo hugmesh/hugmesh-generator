@@ -131,8 +131,7 @@ services:
       TUWUNEL_YES_I_AM_VERY_VERY_SURE_I_WANT_AN_OPEN_REGISTRATION_SERVER_PRONE_TO_ABUSE: "true"
       TUWUNEL_REGISTRATION_SHARED_SECRET: ${MATRIX_REG_SECRET:-hugmesh-reg-secret}
       TUWUNEL_GRANT_ADMIN_TO_FIRST_USER: "false"
-      # An app ATTRIBUTE the Studio can set per domain (core/app_attributes.py); default as before.
-      TUWUNEL_ALLOW_FEDERATION: "${HUG_ATTR_TUWUNEL_ALLOW_FEDERATION:-false}"
+      TUWUNEL_ALLOW_FEDERATION: "false"
       # No suffix on the displayname tuwunel auto-creates at registration. Its
       # default appends " 💕", so every BFF-minted account read "<localpart> 💕"
       # (a Casdoor-UUID localpart showed "c18f905c-... 💕"). The value MUST be the
@@ -143,9 +142,7 @@ services:
       # displayname reconcile. Cluster twin: new_user_displayname_suffix in
       # specs/cluster/manifests/tuwunel/tuwunel.yaml. Pinned by section (D) of
       # tests/stack/test-front-door-client-surface.sh.
-      # (an app attribute: HUG_ATTR_TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX; a QUOTED empty default
-      # keeps the empty string the note above requires)
-      TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: "${HUG_ATTR_TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:-}"
+      TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
       # ── SSO for a person's OWN Matrix client (Element, FluffyChat, ...) ─────
       # tuwunel 1.7 speaks OIDC (`m.login.sso`): the native app opens the browser at
       # /_matrix/client/v3/login/sso/redirect, the person signs in to Casdoor, and the

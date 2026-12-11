@@ -136,10 +136,9 @@ from types import SimpleNamespace
 
 from ..qt import Qt, QtCore, QtWidgets
 from ..styles import MUTED, WARN, muted
-from ._app_settings_box import AppSettingsBox
 from ._scroll import scrollable
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
-from ...core import app_attributes, plain_words, public_pages
+from ...core import plain_words, public_pages
 from ...core import golive_ready, golive_tokens
 from ...tui.brand_step import brand_view
 from ...core.domain_services import (
@@ -379,9 +378,6 @@ class DomainServicesBody:
         #: kept apart from ``_selection`` like ``_tor`` (core/public_pages.py owns the rules).
         self._pages: dict[str, list[dict[str, str]]] = {}
         self._pages_loading = False
-        #: domain name -> its apps' editable SETTINGS (``Domain.app_attributes``), kept apart
-        #: from ``_selection`` like ``_tor`` (core/app_attributes.py owns the schemas).
-        self._app_attrs: dict[str, dict[str, dict]] = {}
         #: domain name -> its "Go live when ready" provider ("" = off), #1201. The
         #: working value, recorded onto Domain.go_live / cluster_domain_go_live by
         #: _record — the _tor rule. (``self._golive`` is the Go-Live WIZARD window.)
@@ -528,10 +524,6 @@ class DomainServicesBody:
         self.pages_up.clicked.connect(lambda: self._pages_move(-1))
         self.pages_down.clicked.connect(lambda: self._pages_move(1))
         lay.addWidget(self.pages_box)
-        # ── the apps' editable settings, for the apps THIS domain provides ─────────────────
-        self.app_box = AppSettingsBox()
-        self.app_box.changed.connect(self._on_app_settings_changed)
-        lay.addWidget(self.app_box)
 
         # ── "Go live when ready" (#1201) — image builds of a mesh only ─────────────
         # Right under the front door: it is also about how the domain is REACHED. A
@@ -708,7 +700,6 @@ class DomainServicesBody:
             self._tor = {}
             self._greeter = {}
             self._pages = {}
-            self._app_attrs = {}
             self._glr = {}
             self._index = 0
             self._cfg_seen = cfg
@@ -751,11 +742,6 @@ class DomainServicesBody:
         self._pages = {name: (self._pages[name] if name in self._pages
                               else public_pages.clean(getattr(rows.get(name), "pages", None)))
                        for name in self._names if name != self._own_name}
-        # The apps' settings, the same rule (a surviving name keeps its working values, a new
-        # one starts from a COPY of what the config carries); the own domain has them too.
-        self._app_attrs = {name: (self._app_attrs[name] if name in self._app_attrs
-                                  else app_attributes.clean(getattr(rows.get(name), "app_attributes", None)))
-                           for name in self._names}
         # "Go live when ready" (#1201), the _tor rule: a surviving name keeps its working
         # answer, a new one starts from what the config carries (own domain included).
         self._glr = {name: (self._glr[name] if name in self._glr
@@ -977,7 +963,6 @@ class DomainServicesBody:
             self._front_door_row(name)
         self._greeter_row(name)
         self._pages_show(name)
-        self._show_app_settings(name)
         self._paint_tor_note()
         fit_table(self.table)
         fit_table(self.front_door_table)
@@ -1205,7 +1190,6 @@ class DomainServicesBody:
         self.table.setItemWidget(item, _COL_ON, box)
         self._rows[slug] = item
         self._boxes[slug] = box
-        box.toggled.connect(self._on_services_toggled)
 
     # ── state ────────────────────────────────────────────────────────────────────
     def _capture(self) -> None:
@@ -1220,29 +1204,6 @@ class DomainServicesBody:
             self._tor[name] = self._tor_box.isChecked()
         if self._greeter_box is not None and name in self._greeter:
             self._greeter[name] = self._greeter_box.isChecked()
-
-    # ---- app settings --------------------------------------------------------------------
-    def _show_app_settings(self, name: str) -> None:
-        """Fill the settings group for ``name`` with the apps its checkboxes now say it provides."""
-        apps = [s for s, b in self._boxes.items() if b.isChecked()]
-        self.app_box.show_for(apps, self._app_attrs.get(name, {}))
-
-    def _on_services_toggled(self, _checked: bool = False) -> None:
-        name = self.current_domain()
-        if name:
-            self._show_app_settings(name)
-
-    def _on_app_settings_changed(self) -> None:
-        name = self.current_domain()
-        if name in self._app_attrs:
-            self._app_attrs[name] = self.app_box.values()
-
-    def app_settings(self, name: str | None = None) -> dict[str, dict]:
-        """The settings recorded for ``name`` (the current domain by default): the API tests
-        read the page through, the twin of ``public_greeter``."""
-        if name is None:
-            name = self.current_domain()
-        return {a: dict(v) for a, v in self._app_attrs.get(name, {}).items()}
 
     def selected_slugs(self, name: str | None = None) -> list[str]:
         """The slugs recorded for ``name`` (the current domain by default) — the API
@@ -1425,8 +1386,6 @@ class DomainServicesBody:
                 d.public_greeter = bool(self._greeter[name])
             if name in self._pages:
                 d.pages = [dict(p) for p in self._pages[name]]
-            if name in self._app_attrs:
-                d.app_attributes = app_attributes.clean(self._app_attrs[name])
         # "Go live when ready" (#1201): rows and the implicit own domain, by name.
         if golive_ready.applies(cfg, self._brand_route()):
             for name, prov in self._glr.items():
