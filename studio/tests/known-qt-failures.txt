@@ -19,16 +19,6 @@
 # tests/test_qt_suite_guards.py checks that every FILE and TEST named here exists, and the
 # runner turns a file red when an entry here deselects nothing.
 
-# ── PRODUCT DEFECT: the Mesh Monitor's "not wired" refusal is dead under PySide6 ──────
-# hugmesh_studio/gui/pages/_mesh_monitor_widget.py:769 and :865 call
-# QObject.receivers(<signal>), which PySide6 (the binding every Studio package ships)
-# refuses for a SignalInstance: TypeError, so the refusal line is never shown and the
-# press does nothing. PyQt6 accepts it, which is why the developer venv never saw it.
-tests/test_localmesh_monitor.py::test_a_scaling_table_with_nothing_connected_refuses_instead_of_doing_nothing  # PySide6: receivers(SignalInstance) TypeError, _mesh_monitor_widget.py:769
-tests/test_localmesh_monitor.py::test_the_pages_own_monitor_mounts_the_replicas_column_and_wires_it  # PySide6: receivers(SignalInstance) TypeError, _mesh_monitor_widget.py:769
-tests/test_mesh_pod_controls_gui.py::test_a_press_emits_domain_and_verb_and_an_unwired_mount_refuses_inline  # PySide6: receivers(SignalInstance) TypeError, _mesh_monitor_widget.py:865
-tests/test_mesh_pod_controls_gui.py::test_the_page_wires_both_signals  # PySide6: receivers(SignalInstance) TypeError, _mesh_monitor_widget.py:865
-
 # ── the runner's font (DejaVu Sans) is wider than the one these were measured in ─────
 tests/test_domain_services_selection_column.py::test_a_style_with_a_bigger_checkbox_widens_the_column[fleet-Fusion-13pt]  # DejaVu Sans: the check column stays 99px at 13.5 pt
 tests/test_domain_services_selection_column.py::test_a_style_with_a_bigger_checkbox_widens_the_column[image-flow-Fusion-13pt]  # DejaVu Sans: the check column stays 99px at 13.5 pt
