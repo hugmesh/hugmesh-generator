@@ -34,13 +34,6 @@
 #     /etc/hugmesh/registry/registry-pub.ed25519, and a generation STRICTLY above the
 #     last applied one. Unsigned, a bad signature, a replay or a rollback => change
 #     NOTHING, keep the last-good files, log why.
-#   * THE STEADY STATE (#752). admin-bff keeps serving the export already applied, so on
-#     a healthy node most cycles fetch the SAME generation again. When that generation
-#     equals the stored last-applied one, the fetched envelope is byte-identical to the
-#     cached export.json AND its signature verifies against the baked key, the agent logs
-#     "export gen=N already in force" (info) and reports "unchanged". Anything else that
-#     fails the strict rule (a lower generation, unsigned, a bad signature, a CHANGED body
-#     at the same generation) is still the REFUSED warning.
 #   * body.node must equal THIS node's MACHINE_KEY_FP (a string compare after verifying;
 #     the fingerprint is inside the signed bytes). A foreign export is refused. The export
 #     for an UNKNOWN fingerprint is an empty signed body (node="", nothing managed): it
@@ -211,14 +204,6 @@ export_step() {
     # 1. VERIFY FIRST: signed, Ed25519 over the canonical bytes, generation strictly above.
     if ! tor_verify_export "${fetched}" "${PUB_KEY}" "${LAST_GOOD}"; then
         gen="$(tor_gen "${fetched}" 2>/dev/null || true)"
-        # The steady state (#752): the generation already applied, served again byte for
-        # byte, still signed by the baked key. Cheap checks first; the signature last.
-        if [ -n "${gen}" ] && [ -r "${LAST_GOOD}" ] && [ "${gen}" = "$(tr -dc '0-9' < "${LAST_GOOD}" 2>/dev/null)" ] \
-            && [ -r "${EXPORT_JSON}" ] && cmp -s "${fetched}" "${EXPORT_JSON}" \
-            && tor_verify_export "${fetched}" "${PUB_KEY}"; then
-            log "export gen=${gen} already in force"
-            rm -f "${fetched}"; EXPORT_RESULT="unchanged"; return 0
-        fi
         warn "export REFUSED (unsigned, bad signature, or generation '${gen:-?}' not above the last applied '$(tr -dc '0-9' < "${LAST_GOOD}" 2>/dev/null || true)') — nothing changed, last-good files kept"
         rm -f "${fetched}"; EXPORT_RESULT="refused: verify"; return 0
     fi

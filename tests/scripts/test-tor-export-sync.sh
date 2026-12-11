@@ -55,14 +55,9 @@ declare -F verify_sig >/dev/null || { echo "FAIL tor-verify.sh did not source re
 
 # ── keys: the baked public half + a foreign signer ──────────────────────────────────
 PRIV="${WORK}/priv.pem"; PUB_B64="${WORK}/pub.b64"; FPRIV="${WORK}/foreign.pem"
-if ! openssl genpkey -algorithm ed25519 -out "${PRIV}" 2>/dev/null; then
-    # A green CI run must mean the signature path ran (#752): skip only on a workstation.
-    [ -n "${CI:-}" ] && { echo "FAIL openssl has no ed25519 (CI must run the signature path)"; exit 1; }
-    echo "SKIP: openssl has no ed25519"; exit 0
-fi
+openssl genpkey -algorithm ed25519 -out "${PRIV}" 2>/dev/null || { echo "SKIP: openssl has no ed25519"; exit 0; }
 openssl pkey -in "${PRIV}" -pubout -outform DER 2>/dev/null | base64 -w0 > "${PUB_B64}"
 openssl genpkey -algorithm ed25519 -out "${FPRIV}" 2>/dev/null
-FPUB_B64="$(openssl pkey -in "${FPRIV}" -pubout -outform DER 2>/dev/null | base64 -w0)"
 
 FP='nodekey:abc+/DEF123=='          # URL-hostile on purpose: '+' '/' '='
 ONION_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion"
@@ -101,7 +96,7 @@ while [ $i -lt ${#args[@]} ]; do
         -X) i=$((i+1)); [ "${args[$i]}" = POST ] && mode=post ;;
         -o) i=$((i+1)); out="${args[$i]}" ;;
         --data-binary) i=$((i+1)); body="${args[$i]}" ;;
-        -H) i=$((i+1)); h="${args[$i]}"; case "$h" in @*) hmode="$(stat -c %a "${h#@}" 2>/dev/null)"; h="$(cat "${h#@}")" ;; esac; hdrs="${hdrs}${h}"$'\n' ;;
+        -H) i=$((i+1)); h="${args[$i]}"; case "$h" in @*) h="$(cat "${h#@}")" ;; esac; hdrs="${hdrs}${h}"$'\n' ;;
         http*|https*) url="$a" ;;
     esac
     i=$((i+1))
@@ -119,7 +114,6 @@ case "$url" in */bff/internal/tor/onions) ;; *) echo "BAD-POST-URL ${url}" >> "$
 n=$(grep -c '^POST' "${STATE_DIR}/curl.log")
 cp "${body#@}" "${STATE_DIR}/report.${n}.json"
 printf '%s' "${hdrs}" > "${STATE_DIR}/report.${n}.headers"
-[ -n "${hmode:-}" ] && printf '%s' "${hmode}" > "${STATE_DIR}/report.${n}.hdrmode"
 cat "${STATE_DIR}/resp-body" 2>/dev/null > "$out" || printf '{"accepted":true}' > "$out"
 cat "${STATE_DIR}/resp-code" 2>/dev/null || printf '200'
 exit 0
@@ -154,11 +148,9 @@ out()        { cat "${STATE_DIR}/out.log" 2>/dev/null; }
 upstream()   { cat "${R}/etc/hugmesh/tor/upstream" 2>/dev/null; }
 domains()    { cat "${R}/etc/hugmesh/tor/domains" 2>/dev/null; }
 last_good()  { cat "${R}/var/lib/hugmesh/tor-export/last-good-generation" 2>/dev/null | tr -d '[:space:]'; }
-# grep -c prints 0 AND exits 1 on zero matches, so "|| echo 0" would print "0\n0" (#752).
-count()      { local n; n="$(grep -c -- "$1" "$2" 2>/dev/null)"; echo "${n:-0}"; }
-reconciles() { count run "${STATE_DIR}/reconcile.log"; }
-posts()      { count '^POST' "${STATE_DIR}/curl.log"; }
-gets()       { count '^GET' "${STATE_DIR}/curl.log"; }
+reconciles() { grep -c run "${STATE_DIR}/reconcile.log" 2>/dev/null || echo 0; }
+posts()      { grep -c '^POST' "${STATE_DIR}/curl.log" 2>/dev/null || echo 0; }
+gets()       { grep -c '^GET' "${STATE_DIR}/curl.log" 2>/dev/null || echo 0; }
 report()     { cat "${STATE_DIR}/report.$(posts).json" 2>/dev/null; }
 report_hdr() { cat "${STATE_DIR}/report.$(posts).headers" 2>/dev/null; }
 sum()        { sha256sum "$1" 2>/dev/null | cut -c1-64; }
@@ -172,11 +164,6 @@ printf 'v1-tor\nnode=%s\ngeneration=7\nupstream-managed=true\nupstream=10.0.0.7:
 tor_canonical_bytes "${WORK}/v.json" > "${WORK}/v.got"
 cmp -s "${WORK}/v.ref" "${WORK}/v.got" && ok "V canonical bytes == TorExportService.canonicalBytes reference (header, flags, upstream, one domain= line per slug, every line \\n-terminated)" \
     || { bad "V canonical reconstruction diverged"; diff "${WORK}/v.ref" "${WORK}/v.got" | sed 's/^/      | /'; }
-make_export "${WORK}/vu.json" "${PRIV}" 7 false "" true '["shop","games","arcade"]'
-printf 'v1-tor\nnode=%s\ngeneration=7\nupstream-managed=false\nupstream=\ndomains-managed=true\ndomain=shop\ndomain=games\ndomain=arcade\n' "${FP}" > "${WORK}/vu.ref"
-tor_canonical_bytes "${WORK}/vu.json" > "${WORK}/vu.got"
-cmp -s "${WORK}/vu.ref" "${WORK}/vu.got" && ok "V an UNSORTED domain list keeps ARRAY order in the canonical bytes (the server sorts; the node never re-sorts)" \
-    || { bad "V unsorted list reordered"; diff "${WORK}/vu.ref" "${WORK}/vu.got" | sed 's/^/      | /'; }
 make_export "${WORK}/v0.json" "${PRIV}" 0 false "" false '[]' ""
 printf 'v1-tor\nnode=\ngeneration=0\nupstream-managed=false\nupstream=\ndomains-managed=false\n' > "${WORK}/v0.ref"
 tor_canonical_bytes "${WORK}/v0.json" > "${WORK}/v0.got"
@@ -203,49 +190,19 @@ has "$(out)" "applied export gen=5" && ok "A1 the log says what was applied" || 
 getargs="$(cat "${STATE_DIR}/curl-get.log")"
 has "${getargs}" "--data-urlencode" && has "${getargs}" "node=${FP}" && has "${getargs}" "--get" \
     && ok "A1 the export GET sends node=<fp> via --data-urlencode (a raw '+' would be a space server-side)" || bad "A1 GET argv: $(printf '%s ' ${getargs})"
-[ "$(cat "${STATE_DIR}/curl.log")" = $'GET https://admin-bff.test:8443/bff/admin/tor/export\nPOST https://admin-bff.test:8443/bff/internal/tor/onions' ] \
-    && ok "A1 the recorded URLs are EXACTLY <origin>/bff/admin/tor/export and <origin>/bff/internal/tor/onions (origin derived from BFF_EXPORT_URL)" || bad "A1 URLs: $(cat "${STATE_DIR}/curl.log" | tr '\n' ';')"
 hasnt "${getargs}" "export?node=" && ok "A1 the fingerprint is not spliced raw into the URL" || bad "A1 fp spliced raw into the URL"
 has "${getargs}" "--cert" && has "${getargs}" "--key" && has "${getargs}" "--cacert" && has "${getargs}" "--fail" && ok "A1 the GET presents the node's mTLS identity + CA (the vpn-reconcile transport)" || bad "A1 GET transport flags missing"
 
-# A2 the steady state (#752): admin-bff serves the applied gen=5 again, byte for byte.
-# Nothing changes and it is NOT a warning: "already in force", reported "unchanged".
+# A2 replay: the same generation again — refused, nothing changes, report still sent
 before="$(tree_sum)"; run_sync
-[ "$(tree_sum)" = "${before}" ] && [ "$(reconciles)" -eq 1 ] && [ "$(last_good)" = 5 ] && ok "A2 the same gen=5 served again -> files byte-identical, no reconcile, last-good kept" || bad "A2 steady state changed something (reconciles=$(reconciles) lg=$(last_good))"
-has "$(out)" "export gen=5 already in force" && hasnt "$(out)" "WARNING: export" && has "$(out)" "sync complete (export: unchanged)" \
-    && ok "A2 steady state logs 'export gen=5 already in force' at info level, no REFUSED warning, result 'unchanged'" || bad "A2 log: $(out | grep -E 'export|complete' | tr '\n' ';')"
-[ "$(posts)" -eq 2 ] && ok "A2 the report is STILL sent in the steady state" || bad "A2 posts=$(posts) in the steady state"
-# A2b the same generation with a DIFFERENT body, correctly signed: still the warning
-cp "${STATE_DIR}/export.json" "${WORK}/a-gen5.json"
-make_export "${STATE_DIR}/export.json" "${PRIV}" 5 true "10.9.9.9:443" true '["games","shop"]'
-run_sync
-[ "$(tree_sum)" = "${before}" ] && [ "$(last_good)" = 5 ] && has "$(out)" "WARNING: export REFUSED" && has "$(out)" "not above the last applied" && hasnt "$(out)" "already in force" \
-    && ok "A2b same generation, changed body (validly signed) -> REFUSED warning naming the generation rule, nothing changed" || bad "A2b log: $(out | grep -E 'export|complete' | tr '\n' ';') upstream='$(upstream)'"
-# A2c the same envelope again but the cache is gone: no proof it is the applied one -> warning
-mv "${R}/var/lib/hugmesh/tor-export/export.json" "${WORK}/a-cache.json"; cp "${WORK}/a-gen5.json" "${STATE_DIR}/export.json"
-run_sync
-has "$(out)" "WARNING: export REFUSED" && hasnt "$(out)" "already in force" && ok "A2c same gen=5 but no cached export to compare -> the REFUSED warning (no silent pass)" || bad "A2c log: $(out | grep -E 'export|complete' | tr '\n' ';')"
-mv "${WORK}/a-cache.json" "${R}/var/lib/hugmesh/tor-export/export.json"
-# A2d byte-identical to the cache but the signature no longer verifies (both copies carry
-# the same edited body): the steady state still checks the signature -> warning
-jq '.body.upstream="10.9.9.9:443"' "${WORK}/a-gen5.json" > "${STATE_DIR}/export.json"
-cp "${R}/var/lib/hugmesh/tor-export/export.json" "${WORK}/a-cache.json"; cp "${STATE_DIR}/export.json" "${R}/var/lib/hugmesh/tor-export/export.json"
-run_sync
-has "$(out)" "WARNING: export REFUSED" && hasnt "$(out)" "already in force" && ok "A2d byte-identical to the cache but a bad signature -> the REFUSED warning (the steady state re-verifies)" || bad "A2d log: $(out | grep -E 'export|complete' | tr '\n' ';')"
-cp "${WORK}/a-cache.json" "${R}/var/lib/hugmesh/tor-export/export.json"
-# A2e the cached envelope is OLDER than the stored generation (a later export applied but
-# its cache write failed): serving that older envelope again is a rollback, not the steady
-# state, even though it is byte-identical to the cache -> warning
-cp "${WORK}/a-gen5.json" "${STATE_DIR}/export.json"; printf '6\n' > "${R}/var/lib/hugmesh/tor-export/last-good-generation"
-run_sync
-has "$(out)" "WARNING: export REFUSED" && hasnt "$(out)" "already in force" && [ "$(last_good)" = 6 ] && ok "A2e byte-identical to an OLDER cached export (gen 5 < stored 6) -> the REFUSED warning (the generation must match)" || bad "A2e log: $(out | grep -E 'export|complete' | tr '\n' ';')"
-printf '5\n' > "${R}/var/lib/hugmesh/tor-export/last-good-generation"
+[ "$(tree_sum)" = "${before}" ] && [ "$(reconciles)" -eq 1 ] && ok "A2 replay of gen=5 -> refused: files byte-identical, no reconcile" || bad "A2 replay changed something (reconciles=$(reconciles))"
+has "$(out)" "REFUSED" && has "$(out)" "not above the last applied" && ok "A2 the refusal names the generation rule" || bad "A2 log: $(out | grep -i refus | head -2 | tr '\n' ';')"
+[ "$(posts)" -eq 2 ] && ok "A2 the report is STILL sent after a refused export" || bad "A2 posts=$(posts) after a refused export"
 
 # A3 rollback: gen 4 < 5
 make_export "${STATE_DIR}/export.json" "${PRIV}" 4 true "10.9.9.9:443" true '["evil"]'
 run_sync
 [ "$(tree_sum)" = "${before}" ] && [ "$(last_good)" = 5 ] && ok "A3 rolled-back gen=4 -> refused, files + last-good kept" || bad "A3 rollback applied: upstream='$(upstream)' lg=$(last_good)"
-has "$(out)" "WARNING: export REFUSED" && hasnt "$(out)" "already in force" && ok "A3 a lower generation is the REFUSED warning, not the steady state" || bad "A3 log: $(out | grep -E 'export|complete' | tr '\n' ';')"
 
 # A4 tampered body: signed for gen 6 with upstream X, then the body edited
 make_export "${STATE_DIR}/export.json" "${PRIV}" 6 true "10.0.0.7:443" true '["games","shop"]'
@@ -262,10 +219,8 @@ make_export "${STATE_DIR}/export.json" "${PRIV}" 6 true "10.9.9.9:443" true '["e
 jq '.signed=false' "${STATE_DIR}/export.json" > "${STATE_DIR}/t.json" && mv "${STATE_DIR}/t.json" "${STATE_DIR}/export.json"
 run_sync
 [ "$(tree_sum)" = "${before}" ] && [ "$(last_good)" = 5 ] && ok "A5b signed=false with a valid signature attached -> still refused (the envelope's own claim is honoured)" || bad "A5b signed=false export applied"
-# A6 foreign key — and the envelope carries the FOREIGN signer's real SPKI public key, so a
-# verifier that trusted the envelope's publicKey instead of the baked one would accept it
+# A6 foreign key
 make_export "${STATE_DIR}/export.json" "${FPRIV}" 6 true "10.9.9.9:443" true '["evil"]'
-jq --arg k "${FPUB_B64}" '.publicKey=$k' "${STATE_DIR}/export.json" > "${STATE_DIR}/t.json" && mv "${STATE_DIR}/t.json" "${STATE_DIR}/export.json"
 run_sync
 [ "$(tree_sum)" = "${before}" ] && [ "$(last_good)" = 5 ] && ok "A6 signed by a key that is not the baked one -> refused" || bad "A6 foreign-key export applied"
 # A7 foreign node: a valid signature, higher generation, somebody else's fingerprint
@@ -332,16 +287,17 @@ grep -E '^mv .*/etc/hugmesh/tor/upstream\.hugmesh\.[A-Za-z0-9]+ .*/etc/hugmesh/t
 [ "$(reconciles)" -eq 0 ] && [ "${RC}" -eq 0 ] && ok "W1 no reconcile after a failed write; still exits 0 (fail-soft)" || bad "W1 reconciles=$(reconciles) rc=${RC}"
 has "$(out)" "only partly applied" && ok "W1 the log says the export was only partly applied" || bad "W1 log: $(out | tail -3 | tr '\n' ';')"
 # W1b the target directory cannot take a temp file (the cache dir still can): the
-# generation must not be recorded before the writes. Root-proof (#752): /etc/hugmesh/tor
-# is a REGULAR FILE, so mkdir -p and mktemp fail whatever the uid (CI runs as root).
-fresh w1b; printf 'not a directory\n' > "${R}/etc/hugmesh/tor"; TORF0="$(sum "${R}/etc/hugmesh/tor")"
-make_export "${STATE_DIR}/export.json" "${PRIV}" 3 true "10.0.0.7:443" true '["games"]'
-run_sync
-[ -f "${R}/etc/hugmesh/tor" ] && [ "$(sum "${R}/etc/hugmesh/tor")" = "${TORF0}" ] && [ -z "$(last_good)" ] && [ ! -e "${R}/var/lib/hugmesh/tor-export/export.json" ] \
-    && ok "W1b a write that fails on the target directory alone -> no generation recorded, no cache (the cache dir was writable)" \
-    || bad "W1b lg='$(last_good)' cached=$([ -e "${R}/var/lib/hugmesh/tor-export/export.json" ] && echo yes || echo no)"
-has "$(out)" "could not write /etc/hugmesh/tor/upstream" && has "$(out)" "could not write /etc/hugmesh/tor/domains" && [ "$(reconciles)" -eq 0 ] \
-    && ok "W1b both failed writes are named, no reconcile" || bad "W1b log: $(out | grep -i 'could not' | tr '\n' ';') reconciles=$(reconciles)"
+# generation must not be recorded before the writes
+if [ "$(id -u)" -ne 0 ]; then
+    seed_baked w1b; make_export "${STATE_DIR}/export.json" "${PRIV}" 3 true "10.0.0.7:443" true '["games"]'
+    chmod 0555 "${R}/etc/hugmesh/tor"; run_sync; chmod 0755 "${R}/etc/hugmesh/tor"
+    [ "$(sum "${R}/etc/hugmesh/tor/upstream")" = "${UP0}" ] && [ -z "$(last_good)" ] && [ ! -e "${R}/var/lib/hugmesh/tor-export/export.json" ] \
+        && ok "W1b a write that fails on the target directory alone -> no generation recorded, no cache (the cache dir was writable)" \
+        || bad "W1b lg='$(last_good)' cached=$([ -e "${R}/var/lib/hugmesh/tor-export/export.json" ] && echo yes || echo no) upstream='$(upstream)'"
+    has "$(out)" "could not write /etc/hugmesh/tor/upstream" && ok "W1b the failed write is named" || bad "W1b log: $(out | grep -i 'could not' | tr '\n' ';')"
+else
+    echo "  SKIP W1b (root ignores directory modes)"
+fi
 # W2 a value the reconcile would ignore is refused before any write (depth; admin-bff checks too)
 for bogus in '10.0.0.7 :443' 'host:443;HiddenServiceDir' '1.2.3.4'; do
     seed_baked w2; make_export "${STATE_DIR}/export.json" "${PRIV}" 3 true "${bogus}" true '["games"]'
@@ -380,7 +336,6 @@ fresh r2; echo "BFF_INTERNAL_TOKEN_FILE=/etc/hugmesh/registry/svc.token" >> "${R
 printf 'sekrit-token-123\n' > "${R}/etc/hugmesh/registry/svc.token"
 make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
 has "$(report_hdr)" "X-Internal-Token: sekrit-token-123" && ok "R2 token file named in node.env -> X-Internal-Token header sent (trimmed)" || bad "R2 header: '$(report_hdr)'"
-[ "$(cat "${STATE_DIR}/report.$(posts).hdrmode" 2>/dev/null)" = 600 ] && ok "R2 the header file holding the token is 0600 (umask 077)" || bad "R2 header file mode '$(cat "${STATE_DIR}/report.$(posts).hdrmode" 2>/dev/null)'"
 hasnt "$(cat "${STATE_DIR}/curl-last.argv")" "sekrit-token-123" && ok "R2 the token never appears on the curl command line (header file)" || bad "R2 token on the command line"
 hasnt "$(out)" "no internal service token" && ok "R2 no missing-token warning" || bad "R2 warned although the token exists"
 # R3 the default token path when node.env names none

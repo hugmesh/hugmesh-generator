@@ -320,7 +320,6 @@ baked key-USB public half `/etc/hugmesh/registry/registry-pub.ed25519`. The rule
 | Rule | What the agent does |
 |---|---|
 | **Verify first.** `signed=false`, a signature that does not verify, or a `generation` not **strictly above** the last applied one | changes nothing, keeps the last-good files, logs why |
-| **The steady state.** admin-bff serves the generation already applied again, byte-identical to the cached `/var/lib/hugmesh/tor-export/export.json`, and its signature still verifies | changes nothing; logs `export gen=N already in force` (info, not a warning) and reports `unchanged`. A lower generation, an unsigned export, a bad signature or a **changed** body at the same generation is still the `REFUSED` warning |
 | `body.node` is not this node's `MACHINE_KEY_FP` (the export for an unknown fingerprint is an empty signed body with nothing managed) | refused after verifying; nothing changes |
 | `upstreamManaged=false` | `/etc/hugmesh/tor/upstream` left alone (the bake or a person wrote it) |
 | `upstreamManaged=true`, `upstream=""` | the file is **removed**; the agent default `127.0.0.1:443` applies |
@@ -342,7 +341,7 @@ most 64 domains. A 422 or any other non-2xx answer is logged with admin-bff's me
 never aborts the agent. **The credential:** admin-bff gates `/bff/internal/**` on
 `ROLE_SERVICE`, which a node satisfies with the in-cluster `X-Internal-Token` header. The
 agent reads it from the file node.env names in `BFF_INTERNAL_TOKEN_FILE` (default
-`/etc/hugmesh/registry/internal-token`; sent through a 0600 header file (the suite pins the mode), never on the
+`/etc/hugmesh/registry/internal-token`; sent through a 0600 header file, never on the
 command line). Without that file the report is still sent and the log says that an armed
 admin-bff answers 401. **Open:** nothing bakes that file onto a node today
 (`provision.sh` writes node.env without it), which is the same gap the enrollment
@@ -360,7 +359,7 @@ input, an unreachable BFF or a refused export keeps the files and exits 0.
 **What is proven offline.** `tests/scripts/test-tor-export-sync.sh` drives the real agent
 against a sandbox root with curl stubbed and the export signed by a throwaway Ed25519 key
 whose public half is baked into the sandbox: the canonical bytes against a reference string,
-accept / the steady state (and a changed body at the same generation) / rollback / tampered / unsigned / foreign key / foreign node / unknown
+accept / replay / rollback / tampered / unsigned / foreign key / foreign node / unknown
 fingerprint, the four managed combinations plus the empty upstream and the empty list, the
 rename that never happens, the report body in every shape, the token header, a 422, the
 reseed reset, and the real `hugmesh-tor-reconcile` rendering a stanza for a domain the sync
