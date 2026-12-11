@@ -105,6 +105,12 @@ def _path_flag(field: str) -> str:
 # they actually spawn. Under docker the file is bind-mounted read-only here.
 DOCKER_LOCAL_PASS_PATH = "/assets/local-pass/local-pass"
 
+#: The unattended LUKS passphrase rides the same way (#899): ImageConfig keeps
+#: emitting ``--luks-pass PASS`` for the CLI/--print-cmd channel, and a run swaps that
+#: pair for ``--luks-pass-file PATH`` (a 0600 file staged for that one run), mounted
+#: read-only here under docker.
+DOCKER_LUKS_PASS_PATH = "/assets/luks-pass/luks-pass"
+
 
 #: The Desktop step's extra local accounts' passwords (NAME:PASSWORD lines): staged
 #: like the login password, mounted read-only here under docker. The argv a preview
@@ -133,6 +139,17 @@ def _swap_local_pass(argv: list[str], secret: str, path: str) -> list[str]:
     for k in range(len(out) - 1):
         if out[k] == "--local-pass" and out[k + 1] == secret:
             out[k:k + 2] = ["--local-pass-file", path]
+            break
+    return out
+
+
+def _swap_luks_pass(argv: list[str], secret: str, path: str) -> list[str]:
+    """``argv`` with its structured ``--luks-pass <secret>`` pair replaced by
+    ``--luks-pass-file <path>`` (first pair only, as in :func:`_swap_local_pass`)."""
+    out = list(argv)
+    for k in range(len(out) - 1):
+        if out[k] == "--luks-pass" and out[k + 1] == secret:
+            out[k:k + 2] = ["--luks-pass-file", path]
             break
     return out
 
@@ -964,6 +981,11 @@ class BuildDriver:
         extra_pass_file = extra_pass_file or getattr(self, "_extra_pass_file", None)
         if extra_pass_file:
             inner = _swap_extra_pass(inner, extra_pass_file)
+        # the unattended LUKS passphrase: a run stages it (run/iter_run, _stage_luks_pass)
+        luks_pass_file = getattr(self, "_luks_pass_file", None)
+        luks_pass = getattr(cfg, "luks_pass", "") or ""
+        if luks_pass_file and luks_pass:
+            inner = _swap_luks_pass(inner, luks_pass, luks_pass_file)
         penv = self._passthrough_env(cfg)
         if backend == "native":
             # run in the generator dir; needs root for the chroot/loop ops.
@@ -991,6 +1013,12 @@ class BuildDriver:
                     dinner = swapped
                     asset_mounts = [*asset_mounts, "-v",
                                     f"{extra_pass_file}:{DOCKER_EXTRA_PASS_PATH}:ro"]
+            if luks_pass_file and luks_pass:
+                swapped = _swap_luks_pass(dinner, luks_pass, DOCKER_LUKS_PASS_PATH)
+                if swapped != dinner:
+                    dinner = swapped
+                    asset_mounts = [*asset_mounts, "-v",
+                                    f"{luks_pass_file}:{DOCKER_LUKS_PASS_PATH}:ro"]
             env_args: list[str] = []
             for k, v in penv.items():
                 env_args += ["-e", f"{k}={v}"]
@@ -1236,6 +1264,21 @@ class BuildDriver:
             cleanup()
         return _done
 
+    def _stage_luks_pass(self, cfg) -> Callable[[], None]:
+        """Stage the unattended LUKS passphrase (a 0600 file for this one run;
+        command() swaps ``--luks-pass PASS`` for ``--luks-pass-file PATH``) and return
+        the cleanup. Nothing when the build sets no passphrase."""
+        secret = getattr(cfg, "luks_pass", "") or ""
+        if not secret:
+            return lambda: None
+        path, cleanup = secret_files.stage_secret_file("luks-pass", secret.encode("utf-8"))
+        self._luks_pass_file = path
+
+        def _done() -> None:
+            self._luks_pass_file = None
+            cleanup()
+        return _done
+
     def _dispatch_command(self, cfg, backend: str, local_pass_file: str | None) -> list[str]:
         """The argv run() actually spawns: :meth:`command` with the dispatch-only
         staged files. FleetDriver overrides it to add its own (the NVD key pointer)."""
@@ -1288,8 +1331,12 @@ class BuildDriver:
                 pass_file, cleanup_pass = secret_files.stage_local_pass(run_cfg.local_pass)
             cleanup_extra = self._stage_extra_pass(run_cfg)
             try:
-                code = self._stream(self._dispatch_command(run_cfg, backend, pass_file),
-                                    watched_on_line, backend)
+                cleanup_luks = self._stage_luks_pass(run_cfg)
+                try:
+                    code = self._stream(self._dispatch_command(run_cfg, backend, pass_file),
+                                        watched_on_line, backend)
+                finally:
+                    cleanup_luks()
             finally:
                 cleanup_extra()
         finally:
@@ -1343,10 +1390,15 @@ class BuildDriver:
                 pass_file, cleanup_pass = secret_files.stage_local_pass(cfg.local_pass)
             cleanup_extra = self._stage_extra_pass(cfg)
             try:
-                proc = self._spawn(self.command(cfg, backend, local_pass_file=pass_file), backend)
-                assert proc.stdout is not None
-                yield from (line.rstrip("\n") for line in proc.stdout)
-                proc.wait()
+                cleanup_luks = self._stage_luks_pass(cfg)
+                try:
+                    proc = self._spawn(self.command(cfg, backend, local_pass_file=pass_file),
+                                       backend)
+                    assert proc.stdout is not None
+                    yield from (line.rstrip("\n") for line in proc.stdout)
+                    proc.wait()
+                finally:
+                    cleanup_luks()
             finally:
                 cleanup_extra()
         finally:

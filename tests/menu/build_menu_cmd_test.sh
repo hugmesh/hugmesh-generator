@@ -62,6 +62,24 @@ assert_pass_file() {
     [ "$(stat -c %a "${REPO_DIR}/${rel}")" = 600 ] && [ "$(stat -c %a "$(dirname "${REPO_DIR}/${rel}")")" = 700 ] \
         && _ok || _bad "$1: ${rel} (or its dir) is not private"
 }
+# assert_luks_file NAME SECRET — the unattended LUKS passphrase rides --luks-pass-file
+# the same way (#899): a checkout-relative 0600 file holding exactly SECRET, in the
+# login password's private dir, and never SECRET itself or a bare --luks-pass.
+assert_luks_file() {
+    local e rel=""
+    for e in "${RUN_MAKE[@]}"; do
+        case "${e}" in *"$2"*) _bad "$1: the passphrase itself is on the make argv"; return 1 ;; esac
+        case "${e}" in *"--luks-pass "*) _bad "$1: a bare --luks-pass is on the make argv"; return 1 ;; esac
+        case "${e}" in *"--luks-pass-file .hugmesh-secrets/"*)
+            rel="${e#*--luks-pass-file }"; rel="${rel%% *}" ;; esac
+    done
+    [ -n "${rel}" ] || { _bad "$1: no --luks-pass-file .hugmesh-secrets/… on the make argv"; return 1; }
+    [ "$(cat "${REPO_DIR}/${rel}" 2>/dev/null)" = "$2" ] || { _bad "$1: ${rel} does not hold the passphrase"; return 1; }
+    [ "$(dirname "${REPO_DIR}/${rel}")" = "${LOGIN_PASS_DIR}" ] \
+        || { _bad "$1: ${rel} is not in the build's private secrets dir (removed when it ends)"; return 1; }
+    [ "$(stat -c %a "${REPO_DIR}/${rel}")" = 600 ] && [ "$(stat -c %a "$(dirname "${REPO_DIR}/${rel}")")" = 700 ] \
+        && _ok || _bad "$1: ${rel} (or its dir) is not private"
+}
 # assert_eq NAME GOT WANT
 assert_eq() { [ "$2" = "$3" ] && _ok || { FAIL=$((FAIL+1)); printf 'FAIL %s: got %q want %q\n' "$1" "$2" "$3" >&2; }; }
 
@@ -335,10 +353,11 @@ assert_not "everything: extra NOT doubled" "IMG_FLAGS=--no-iso --enable-wifi"
 reset_opts; ARM_LOCAL_PASS="Sup3rSecret!" ARM_LUKS_PASS="Unlock123"
 build_make_cmd rpi-desktop "pi desktop, arm secrets" 1
 assert_pass_file "rpi-role: ARM_LOCAL_PASS threads" "Sup3rSecret!"
-assert_has "rpi-role: ARM_LUKS_PASS threads"    "--luks-pass 'Unlock123'"
+assert_luks_file "rpi-role: ARM_LUKS_PASS threads" "Unlock123"
 assert_one_flags "rpi-role: arm secrets"
 build_make_cmd frite "frite, arm secrets" 1
 assert_pass_file "frite: ARM_LOCAL_PASS threads" "Sup3rSecret!"
+assert_luks_file "frite: ARM_LUKS_PASS threads" "Unlock123"
 build_make_cmd jetson-desktop "jetson desktop, arm secrets" 1
 assert_pass_file "jetson-role: ARM_LOCAL_PASS threads" "Sup3rSecret!"
 build_make_cmd orangepi5 "orangepi5, arm secrets" 1
@@ -380,8 +399,15 @@ reset_opts; ARM_LOCAL_PASS="pw; touch /tmp/pwned; echo done" ARM_LUKS_PASS='it'"
 build_make_cmd rpi-desktop "pi desktop, metachar secrets" 1
 assert_pass_file "rpi-role: semicolon/cmdsub password never reaches make (file)" \
     "pw; touch /tmp/pwned; echo done"
-assert_has "rpi-role: embedded-quote passphrase escaped"     \
-    "--luks-pass 'it'\\''s a \$(secret) \`here\`'"
+assert_luks_file "rpi-role: quote/cmdsub passphrase never reaches make (file)" \
+    'it'"'"'s a $(secret) `here`'
+
+reset_opts; SA_LUKS_PASS="unlock me; too"
+build_make_cmd x86-standalone-thin "x86 standalone, luks passphrase" 1
+assert_luks_file "x86: SA_LUKS_PASS rides --luks-pass-file" "unlock me; too"
+reset_opts; DESK_LOCAL_PASS="desk-pw" ARM_LUKS_PASS="arm-unlock"
+build_make_cmd x86-desktop "x86 desktop takes no luks passphrase" 1
+assert_not "x86-desktop: no luks passphrase file" "--luks-pass"
 
 reset_opts; SA_LOCAL_PASS="pw; touch /tmp/pwned; echo done" OPT_SA_USER="it's-alice"
 build_make_cmd x86-standalone-thin "x86 standalone, metachar secrets" 1

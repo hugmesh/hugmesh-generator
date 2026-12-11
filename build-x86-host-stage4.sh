@@ -483,6 +483,7 @@ WANT_EDGE_AI_TTS=""        # tri-state: ""=off (DEFAULT-OFF), true=--with-edge-a
 # plaintext (ephemeral / flashed); FDE is applied at INSTALL.
 ENCRYPT_ROOT=false      # --encrypt-root : installer LUKS2-encrypts the target root
 LUKS_PASS=""            # --luks-pass / --root-unlock-pass : optional unattended passphrase
+LUKS_PASS_FILE=""      # --luks-pass-file FILE : the same passphrase read from a file (keeps it off argv)
 # ── Optional extra unlock factor (keyfile or FIDO2/YubiKey) ──────────────────
 # Either may unlock BOOT (an extra LUKS2 keyslot) or LOGIN (a PAM factor). The
 # heavy enrollment that needs the physical device happens at install/first boot;
@@ -1488,6 +1489,7 @@ while [[ $# -gt 0 ]]; do
         # ── Root LUKS2 full-disk encryption (installed system) ──
         --encrypt-root) ENCRYPT_ROOT=true; shift ;;
         --luks-pass|--root-unlock-pass) LUKS_PASS="$2"; shift 2 ;;
+        --luks-pass-file|--root-unlock-pass-file) LUKS_PASS_FILE="$2"; case "$2" in /*) ;; *) LUKS_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
         --unlock-keyfile) UNLOCK_KEYFILE="$2"; shift 2 ;;   # boot|login
         --unlock-yubikey) UNLOCK_YUBIKEY="$2"; shift 2 ;;   # boot|login
         # ── External media data device (Vaults + Steam) ──
@@ -2523,6 +2525,13 @@ fi
 if [ -n "${LOCAL_PASS_FILE}" ]; then
     LOCAL_USER_PASS="$(ph_read_pass_file "${LOCAL_PASS_FILE}")" \
         || { err "--local-pass-file ${LOCAL_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
+fi
+# --luks-pass-file: the unattended LUKS passphrase arrives the same way (Studio/TUI),
+# never on argv, where /proc/<pid>/cmdline and `docker inspect` show it for the
+# whole build. The file itself is the caller's to remove.
+if [ -n "${LUKS_PASS_FILE}" ]; then
+    LUKS_PASS="$(ph_read_pass_file "${LUKS_PASS_FILE}")" \
+        || { err "--luks-pass-file ${LUKS_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
 fi
 LOCAL_PASSHASH=""
 if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then

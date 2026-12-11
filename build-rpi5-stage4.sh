@@ -379,6 +379,7 @@ ROLE_CLIENT=false       # true for --role desktop; false for the k8s cluster-nod
 # --encrypt-root forces the installer ISO (--iso) which DOES encrypt.
 ENCRYPT_ROOT=false      # --encrypt-root : LUKS2-encrypt the root partition (installer path only)
 LUKS_PASS=""            # --luks-pass PASS : plaintext; never baked, seeded into the ISO 0600 if given
+LUKS_PASS_FILE=""      # --luks-pass-file FILE : the same passphrase read from a file (keeps it off argv)
 PCIE_GEN3=false
 # ── Radio attack surface (DISABLED BY DEFAULT — hardened posture) ───
 # WiFi + Bluetooth are OFF by default to shrink the attack surface: at first boot
@@ -1267,6 +1268,7 @@ while [[ $# -gt 0 ]]; do
         --local-admin)        LOCAL_ADMIN=true; shift ;;
         --encrypt-root)       ENCRYPT_ROOT=true;       shift   ;;
         --luks-pass|--root-unlock-pass) LUKS_PASS="$2"; shift 2 ;;
+        --luks-pass-file|--root-unlock-pass-file) LUKS_PASS_FILE="$2"; case "$2" in /*) ;; *) LUKS_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
         # DEPRECATED no-ops: images no longer bake a fallback password (random
         # one-time password is minted at first boot; real creds come from KEYS).
         # Accepted-and-ignored so existing callers/CI do not break.
@@ -1684,6 +1686,13 @@ fi
 if [ -n "${LOCAL_PASS_FILE}" ]; then
     LOCAL_USER_PASS="$(ph_read_pass_file "${LOCAL_PASS_FILE}")" \
         || { err "--local-pass-file ${LOCAL_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
+fi
+# --luks-pass-file: the unattended LUKS passphrase arrives the same way (Studio/TUI),
+# never on argv, where /proc/<pid>/cmdline and `docker inspect` show it for the
+# whole build. The file itself is the caller's to remove.
+if [ -n "${LUKS_PASS_FILE}" ]; then
+    LUKS_PASS="$(ph_read_pass_file "${LUKS_PASS_FILE}")" \
+        || { err "--luks-pass-file ${LUKS_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
 fi
 LOCAL_PASSHASH=""
 if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
