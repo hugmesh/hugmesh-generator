@@ -57,12 +57,8 @@ GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
 HOST = HostInfo(os="linux", is_gentoo=True, has_docker=True, has_bash=True,
                 has_kvm=False, is_root=True, builder_image="hugmesh-builder")
 
-#: The window's own preferred size (``fleet.PREFERRED_SIZE``). Since #690 it opens at
-#: that size clamped to the screen (``fleet.default_size``), and the offscreen screen is
-#: 800x800, where the clamp gives 736x700; the fixture resizes to the preferred size so
-#: this file keeps measuring the geometry it always has. The small screen is
-#: test_fleet_window_small_screen.py's.
-DEFAULT_SIZE = tuple(fleet_mod.PREFERRED_SIZE)
+#: The window's own default (``FleetWindow.__init__``: ``self.resize(760, 700)``).
+DEFAULT_SIZE = (760, 700)
 
 #: (style, point size). The default first; then the installed styles whose controls
 #: are drawn larger relative to the text, at 8 pt — where the default font alone
@@ -114,7 +110,6 @@ def window(qapp, styled, monkeypatch):
     win._case_style, win._case_pt = style, pt        # the window does not own it
     _restyle(win)
     win.show()
-    win.resize(*DEFAULT_SIZE)
     _events()
     _restyle(win)
     _events()
