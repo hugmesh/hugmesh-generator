@@ -3166,10 +3166,13 @@ stack-e2e-coverage-check: stack-e2e-bdd-gen ## OFFLINE: the coverage matrix is c
 #     tests/stack/test-gateway-auth-flag-parity.sh was named as one of the three
 #     and is GREEN in the real tree. DO NOT RE-MEASURE THIS LIST FROM A WORKTREE.
 #         tests/scripts/test-selected-services-only.sh         rc=1
-#         (tests/scripts/test-optional-service-slug-closure.sh was rc=1 here until
-#           hugmesh-admin-bff-api#106 landed. RE-MEASURED 2026-12-10: rc=0, all 84
-#           assertions, against admin-bff main and against the layer-a pin; it is
-#           now gated pre-merge in shell-suites.yml's layer-a job, #584.)
+#         tests/scripts/test-optional-service-slug-closure.sh  rc=1
+#           (RE-MEASURED 2026-09-23, #584: until then this rc=1 was its own
+#           parser reading ZERO registry entries — INCOMPLETE, comparing
+#           nothing. It now compares, and is red on two stale controller facts
+#           filed as hugmesh-admin-bff-api#106: meshbridge enum-accepted but
+#           unmanaged, character-forge's selfHeal flag. Its verdict is
+#           position-independent when SERVICE_SRC_ROOT names the checkout tree.)
 #         tests/scripts/test-liquibase-grant-roles.sh          rc=1
 #         tests/egress-vpn/test-secret-contract.sh             rc=1
 #         tests/scripts/test-eso-target-collisions.sh          rc=1
