@@ -499,6 +499,8 @@ def probe_front_door(port: int, *, host: str = SSH_HOST, timeout: float = 5.0,
         except OSError as exc:
             return FrontDoorProbe("no-listener", detail=str(exc))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # the gateway speaks TLS 1.2+; never offer the deprecated 1.0/1.1 handshakes
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:

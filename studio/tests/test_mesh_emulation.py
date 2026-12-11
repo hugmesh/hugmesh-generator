@@ -498,3 +498,22 @@ def test_a_listener_that_does_not_speak_tls_is_a_tls_failure():
     got = me.probe_front_door(port, wait=0)
     assert got.kind == "tls-failed", got
     assert "TLS failed" in me.describe_front_door_probe(got, port)
+
+
+def test_the_probe_never_offers_tls_older_than_1_2(tls_ctx, monkeypatch):
+    """The probe skips certificate checks (the gateway's cert names the mesh domain,
+    not 127.0.0.1), so the protocol floor is the one guard left: TLS 1.0/1.1 stay off."""
+    made = []
+    real_wrap = ssl.SSLContext.wrap_socket
+
+    def recording_wrap(self, sock, *a, **kw):
+        if not kw.get("server_side"):
+            made.append(self.minimum_version)
+        return real_wrap(self, sock, *a, **kw)
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", recording_wrap)
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 200 OK"))
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "http", got
+    assert made, "the probe made no TLS context"
+    assert all(v >= ssl.TLSVersion.TLSv1_2 for v in made), made
