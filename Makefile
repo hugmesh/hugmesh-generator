@@ -1476,6 +1476,7 @@ KIND_DOMAINS ?= 1
 kind-up: ## bring up the kind SSO slice (KIND_PROFILE=sso bootstrap: apps + Vault KV + e2e seeds; MFA=1 flips gateway mfa.enabled; KIND_ADDONS=<slug,...>|none selects infra add-ons; SKIP_EGRESS_PREFLIGHT=1 for an air-gapped host; KIND_DOMAINS=0 skips the sample domains)
 	KIND_PROFILE=sso MFA='$(MFA)' $(_KIND_ADDONS_ENV) bash specs/cluster/bootstrap/kind-local/bootstrap-kind.sh
 	$(if $(filter 0,$(KIND_DOMAINS)),@echo "==> KIND_DOMAINS=0: the per-domain look door is skipped",bash scripts/kind-local-domains.sh up || echo "WARN: the per-domain look door did not come up (the mesh itself is up): see the message above, then run \`make kind-domains\`")
+	@case ",$(KIND_ADDONS)," in *,media,*|*,all,*) bash scripts/kind-poisoner.sh up || echo "WARN: the AI media cloak did not come up (the mesh itself is up): run 'make kind-poisoner-status'" ;; esac
 
 kind-domains: ## give the kind lane the Docker lane's domains: a per-Host look door + /hug-domains.json, with sample domains acme.localhost and example.localhost when none are recorded (idempotent; run after kind-up)
 	bash scripts/kind-local-domains.sh up
@@ -1592,6 +1593,18 @@ kind-anubis-down: ## send the domain door back to the look door and remove Anubi
 
 kind-anubis-status: ## read-only: is the gate there, and does a browser request get the challenge? (non-zero when not)
 	bash scripts/kind-anubis.sh status
+
+kind-poisoner: ## run the AI media cloak on the kind lane, CPU-only: build+load the worker, deploy it, turn the user-bff flag on (idempotent; run after kind-up)
+	bash scripts/kind-poisoner.sh up
+
+kind-poisoner-down: ## remove the cloak worker and turn the user-bff flag off
+	bash scripts/kind-poisoner.sh down
+
+kind-poisoner-status: ## read-only: is the cloak worker up and the BFF flag on? (non-zero when not)
+	bash scripts/kind-poisoner.sh status
+
+kind-poisoner-check: ## offline: pin the kind-lane adaptation of the media-poisoner manifests (no cluster, no network)
+	bash tests/scripts/test-kind-poisoner.sh
 
 kind-anubis-check: ## offline: pin kind-anubis (stubbed kubectl/curl; no cluster, no network)
 	bash tests/scripts/test-kind-anubis.sh
