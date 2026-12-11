@@ -50,6 +50,7 @@ import {
   slug, runDir, clearPending, drainPending, writeStepEvidence, appendManifest,
   materializeManifest, transcriptText, StepMeta, CliTranscript,
 } from './evidence';
+import { installedServices } from '../specs/helpers';
 
 /** Per-scenario scratchpad. Cleared in Before, so nothing leaks between runs. */
 export class World {
@@ -185,35 +186,7 @@ async function renderTranscriptPng(
   }
 }
 
-/** slug -> installed, from the mesh's own public capability list. Fetched once per
- *  worker process; null = could not be read (the gate then does nothing). */
-const capabilityCache = new Map<string, Promise<Map<string, boolean> | null>>();
-
-function installedServices(baseURL: string | undefined): Promise<Map<string, boolean> | null> {
-  const base = (baseURL ?? process.env.SNAP_BASE_URL ?? '').replace(/\/$/, '');
-  if (!base) return Promise.resolve(null);
-  let pending = capabilityCache.get(base);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const res = await fetch(`${base}/api/federation/capabilities`, {
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!res.ok) return null;
-        const rows = (await res.json()) as Array<{ slug?: string; installed?: boolean }>;
-        if (!Array.isArray(rows)) return null;
-        return new Map(rows.filter((r) => typeof r.slug === 'string')
-          .map((r) => [r.slug as string, r.installed === true] as [string, boolean]));
-      } catch {
-        return null;
-      }
-    })();
-    capabilityCache.set(base, pending);
-  }
-  return pending;
-}
-
-Before(async ({ dimensions, $testInfo, baseURL }) => {
+Before(async ({ dimensions, $testInfo, $tags, baseURL }) => {
   stepOrdinal = 0;
   // Nothing a previous scenario collected may bleed into this one's first step.
   clearPending();
@@ -290,7 +263,12 @@ Before(async ({ dimensions, $testInfo, baseURL }) => {
   // Skip it WITH THE NAMED REASON. Only an explicit installed=false skips: a slug the list
   // does not carry, or a list that cannot be read, runs the scenario as before, so a broken
   // capability endpoint can never turn real failures into skips.
-  if (dimensions.service) {
+  // A @via:onion scenario proves "reached over Tor", and this read goes to the mesh
+  // without the proxy, so those scenarios do not run the gate at all (T15 in
+  // tests/stack/tor_flip_wiring.py); installedServices() also stands down under
+  // SNAP_PROXY.
+  const viaOnion = $tags.some((t) => t === '@via:onion' || t.startsWith('@via:onion-'));
+  if (dimensions.service && !viaOnion) {
     const installed = await installedServices(baseURL);
     if (installed && installed.get(dimensions.service) === false) {
       $testInfo.skip(

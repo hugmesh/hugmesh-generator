@@ -984,6 +984,14 @@ if not re.match(r"\s*if \(process\.env\.SNAP_PROXY\) \{\s*throw new Error\(", ap
 m_oc = re.search(r"export async function onionContext\((.*?)\n\}", helpers_text, re.S)
 if not m_oc or "proxy: { server: door.proxy" not in m_oc.group(1):
     problems.append("helpers.ts onionContext() does not put the SOCKS proxy on the context")
+# The service gate's capability read (steps/world.ts, every scenario's Before hook)
+# lives here, outside steps/, and is held to apiContext()'s rule: under SNAP_PROXY
+# it reads nothing, so no @via:onion run reaches the mesh around Tor through it.
+m_cap = re.search(r"export function installedServices\([^)]*\)[^{]*\{(.*?)\n\}", helpers_text, re.S)
+cap_body = re.sub(r"//[^\n]*", "", m_cap.group(1)) if m_cap else ""
+if m_cap and not re.match(r"\s*if \(process\.env\.SNAP_PROXY\) return ", cap_body):
+    problems.append("helpers.ts installedServices() does not FIRST stand down under SNAP_PROXY — the "
+                    "service gate would reach the mesh around Tor on a @via:onion run")
 check("T15-onion-steps-proxied", not problems, "; ".join(problems))
 
 # ── T16: ANUBIS=1 TOR=1 serves the gate's cookies without Secure (#627) ──────
