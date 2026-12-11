@@ -188,6 +188,7 @@ IMAGES=(
   "hugmesh-remote-fragment=${REGISTRY}/hugmesh-remote-fragment:main=java"
   "hugmesh-mesh-bff-api=${REGISTRY}/hugmesh-mesh-bff-api:main=java"
   "hugmesh-character-forge-bff-api=${REGISTRY}/hugmesh-character-forge-bff-api:main=java"
+  "hugmesh-character-studio-ui=${REGISTRY}/hugmesh-character-studio-ui:main="
 )
 
 # ONLY=<repo>[,<repo>...] — rebuild a SUBSET instead of all of them.
@@ -271,6 +272,13 @@ if [ -z "${ONLY:-}" ]; then
     docker tag "${src}" "${dst}"
     kind load docker-image "${dst}" --name "${CLUSTER_NAME}"
   done
+  # character-forge's UI is the frontend/ subdirectory of the BFF repo (one multi-surface repo).
+  if [ -d "${STACK_SRC}/hugmesh-character-forge-bff-api/frontend" ]; then
+    echo "==> Building ${REGISTRY}/hugmesh-character-forge-ui:main from the forge repo's frontend/"
+    docker build "${BUILD_NET_ARGS[@]}" -t "${REGISTRY}/hugmesh-character-forge-ui:main" \
+      "${STACK_SRC}/hugmesh-character-forge-bff-api/frontend"
+    kind load docker-image "${REGISTRY}/hugmesh-character-forge-ui:main" --name "${CLUSTER_NAME}"
+  fi
   if [ -d "${STACK_SRC}/hugmesh-games/games-ui" ]; then
     echo "==> Building ${REGISTRY}/hugmesh-games/games-ui:main from ${STACK_SRC}/hugmesh-games/games-ui"
     docker build "${BUILD_NET_ARGS[@]}" -t "${REGISTRY}/hugmesh-games/games-ui:main" \
