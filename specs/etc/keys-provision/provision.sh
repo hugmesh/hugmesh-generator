@@ -796,13 +796,9 @@ provision_users() {
 # else creates that account, and install_authorized_keys returns silently for a user that
 # does not exist, so without this step sshd (PasswordAuthentication no) refuses the dial.
 # The account is created UNPRIVILEGED: no supplementary groups (so not wheel), no sudoers.d
-# entry, a '*' password field (no password can ever match; key login only). Operator
-# decision 2026-12-10: no sudo at all; the account is confined by sshd to ONE forced
-# command, /usr/sbin/hugmesh-dial-shell (an interactive shell for the terminal, or the
-# flatpak one-click install, nothing else), through a Match User drop-in.
+# entry, a '*' password field (no password can ever match; key login only). Which commands a dial user may run through sudo
+# is an operator decision that is NOT taken here, so this grants none.
 DIAL_USER_DEFAULT="bff-dial"
-DIAL_SSHD_DROPIN="${DIAL_SSHD_DROPIN:-/etc/ssh/sshd_config.d/60-hugmesh-dial.conf}"
-DIAL_SHELL_WRAPPER="/usr/sbin/hugmesh-dial-shell"
 provision_dial_user() {
     local user="${DIAL_USER_DEFAULT}" marker="${BASE}/ssh/dial_user" named
     if [ -f "${marker}" ]; then
@@ -828,30 +824,6 @@ provision_dial_user() {
         usermod -p '*' "${user}" >/dev/null 2>&1 \
             || warn "could not set a non-login password field for ${user}"
     fi
-    # Confine the account: every login of this user runs the wrapper, whatever the client
-    # asked for, and nothing can be forwarded. The Match block is the whole file, so it
-    # cannot leak onto other users. Written before the key is installed: a key that works
-    # without the confinement must never exist.
-    if ! { [ -x "${DIAL_SHELL_WRAPPER}" ] || [ -n "${DIAL_SHELL_WRAPPER_TEST:-}" ]; }; then
-        warn "dial user ${user}: ${DIAL_SHELL_WRAPPER} is missing from this image — not installing the dial key (it would be unconfined)"
-        return 0
-    fi
-    mkdir -p "$(dirname "${DIAL_SSHD_DROPIN}")" 2>/dev/null || true
-    {
-        echo "# written by keys-provision (hugmesh-generator#367): the BFF dial account runs one command"
-        echo "Match User ${user}"
-        echo "    ForceCommand ${DIAL_SHELL_WRAPPER}"
-        echo "    PermitTTY yes"
-        echo "    AllowTcpForwarding no"
-        echo "    AllowStreamLocalForwarding no"
-        echo "    AllowAgentForwarding no"
-        echo "    X11Forwarding no"
-        echo "    PermitTunnel no"
-        echo "    PermitUserRC no"
-    } > "${DIAL_SSHD_DROPIN}" && chmod 0644 "${DIAL_SSHD_DROPIN}" \
-        || { warn "could not write ${DIAL_SSHD_DROPIN} — not installing the dial key"; return 0; }
-    # A running sshd only reads this at reload; the first-boot order normally starts it later.
-    { rc-service sshd reload || systemctl reload sshd; } >/dev/null 2>&1 || true
     install_authorized_keys "${user}" /dev/null 0
 }
 

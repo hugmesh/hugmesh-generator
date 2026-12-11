@@ -55,11 +55,8 @@ them the BFF can dial this device over the tailnet and drive an operator console
 - **`ssh/dial_user`** — the dial user's name (non-secret), so a `--dial-user`
   override reaches the node. `provision.sh` (`provision_dial_user`) creates that
   account when the key above is staged: unprivileged, no supplementary groups, no
-  sudoers entry, no password. Operator decision 2026-12-10 (hugmesh-generator#367):
-  the account runs ONE forced command, `/usr/sbin/hugmesh-dial-shell`, set by an
-  sshd `Match User` drop-in (`60-hugmesh-dial.conf`): an interactive shell for the
-  terminal, or `flatpak install -y <ref>` for the desktop one-click install, and
-  nothing else. No port forwarding. No sudo.
+  sudoers entry, no password. Which commands the dial user may run through sudo is
+  an open operator decision (hugmesh-generator#367), so none are granted yet.
 
 The matching **DIAL PRIVATE key** is **NOT** written here. It goes to
 `keys-out/vault-seed/device/<id>/ssh/dial_private_key`, a sibling of this
