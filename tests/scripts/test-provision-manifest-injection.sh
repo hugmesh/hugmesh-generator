@@ -218,7 +218,7 @@ done
 # tree, and feeds it the tree gen-provision-keys.sh really writes.
 GEN="${REPO}/scripts/gen-provision-keys.sh"
 DIAL_FN="$(awk '/^provision_dial_user\(\) \{/{p=1} p{print} /^\}/{if(p){exit}}' "${PROV}")"
-DIAL_DEFAULT_LINE="$(grep -E '^DIAL_USER_DEFAULT=' "${PROV}" | head -1)"
+DIAL_DEFAULT_LINE="$(grep -E '^DIAL_(USER_DEFAULT|SSHD_DROPIN|SHELL_WRAPPER)=' "${PROV}")"
 if [ -z "${DIAL_FN}" ] || [ -z "${DIAL_DEFAULT_LINE}" ]; then
   echo "  FAIL provision_dial_user() / DIAL_USER_DEFAULT not found in provision.sh"; exit 1
 fi
@@ -228,6 +228,7 @@ ok "extracted the real provision_dial_user()"
 run_dial() {
   local base="$1" existing="${2:-}"
   BASE="${base}" EXISTING_UID="${existing}" DIAL_FN="${DIAL_FN}" DIAL_DEFAULT_LINE="${DIAL_DEFAULT_LINE}" \
+  DIAL_SSHD_DROPIN="${base}/dropin.conf" DIAL_SHELL_WRAPPER_TEST=1 \
   bash -c '
     set -uo pipefail
     log(){ :; }; warn(){ echo "warn: $*"; }
@@ -240,6 +241,7 @@ run_dial() {
     CALLS="$(mktemp "${TMPDIR:-/tmp}/dialcalls.XXXXXX")"
     usermod(){ echo "usermod $*" >> "${CALLS}"; }
     install_authorized_keys(){ echo "install_keys $*"; }
+    rc-service(){ return 1; }; systemctl(){ return 1; }   # never touch the real sshd
     eval "${DIAL_DEFAULT_LINE}"; eval "${DIAL_FN}"
     provision_dial_user
     cat "${CALLS}"; rm -f "${CALLS}"
@@ -254,6 +256,23 @@ case "${out}" in *"usermod -p * bff-dial"*) ok "default: password field set to '
 case "${out}" in *"install_keys bff-dial /dev/null 0"*) ok "default: its authorized_keys are installed";; *) bad "default: keys NOT installed: ${out}";; esac
 case "${out}" in *" -G "*|*"wheel"*) bad "default: dial user given supplementary groups: ${out}";; *) ok "default: no supplementary groups (not wheel)";; esac
 if printf '%s' "${DIAL_FN}" | grep 'sudoers' >/dev/null; then bad "provision_dial_user writes a sudoers entry"; else ok "provision_dial_user grants no sudo (no sudoers reference)"; fi
+
+# Operator decision 2026-12-10 (#367): a forced command, no sudo. The confinement is a Match
+# User drop-in that must exist before the key is installed.
+DROP="${K}/dropin.conf"
+if [ -f "${DROP}" ] && grep -Fx 'Match User bff-dial' "${DROP}" >/dev/null \
+   && grep -Fx '    ForceCommand /usr/sbin/hugmesh-dial-shell' "${DROP}" >/dev/null; then
+  ok "default: sshd drop-in forces /usr/sbin/hugmesh-dial-shell for bff-dial"
+else bad "default: no ForceCommand drop-in: $(cat "${DROP}" 2>/dev/null)"; fi
+for want in 'AllowTcpForwarding no' 'AllowAgentForwarding no' 'X11Forwarding no' 'PermitTunnel no' 'PermitUserRC no' 'PermitTTY yes'; do
+  grep -Fx "    ${want}" "${DROP}" >/dev/null 2>&1 && ok "drop-in: ${want}" || bad "drop-in lacks: ${want}"
+done
+if [ "$(grep -c '^Match ' "${DROP}")" = 1 ]; then ok "drop-in holds exactly one Match block"; else bad "drop-in Match count"; fi
+# Without the wrapper on the image the key must not be installed (an unconfined key must never exist).
+out="$(BASE="${K}" DIAL_SHELL_WRAPPER=/nonexistent/hugmesh-dial-shell DIAL_SSHD_DROPIN="${K}/none.conf" EXISTING_UID='' DIAL_FN="${DIAL_FN}" DIAL_DEFAULT_LINE="${DIAL_DEFAULT_LINE}" bash -c '
+  set -uo pipefail; log(){ :; }; warn(){ echo "warn: $*"; }; id(){ return 1; }; useradd(){ echo "useradd $*"; }; usermod(){ :; }
+  install_authorized_keys(){ echo "install_keys $*"; }; eval "${DIAL_DEFAULT_LINE}"; DIAL_SHELL_WRAPPER=/nonexistent/hugmesh-dial-shell; eval "${DIAL_FN}"; provision_dial_user')"
+case "${out}" in *install_keys*) bad "dial key installed with no wrapper on the image: ${out}";; *"missing from this image"*) ok "no wrapper on the image: dial key not installed";; *) bad "no wrapper: unexpected output: ${out}";; esac
 
 K="$(new_keys)"; echo "ssh-ed25519 AAAA k" > "${K}/ssh/svc-dial.authorized_keys"; echo svc-dial > "${K}/ssh/dial_user"
 out="$(run_dial "${K}")"

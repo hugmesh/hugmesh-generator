@@ -2485,6 +2485,7 @@ lint:shellinj-regression:
     - bash tests/scripts/test-rpi5-builder-input-validation.sh
     - bash tests/scripts/test-frite-builder-input-validation.sh
     - bash tests/scripts/test-brand-path-validation.sh
+    - bash tests/scripts/test-dial-shell.sh
     - bash tests/scripts/test-provision-manifest-injection.sh
 
 # gen-provision-keys.sh escrow-clobber guard: its leading `rm -rf keys-out` must

@@ -624,6 +624,7 @@ jobs:
             tests/scripts/test-password-reset-front-door.sh
             tests/scripts/test-platform-key-spelling.sh
             tests/scripts/test-portage-config-sync.sh
+            tests/scripts/test-dial-shell.sh
             tests/scripts/test-provision-manifest-injection.sh
             tests/scripts/test-publish-images.sh
             tests/scripts/test-qt6-keyword-preseeds.sh
