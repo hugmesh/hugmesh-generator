@@ -718,9 +718,6 @@ if [ -z "${MCO_GUARD_NO_CONTROLS:-}" ]; then
         for f in hugmesh-mesh-control-relay hugmesh-mesh-control-keeper; do cp -p "${REPO}/specs/etc/init.d/${f}" "${d}/specs/etc/init.d/"; done
         for f in keys-template scripts brands; do cp -rp "${REPO}/${f}" "${d}/${f}" || return 1; done
         cp -p "${REPO}/Makefile" "${d}/" || return 1
-        # make ensure-image hashes the builder recipe even under `make -n` (#854), so the
-        # copied Makefile needs Dockerfile.build beside it (its COPY sources are scripts/).
-        cp -p "${REPO}/Dockerfile.build" "${d}/" || return 1
         cp -p "${REPO}"/build-*-stage4.sh "${d}/"
         ln -s "${REPO}/studio/hugmesh_studio" "${d}/studio/hugmesh_studio"
     }
