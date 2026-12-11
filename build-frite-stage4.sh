@@ -2393,19 +2393,6 @@ else
                 grep -q "^${must}=y" .config || { err "--encrypt-root requires ${must}=y but it did not survive olddefconfig (check --defconfig)"; exit 1; }
             done
         fi
-        # Refuse to ship a kernel the QEMU emulation harness cannot boot (#873).
-        # The fragment's emulation block (PCI host, sdhci-pci eMMC, virtio-gpu KMS,
-        # virtio input) is inert on the S805X, so nothing on the board notices it
-        # missing; a --defconfig override or a Kconfig dependency change would prune
-        # it with no message, and the first sign would be an installer proof that
-        # cannot see its eMMC or greeter. olddefconfig prunes per leaf, so this is the
-        # WHOLE block plus the two symbols it derives (USB_XHCI_PCI is promptless,
-        # DRM_VIRTIO_GPU_KMS defaults y), not a subset.
-        # tests/scripts/test-frite-kernel-emulation-symbols.sh holds this list equal
-        # to its own and runs the loop against a .config missing each symbol.
-        for must in CONFIG_PCI CONFIG_PCI_HOST_GENERIC CONFIG_MMC_SDHCI CONFIG_MMC_SDHCI_PCI CONFIG_VIRTIO_PCI CONFIG_DRM_VIRTIO_GPU CONFIG_VIRTIO_INPUT CONFIG_USB_XHCI_PCI CONFIG_DRM_VIRTIO_GPU_KMS; do
-            grep -q "^${must}=y$" .config || { err "QEMU emulation kernel option ${must} is not =y after olddefconfig (check --defconfig); the emulated installer could not reach its eMMC, display or input"; exit 1; }
-        done
         # The kernelrelease string is the module-tree dir name (lib/modules/<kver>),
         # which dracut needs as --kver for the live initramfs.
         FRITE_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"

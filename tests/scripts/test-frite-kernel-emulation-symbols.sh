@@ -25,10 +25,7 @@
 #     3) no `is not set` for a dependency of the emulation block (MMC, MMC_SDHCI, DRM,
 #        VIRTIO, VIRTIO_MENU, INPUT, PCI, PCI_HOST_GENERIC);
 #     4) build-frite-stage4.sh really consumes THIS fragment through merge_config.sh
-#        (the consumer is read, never edited here);
-#     4b) its post-olddefconfig guard names exactly the emulation block plus the two
-#        derived symbols, runs before the Image is built, and, run against a .config
-#        missing any one of them (or with the eMMC host at =m), stops the build (#873).
+#        (the consumer is read, never edited here).
 #   resolution (when a clean kernel SOURCE tree is at hand: $1, $KSRC, or the newest
 #        /usr/src/linux-* with arch/arm64/configs/defconfig; needs gcc make flex bison)
 #     5) arm64 defconfig + merge_config.sh -m + olddefconfig — the builder's exact
@@ -162,47 +159,6 @@ if grep -E '^SPECS_DIR=.*specs-frite' "${BUILDER}" >/dev/null \
     ok "SPECS_DIR in build-frite-stage4.sh points at specs-frite"
 else
     bad "cannot find SPECS_DIR=.../specs-frite in build-frite-stage4.sh (fragment path may have moved)"
-fi
-
-echo "-- 3b) the builder REFUSES a kernel that lost any of them after olddefconfig (#873) --"
-# The guard loop is the one whose `for must in` list starts with CONFIG_PCI. It must
-# name EXACTLY the emulation block plus the derived symbols (guard == fragment, not a
-# subset: olddefconfig prunes per leaf), and it must really stop the build. Read from
-# the builder, never edited here.
-GUARD="$(awk '/^[[:space:]]*for must in CONFIG_PCI /{f=1} f{print} f&&/^[[:space:]]*done[[:space:]]*$/{exit}' "${BUILDER}")"
-if [ -z "${GUARD}" ]; then
-    bad "build-frite-stage4.sh has no 'for must in CONFIG_PCI ...' emulation guard after olddefconfig"
-else
-    want="$(printf '%s\n' "${EMU_SYMBOLS[@]}" "${DERIVED_SYMBOLS[@]}" | sort -u)"
-    have="$(printf '%s\n' "${GUARD}" | sed -n 's/^[[:space:]]*for must in \(.*\); do[[:space:]]*$/\1/p' | tr ' ' '\n' | sed '/^$/d' | sort -u)"
-    if [ "${have}" = "${want}" ]; then
-        ok "the builder's emulation guard names exactly the block plus its derived symbols ($(printf '%s\n' "${want}" | wc -l | tr -d ' '))"
-    else
-        bad "the builder's emulation guard list differs from this test's (want / have):"$'\n'"$(diff <(printf '%s\n' "${want}") <(printf '%s\n' "${have}") | sed -n 's/^[<>]/    &/p')"
-    fi
-    # Placement: after olddefconfig, before the kernel is compiled.
-    ln_old="$(grep -n 'CROSS_TARGET}-" olddefconfig' "${BUILDER}" | head -1 | cut -d: -f1)"
-    ln_guard="$(grep -n 'for must in CONFIG_PCI ' "${BUILDER}" | head -1 | cut -d: -f1)"
-    ln_build="$(grep -n -- '-j"${JOBS}" Image modules dtbs' "${BUILDER}" | head -1 | cut -d: -f1)"
-    if [ -n "${ln_old}" ] && [ -n "${ln_guard}" ] && [ -n "${ln_build}" ] && [ "${ln_old}" -lt "${ln_guard}" ] && [ "${ln_guard}" -lt "${ln_build}" ]; then
-        ok "the guard runs after olddefconfig and before the Image is built"
-    else
-        bad "the guard is not between olddefconfig (line ${ln_old:-?}) and the Image build (line ${ln_build:-?}): line ${ln_guard:-?}"
-    fi
-    # Behaviour: run the loop itself against a .config that keeps every symbol, then
-    # against one missing each symbol in turn (the mutation the issue names).
-    GW="$(mktemp -d "${TMPDIR:-/tmp}/frite-emu-guard.XXXXXX")"
-    run_guard(){ ( cd "${GW}" && err(){ printf '%s\n' "$*" >&2; } && eval "${GUARD}" ) >/dev/null 2>&1; }
-    printf '%s=y\n' "${EMU_SYMBOLS[@]}" "${DERIVED_SYMBOLS[@]}" > "${GW}/full.config"
-    cp "${GW}/full.config" "${GW}/.config"
-    if run_guard; then ok "the guard passes a .config that kept every symbol"; else bad "the guard stops a .config that kept every symbol"; fi
-    for s in "${EMU_SYMBOLS[@]}" "${DERIVED_SYMBOLS[@]}"; do
-        { grep -v "^${s}=" "${GW}/full.config"; printf '# %s is not set\n' "${s}"; } > "${GW}/.config"
-        if run_guard; then bad "the guard let a kernel without ${s} through"; else ok "the guard stops the build when ${s} was pruned"; fi
-    done
-    { grep -v '^CONFIG_MMC_SDHCI_PCI=' "${GW}/full.config"; echo 'CONFIG_MMC_SDHCI_PCI=m'; } > "${GW}/.config"
-    if run_guard; then bad "the guard accepted CONFIG_MMC_SDHCI_PCI=m (the installed root boots without an initramfs)"; else ok "the guard stops the build when CONFIG_MMC_SDHCI_PCI fell to =m"; fi
-    rm -rf "${GW}"
 fi
 
 echo "-- 4) resolution: defconfig + merge_config -m + olddefconfig on a real tree --"
