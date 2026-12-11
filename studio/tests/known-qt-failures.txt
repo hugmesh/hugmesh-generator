@@ -25,6 +25,14 @@ tests/test_domain_services_selection_column.py::test_a_style_with_a_bigger_check
 tests/test_domain_services_selection_column.py::test_a_style_with_a_bigger_checkbox_widens_the_column[local-docker-mesh-Fusion-13pt]  # DejaVu Sans: the check column stays 99px at 13.5 pt
 tests/test_fleet_window_layout.py::test_every_placeholder_is_whole_in_its_field[Fusion-defaultpt]  # DejaVu Sans: the HEADSCALE_URL placeholder needs 543px, its field has 514px
 
+# ── test-side binding or host assumptions ────────────────────────────────────────────
+tests/test_pages_network_sections.py::test_the_services_explainer_is_no_longer_a_wall  # PySide6 has mightBeRichText on QtGui.Qt, not QtCore.Qt (AttributeError)
+tests/test_brand_docker_route_look.py::test_the_docker_route_brand_step_is_drawn_whole_in_a_fresh_interpreter  # its wrapper fails the child on the OPTIONAL Breeze skips (the Qt wheels carry no Breeze); test_look.py allows them
+tests/journey/test_brand_superbrand_image.py::test_a_created_superbrand_reaches_the_build_command_and_the_builders_plan[window]  # assumes a native build host: on a docker host the printed command is `docker run ...` and _plan() runs `bash docker` ("docker: Is a directory")
+tests/journey/test_brand_superbrand_image.py::test_a_created_superbrand_reaches_the_build_command_and_the_builders_plan[text]  # same: docker-host command (see above)
+tests/journey/test_brand_superbrand_image.py::test_both_faces_write_the_same_command_and_the_same_configuration  # same: two docker commands carry different random --name values
+tests/journey/test_brand_superbrand_image.py::test_the_four_places_that_refuse_a_brand_identity_on_an_unaffiliated_image  # same: docker-host command (see above)
+
 # ── timing: red on 1 of the first 3 runner runs, and on a loaded developer box ───────
 tests/test_local_ai_dock_pull.py::test_an_offer_for_a_named_model_stays_until_that_model_is_in  # the offer row is still shown when wait_for gives up (flaky)
 
