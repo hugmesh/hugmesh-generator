@@ -124,7 +124,21 @@ export function patternMatch(pattern: string, target: string): { matched: boolea
   return { matched, specificity: matched ? pattern.length * 2 + 1 : -1 };
 }
 
-export type Outcome = 'admitted' | 'refused';
+/**
+ * `ungoverned` is NOT a third flavour of refused. It is the gateway's NO_RULE: no
+ * url_pattern of that gateway matches the path, and hugmesh-gateway
+ * GatewayRouteAccessFilter FORWARDS such a request to the upstream (it rejects only
+ * on DENY; GatewayRouteAccessService.decide() returns NO_RULE for an ungoverned
+ * path). The upstream's own SecurityConfig then decides. Spelling it `refused` would
+ * hide exactly the surfaces the route-access table forgot (hugmesh-generator#574).
+ */
+export type Outcome = 'admitted' | 'refused' | 'ungoverned';
+
+/** Every legal outcome, in the order the docs list them. The step validates against this. */
+export const OUTCOMES: readonly Outcome[] = ['admitted', 'refused', 'ungoverned'];
+
+/** The `pattern` cell written for an `ungoverned` decision (no url_pattern matched). */
+export const NO_PATTERN = '(none — ungoverned, the gateway forwards)';
 
 export interface Decision {
   outcome: Outcome;
@@ -137,9 +151,12 @@ export interface Decision {
 }
 
 /**
- * Replay one request against the committed seed. DEFAULT-DENY: a path no
- * pattern matches is refused, and a pattern whose only rows are `allow=false`
- * (the governed-but-ungranted `/bff/internal/**` shape) is refused too.
+ * Replay one request against the committed seed. The TABLE is default-deny for a
+ * GOVERNED path: a pattern whose rows grant none of the principal's roles is
+ * refused, and so is one whose only rows are `allow=false` (the
+ * governed-but-ungranted `/bff/internal/**` shape). A path NO pattern matches is
+ * `ungoverned`: the gateway forwards it (NO_RULE) and the upstream decides, the
+ * same answer specs/rbac-route-access.ts `decideAgainst()` gives.
  * 'PUBLIC' is the seed's spelling of the anonymous floor.
  */
 export function seedDecision(gateway: GatewayName, target: string, roles: readonly string[]): Decision {
@@ -154,8 +171,9 @@ export function seedDecision(gateway: GatewayName, target: string, roles: readon
   }
   if (best < 0) {
     return {
-      outcome: 'refused', pattern: null, grantedRoles: [],
-      why: `no ${gateway} url_pattern in ${ROUTE_ACCESS_SQL} matches ${target}; the gateway is default-deny`,
+      outcome: 'ungoverned', pattern: null, grantedRoles: [],
+      why: `no ${gateway} url_pattern in ${ROUTE_ACCESS_SQL} matches ${target}; the gateway `
+        + `forwards an ungoverned path (NO_RULE) and the upstream's own security decides`,
     };
   }
   const pattern = winners[0].pattern;
@@ -556,6 +574,14 @@ export const FUNCTIONS: ServiceFunction[] = [
   { id: 'login.provision', service: 'login', name: 'provision device keys',
     gateway: FE, probePath: '/bff/provision/keys', evidence: 'derived',
     source: "route-access seed row ('hugmesh-fe-gateway','/bff/provision/**','ROLE_USER')" },
+  // UNGOVERNED on purpose (#574): the fe gateway routes POST /bff/sessionOut to user-bff
+  // (specs/cluster/apps/20-gateway-fe.yaml, path /bff/sessionOut; the compose fe table's
+  // user-bff Path list) but NO fe url_pattern in the seed matches it, so the route-access
+  // filter forwards it (NO_RULE) and user-bff's own security decides. This row pins that
+  // posture: a later fe row for it, or an oracle that spells NO_RULE as refused, turns red.
+  { id: 'login.sign-out', service: 'login', name: 'sign out',
+    gateway: FE, probePath: '/bff/sessionOut', evidence: 'derived',
+    source: "fe route path /bff/sessionOut (specs/cluster/apps/20-gateway-fe.yaml; tests/stack/gateway-routes/fe/application-routes.yml user-bff Path list) with NO matching ('hugmesh-fe-gateway', …) url_pattern in the route-access seed: ungoverned, forwarded (#549, #574)" },
   // The two invite-gated social registration legs. NOTE what the matrix will say
   // about them and why it is correct as a CONTRACT statement: the seed carries no
   // PUBLIC row under /bff/register/**, so a caller presenting no Casdoor role —

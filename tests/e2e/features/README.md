@@ -287,9 +287,12 @@ hide which of the two is one line away.
    not (comments are stripped before counting).
 2. **pins the gate three ways** — the role and pattern written in the feature
    file, the catalogue's copy, and the committed route-access seed must all three
-   agree. The seed leg is the one that bites: the gateway is default-deny, so a
-   function whose surface has no row is a 403 for everyone however correct the UI
-   guard above it looks.
+   agree. The seed leg is the one that bites. The TABLE is default-deny for a
+   governed pattern: a row that grants none of a persona's roles is a 403 for
+   them however correct the UI guard above it looks. An UNGOVERNED path (no
+   pattern of that gateway matches at all) is the opposite case: the gateway
+   forwards it (NO_RULE) and only the upstream's own security decides, so a
+   function whose surface has no row is open as far as this layer goes.
 3. **derives the access matrix** — the persona sets are computed by walking BOTH
    rosters (`specs/rbac-roles.ts` and `tests/e2e-extra-personas.sh`) and asking
    who holds a role the seed grants there. Seed one more persona and the computed
@@ -554,13 +557,21 @@ guard goes red naming exactly what has no scenario.
 
 ### 6a. Where the expected outcome comes from — and why it is not circular
 
-Each cell's `admitted` / `refused` is computed by replaying the function's probe
+Each cell's `admitted` / `refused` / `ungoverned` is computed by replaying the function's probe
 path against the **committed** gateway route-access seed
 (`specs/cluster/manifests/route-access/initdb/20-schema.sql`, 150 rows, the
 artefact the gateways are built from), using the most-specific-pattern-wins model
 `specs/rbac-route-access.ts` documents. It is **not** read off
 `ServiceDef.accessRole` — that would make the matrix assert one field of one
 catalogue against another field of the same catalogue.
+
+The three outcomes are not a scale. `refused` means a pattern governs the path
+and grants none of the persona's roles (or carries only `allow=false` rows).
+`ungoverned` means NO pattern of that gateway matches: hugmesh-gateway's
+`GatewayRouteAccessFilter` forwards such a request (`NO_RULE`) and the upstream's
+own security decides, exactly as `specs/rbac-route-access.ts` `decideAgainst()`
+models it. "Reachable by nobody" and "not governed by this layer" are opposite
+postures, so the matrix never spells the second as the first (#574).
 
 The computed value is then **written into the .feature as a literal** at emit
 time, and the step **recomputes it at run time** and compares. The literal is the

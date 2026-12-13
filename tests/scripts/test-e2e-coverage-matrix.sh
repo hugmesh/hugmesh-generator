@@ -13,7 +13,7 @@
 #   C. every SERVICE in SERVICES has scenarios that actually generate;
 #   D. every FUNCTION in the catalogue has scenarios that actually generate;
 #   E. every PERSONA x SERVICE pair carries an expected-OUTCOME assertion
-#      (admitted | refused), not merely a page-loaded assertion;
+#      (admitted | refused | ungoverned), not merely a page-loaded assertion;
 #   F. the reverse direction — no generated scenario names a persona, service or
 #      function the catalogues no longer carry.
 #
@@ -356,7 +356,7 @@ seen_roles, seen_services, seen_funcs = set(), set(), set()
 seen_cells, seen_pairs = set(), set()
 # Emitted outline titles read:
 #   <role> is <outcome> at <function> @role:<role> @service:<svc> @layer:… @coverage-matrix
-cell_re = re.compile(r'\bis (admitted|refused) at (\S+) @role:(\S+) @service:(\S+)')
+cell_re = re.compile(r'\bis (admitted|refused|ungoverned) at (\S+) @role:(\S+) @service:(\S+)')
 for line in titles:
     for m in re.finditer(r'@role:([^\s]+)', line):
         seen_roles.add(m.group(1))

@@ -22,8 +22,8 @@
 # catalogue records, and still carries the derived/asserted label a reader uses
 # to tell a measurement from a judgement call.
 #
-# WHY THE 'unreachable' LIST IS AN ASSERTION AND NOT A COMMENT. 13 of the
-# 72 catalogued functions can be reached by NO seeded persona at all. Most of
+# WHY THE 'unreachable' LIST IS AN ASSERTION AND NOT A COMMENT. 14 of the
+# 73 catalogued functions can be reached by NO seeded persona at all. Most of
 # those are a real gap rather than a bug in this file: no seeding lane grants
 # ROLE_WIKI, ROLE_OWNCAST, ROLE_TUBE, ROLE_FORUM_MOD or the ROLE_GAMES_SERVICES_*
 # pair, so three whole services and two consoles are gated behind roles that
@@ -103,6 +103,7 @@ Feature: The function catalogue the coverage matrix is computed from
       | login.native-sign-in            | login            | hugmesh-fe-gateway         | /bff/login                                                      | derived  |
       | login.register                  | login            | hugmesh-fe-gateway         | /bff/register/complete                                          | derived  |
       | login.provision                 | login            | hugmesh-fe-gateway         | /bff/provision/keys                                             | derived  |
+      | login.sign-out                  | login            | hugmesh-fe-gateway         | /bff/sessionOut                                                 | derived  |
       | login.register-google           | login            | hugmesh-fe-gateway         | /bff/register/google                                            | derived  |
       | login.register-discord          | login            | hugmesh-fe-gateway         | /bff/register/discord                                           | derived  |
       | admin.console                   | admin            | hugmesh-fe-gateway         | /admin/                                                         | derived  |
@@ -138,3 +139,4 @@ Feature: The function catalogue the coverage matrix is computed from
       | wiki.edit                | wiki    |
       | wiki.history             | wiki    |
       | gateway.internal-refused | gateway |
+      | login.sign-out           | login   |
