@@ -203,6 +203,9 @@ spec:
           - id: {{BRAND}}-user-bff-api-login-options
             uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /bff/login-options
+          - id: {{BRAND}}-user-bff-api-oauth
+            uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /bff/oauth/providers,/bff/oauth/google/start,/bff/oauth/google/callback,/bff/oauth/discord/start,/bff/oauth/discord/callback
           # CARVE-OUT: registration stage 2 is served by admin-bff, not user-bff.
           # It MUST sit above /bff/register/** or the subtree route sends the
           # stage-2 POST to a service that does not implement it (404), and no

@@ -467,6 +467,16 @@ spec:
           - id: hugmesh-user-bff-api-login-options
             uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/login-options
+          # GOOGLE / DISCORD SIGN-IN HAND-OFF -> user-bff (OAuthController,
+          # hugmesh-generator#1107 design constraint 6). The provider list, the redirect
+          # to the provider and the provider's return, all before a session exists.
+          # EXACT paths for the two providers user-bff knows (google, discord), never
+          # /bff/oauth/** or a * segment: a new provider is opened on purpose. user-bff
+          # answers 404 for a provider that is not configured, so a mesh with none
+          # configured stays dark. Same three layers as the paths above.
+          - id: hugmesh-user-bff-api-oauth
+            uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /bff/oauth/providers,/bff/oauth/google/start,/bff/oauth/google/callback,/bff/oauth/discord/start,/bff/oauth/discord/callback
           # REGISTRATION STAGE 2 LIVES ON admin-bff, NOT user-bff. AuthController
           # (admin-bff) owns POST /bff/register/complete — "Registration stage 2:
           # complete; releases service entitlement" — which calls store.markComplete

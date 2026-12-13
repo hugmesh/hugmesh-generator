@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 179 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 111, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
-// Pattern shapes: literal 27, prefix-glob 150, segment-glob 2
+// Rows: 184 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 116, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
+// Pattern shapes: literal 32, prefix-glob 150, segment-glob 2
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -158,6 +158,11 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/password-reset/request', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/password-reset/confirm', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/login-options', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/oauth/providers', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/oauth/google/start', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/oauth/google/callback', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/oauth/discord/start', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/oauth/discord/callback', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/register/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/provision/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/me/**', role: 'ROLE_USER', allow: true },
