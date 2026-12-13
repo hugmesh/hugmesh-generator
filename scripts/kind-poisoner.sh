@@ -96,7 +96,7 @@ cmd_up() {
   preflight
   local img node
   img="$(image_ref)"; [ -n "${img}" ] || die "could not read the worker image from ${MANIFEST}"
-  if ! kc get nodes -l hugmesh.net/compute=gpu -o name 2>/dev/null | grep -q .; then
+  if ! kc get nodes -l hugmesh.net/compute=gpu -o name 2>/dev/null | grep . >/dev/null; then
     node="$(kc get nodes -o name | head -1)"
     kc label "${node}" hugmesh.net/compute=gpu --overwrite >/dev/null
     log "labelled ${node} hugmesh.net/compute=gpu (scheduling hook; the worker still runs on CPU)"
@@ -114,7 +114,7 @@ cmd_up() {
     "MEDIA_POISONING_FALLBACK_MODE=${FALLBACK}" >/dev/null
   kc -n "${NS}" rollout status "deploy/${BFF_DEPLOY}" --timeout=300s >/dev/null || die "${BFF_DEPLOY} did not roll out"
   local h; h="$(capability)" || die "the worker does not answer /health"
-  printf '%s\n' "${h}" | grep -q '"available": *true' || die "the worker answers but is not available: ${h}"
+  printf '%s\n' "${h}" | grep '"available": *true' >/dev/null || die "the worker answers but is not available: ${h}"
   log "AI cloak up: ${h}"
 }
 
@@ -135,7 +135,7 @@ print(next((e.get("value","") for e in d["spec"]["template"]["spec"]["containers
   echo "user-bff MEDIA_POISONING_ENABLED=${flag}"
   h="$(capability)" || { echo "worker: not answering"; exit 1; }
   echo "worker: ${h}"
-  [ "${flag}" = true ] && printf '%s\n' "${h}" | grep -q '"available": *true'
+  [ "${flag}" = true ] && printf '%s\n' "${h}" | grep '"available": *true' >/dev/null
 }
 
 case "${1:-}" in
