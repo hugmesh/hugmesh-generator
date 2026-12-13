@@ -452,6 +452,115 @@ def web_tunnel_argv(dev, planned: PlannedDevice) -> list[str]:
             f"{dev.ssh_user}@{SSH_HOST}"]
 
 
+# ── what the front door answers, through the tunnel (#1180) ───────────────────────
+
+@dataclass(frozen=True)
+class FrontDoorProbe:
+    """One look at the gateway's :443 through the web tunnel's local port.
+
+    ``kind`` is one of:
+
+    * ``no-listener``: nothing accepts on the local port, so the tunnel is not up.
+    * ``nothing-behind``: the tunnel accepts, then the connection closes before TLS
+      starts. ssh -L accepts locally and closes when the guest refuses its own
+      :443, so this is "nothing listens on the gateway's :443 yet".
+    * ``tls-failed``: something on the gateway's :443 answered, but the TLS
+      handshake failed (``detail`` says how).
+    * ``http``: the gateway's web server answered; ``status`` is its HTTP status.
+    * ``no-answer``: TLS came up but no HTTP status line arrived in time.
+    """
+    kind: str
+    status: int = 0
+    detail: str = ""
+
+
+def probe_front_door(port: int, *, host: str = SSH_HOST, timeout: float = 5.0,
+                     wait: float = 10.0) -> FrontDoorProbe:
+    """HEAD / on ``https://<host>:<port>/`` through the web tunnel, unverified.
+
+    The certificate is not checked: the guest's ingress serves a self-signed one,
+    and the question here is only what is listening, not whom to trust. A refused
+    connection is retried for up to ``wait`` seconds, because ssh -L binds its local
+    port a moment after it starts.
+    """
+    import socket
+    import ssl
+    import time
+
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            raw = socket.create_connection((host, port), timeout=timeout)
+            break
+        except ConnectionRefusedError:
+            if time.monotonic() >= deadline:
+                return FrontDoorProbe("no-listener")
+            time.sleep(0.5)
+        except OSError as exc:
+            return FrontDoorProbe("no-listener", detail=str(exc))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # the gateway speaks TLS 1.2+; never offer the deprecated 1.0/1.1 handshakes
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        try:
+            tls = ctx.wrap_socket(raw, server_hostname=None)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                ssl.SSLEOFError, ssl.SSLZeroReturnError):
+            return FrontDoorProbe("nothing-behind")
+        except ssl.SSLError as exc:
+            return FrontDoorProbe("tls-failed", detail=exc.reason or str(exc))
+        except socket.timeout:
+            return FrontDoorProbe("no-answer", detail="no TLS answer in time")
+        except OSError as exc:
+            if not str(exc) or "EOF" in str(exc):
+                return FrontDoorProbe("nothing-behind")
+            return FrontDoorProbe("tls-failed", detail=str(exc))
+        with tls:
+            tls.sendall(f"HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close"
+                        "\r\n\r\n".encode("ascii"))
+            try:
+                line = tls.recv(256).split(b"\r\n", 1)[0].decode("latin-1")
+            except (socket.timeout, OSError):
+                return FrontDoorProbe("no-answer")
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith("HTTP/") and parts[1].isdigit():
+            return FrontDoorProbe("http", status=int(parts[1]))
+        return FrontDoorProbe("no-answer", detail=line[:80])
+    finally:
+        raw.close()
+
+
+def describe_front_door_probe(probe: FrontDoorProbe, port: int = 0) -> str:
+    """Plain words for the front-door note, from :func:`probe_front_door`. ``port`` is
+    the tunnel's local port, named in the 404 advice."""
+    if probe.kind == "no-listener":
+        return ("Nothing answers on the tunnel's local port: the tunnel did not come "
+                "up. Close it and press “Open web UI” again.")
+    if probe.kind == "nothing-behind":
+        return ("The tunnel is up, but nothing listens on the gateway's own :443 yet. "
+                "An emulated cluster can take many minutes to start its web UI, and "
+                "it never does while its nodes are not Ready (for example, when the "
+                "guests cannot pull images).")
+    if probe.kind == "tls-failed":
+        return (f"The gateway's :443 answered, but TLS failed ({probe.detail}). "
+                "Something other than the mesh's web server may hold that port.")
+    if probe.kind == "no-answer":
+        return ("The gateway's :443 accepted TLS but sent no HTTP answer in time. "
+                "Its web server may still be starting.")
+    if probe.status == 404:
+        where = f"https://<domain>:{port}/" if port else "https://<domain>:<port>/"
+        return ("The gateway answered 404 for 127.0.0.1. A domain-routed gateway "
+                "serves only its domains' own names, so this address alone does not "
+                "reach a login page. Map one of the mesh's domain names to 127.0.0.1 "
+                f"in your hosts file and open {where}, so the browser sends that name.")
+    if probe.status >= 500:
+        return (f"The gateway answered HTTP {probe.status}: its web server is up, "
+                "but the service behind it is not ready yet.")
+    return f"The gateway answered HTTP {probe.status}: its web UI is serving."
+
+
 # ── plan vs reality: per-section status ────────────────────────────────────────────
 
 def device_status(dev) -> tuple[str, str]:

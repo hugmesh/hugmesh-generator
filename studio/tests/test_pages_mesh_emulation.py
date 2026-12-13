@@ -345,6 +345,10 @@ def spawned(monkeypatch):
         return proc
 
     monkeypatch.setattr(page_mod.subprocess, "Popen", fake_popen)
+    # A faked tunnel has no port behind it: the front-door probe (#1180) reports
+    # nothing for it unless a test puts its own answer in.
+    monkeypatch.setattr(page_mod.mesh_emulation, "probe_front_door",
+                        lambda port, **kw: None)
     return calls
 
 
@@ -1326,6 +1330,75 @@ def test_the_front_door_note_never_calls_an_untunnelled_url_ready(
     assert "Open web UI" in after
 
 
+def _wait_for(qapp, pred, ms=5000):
+    import time
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        qapp.processEvents()
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_the_front_door_note_says_what_the_gateway_answered_through_the_tunnel(
+        wiz, registry, spawned, monkeypatch, qapp):
+    """#1180: with the tunnel open the note used to say only that the :443 MIGHT not
+    be serving. It now says what came back: here, nothing behind the tunnel yet."""
+    monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: None))
+    asked = []
+
+    def probe(port, **kw):
+        asked.append(port)
+        return me.FrontDoorProbe("nothing-behind")
+
+    monkeypatch.setattr(page_mod.mesh_emulation, "probe_front_door", probe)
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    port = page.plan.mesh.gateway.ui_port
+
+    page.web_btn.click()
+    assert "Checking what it answers" in page.web_note.text()
+    assert _wait_for(qapp, lambda: "nothing listens" in page.web_note.text()), \
+        page.web_note.text()
+    assert asked == [port]
+    note = page.web_note.text()
+    assert "through the open web tunnel" in note and "not Ready" in note
+    assert "Checking what it answers" not in note
+
+    page.tunnel_close_btn.click()
+    assert "nothing listens" not in page.web_note.text()
+    assert "Open web UI" in page.web_note.text()
+
+
+def test_an_answer_about_a_closed_tunnel_is_never_shown(
+        wiz, registry, spawned, monkeypatch, qapp):
+    """The probe runs off the GUI thread; an answer that arrives after its tunnel
+    closed (or was replaced by a new one) must not describe the tunnel now open."""
+    monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
+                        staticmethod(lambda url: None))
+    page = _page(wiz)
+    registry(_device("x86/frontend", port=22357))
+    page._refresh_reality()
+    page.web_btn.click()
+    label = page.plan.gateway_label
+    old_pid = spawned[-1].pid
+    page.tunnel_close_btn.click()
+    page.web_btn.click()
+    assert spawned[-1].pid != old_pid
+    page._front_door_probed(label, old_pid, "STALE ANSWER")
+    assert "STALE ANSWER" not in page.web_note.text()
+    assert "STALE ANSWER" not in page.log.toPlainText()
+    # and a stored answer is shown only for the tunnel it was about
+    page._front_door_probe = (label, old_pid, "STORED STALE ANSWER")
+    page._paint_web_note()
+    assert "STORED STALE ANSWER" not in page.web_note.text()
+    page._front_door_probed(label, spawned[-1].pid, "FRESH ANSWER")
+    assert "FRESH ANSWER" in page.web_note.text()
+
+
 def test_a_tunnel_that_died_on_its_own_is_not_described_as_open(
         wiz, registry, spawned, monkeypatch):
     monkeypatch.setattr(page_mod.QtGui.QDesktopServices, "openUrl",
@@ -2292,11 +2365,23 @@ def test_look_the_front_door_note_is_drawn_whole_in_every_tunnel_state(
             check("no-tunnel", "Open web UI")
             # Popen faked for the click ONLY: the real wizard runs its own
             # subprocesses, which a module-wide fake would break.
+            # The probe answers 404, the longest of its wordings (#1180), after the
+            # open-tunnel line has been looked at.
+            gate = threading.Event()
+
+            def probe(port, **kw):
+                gate.wait(30)
+                return me.FrontDoorProbe("http", status=404)
+
+            monkeypatch.setattr(page_mod.mesh_emulation, "probe_front_door", probe)
             with monkeypatch.context() as m:
                 m.setattr(page_mod.subprocess, "Popen",
                           lambda argv, **kw: _FakeProc(list(argv), kw))
                 page.web_btn.click()
             check("tunnel-open", "through the open web tunnel")
+            gate.set()
+            assert _wait_for(qapp, lambda: "domain-routed" in page.web_note.text())
+            check("probed-404", "domain-routed")
         finally:
             page._close_tunnels("look test")
             w.close()

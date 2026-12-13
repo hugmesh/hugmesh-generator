@@ -74,7 +74,7 @@ import shlex
 import subprocess
 import threading
 
-from ..qt import Qt, QtCore, QtGui, QtWidgets
+from ..qt import Qt, QtCore, QtGui, QtWidgets, Signal
 from .. import console
 from ..styles import MUTED, WARN
 from ...core import (emulation, emulation_save, mesh_emulation, platform_info,
@@ -365,6 +365,12 @@ class _Row:
         return self.saves[0] if self.saves else ""
 
 
+class _ProbeRelay(QtCore.QObject):
+    """Carries a front-door probe's answer from its thread to the GUI thread
+    (label, tunnel pid, sentence). A signal emitted off the GUI thread is queued."""
+    done = Signal(str, int, str)
+
+
 class MeshEmulationPage(QtWidgets.QWizardPage):
     def __init__(self, wiz):
         super().__init__()
@@ -400,6 +406,12 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
         #: because a tunnel outliving the device it points at is a port that answers
         #: and then hangs — see _close_tunnels for every place they are torn down.
         self._tunnels: dict[str, subprocess.Popen] = {}
+        #: What the gateway's :443 answered through the open tunnel (#1180):
+        #: (label, tunnel pid, sentence), or None before the first answer. Tied to
+        #: the pid so an answer about a tunnel that has since closed is never shown.
+        self._front_door_probe: tuple[str, int, str] | None = None
+        self._probe_relay = _ProbeRelay(self)
+        self._probe_relay.done.connect(self._front_door_probed)
         #: The label whose ``--qmp … status`` output is being read right now, so a
         #: status line is attributed to the row that asked for it.
         self._status_watch = ""
@@ -1685,10 +1697,18 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
         assert gw is not None
         proc = self._tunnels.get(gw.label)
         if proc is not None and proc.poll() is None:
+            probe = self._front_door_probe
+            pid = getattr(proc, "pid", 0)
+            if probe is not None and probe[0] == gw.label and probe[1] == pid:
+                self.web_note.setText(
+                    f"Front door: <tt>{url}</tt>, through the open web tunnel. "
+                    f"{html.escape(probe[2])}")
+                return
             self.web_note.setText(
                 f"Front door: <tt>{url}</tt>, through the open web tunnel. If the "
                 "page does not load, the gateway's own :443 is not serving yet — an "
-                "emulated cluster can take many minutes to bring its web UI up.")
+                "emulated cluster can take many minutes to bring its web UI up. "
+                "Checking what it answers…")
         else:
             self.web_note.setText(
                 f"Front door <tt>{url}</tt> answers only through a web tunnel — "
@@ -2551,6 +2571,7 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
                 return
             console.write(self.log, f"[mesh] web tunnel: {shlex.join(argv)}")
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+        self._start_front_door_probe(row)
         pid = getattr(self._tunnels.get(row.label), "pid", "?")
         decision = (f"Reusing the tunnel already open for <tt>{html.escape(row.label)}"
                     f"</tt> (pid {pid})." if reused else
@@ -2561,6 +2582,46 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
             f"the browser will warn once). Tunnel: "
             f"<tt>{html.escape(shlex.join(argv))}</tt>")
         self._sync_controls()
+
+    def _start_front_door_probe(self, row: _Row):
+        """Ask what the gateway's :443 answers through the tunnel, off the GUI thread
+        (#1180): the note then says whether a web server answered, nothing listens
+        behind the tunnel yet, or TLS failed, instead of leaving the operator to
+        guess from a browser that never loads."""
+        proc = self._tunnels.get(row.label)
+        if proc is None:
+            return
+        pid = getattr(proc, "pid", 0)
+        port = row.planned.ui_port
+        label = row.label
+        probe = mesh_emulation.probe_front_door
+        describe = mesh_emulation.describe_front_door_probe
+        relay = self._probe_relay
+        self._front_door_probe = None
+
+        def run():
+            try:
+                answer = probe(port)
+                text = describe(answer, port) if answer is not None else ""
+            except Exception as exc:                # noqa: BLE001 — a thread must not raise
+                text = f"Could not check what the gateway's :443 answers: {exc}"
+            if not text:
+                return
+            try:
+                relay.done.emit(label, pid, text)
+            except RuntimeError:                    # the page is gone
+                pass
+
+        threading.Thread(target=run, name=f"front-door-probe-{label}",
+                         daemon=True).start()
+
+    def _front_door_probed(self, label: str, pid: int, text: str):
+        proc = self._tunnels.get(label)
+        if proc is None or getattr(proc, "pid", 0) != pid or proc.poll() is not None:
+            return
+        self._front_door_probe = (label, pid, text)
+        console.write(self.log, f"[mesh] front door through the tunnel: {text}")
+        self._paint_web_note()
 
     def _close_tunnels(self, reason: str, labels: list[str] | None = None):
         """Terminate the tunnels this page opened, and say so in the log.
