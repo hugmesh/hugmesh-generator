@@ -120,6 +120,38 @@ export async function apiContext(baseUrl: string | undefined): Promise<APIReques
   });
 }
 
+/** slug -> installed, from the mesh's own public capability list (the service gate in
+ *  steps/world.ts). Fetched once per worker process; null = could not be read, or a
+ *  --via onion run (the gate then does nothing). */
+const capabilityCache = new Map<string, Promise<Map<string, boolean> | null>>();
+
+export function installedServices(baseURL: string | undefined): Promise<Map<string, boolean> | null> {
+  // Under --via onion (SNAP_PROXY) this unproxied read would reach the mesh around
+  // Tor, so it reads nothing and the service gate does nothing (as for apiContext).
+  if (process.env.SNAP_PROXY) return Promise.resolve(null);
+  const base = (baseURL ?? process.env.SNAP_BASE_URL ?? '').replace(/\/$/, '');
+  if (!base) return Promise.resolve(null);
+  let pending = capabilityCache.get(base);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const res = await fetch(`${base}/api/federation/capabilities`, {
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) return null;
+        const rows = (await res.json()) as Array<{ slug?: string; installed?: boolean }>;
+        if (!Array.isArray(rows)) return null;
+        return new Map(rows.filter((r) => typeof r.slug === 'string')
+          .map((r) => [r.slug as string, r.installed === true] as [string, boolean]));
+      } catch {
+        return null;
+      }
+    })();
+    capabilityCache.set(base, pending);
+  }
+  return pending;
+}
+
 // ── the Tor front door (make stack-up TOR=1; run.sh --via onion) ─────────────
 /**
  * Where `tests/e2e/run.sh --via onion` pointed this run: the docker stack's v3

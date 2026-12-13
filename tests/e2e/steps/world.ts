@@ -50,6 +50,7 @@ import {
   slug, runDir, clearPending, drainPending, writeStepEvidence, appendManifest,
   materializeManifest, transcriptText, StepMeta, CliTranscript,
 } from './evidence';
+import { installedServices } from '../specs/helpers';
 
 /** Per-scenario scratchpad. Cleared in Before, so nothing leaks between runs. */
 export class World {
@@ -185,7 +186,7 @@ async function renderTranscriptPng(
   }
 }
 
-Before(async ({ dimensions, $testInfo }) => {
+Before(async ({ dimensions, $testInfo, $tags, baseURL }) => {
   stepOrdinal = 0;
   // Nothing a previous scenario collected may bleed into this one's first step.
   clearPending();
@@ -251,6 +252,30 @@ Before(async ({ dimensions, $testInfo }) => {
         + "hugmesh.net does not resolve on this host. Set SNAP_HOST_RESOLVER="
         + "'MAP hugmesh.net 127.0.0.1, MAP *.hugmesh.net 127.0.0.1' "
         + '(this is what `make kind-e2e` sets).',
+      );
+    }
+  }
+
+  // ── SERVICE GATE ───────────────────────────────────────────────────
+  // A scenario about a service THIS mesh never installed (the operator's plan leaves it
+  // out: GET /api/federation/capabilities lists it installed=false) cannot pass or fail
+  // meaningfully — it would be asserting a wall in front of a service that is not there.
+  // Skip it WITH THE NAMED REASON. Only an explicit installed=false skips: a slug the list
+  // does not carry, or a list that cannot be read, runs the scenario as before, so a broken
+  // capability endpoint can never turn real failures into skips.
+  // A @via:onion scenario proves "reached over Tor", and this read goes to the mesh
+  // without the proxy, so those scenarios do not run the gate at all (T15 in
+  // tests/stack/tor_flip_wiring.py); installedServices() also stands down under
+  // SNAP_PROXY.
+  const viaOnion = $tags.some((t) => t === '@via:onion' || t.startsWith('@via:onion-'));
+  if (dimensions.service && !viaOnion) {
+    const installed = await installedServices(baseURL);
+    if (installed && installed.get(dimensions.service) === false) {
+      $testInfo.skip(
+        true,
+        `@service:${dimensions.service} is not installed on this mesh `
+        + '(GET /api/federation/capabilities reports installed=false); the brand plan did '
+        + 'not select it.',
       );
     }
   }
