@@ -22,7 +22,7 @@
 // made. See the unit report.
 
 import { expect, request as playwrightRequest } from '@playwright/test';
-import type { APIRequestContext, APIResponse } from '@playwright/test';
+import type { APIRequestContext, APIResponse, Locator, Page } from '@playwright/test';
 import { Given, When, Then, After, requireDimension, substep } from './world';
 import { persona, personaSource } from './dimensions';
 import { CliTranscript } from './evidence';
@@ -470,11 +470,19 @@ Then('the element with test id {string} contains the text {string}',
 // 4. CONSOLE ACCESS MATRIX (spec 33, live UI)
 // ═════════════════════════════════════════════════════════════════════════════
 
+/** A console's entry as the shell renders it: a menubar link (`nav-<x>`) on every route
+ *  EXCEPT the signed-in home, where the same entries are service cards
+ *  (`home-card-nav-<x>`) — and the home is where every sign-in lands. Resolves whichever
+ *  form is on screen, like helpers.matrixEntry does for Matrix. */
+function consoleEntry(page: Page, navTestId: string): Locator {
+  return page.getByTestId(`home-card-${navTestId}`).or(page.getByTestId(navTestId));
+}
+
 Then('the {string} console is listed in the menubar', async ({ page, dimensions }, name: string) => {
   const c = consoleDef(name);
   const who = dimensions.role ?? 'this persona';
   await expect(
-    page.getByTestId(c.navTestId),
+    consoleEntry(page, c.navTestId),
     `${who} holds the role, so ${c.route} must be LISTED — a console reachable only by `
     + 'typing the URL is one the operator cannot find',
   ).toBeVisible();
@@ -484,7 +492,7 @@ Then('the {string} console is not listed in the menubar', async ({ page, dimensi
   const c = consoleDef(name);
   const who = dimensions.role ?? 'this persona';
   await expect(
-    page.getByTestId(c.navTestId),
+    consoleEntry(page, c.navTestId),
     `${who} lacks the role, so ${c.route} must NOT be listed`,
   ).toHaveCount(0);
 });
@@ -493,7 +501,7 @@ When('I follow the {string} console entry in the menubar', async ({ page, world 
   const c = consoleDef(name);
   // NOT waitForLoadState('networkidle'): this shell holds a live SSE channel open,
   // so the network is NEVER idle and that wait burns the whole test timeout.
-  await page.getByTestId(c.navTestId).click();
+  await consoleEntry(page, c.navTestId).click();
   await page.waitForURL(new RegExp(`${c.route}(/|$)`), { timeout: 20_000 });
   world.set('console', name);
 });

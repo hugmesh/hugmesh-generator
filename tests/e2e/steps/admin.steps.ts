@@ -105,10 +105,12 @@ Then('the cluster seed ships no row whose url_pattern is exactly {string}',
 
 When('the API client POSTs a route rule with url_pattern {string} for role {string} at gateway {string}',
   async ({ world }, urlPattern: string, role: string, gateway: string) => {
-    // RouteRuleRequest's JSON names are its record components (no @JsonProperty):
-    // gateway / urlPattern / role / casdoorUser / allow / mfaRequired.
+    // RouteRuleRequest names the wire field url_pattern (@JsonProperty); the other
+    // components keep their record names: gateway / role / casdoorUser / allow / mfaRequired.
+    // Sending urlPattern is answered "url_pattern is required", which hides the refusal
+    // this step exists to read.
     const r = await api(world).post('/bff/admin/route-access', {
-      data: { gateway, urlPattern, role, allow: true },
+      data: { gateway, url_pattern: urlPattern, role, allow: true },
     });
     await record(world, `POST /bff/admin/route-access {gateway:'${gateway}', urlPattern:'${urlPattern}', role:'${role}'}`, r);
   });
@@ -144,8 +146,12 @@ Then('the refusal came from the BFF, not the gateway', async ({ world }) => {
 const KIND_ADMIN_BFF_DIR = path.join(REPO_ROOT, 'specs', 'cluster', 'manifests', 'admin-bff-api');
 const COMPOSE_STACK = path.join(REPO_ROOT, 'tests', 'stack', 'compose.local.yaml');
 /** Spring relaxed binding of `app.phone-lock.<leg>.enabled` as an env var, plus
- *  the property spelling itself (a ConfigMap/application.yml override). */
-const PHONE_LOCK_FLAG = /APP_PHONE[_-]?LOCK_|app\.phone-lock\./i;
+ *  the property spelling itself (a ConfigMap/application.yml override). ONLY the
+ *  enable flag: PhoneLockConfig turns a leg on through `.enabled=true` alone, so a
+ *  leg's base URL (APP_PHONELOCK_HEADWIND_BASEURL, ...) is wiring that leaves the
+ *  leg dark, and flagging it made the kind manifest's resolvable Service URLs fail
+ *  a check about something else. */
+const PHONE_LOCK_FLAG = /APP_PHONE[_-]?LOCK_\w*ENABLED|app\.phone-lock\.[\w-]+\.enabled/i;
 
 function nonCommentLines(file: string): string[] {
   return fs.readFileSync(file, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l));
