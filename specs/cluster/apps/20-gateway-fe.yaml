@@ -458,6 +458,15 @@ spec:
           - id: hugmesh-user-bff-api-password-reset-confirm
             uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/password-reset/confirm
+          # SIGN-IN OPTIONS -> user-bff (LoginOptionsController, hugmesh-user-bff-api#87).
+          # The login page reads which providers this mesh offers BEFORE anyone has a
+          # session, so it is anonymous like /bff/login. EXACT path, more specific than
+          # the /bff/** admin-bff catch-all below. Same three layers as the reset paths:
+          # this route, a PUBLIC row in route-access 20-schema.sql, and the path in
+          # hugmesh-gateway SecurityConfig.PUBLIC_PATHS.
+          - id: hugmesh-user-bff-api-login-options
+            uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /bff/login-options
           # REGISTRATION STAGE 2 LIVES ON admin-bff, NOT user-bff. AuthController
           # (admin-bff) owns POST /bff/register/complete — "Registration stage 2:
           # complete; releases service entitlement" — which calls store.markComplete

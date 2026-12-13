@@ -701,6 +701,12 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- tests/stack/gateway-routes/fe/application-routes.yml predicate list).
   ('hugmesh-fe-gateway',  '/bff/password-reset/request', 'PUBLIC',   true),  -- forgot-password: request a mailed code (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/password-reset/confirm', 'PUBLIC',   true),  -- forgot-password: redeem the code (UNAUTHENTICATED)
+  -- SIGN-IN OPTIONS (UNAUTHENTICATED). user-bff's GET /bff/login-options
+  -- (hugmesh-user-bff-api#87) lists the providers the login page offers; the visitor
+  -- has no session yet, the same chicken-and-egg as /bff/login. EXACT path, and the
+  -- same three layers must agree: the fe ROUTE, this row, and hugmesh-gateway
+  -- SecurityConfig.PUBLIC_PATHS.
+  ('hugmesh-fe-gateway',  '/bff/login-options',    'PUBLIC',         true),  -- login page: enabled sign-in providers (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/register/**',      'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/provision/**',     'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/me/**',            'ROLE_USER',      true),

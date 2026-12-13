@@ -200,6 +200,9 @@ spec:
           - id: {{BRAND}}-user-bff-api-password-reset-confirm
             uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /bff/password-reset/confirm
+          - id: {{BRAND}}-user-bff-api-login-options
+            uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /bff/login-options
           # CARVE-OUT: registration stage 2 is served by admin-bff, not user-bff.
           # It MUST sit above /bff/register/** or the subtree route sends the
           # stage-2 POST to a service that does not implement it (404), and no
