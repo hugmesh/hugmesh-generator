@@ -1101,6 +1101,11 @@ jobs:
           # test-gateway-vanity-domains.sh (hugmesh-generator#582) is here for helm:
           # it renders the fe-gateway chart with `vanityDomains[i]` parameters exactly
           # as ArgoCD does, and FAILS (never skips) without helm.
+          # test-fe-bff-route-lane-parity.sh (hugmesh-generator#594) ALSO runs here, for
+          # kubectl: the debian job runs only its patch scan (no kubectl there), and
+          # this job adds layer (b), the kustomize-RENDERED admin-bff/mod-bff
+          # Deployments plus the six render controls. FE_BFF_PARITY_REQUIRE_RENDER=1
+          # (set on the run step below) makes a missing kubectl a FAIL, not a NOTE.
           missing=""
           for b in bash jq openssl python3 git helm kubectl checkpolicy make curl awk; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
           [ -z "$missing" ] || { echo "::error::preflight: missing$missing — suites would silently skip"; exit 1; }
@@ -1108,6 +1113,8 @@ jobs:
           echo "preflight ok"
       - name: run suites
         shell: bash
+        env:
+          FE_BFF_PARITY_REQUIRE_RENDER: "1"
         run: |
           SUITES="
             tests/scripts/test-selinux-policy-install.sh
@@ -1121,6 +1128,7 @@ jobs:
             tests/scripts/test-optional-netpol-autosync.sh
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
+            tests/scripts/test-fe-bff-route-lane-parity.sh
           "
           rc=0; failed=""; ran=0
           for t in $SUITES; do
