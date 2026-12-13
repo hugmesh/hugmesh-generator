@@ -285,6 +285,7 @@ LOCAL_ADMIN=false       # --local-admin : the local login account is an administ
 # just --role desktop.
 ENCRYPT_ROOT=false      # --encrypt-root : LUKS2-encrypt the root (bake-time)
 LUKS_PASS=""            # --luks-pass PASS : plaintext; used directly by cryptsetup at
+LUKS_PASS_FILE=""      # --luks-pass-file FILE : the same passphrase read from a file (keeps it off argv)
                         # bake time. Omit it and a random passphrase is generated and
                         # printed ONCE at the end of the build (first-boot-changeable
                         # via `cryptsetup luksChangeKey` — there is no first-boot mint
@@ -580,6 +581,7 @@ while [[ $# -gt 0 ]]; do
         --local-admin)        LOCAL_ADMIN=true; shift ;;
         --encrypt-root)       ENCRYPT_ROOT=true;          shift   ;;
         --luks-pass|--root-unlock-pass) LUKS_PASS="$2";   shift 2 ;;
+        --luks-pass-file|--root-unlock-pass-file) LUKS_PASS_FILE="$2"; case "$2" in /*) ;; *) LUKS_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
         # DEPRECATED no-ops (fleet posture): no password is baked into images.
         --user-password)      warn "--user-password is ignored: no password is baked into the image (random first-boot fallback + KEYS provisioning)"; shift 2 ;;
         --root-password)      warn "--root-password is ignored: root is locked on keyless boot; set root via the KEYS USB users.json hash"; shift 2 ;;
@@ -836,6 +838,13 @@ fi
 if [ -n "${LOCAL_PASS_FILE}" ]; then
     LOCAL_USER_PASS="$(ph_read_pass_file "${LOCAL_PASS_FILE}")" \
         || { err "--local-pass-file ${LOCAL_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
+fi
+# --luks-pass-file: the unattended LUKS passphrase arrives the same way (Studio/TUI),
+# never on argv, where /proc/<pid>/cmdline and `docker inspect` show it for the
+# whole build. The file itself is the caller's to remove.
+if [ -n "${LUKS_PASS_FILE}" ]; then
+    LUKS_PASS="$(ph_read_pass_file "${LUKS_PASS_FILE}")" \
+        || { err "--luks-pass-file ${LUKS_PASS_FILE}: missing, unreadable or larger than 4096 bytes"; exit 1; }
 fi
 LOCAL_PASSHASH=""
 if ${STANDALONE} || [ -n "${LOCAL_USER}" ] || [ -n "${LOCAL_USER_PASS}" ]; then
