@@ -214,6 +214,53 @@ class GoLiveDriver:
         # for the dev Studio we prefer a repo-local dir unless GL_OUT_DIR is set.
         return os.environ.get("GL_OUT_DIR") or os.path.join(self.generator_dir, "out", "go-live")
 
+    @property
+    def default_keys_dir(self) -> str:
+        """Where a LOCAL plan stores a provider token when the Inputs step names no
+        Keys folder. "" = the driver's own default (/etc/hugmesh/keys), which is right
+        only on a HugMesh node run as root. Anywhere else that folder cannot be written
+        (and nothing on this host reads it), and the driver only WARNS when it cannot
+        store the token, so the plan used to finish "OK" with the token dropped. There
+        the token goes to a private folder of the Studio's (0700), which the plan's
+        token-drop instructions then name."""
+        if self.remote:
+            return ""
+        if self.is_root and not golive_target.local_node_refusal():
+            return ""
+        from .state_paths import state_dir
+        return os.path.join(state_dir(), "go-live-keys")
+
+    def plan_options(self, opts: GoLiveOptions) -> GoLiveOptions:
+        """``opts`` as a LOCAL plan runs them: the Keys folder defaulted
+        (:attr:`default_keys_dir`) when a token is handed over and no folder was given
+        (a plan with no token stores nothing, and its argv stays as it was)."""
+        if (self.remote or opts.keys_dir or not opts.token_file
+                or not self.default_keys_dir):
+            return opts
+        return dataclasses.replace(opts, keys_dir=self.default_keys_dir)
+
+    def keys_dir_problem(self, opts: GoLiveOptions, has_secret: bool = False) -> str:
+        """Why a LOCAL plan could not store the token it is given ("" = it can, or no
+        token is stored). Said before the run: the driver only warns."""
+        if self.remote or not (has_secret or opts.token_file):
+            return ""
+        p = self.provider(opts.provider) if opts.provider else None
+        if p is None or not p.offers("token"):
+            return ""
+        path = opts.keys_dir or self.default_keys_dir or os.path.join(
+            os.environ.get("GL_ETC_HUGMESH", "/etc/hugmesh"), "keys")
+        probe = path
+        while probe and not os.path.exists(probe):
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                break
+            probe = parent
+        if probe and os.path.isdir(probe) and os.access(probe, os.W_OK | os.X_OK):
+            return ""
+        return (f"The token would be stored in {path}, which this user cannot write, "
+                "so the plan would finish without it. Pick a Keys folder you own on "
+                "the Inputs step.")
+
     def _driver_env(self) -> dict[str, str]:
         """Environment for every driver invocation: point GL_PROVIDERS_LIB at the
         in-repo registry (so the dev Studio finds it without the /usr/lib bake),
@@ -405,6 +452,8 @@ class GoLiveDriver:
                 self.target, subcommand,
                 opts if include_token_file else
                 dataclasses.replace(opts, token_file=""))
+        if subcommand == "plan":
+            opts = self.plan_options(opts)
         return ["bash", f"./{DRIVER_REL}", subcommand,
                 *opts.to_cli_args(include_token_file=include_token_file)]
 
@@ -439,6 +488,15 @@ class GoLiveDriver:
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, bufsize=1, **proc_text.TEXT_IO)
             return self._stream(on_line)
+        if subcommand == "plan":
+            keys = self.plan_options(opts).keys_dir
+            if keys and keys == self.default_keys_dir:
+                try:
+                    os.makedirs(keys, mode=0o700, exist_ok=True)
+                except OSError as e:
+                    if on_line:
+                        on_line(f"!! cannot make the Keys folder {keys}: {e}")
+                    return 2
         self._proc = subprocess.Popen(
             self.command(subcommand, opts), cwd=self.generator_dir,
             env=self._driver_env(), stdout=subprocess.PIPE,
@@ -655,6 +713,9 @@ class GoLiveDriver:
             if p.needs("token") and not (opts.token_file or has_secret):
                 problems.append(f"Provider '{p.id}' needs a token — paste it in the "
                                 "masked field or point at a token file.")
+            why = self.keys_dir_problem(opts, has_secret)
+            if why:
+                problems.append(why)
             if p.needs("subdomain"):
                 if not opts.ddns_subdomain:
                     problems.append(f"Provider '{p.id}' needs a DDNS subdomain label.")
