@@ -61,3 +61,9 @@ CONFIG_BT_RTL
 CONFIG_BT_QCA
 CONFIG_BT_BCM
 CONFIG_USB_VIDEO_CLASS
+# MediaTek mt76: the core and the USB layer both declare the dev_reg_evt tracepoint
+# class, so with both built in the BTF link fails (desktop.config explains). Every mt76
+# driver stays a module so neither mt76.ko nor mt76-usb.ko can be pulled into vmlinux.
+CONFIG_MT76x0E
+CONFIG_MT76x2E
+CONFIG_MT76x2U
