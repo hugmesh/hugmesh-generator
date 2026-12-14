@@ -40,7 +40,8 @@ def test_live_state_names_the_public_urls(tmp_path):
            "domains: shop.example www.shop.example\n", seen))
     assert st.live is True
     assert st.urls == ("https://shop.example", "https://www.shop.example")
-    assert "LIVE" in st.headline() and "https://shop.example" in st.headline()
+    assert st.headline() == ("Public: LIVE through a Cloudflare tunnel at "
+                             "https://shop.example, https://www.shop.example.")
     argv, kw = seen[0]
     assert argv == ["bash", "scripts/kind-tunnel.sh", "status"]
     assert kw["env"]["TUNNEL_LANE"] == "stack" and kw["env"]["PUBLIC_HTTPS_PORT"] == "8499"
@@ -90,7 +91,7 @@ def test_up_carries_the_domains_and_the_operators_statement(tmp_path):
 
 @pytest.fixture(scope="session")
 def qapp():
-    from PySide6 import QtWidgets
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")  # the plain pytest job has no Qt
     return (QtWidgets.QApplication.instance()
             or QtWidgets.QApplication(["hugmesh-studio-docker-golive-tests"]))
 
@@ -179,9 +180,9 @@ def test_a_running_live_mesh_names_its_urls_and_onion(lm_page, monkeypatch):
     lm_page._running = False
     lm_page._on_mesh_state(True, "up")
     lm_page.settle()
-    text = lm_page._public_label.text()
-    assert "LIVE" in text and "https://shop.example" in text
-    assert "Tor: http://abcdefghij.onion:8080" in text
+    assert lm_page._public_label.text().splitlines() == [
+        "Public: LIVE through a Cloudflare tunnel at https://shop.example.",
+        "Tor: http://abcdefghij.onion:8080 (open it in Tor Browser)."]
     assert lm_page.go_live_btn.isEnabled() and lm_page.go_live_btn.text() == "Change names…"
     assert not lm_page.offline_btn.isHidden()
 

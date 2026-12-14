@@ -160,7 +160,7 @@ from ...tui.localmesh import PUBLIC_NAME_HOME, sync_brand_session
 from ...tui.superbrand_step import CREATE_KEY, MeshWrites, session_for
 from ...core import e2e_environments
 from ._credentials_dialog import CredentialsDialog
-from ._docker_golive_dialog import DockerGoLiveDialog, StateWorker, TunnelWorker
+from ._docker_golive_dialog import DockerGoLiveDialog, StateWorker, TunnelWorker, keep
 from ...core import docker_golive
 from .domain_services import DomainServicesWidget
 from .domains import DomainsTableWidget, InternalDomainEntry
@@ -3777,7 +3777,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # Re-run the gates now that the answer is known.
         if not self._running:
             self._set_verbs_enabled(True)
-        self._probe_public()
+        # getattr: the macOS/Windows sentence tests drive this slot on a stand-in
+        probe_public = getattr(self, "_probe_public", None)
+        if callable(probe_public):
+            probe_public()
         # The front-door tooltip names the LIVE node's addresses, never a copy.
         try:
             self.open_web_btn.setToolTip(self._open_web_tooltip(self.boot._stack_node()))
@@ -5436,8 +5439,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             self._on_public_state(docker_golive.LiveState(
                 False, "The mesh is not running, so it is not public."))
             return
-        self._public_worker = StateWorker(self.generator_dir, self._public_https_port(),
-                                          parent=self)
+        self._public_worker = keep(StateWorker(self.generator_dir,
+                                               self._public_https_port()))
         self._public_worker.done.connect(self._on_public_state)
         self._public_worker.finished.connect(self._public_worker_gone)
         self._public_worker.start()
@@ -5490,7 +5493,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._public_label.setText(f"Public: {what}")
         self.go_live_btn.setEnabled(False)
         self.offline_btn.setEnabled(False)
-        self._tunnel_worker = TunnelWorker(self.generator_dir, argv, env, parent=self)
+        self._tunnel_worker = keep(TunnelWorker(self.generator_dir, argv, env))
         self._tunnel_worker.done.connect(self._tunnel_done)
         self._tunnel_worker.start()
 

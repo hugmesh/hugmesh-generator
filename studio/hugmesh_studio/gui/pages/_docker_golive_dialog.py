@@ -117,6 +117,34 @@ class DockerGoLiveDialog(QtWidgets.QDialog):
         self.accept()
 
 
+#: Workers in flight, held HERE rather than by the page: a page closed (or a test's
+#: page deleted) while `docker` still answers must not destroy a running QThread
+#: ("QThread: Destroyed while thread is still running" aborts the process). Each one
+#: leaves the set when it finishes; at exit the stragglers get a short wait.
+_IN_FLIGHT: set = set()
+
+
+def keep(worker: QtCore.QThread) -> QtCore.QThread:
+    finished = getattr(worker, "finished", None)
+    if finished is None:  # not a thread (a stand-in): nothing to outlive the page
+        return worker
+    _IN_FLIGHT.add(worker)
+    finished.connect(lambda w=worker: _IN_FLIGHT.discard(w))
+    return worker
+
+
+def _wait_all() -> None:  # pragma: no cover - interpreter exit
+    for w in list(_IN_FLIGHT):
+        try:
+            w.wait(5000)
+        except RuntimeError:
+            pass
+
+
+import atexit as _atexit  # noqa: E402
+_atexit.register(_wait_all)
+
+
 class TunnelWorker(QtCore.QThread):
     """Runs one tunnel command (up / down / status) off the UI thread."""
     done = QtCore.Signal(int, str)
