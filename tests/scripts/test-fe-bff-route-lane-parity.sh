@@ -75,6 +75,10 @@
 # network. kustomize/kubectl is OPTIONAL: with one on PATH the rendered
 # Deployment is asserted too; without one the run prints NOTE ... NOT RUN and
 # the patch scan stands alone. It never prints a PASS it did not earn.
+# FE_BFF_PARITY_REQUIRE_RENDER=1 turns that NOTE into a FAIL: the CI jobs that
+# install kubectl set it (shell-suites.yml `extras`, .gitlab-ci.yml
+# lint:fe-bff-route-lane-parity), so a runner that lost its kubectl cannot
+# quietly fall back to the scan alone (hugmesh-generator#594).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1009,7 +1013,13 @@ for label, (kdir, _deploy, _ctr) in KUSTOMIZE_LANES.items():
            f"file, and no opaque field is used ({kdir}/kustomization.yaml)")
 
 # Layer (b) on the live tree.
-if KCMD is None:
+REQUIRE_RENDER = os.environ.get("FE_BFF_PARITY_REQUIRE_RENDER", "") == "1"
+if KCMD is None and REQUIRE_RENDER:
+    bad("render assertion NOT RUN although FE_BFF_PARITY_REQUIRE_RENDER=1: neither "
+        "kustomize nor kubectl is on PATH. This job is meant to assert the "
+        "kustomize-RENDERED Deployment; install kubectl (or kustomize) here, or drop "
+        "the variable on a host that only runs the patch scan.")
+elif KCMD is None:
     print(f"  NOTE render assertion NOT RUN: neither kustomize nor kubectl is on PATH "
           f"(the python:3-slim CI jobs that run this suite have neither). The patch "
           f"scan above is the assertion that stands on this host; a host with either "

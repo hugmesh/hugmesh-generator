@@ -266,12 +266,17 @@ lint:client-connect-routes:
 # tests/stack/test-gateway-auth-flag-parity.sh because that guard needs the
 # gateway checkout; this one needs only the tree.
 # Offline, no cluster, no network.
+# kubectl is installed so the kustomize-RENDERED layer runs too, and
+# FE_BFF_PARITY_REQUIRE_RENDER=1 fails the job if it ever goes missing
+# (hugmesh-generator#594; same apk line as lint:coturn-optional-service).
 lint:fe-bff-route-lane-parity:
   stage: lint
-  image: python:3-slim
+  image: bash:5
   tags: [hugmesh-x86]
+  variables:
+    FE_BFF_PARITY_REQUIRE_RENDER: "1"
   before_script:
-    - pip install --quiet pyyaml
+    - apk add --no-cache kubectl python3 py3-yaml coreutils grep sed
   script:
     - bash tests/scripts/test-fe-bff-route-lane-parity.sh
 
