@@ -66,3 +66,20 @@ target set to the per-domain look door and sends every domain Ingress through it
 (exit 2) when a browser-looking request to the door is answered without the challenge. The shipped policy lets
 `/login`, `/bff/login` and the health paths through, so API sign-in keeps working. `make kind-anubis-down` undoes it.
 
+
+## The Docker mesh's tunnel (`make stack-tunnel`)
+
+The same script publishes a mesh started with `make stack-up` (the Studio's Docker route):
+`TUNNEL_LANE=stack` points cloudflared at the stack's TLS front door,
+`https://127.0.0.1:$(PUBLIC_HTTPS_PORT)` (8488 by default). Its settings are the `STACK_TUNNEL_*`
+twins of the ones above (state `tests/stack/.run/stack-tunnel/`, container
+`hugmesh-stack-cloudflared`, metrics port 20243), so the two lanes never share a container or token.
+
+It refuses, beyond the kind lane's refusals, while any Casdoor of this checkout still takes the factory
+admin login (`tests/stack/lan-bind-preflight.sh`; run `make stack-seed`). `STACK_TUNNEL_ACCESS_CONFIRMED=1`
+states that the mesh holds no test accounts with known passwords (a prod mesh) or that an access policy
+gates the names. `up` records the published names in the state dir; `make stack-tunnel-status` prints
+them, and `make stack-tunnel-down` stops the tunnel and forgets them (the token is kept).
+
+In the Studio, the Docker mesh page shows a **Public** line under the mesh state (live or not, at which
+names, and the .onion), with **Go live…** (names, token, statement) and **Take offline**.

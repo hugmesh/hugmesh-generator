@@ -1582,6 +1582,20 @@ kind-tunnel-down: ## stop the kind lane's tunnel container (the token file is KE
 kind-tunnel-status: ## is the kind lane's tunnel running AND connected to the Cloudflare edge? (non-zero when not)
 	bash scripts/kind-tunnel.sh status
 
+# stack-tunnel — the same Cloudflare-tunnel door for the DOCKER mesh (`make stack-up`, the Studio's
+# Docker route): cloudflared dials https://127.0.0.1:$(PUBLIC_HTTPS_PORT). Needs STACK_TUNNEL_DOMAINS,
+# STACK_TUNNEL_ACCESS_CONFIRMED=1 and a token file (STACK_TUNNEL_TOKEN_FILE, default
+# tests/stack/.run/stack-tunnel/tunnel-token), and refuses while a Casdoor still takes the factory admin
+# login (run make stack-seed). Notes: the header of scripts/kind-tunnel.sh (TUNNEL_LANE=stack).
+stack-tunnel: ## publish the Docker mesh's front door through a Cloudflare tunnel (STACK_TUNNEL_DOMAINS, STACK_TUNNEL_ACCESS_CONFIRMED=1, a token file)
+	TUNNEL_LANE=stack PUBLIC_HTTPS_PORT='$(PUBLIC_HTTPS_PORT)' bash scripts/kind-tunnel.sh up
+
+stack-tunnel-down: ## take the Docker mesh's tunnel down (the token file is KEPT)
+	TUNNEL_LANE=stack bash scripts/kind-tunnel.sh down
+
+stack-tunnel-status: ## is the Docker mesh's tunnel running AND connected, and which domains went live? (non-zero when not)
+	TUNNEL_LANE=stack PUBLIC_HTTPS_PORT='$(PUBLIC_HTTPS_PORT)' bash scripts/kind-tunnel.sh status
+
 kind-tunnel-check: ## offline: pin the kind tunnel's refusals, argv and secret handling (stubbed docker/curl; no cluster, no network)
 	bash tests/scripts/test-kind-tunnel.sh
 

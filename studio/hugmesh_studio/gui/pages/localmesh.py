@@ -160,6 +160,8 @@ from ...tui.localmesh import PUBLIC_NAME_HOME, sync_brand_session
 from ...tui.superbrand_step import CREATE_KEY, MeshWrites, session_for
 from ...core import e2e_environments
 from ._credentials_dialog import CredentialsDialog
+from ._docker_golive_dialog import DockerGoLiveDialog, StateWorker, TunnelWorker, keep
+from ...core import docker_golive
 from .domain_services import DomainServicesWidget
 from .domains import DomainsTableWidget, InternalDomainEntry
 from ._mesh_monitor_widget import (MeshDomainWorker, MeshMonitorProbe,
@@ -1963,6 +1965,34 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "compose project (not from anything this session did). Re-checked "
             "when you enter this page and after every verb finishes.")
         lay.addWidget(self._mesh_state_label)
+        # WENT LIVE? A Docker mesh's public door is its Cloudflare tunnel
+        # (core/docker_golive.py, `make stack-tunnel`): this line says whether it is
+        # up and connected, at which names, and the .onion beside them; the two
+        # buttons start and stop it from here.
+        pub = QtWidgets.QHBoxLayout()
+        self._public_label = QtWidgets.QLabel("Public: checking…")
+        self._public_label.setObjectName("localmesh_public_state")
+        self._public_label.setWordWrap(True)
+        self._public_label.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        pub.addWidget(self._public_label, 1)
+        self.go_live_btn = QtWidgets.QPushButton("Go live…")
+        self.go_live_btn.setObjectName("localmesh_go_live")
+        self.go_live_btn.setToolTip(
+            "Publish this running mesh at its domains through a Cloudflare tunnel "
+            "(make stack-tunnel). Asks for the names, the tunnel token and your "
+            "statement first; refuses while a Casdoor still has the factory admin.")
+        self.go_live_btn.clicked.connect(self._go_live)
+        pub.addWidget(self.go_live_btn)
+        self.offline_btn = QtWidgets.QPushButton("Take offline")
+        self.offline_btn.setObjectName("localmesh_take_offline")
+        self.offline_btn.setToolTip("Stop this mesh's tunnel (make stack-tunnel-down). "
+                                    "The mesh keeps running; the token is kept.")
+        self.offline_btn.clicked.connect(self._take_offline)
+        self.offline_btn.setVisible(False)
+        pub.addWidget(self.offline_btn)
+        lay.addLayout(pub)
+        self._public_state = None
 
         # ── SAVED MESHES (ask C) — ABOVE the Actions row on purpose: the operator
         # asked for the table to be in front of them when they try to generate a
@@ -3754,6 +3784,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # Re-run the gates now that the answer is known.
         if not self._running:
             self._set_verbs_enabled(True)
+        # getattr: the macOS/Windows sentence tests drive this slot on a stand-in
+        probe_public = getattr(self, "_probe_public", None)
+        if callable(probe_public):
+            probe_public()
         # The front-door tooltip names the LIVE node's addresses, never a copy.
         try:
             self.open_web_btn.setToolTip(self._open_web_tooltip(self.boot._stack_node()))
@@ -5387,6 +5421,103 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             generator_dir=self.generator_dir, cluster=cluster, username=uname,
             roles=roles, password=password, email=email, on_line=on_line)
         return outcome.ok, outcome.message, outcome.password, outcome.granted
+
+    # ── WENT LIVE (Docker mesh): the stack tunnel's state, Go live, Take offline ──
+    def _public_https_port(self):
+        try:
+            return int(self.boot._stack_node().public_https_port)
+        except Exception:                       # noqa: BLE001 - a stub node in a test
+            return None
+
+    def _public_domains(self) -> tuple[str, ...]:
+        """The names this mesh could publish: its own apex (prod) and every recorded
+        domain row, in that order."""
+        cfg = self.boot.cfg
+        names = [cfg.resolved_domain()] if cfg.is_prod() else []
+        names += [str(r.get("name") or "") for r in (cfg.domains or ())
+                  if isinstance(r, dict)]
+        return docker_golive.clean_domains(names)
+
+    def _probe_public(self) -> None:
+        if getattr(self, "_public_worker", None) is not None:
+            return
+        if not getattr(self, "_mesh_up", None):
+            # nothing to publish and nothing to ask docker: no thread for a stopped mesh
+            self._on_public_state(docker_golive.LiveState(
+                False, "The mesh is not running, so it is not public."))
+            return
+        self._public_worker = keep(StateWorker(self.generator_dir,
+                                               self._public_https_port()))
+        self._public_worker.done.connect(self._on_public_state)
+        self._public_worker.finished.connect(self._public_worker_gone)
+        self._public_worker.start()
+
+    def _public_worker_gone(self) -> None:
+        w = getattr(self, "_public_worker", None)
+        self._public_worker = None
+        if w is not None:
+            w.deleteLater()
+
+    def _on_public_state(self, st) -> None:
+        self._public_state = st
+        lines = [st.headline()]
+        try:
+            onion = self.boot._stack_node().onion_url()
+        except Exception:                       # noqa: BLE001
+            onion = ""
+        if onion:
+            lines.append(f"Tor: {onion} (open it in Tor Browser).")
+        self._public_label.setText("\n".join(lines))
+        live = bool(st.live)
+        self.offline_btn.setVisible(live or st.live is False and "not connected" in st.detail)
+        up = bool(getattr(self, "_mesh_up", None))
+        self.go_live_btn.setEnabled(up and not self._running)
+        self.go_live_btn.setText("Change names…" if live else "Go live…")
+        if not up:
+            self.go_live_btn.setToolTip("Start the mesh first: the tunnel publishes a "
+                                        "running mesh's front door.")
+
+    def _go_live(self) -> None:
+        dlg = DockerGoLiveDialog(self.generator_dir, self._public_domains(),
+                                 is_prod=self.boot.cfg.is_prod(), parent=self)
+        self._golive_dialog = dlg
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        argv, env = docker_golive.up_command(
+            self.generator_dir, dlg.chosen_domains(),
+            access_confirmed=dlg.statement.isChecked(),
+            https_port=self._public_https_port())
+        self._run_tunnel(argv, env, "Going live…")
+
+    def _take_offline(self) -> None:
+        argv, env = docker_golive.down_command(self.generator_dir,
+                                               https_port=self._public_https_port())
+        self._run_tunnel(argv, env, "Taking the mesh offline…")
+
+    def _run_tunnel(self, argv, env, what: str) -> None:
+        if getattr(self, "_tunnel_worker", None) is not None:
+            return
+        self._public_label.setText(f"Public: {what}")
+        self.go_live_btn.setEnabled(False)
+        self.offline_btn.setEnabled(False)
+        self._tunnel_worker = keep(TunnelWorker(self.generator_dir, argv, env))
+        self._tunnel_worker.done.connect(self._tunnel_done)
+        self._tunnel_worker.start()
+
+    def _tunnel_done(self, rc: int, out: str) -> None:
+        w, self._tunnel_worker = self._tunnel_worker, None
+        if w is not None:
+            w.wait(2000)
+            w.deleteLater()
+        self.offline_btn.setEnabled(True)
+        self._tunnel_last = (rc, out)
+        if rc != 0:
+            # the script's own words: each refusal names its fix
+            tail = [ln for ln in out.splitlines() if ln.strip()][-4:]
+            self._public_label.setText("Public: not changed.\n" + "\n".join(tail))
+            self.go_live_btn.setEnabled(bool(getattr(self, "_mesh_up", None)))
+            return
+        self._probe_public()
 
     def _copy_onion(self):
         """Copy the published .onion address to the clipboard. A normal browser
