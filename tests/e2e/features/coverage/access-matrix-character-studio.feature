@@ -26,9 +26,11 @@
 #   role     the persona handle, from the union of the three seeding rosters
 #   function the catalogued function id (steps/coverage-catalogue.ts FUNCTIONS)
 #   outcome  what the COMMITTED gateway_route_access seed decides for that
-#            persona's effective role-set — admitted | refused
+#            persona's effective role-set — admitted | refused | ungoverned
+#            (ungoverned: no url_pattern matches, so the gateway FORWARDS the
+#            request and the upstream's own security decides; it is not a refusal)
 #   pattern  the url_pattern that won the most-specific match, or
-#            "(none — default deny)" when the seed governs no pattern at all
+#            "(none — ungoverned, the gateway forwards)" when the seed governs no pattern at all
 #   source   which seeding lanes create this persona. The three rosters DISAGREE;
 #            the disagreement is shown here rather than resolved behind the scenes.
 @layer:gateway @service:character-studio @coverage-matrix
