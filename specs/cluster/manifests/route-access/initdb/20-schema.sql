@@ -701,6 +701,22 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- tests/stack/gateway-routes/fe/application-routes.yml predicate list).
   ('hugmesh-fe-gateway',  '/bff/password-reset/request', 'PUBLIC',   true),  -- forgot-password: request a mailed code (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/password-reset/confirm', 'PUBLIC',   true),  -- forgot-password: redeem the code (UNAUTHENTICATED)
+  -- SIGN-IN OPTIONS (UNAUTHENTICATED). user-bff's GET /bff/login-options
+  -- (hugmesh-user-bff-api#87) lists the providers the login page offers; the visitor
+  -- has no session yet, the same chicken-and-egg as /bff/login. EXACT path, and the
+  -- same three layers must agree: the fe ROUTE, this row, and hugmesh-gateway
+  -- SecurityConfig.PUBLIC_PATHS.
+  ('hugmesh-fe-gateway',  '/bff/login-options',    'PUBLIC',         true),  -- login page: enabled sign-in providers (UNAUTHENTICATED)
+  -- GOOGLE / DISCORD SIGN-IN HAND-OFF (UNAUTHENTICATED, hugmesh-generator#1107). user-bff's
+  -- OAuthController: the provider list, the redirect out, and the provider's return.
+  -- EXACT paths for the two providers user-bff knows, NOT '/bff/oauth/**', so nothing
+  -- added under the prefix later inherits anonymity. user-bff 404s a provider that is
+  -- not configured, so a mesh with none configured stays dark.
+  ('hugmesh-fe-gateway',  '/bff/oauth/providers',        'PUBLIC',   true),  -- configured providers (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/google/start',     'PUBLIC',   true),  -- redirect to Google (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/google/callback',  'PUBLIC',   true),  -- Google's return; mints bff_ (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/discord/start',    'PUBLIC',   true),  -- redirect to Discord (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/discord/callback', 'PUBLIC',   true),  -- Discord's return; mints bff_ (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/register/**',      'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/provision/**',     'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/me/**',            'ROLE_USER',      true),

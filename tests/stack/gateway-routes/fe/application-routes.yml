@@ -338,7 +338,13 @@ spring:
                 # through to the /bff/** admin-bff catch-all below, whose own
                 # sessionOut read the token from a header a browser never sends
                 # (bffTokenFrom(null, header)) — a complete no-op sign-out.
-                - Path=/bff/login,/bff/register,/bff/session,/bff/session/**,/bff/sessionOut,/bff/me,/bff/user/**,/bff/password-reset/request,/bff/password-reset/confirm,/bff/me/namespaces,/bff/provision/matrix,/bff/provision/mastodon,/bff/register/google,/bff/register/discord
+                #
+                # /bff/login-options (hugmesh-user-bff-api#87) — the sign-in providers
+                # the login page shows, read anonymously. Exact path, same as the
+                # cluster route of the same name. /bff/oauth/providers and
+                # /bff/oauth/{google,discord}/{start,callback}: the Google/Discord
+                # hand-off (hugmesh-generator#1107), exact paths, never /bff/oauth/**.
+                - Path=/bff/login,/bff/register,/bff/session,/bff/session/**,/bff/sessionOut,/bff/me,/bff/user/**,/bff/password-reset/request,/bff/password-reset/confirm,/bff/me/namespaces,/bff/provision/matrix,/bff/provision/mastodon,/bff/register/google,/bff/register/discord,/bff/login-options,/bff/oauth/providers,/bff/oauth/google/start,/bff/oauth/google/callback,/bff/oauth/discord/start,/bff/oauth/discord/callback
             # Moderator BFF surface -> mod-bff (also precedes the admin catch-all).
             - id: hugmesh-mod-bff-api
               uri: http://hugmesh-mod-bff-api:8080
