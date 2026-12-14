@@ -321,6 +321,8 @@ def _mesh_options() -> "list[Option]":
             kind, doc = "list", "the domain rows (see the domain scope)"
         elif name == "superbrand":
             kind, doc = "text", "the mesh's own brand: id, title, organisation, look"
+        elif name == "planned_users":
+            kind, doc = "list", "people planned in the Users tab, made on the mesh when it starts"
         elif name in ("login_look",):
             kind, doc = "text", "the mesh's look (edited on the own domain's Look tab)"
         secret = _secret(name)

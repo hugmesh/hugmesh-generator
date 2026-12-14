@@ -60,7 +60,7 @@ from ...core.golive_domains import (NO_EXPORT_DOMAINS_NOTE, NO_EXTRA_DOMAINS_NOT
                                     export_step_applies, exposure_lines, plan_rows)
 from ...core.golive_driver import (GoLiveDriver, GoLiveOptions, _MECH_MODEL,
                                    _NO_DOMAIN_MECHANISMS)
-from ...core import golive_target, qemu_devices
+from ...core import golive_target, golive_verify, qemu_devices
 from ...core import nvd_key, org_export
 from ...core.progress_parse import ProgressParser, track_phases
 from ...tui import brand_step
@@ -779,10 +779,12 @@ class GoLiveGeneratePage(QtWidgets.QWizardPage):
         if self.wiz.target.is_remote:
             self.cmd.setPlainText(self.wiz.remote_plan_preview())
         else:
+            keys = "" if o.keys_dir else d.default_keys_dir
             self.cmd.setPlainText(d.command_string("plan", o)
                                   + ("" if o.token_file or not self.wiz.token_secret
-                                     else "  # --token-file <staged 0600 temp file> added "
-                                          "at run time"))
+                                     else "  # --token-file <staged 0600 temp file>"
+                                          + (f" --keys-dir {keys}" if keys else "")
+                                          + " added at run time"))
         self.exposure.setPlainText("\n".join(exposure_lines(plan_rows(d, o))))
         problems = d.preflight(o, has_secret=bool(self.wiz.token_secret))
         self.log.setPlainText("Preflight:\n  - " + "\n  - ".join(problems)
@@ -797,6 +799,12 @@ class GoLiveGeneratePage(QtWidgets.QWizardPage):
             console.write(self.log, f"\n!! {why}")
             return
         d, o = self.wiz.driver, self.wiz.opts
+        # the driver only WARNS when it cannot store the token, and the run then
+        # "succeeds" without it: refused here, before anything runs
+        why = d.keys_dir_problem(o, has_secret=bool(self.wiz.token_secret))
+        if why:
+            console.write(self.log, f"\n!! Not generated: {why}")
+            return
         import copy
         run_opts = copy.deepcopy(o)
         # stage the masked secret → a 0600 temp file (deleted in _finished); an
@@ -869,7 +877,16 @@ class GoLiveGeneratePage(QtWidgets.QWizardPage):
         return self.wiz.opts.out_dir or self.wiz.driver.default_out_dir
 
     def _open_folder(self):
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(self.artifacts_folder()))
+        folder = self.artifacts_folder()
+        if not os.path.isdir(folder):
+            # opening a folder that does not exist does nothing at all on most
+            # desktops, so the press looked broken: say why instead
+            console.write(self.log, f"\nNo artifacts yet: {folder} is made by the "
+                          "first 'Generate artifacts now'.")
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(folder)):
+            console.write(self.log, f"\nThis desktop could not open {folder}; open it "
+                          "in a file manager.")
 
 
 class _ExportWorker(QtCore.QThread):
@@ -1402,6 +1419,22 @@ def _show_ephemeral(lb: QtWidgets.QLabel, t: golive_target.GoLiveTarget) -> None
     lb.setVisible(bool(text))
 
 
+class _EdgeWorker(QtCore.QThread):
+    """core.golive_verify.check_edge off the GUI thread (DNS and HTTPS can each take
+    seconds); ``done`` carries the lines. Never raises out of run()."""
+    done = Signal(object)
+
+    def __init__(self, domain: str):
+        super().__init__()
+        self._domain = domain
+
+    def run(self):
+        try:
+            self.done.emit(golive_verify.check_lines(golive_verify.check_edge(self._domain)))
+        except Exception as exc:                # noqa: BLE001 — shown inline
+            self.done.emit([f"The check could not run: {exc}"])
+
+
 class GoLiveVerifyPage(QtWidgets.QWizardPage):
     def __init__(self, wiz):
         super().__init__()
@@ -1416,13 +1449,29 @@ class GoLiveVerifyPage(QtWidgets.QWizardPage):
         self.checklist.setReadOnly(True)
         lay.addWidget(QtWidgets.QLabel("Verify from OFF this network (the wizard cannot see your WAN):"))
         lay.addWidget(self.checklist, 1)
+        # the checks this computer CAN do (names resolve, HTTPS answers): before
+        # 2026-12-14 nothing on this step checked the edge at all
+        self.check_btn = QtWidgets.QPushButton("Check the edge from this computer")
+        self.check_btn.setObjectName("golive_verify_check")
+        self.check_btn.clicked.connect(self._check_edge)
         self.refresh_btn = QtWidgets.QPushButton("Recheck posture (driver status)")
         self.refresh_btn.clicked.connect(self._recheck)
-        lay.addWidget(self.refresh_btn)
+        brow = QtWidgets.QHBoxLayout()
+        brow.addWidget(self.check_btn)
+        brow.addWidget(self.refresh_btn)
+        brow.addStretch(1)
+        lay.addLayout(brow)
+        self.edge = console.attach(QtWidgets.QPlainTextEdit())
+        self.edge.setObjectName("golive_verify_edge")
+        self.edge.setReadOnly(True)
+        self.edge.setMaximumHeight(110)
+        self.edge.setPlaceholderText("Press 'Check the edge from this computer'.")
+        lay.addWidget(self.edge)
         self.status = console.attach(QtWidgets.QPlainTextEdit())
         self.status.setReadOnly(True)
         self.status.setMaximumHeight(120)
         lay.addWidget(self.status)
+        self._edge_worker = None
 
     def initializePage(self):
         o = self.wiz.opts
@@ -1449,6 +1498,33 @@ class GoLiveVerifyPage(QtWidgets.QWizardPage):
     def _mechanism(self) -> str:
         p = self.wiz.driver.provider(self.wiz.opts.provider)
         return p.mechanism if p else ""
+
+    def _check_edge(self):
+        try:
+            if self._edge_worker is not None and self._edge_worker.isRunning():
+                return
+            if self._mechanism() in _NO_DOMAIN_MECHANISMS:
+                self.edge.setPlainText("A Tor onion has no public name to check from "
+                                       "here: open the .onion in Tor Browser.")
+                return
+            domain = self.wiz.opts.domain
+            self.check_btn.setEnabled(False)
+            self.edge.setPlainText(f"Checking {domain or 'the domain'} …")
+            self._edge_worker = _EdgeWorker(domain)
+            self._edge_worker.done.connect(self._edge_done)
+            self._edge_worker.start()
+        except Exception:                       # noqa: BLE001 — PyQt6 qFatal guard
+            traceback.print_exc(file=sys.stderr)
+            self.check_btn.setEnabled(True)
+
+    def _edge_done(self, lines):
+        self.edge.setPlainText("\n".join(lines))
+        self.check_btn.setEnabled(True)
+
+    def wait(self, ms: int = 30000) -> None:
+        """Test seam: let a running edge check finish."""
+        if self._edge_worker is not None:
+            self._edge_worker.wait(ms)
 
     def _recheck(self):
         rep = self.wiz.device_report()
@@ -1575,6 +1651,10 @@ class GoLiveFlipPage(QtWidgets.QWizardPage):
         why = self.wiz.commit_refusal()
         self.refused.setText(why)
         self.refused.setVisible(bool(why))
+        # a rollback deletes the same marker a commit writes: where no commit can run
+        # (this host is not a node, the device stopped) it has nothing to undo either
+        self.rollback_btn.setEnabled(not self.wiz.rollback_refusal())
+        self.rollback_btn.setToolTip(self.wiz.rollback_refusal())
         self.confirm.clear()
         self.flip_btn.setEnabled(False)
         self.out.setText("")
@@ -1621,7 +1701,7 @@ class GoLiveFlipPage(QtWidgets.QWizardPage):
         # No message box: the driver's own confirm runs on the TTY the terminal opens
         # (the same gate as commit), and whether release-state is reset too is the
         # inline tick beside the button — a modal in page logic hangs a headless run.
-        why = self.wiz.stale_binding()
+        why = self.wiz.rollback_refusal()
         if why:                                 # never a rollback on another device
             self._report(False, why)
             return
@@ -1806,6 +1886,12 @@ class GoLiveWizard(QtWidgets.QWizard):
             return golive_target.refusal(t)
         # the record's own refusal first (stopped, no channel), then the probe's
         return golive_target.refusal(t) or self.driver.blocker()
+
+    def rollback_refusal(self) -> str:
+        """Why a ROLLBACK cannot run here: the commit's refusals that are about the
+        target (a stale binding, a stopped device, a host that is not a node), never
+        the provider's, since a rollback names no provider."""
+        return self.stale_binding() or self.driver.commit_refusal()
 
     def commit_refusal(self) -> str:
         """Why the FLIP cannot run here: the picked device changed since it was picked

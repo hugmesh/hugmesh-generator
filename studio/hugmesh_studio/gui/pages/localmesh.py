@@ -2788,6 +2788,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             source_dir=self.src_dir.text().strip(),
             web_locales=_parse_web_locales(self.web_locales.text()),
             member_default_roles=tuple(k for k, cb in self.member_default_boxes.items() if cb.isChecked()),
+            # the people planned in the Users tab: the carrier is their one editing home
+            # (the brand session's BootstrapHost.people_config edits it)
+            planned_users=tuple(dict(p) for p in (self._brand_boot.planned_users or ())),
             # The mesh's own look (row 0's Look tab, the superbrand's look model):
             # "" on an invalid look, with the reason in look_css_and_error() — the
             # verb handlers refuse to launch on it, so a typo can never silently ship
@@ -2966,6 +2969,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # the id AND the designed block: the picker then shows what the saved mesh
             # carried (a design as the current superbrand, a profile as itself)
             self._adopt_brand(cfg.brand, cfg.superbrand)
+            # the planned people go onto the carrier the Users tab edits (in place: the
+            # brand session was made for this very object)
+            self._brand_boot.planned_users = tuple(dict(p) for p in
+                                                   (cfg.planned_users or ()))
             if cfg.source_mode == "existing":
                 self.src_existing.setChecked(True)
             else:

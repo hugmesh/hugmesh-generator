@@ -19,7 +19,8 @@
 #                                  the unknown ones to stderr otherwise
 #   xd_symbols LIST                the CONFIG_ symbols (no prefix) of the listed ids, sorted -u
 #   xd_kernel_fragment FORMAT LIST FORMAT = config (scripts/config actions: "module CONFIG_X")
-#                                  or kconfig (merge_config lines: "CONFIG_X=m")
+#                                  or kconfig (merge_config lines: "CONFIG_X=m"); a bool
+#                                  symbol (_XD_BOOL) is "enable" / "=y" instead
 #   xd_packages LIST               portage atoms the listed ids add, sorted -u
 #   xd_normalize LIST              the canonical sorted-unique comma list (cache keys / banners)
 
@@ -71,13 +72,38 @@ xd_packages() { _xd_field "${1:-}" 4; }
 
 xd_normalize() { _xd_tokens "${1:-}" | sort -u | paste -sd, -; }
 
+# Symbols in this file whose Kconfig type is BOOL, not tristate. A bool cannot be 'm':
+# Kconfig answers "symbol value 'm' invalid for X" and keeps X at its default, which for
+# BT_HCIUART_BCM/QCA/RTL/MRVL/BCSP, the LOGI*_FF set and the RMI4 functions is OFF, so the
+# driver set was silently missing pieces. These are sub-options of a tristate (the
+# BT_HCIUART, HID_LOGITECH, MOUSE_PS2, BRCMFMAC, RMI4_CORE modules): =y means "include
+# this part", inside the module when the parent is one. Checked against the 7.3 Kconfig;
+# tests/scripts/test-desktop-firmware-input-wifi.sh pins the list.
+_XD_BOOL='BRCMFMAC_SDIO BRCMFMAC_PCIE BRCMFMAC_USB
+BT_HCIUART_H4 BT_HCIUART_BCSP BT_HCIUART_BCM BT_HCIUART_QCA BT_HCIUART_RTL BT_HCIUART_MRVL
+LOGITECH_FF LOGIRUMBLEPAD2_FF LOGIG940_FF LOGIWHEELS_FF
+MOUSE_PS2_ALPS MOUSE_PS2_CYPRESS MOUSE_PS2_FOCALTECH MOUSE_PS2_TRACKPOINT MOUSE_PS2_LIFEBOOK
+MOUSE_PS2_VMMOUSE RMI4_F11 RMI4_F12 RMI4_F30'
+
+xd_is_bool() { case " $(printf '%s' "${_XD_BOOL}" | tr '\n' ' ') " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# _xd_line FORMAT SYMBOL WANT — one fragment line; WANT is y or m. A bool asked for as m
+# is written as y (see _XD_BOOL).
+_xd_line() {
+    local want="$3"
+    [ "${want}" = m ] && xd_is_bool "$2" && want=y
+    case "$1:${want}" in
+        kconfig:y) printf 'CONFIG_%s=y\n' "$2" ;;
+        kconfig:m) printf 'CONFIG_%s=m\n' "$2" ;;
+        *:y)       printf 'enable CONFIG_%s\n' "$2" ;;
+        *)         printf 'module CONFIG_%s\n' "$2" ;;
+    esac
+}
+
 xd_kernel_fragment() {
     local fmt="${1:-config}" s
     while IFS= read -r s; do
-        case "${fmt}" in
-            kconfig) printf 'CONFIG_%s=m\n' "${s}" ;;
-            *)       printf 'module CONFIG_%s\n' "${s}" ;;
-        esac
+        _xd_line "${fmt}" "${s}" m
     done < <(xd_symbols "${2:-}")
 }
 
@@ -104,12 +130,8 @@ xd_default_symbols() { printf '%s %s\n' "${_XD_DEFAULT_Y}" "${_XD_DEFAULT_M}" | 
 # xd_default_fragment FORMAT — the default set in the builder's fragment dialect.
 xd_default_fragment() {
     local fmt="${1:-config}" s
-    for s in ${_XD_DEFAULT_Y}; do
-        case "${fmt}" in kconfig) printf 'CONFIG_%s=y\n' "${s}" ;; *) printf 'enable CONFIG_%s\n' "${s}" ;; esac
-    done
-    for s in ${_XD_DEFAULT_M}; do
-        case "${fmt}" in kconfig) printf 'CONFIG_%s=m\n' "${s}" ;; *) printf 'module CONFIG_%s\n' "${s}" ;; esac
-    done
+    for s in ${_XD_DEFAULT_Y}; do _xd_line "${fmt}" "${s}" y; done
+    for s in ${_XD_DEFAULT_M}; do _xd_line "${fmt}" "${s}" m; done
 }
 
 # xd_apply_packages ARRAY_NAME IS_DESKTOP WANT_FIRMWARE EXTRA_LIST — adjust a builder's

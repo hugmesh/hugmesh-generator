@@ -62,6 +62,7 @@ from .local_services import (
     domain_local_slugs, split_selection,
 )
 from .egress_conf import validate_egress_conf
+from . import docker_people
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -339,6 +340,11 @@ class LocalMeshBootstrapConfig:
     # Exported to the stack as MEMBER_DEFAULT_ROLES, which admin-bff uses to seed an empty policy;
     # the admin panel remains the owner afterwards.
     member_default_roles: tuple[str, ...] = ()
+    # The people planned for this mesh before it runs (2026-12-14): one JSON object per
+    # person (username, domain, roles, email), edited in the Users tab
+    # (core/docker_people.PlannedPeople) and created on the mesh when it has started
+    # (docker_people.create_planned_people). No password is ever kept here.
+    planned_users: tuple[dict, ...] = ()
     # ALREADY-DERIVED snap-theme.css text for the login-ui (studio core/theme.py is
     # the single derivation; GUI/CLI compose it, this config only CARRIES it). Like
     # web_locales this is cluster-plane web-login data, not desktop theming — but
@@ -639,6 +645,7 @@ class LocalMeshBootstrapConfig:
             d[k] = list(d[k] or ())
         for k in self._DICT_TUPLE_FIELDS:
             d[k] = [dict(x) for x in (d[k] or ())]
+        d["planned_users"] = [dict(x) for x in (d.get("planned_users") or ())]
         return d
 
     @classmethod
@@ -665,6 +672,13 @@ class LocalMeshBootstrapConfig:
                 # rather than turned into a row with a made-up name.
                 vals[k] = tuple(_domain_record(x) for x in (vals[k] or ())
                                 if isinstance(x, dict))
+        if "planned_users" in vals:
+            # a person that is not an object, or has no name, is junk: dropped
+            raw = vals["planned_users"]
+            vals["planned_users"] = tuple(
+                r for r in (docker_people.person_record(x)
+                            for x in (raw if isinstance(raw, (list, tuple)) else ()))
+                if r is not None)
         for k in cls._BOOL_FIELDS:
             if k in vals:
                 vals[k] = bool(vals[k])
@@ -1864,7 +1878,15 @@ class LocalMeshBootstrap:
 
         ok = self._start_seed_overlay(_note, sa["username"], sa["password"],
                                       on_line=on_line, cancel=cancel)
+        self._planned_people(ok, _note)
         return ok, log
+
+    def _planned_people(self, started: bool, _note) -> None:
+        """Once the mesh has started, give each person planned in the Users tab an
+        account (core/docker_people). It never fails the start: the mesh is up, and a
+        person left out is named in the log with the reason."""
+        if started and self.cfg.planned_users:
+            docker_people.create_planned_people(self.cfg, self.generator_dir, _note)
 
     # ── saved meshes (core/saved_meshes.py) ──────────────────────────────────
     def e2e_credentials_path(self) -> str:
@@ -1981,6 +2003,7 @@ class LocalMeshBootstrap:
         if ok:
             _note(f"[done] platform up. Front door: {stack.web_url}  "
                   f"| Casdoor issuer: {self.cfg.issuer()}")
+        self._planned_people(ok, _note)
         return ok, log
 
     def restore(self, rec, on_line=None, cancel=None,
@@ -2074,6 +2097,7 @@ class LocalMeshBootstrap:
         env.pop(SEED_SUPERADMIN_PASSWORD_ENV, None)
         ok = self._start_seed_overlay(_note, user, password, seed_env=env,
                                       on_line=on_line, cancel=cancel)
+        self._planned_people(ok, _note)
         return ok, log
 
     def _await_onion(self, stack, note, cancel, timeout_s: int = 45) -> str:

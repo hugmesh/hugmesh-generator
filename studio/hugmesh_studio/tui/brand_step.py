@@ -645,7 +645,9 @@ class BrandView:
     def person_roles(self) -> tuple[str, ...]:
         """The roles a planned person can be given here: superadmin only on the mesh's
         own row (a superadmin belongs to the root domain, never a tenant domain)."""
-        return tuple(r for r in USER_ROLE_CHOICES if self.own or r != "superadmin")
+        allowed = getattr(self.people_config(), "role_choices", USER_ROLE_CHOICES)
+        return tuple(r for r in USER_ROLE_CHOICES
+                     if r in allowed and (self.own or r != "superadmin"))
 
     def people_refusal(self) -> str:
         """Why this route plans no people ("" = it does)."""
@@ -663,6 +665,11 @@ class BrandView:
         cfg = self.people_config()
         if cfg is None:
             return ""
+        if getattr(self.session.host, "route", "") == "docker":
+            return ("These people are made on this mesh when it starts: each gets an "
+                    "account where this domain signs in, and nobody already there is "
+                    "changed. No password is set here; once the mesh runs, give one with "
+                    "'Issue a temporary password' below. They are saved with the mesh.")
         if not users_table_applies(cfg) and (cfg.users or []):
             return ("This image does not carry a people list (its kind of image takes "
                     "none), so the people here are kept with the configuration only.")
