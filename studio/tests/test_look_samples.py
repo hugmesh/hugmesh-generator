@@ -321,3 +321,36 @@ def test_the_door_serves_the_domain_list_from_the_mount_and_never_proxies_it():
     assert "proxy_pass" not in body
     assert 'add_header Cache-Control "no-store" always;' in body
     assert look_serving.DOMAINS_JSON == "domains.json"
+
+
+# ── a mesh the Studio starts never gets the samples ─────────────────────────────────
+def test_every_studio_start_turns_the_samples_off_even_when_the_shell_says_on(monkeypatch, tmp_path):
+    """The samples are for a bare `make stack-up` / `make kind-up` in a shell. A Studio
+    start (a recorded mesh, including one with no added domain, and the tray's bare
+    start) must not bring up acme and example as if they were the mesh's own domains."""
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    monkeypatch.setenv("STACK_SAMPLE_DOMAINS", "1")
+    monkeypatch.setenv("KIND_SAMPLE_DOMAINS", "1")
+    for node in (LocalStackNode(str(tmp_path)),                 # the tray's bare node
+                 LocalStackNode(str(tmp_path), look_brands=[])):  # a mesh with no domain
+        env = node._build_env(write_overlays=False)
+        assert env["STACK_SAMPLE_DOMAINS"] == "0"
+        assert env["KIND_SAMPLE_DOMAINS"] == "0"
+
+
+@pytest.mark.skipif(not HAVE_MAKE, reason="make is not installed")
+def test_a_studio_start_with_no_domains_and_tor_serves_and_mints_nothing_extra(lane):
+    """The whole path: the Studio clears .looks/ for a mesh with no added domain, then
+    runs `make stack-up` with its own env. No sample folder appears and TOR=1 mints no
+    onion for acme or example."""
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    node = LocalStackNode(str(lane), look_brands=[])
+    node._write_looks()
+    env = node._build_env(write_overlays=False)
+    env.update(PYTHONDONTWRITEBYTECODE="1", TOR="1")
+    r = subprocess.run(["make", "-n", "stack-up"], cwd=lane, capture_output=True,
+                       text=True, env=env)
+    out = r.stdout + r.stderr
+    assert "acme=default" not in out and "example=default" not in out
+    assert "compose.looks.yaml" not in out
+    assert not (lane / "tests" / "stack" / ".looks").exists()

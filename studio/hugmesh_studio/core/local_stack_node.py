@@ -1077,6 +1077,18 @@ class LocalStackNode:
             # container refuses — the terminal fail-closed layer.)
             env["EGRESS_VPN_CONF"] = os.path.abspath(self.egress_vpn_conf)
         env["PUBLIC_HOST_PORT"] = str(self.public_host_port)
+        # The sample domains (acme.localhost, example.localhost; core/look_serving.py
+        # seed_samples) are for a bare `make stack-up` / `make kind-up` typed in a shell,
+        # so that lane always has a second name to sign in on. A mesh the Studio starts
+        # is one somebody configured: its domains are the ones it recorded (written to
+        # .looks/ by _write_looks) and nothing else. Left on, a mesh recorded with no
+        # added domain, or the tray's start, came up serving acme and example (and with
+        # TOR=1 minting an onion for each) as if they were the mesh's own. Set to 0
+        # explicitly, so an inherited value cannot switch them back on; with 0 the
+        # Makefile also removes samples an earlier shell start left, and never touches
+        # a domain the Studio recorded.
+        env["STACK_SAMPLE_DOMAINS"] = "0"
+        env["KIND_SAMPLE_DOMAINS"] = "0"
         # Another compose project (see __init__): set only then, so the default
         # node's env is byte-identical to before the parameter existed. With it the
         # TLS front door and the other published ports must move too, or `up` fails
