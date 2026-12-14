@@ -116,6 +116,40 @@ expect "D. a tunnel that never connects fails and names the log" 1 run "${OKENV[
 has "Invalid tunnel secret" && ok "D. ...showing the log tail" || bad "D. no log tail shown"
 rm -f "${W}/ready"
 
+# H. THE DOCKER STACK LANE (TUNNEL_LANE=stack): its own names, container, port and state; refuses a
+#    Casdoor that still takes the factory admin; records what went live and forgets it on down.
+: > "${CALLS}"; rm -f "${W}/running" "${W}/ready"
+PRE="${W}/preflight"; printf '#!/usr/bin/env bash\necho "preflight bind=${STACK_BIND_ADDR}" >> "%s"\n[ -e "%s" ] && exit 1\nexit 0\n' "${CALLS}" "${W}/factory" > "${PRE}"
+srun() { env PATH="${BIN}:${PATH}" TUNNEL_LANE=stack STACK_TUNNEL_STATE_DIR="${W}/sstate" \
+  STACK_TUNNEL_TOKEN_FILE="${TOK}" STACK_TUNNEL_ADMIN_PREFLIGHT="${PRE}" "$@"; }
+SOK=(STACK_TUNNEL_ACCESS_CONFIRMED=1 STACK_TUNNEL_DOMAINS=mesh.example.org,www.mesh.example.org)
+expect "H. stack: refuses without its own access statement" 1 srun STACK_TUNNEL_DOMAINS=mesh.example.org KIND_TUNNEL_ACCESS_CONFIRMED=1 bash "${SCRIPT}" up
+has "STACK_TUNNEL_ACCESS_CONFIRMED=1" && ok "H. ...naming the STACK_ variable" || bad "H. names the wrong variable"
+echo 000 > "${W}/door"
+expect "H. stack: refuses when the front door does not answer" 1 srun "${SOK[@]}" bash "${SCRIPT}" up
+has "make stack-up" && ok "H. ...and names make stack-up" || bad "H. no stack-up hint"
+rm -f "${W}/door"; touch "${W}/factory"
+expect "H. stack: refuses while a Casdoor takes the factory admin" 1 srun "${SOK[@]}" bash "${SCRIPT}" up
+has "make stack-seed" && ok "H. ...and names make stack-seed" || bad "H. no stack-seed hint"
+grep -q "preflight bind=0.0.0.0" "${CALLS}" && ok "H. the preflight ran as a public bind" || bad "H. the preflight did not run forced"
+started && bad "H. a stack refusal started a container" || ok "H. no stack refusal started anything"
+rm -f "${W}/factory"; : > "${CALLS}"
+expect "H. stack: --dry-run" 0 srun "${SOK[@]}" PUBLIC_HTTPS_PORT=8499 bash "${SCRIPT}" up --dry-run
+for want in "--name hugmesh-stack-cloudflared" "--metrics 127.0.0.1:20243" "mesh.example.org:8499:127.0.0.1"; do
+  { has "${want}" || grep -Fq -- "${want}" "${CALLS}"; } && ok "H. stack argv/probe has: ${want}" || bad "H. stack lacks: ${want}"
+done
+: > "${CALLS}"
+expect "H. stack: up" 0 srun "${SOK[@]}" bash "${SCRIPT}" up
+[ "$(cat "${W}/sstate/domains" 2>/dev/null | paste -sd' ')" = "mesh.example.org www.mesh.example.org" ] \
+  && ok "H. up records the published domains" || bad "H. domains not recorded"
+expect "H. stack: status names the domains" 0 srun bash "${SCRIPT}" status
+has "domains: mesh.example.org www.mesh.example.org" && ok "H. ...yes" || bad "H. status has no domains line"
+expect "H. stack: down" 0 srun bash "${SCRIPT}" down
+[ -e "${W}/sstate/domains" ] && bad "H. down kept the domains record" || ok "H. down forgets what went live"
+[ -s "${TOK}" ] && ok "H. ...and keeps the token" || bad "H. the token was deleted"
+(cd "${REPO}" && git check-ignore -q tests/stack/.run/stack-tunnel/tunnel-token) && ok "H. the stack state dir is gitignored" || bad "H. the stack state dir is NOT gitignored"
+expect "H. an unknown lane is refused" 2 env TUNNEL_LANE=other bash "${SCRIPT}" status
+
 (cd "${REPO}" && git check-ignore -q tests/stack/.run/kind-tunnel/tunnel-token) && ok "G. the state dir is gitignored" || bad "G. the state dir is NOT gitignored"
 
 echo "test-kind-tunnel: ${pass} passed, ${fail} failed"
