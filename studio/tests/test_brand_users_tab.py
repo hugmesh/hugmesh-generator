@@ -150,7 +150,10 @@ def test_docker_route_creates_an_account_on_the_running_mesh(qapp, tmp_path, stu
     monkeypatch.setenv("CASDOOR_URL", url)
     monkeypatch.delenv("CASDOOR_ADMIN_PASS", raising=False)
     widget, tab, _state = _users_tab(qapp, "docker", _gen(tmp_path))
-    assert not tab.plan_box.isVisible() and tab.plan_refusal.isVisible()
+    # The Docker route plans people too now (made when the mesh starts, #1411), so the
+    # planned list sits above the live accounts instead of a refusal.
+    assert tab.plan_box.isVisible() and not tab.plan_refusal.isVisible()
+    assert "made on this mesh when it starts" in tab.plan_note.text()
     assert tab.live_box.isVisible() and "central sign-in" in tab.live_where.text()
     tab.wait()
     tab.live_name.setText("sam")

@@ -6,8 +6,10 @@ scripts". Two halves, each with one editing home:
 
 * PLANNED PEOPLE — the image wizard's ``cfg.users`` rows whose domain is this one
   (``BrandView.people``). Adding one here assigns it to this domain; the Users step's
-  table is the same list, seen for every domain at once. A route that keeps no list
-  (the Docker mesh, the fleet) says so instead.
+  table is the same list, seen for every domain at once. On the Docker mesh the list is
+  kept with the mesh's record and each person is made on the mesh when it starts
+  (core/docker_people), so a mesh that is not running yet can still be given people
+  (2026-12-14). A route that keeps no list (the fleet) says so instead.
 * ON THE MESH RUNNING ON THIS COMPUTER — the accounts in the Casdoor this domain signs
   in through, listed (on Refresh, never just by opening the tab) and created by ``core.mesh_accounts`` straight through Casdoor's
   admin API: no ``make stack-seed``, no seeder script, no shared e2e password. A

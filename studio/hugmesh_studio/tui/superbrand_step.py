@@ -45,7 +45,7 @@ import datetime
 import os
 from typing import Any
 
-from ..core import brand_look, brand_model, plain_words, validate as validators
+from ..core import brand_look, brand_model, docker_people, plain_words, validate as validators
 from ..core.config import (DOMAIN_FIELDS, DOMAIN_IDP_SUPERDOMAIN, Domain, ImageConfig,
                            unaffiliated_image)
 
@@ -470,6 +470,11 @@ class BootstrapHost(BrandHost):
         #: without one (the text route, which has no mesh-wide sign-in, Tor or egress
         #: step yet, #519) row 0 says where they are set instead
         self.writes = None
+
+    def people_config(self):
+        """The people planned for this mesh before it runs: the record's
+        ``planned_users``, created on the mesh when it starts (core/docker_people)."""
+        return docker_people.PlannedPeople(self.cfg)
 
     def mesh_writes(self) -> MeshWrites:
         if self.writes is not None:
