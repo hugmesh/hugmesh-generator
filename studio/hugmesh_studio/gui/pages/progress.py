@@ -52,6 +52,7 @@ stream, so `tail -F` on it shows exactly what this page shows.
 from __future__ import annotations
 
 import dataclasses
+import html
 import os
 import re
 import shlex
@@ -780,6 +781,15 @@ class ProgressPage(QtWidgets.QWizardPage):
         tree_pane = QtWidgets.QWidget()
         tree_lay = QtWidgets.QVBoxLayout(tree_pane)
         tree_lay.setContentsMargins(0, 0, 0, 0)
+        # A Login Password the Studio GENERATED (home.py's Generate, or Next with the
+        # fields empty) is shown here, on the build screen, because it is saved nowhere.
+        self.gen_pass_label = QtWidgets.QLabel("")
+        self.gen_pass_label.setObjectName("progress_generated_login_password")
+        self.gen_pass_label.setWordWrap(True)
+        self.gen_pass_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.gen_pass_label.setVisible(False)
+        tree_lay.addWidget(self.gen_pass_label)
         tree_lay.addWidget(self.tree, 1)      # stretch 1: the tree absorbs the pane
         tree_lay.addWidget(self.footer)       # the footer rides directly under the tree
         # ── "Kernel config…" pane (hidden until a job's button or context entry opens it)
@@ -1383,6 +1393,7 @@ class ProgressPage(QtWidgets.QWizardPage):
         self._flash_timer.start()                  # live device refresh while on this page
         self._reset()
         wl = getattr(self.wiz, "worklist", None)
+        self._show_generated_pass(wl)
         if wl is None or not wl.entries:
             self.log.setPlainText("No images to build.")
             self._all_terminal = True
@@ -3010,6 +3021,20 @@ class ProgressPage(QtWidgets.QWizardPage):
         if not self._rows:
             return
         self._focus_node(i, None)
+
+    def _show_generated_pass(self, wl) -> None:
+        """Show the Login Password the Studio generated, while it is still the one
+        this build uses (a password typed over it afterwards is the operator's own)."""
+        gen = getattr(self.wiz, "generated_login_pass", "") or ""
+        used = getattr(getattr(wl, "base", None), "local_pass", "") if wl is not None else ""
+        if not used:
+            used = getattr(getattr(self.wiz, "cfg", None), "local_pass", "") or ""
+        show = bool(gen) and gen == used
+        self.gen_pass_label.setVisible(show)
+        self.gen_pass_label.setText(
+            f"Login Password (generated): <b><code>{html.escape(gen)}</code></b> "
+            "Write it down: it is the password the image's local account logs in with, "
+            "and it is not saved anywhere." if show else "")
 
     def _refresh_footer(self) -> None:
         parts = []

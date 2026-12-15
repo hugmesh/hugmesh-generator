@@ -21,6 +21,7 @@ The page is rendered offscreen and grabbed to a PNG; the geometry of the confirm
 the refusal label is asserted, so "the field exists" cannot mean "the field is invisible".
 """
 import os
+import re
 
 import pytest
 
@@ -94,17 +95,46 @@ def _visible_box(widget, page):
 # ── HomePage ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("role", ["standalone-thick", UNAFFILIATED_ROLE])
-def test_standalone_without_password_is_refused_inline(wiz, role):
+def test_standalone_without_password_gets_a_generated_one_on_next(wiz, role):
+    # Was: refused inline. The operator asked (2026-12-14) for Next to make a strong
+    # password when the fields are empty, and for the build screen to show it.
     home = _home_on(wiz, role)
     QtWidgets.QApplication.processEvents()
     home.local_pass.setText("")
     home.local_pass_confirm.setText("")
-    before = wiz.currentId()
-    wiz.next()
-    assert wiz.currentId() == before, "advanced past HomePage with no login password"
-    assert home.login_err.isVisibleTo(home)
-    assert "Login Password" in home.login_err.text()
-    assert wiz.cfg.local_pass == ""
+    assert home.validatePage() is True
+    gen = wiz.generated_login_pass
+    assert re.fullmatch(r"([a-km-z2-9]{5}-){3}[a-km-z2-9]{5}", gen), gen
+    assert wiz.cfg.local_pass == gen == home.local_pass.text() == home.local_pass_confirm.text()
+    assert home.show_pass.isChecked() and "never saved" in home.gen_pass_note.text()
+    assert not home.login_err.isVisibleTo(home)
+
+
+def test_generate_fills_both_fields_and_a_typed_one_is_left_alone(wiz):
+    home = _home_on(wiz, UNAFFILIATED_ROLE)
+    home.gen_pass_btn.click()
+    first = home.local_pass.text()
+    assert first and first == home.local_pass_confirm.text() == wiz.generated_login_pass
+    home.gen_pass_btn.click()
+    assert home.local_pass.text() != first, "each press makes a new one"
+    home.local_pass.setText(PW)
+    home.local_pass_confirm.setText(PW)
+    assert home.validatePage() is True and wiz.cfg.local_pass == PW
+
+
+def test_the_build_screen_shows_a_generated_password_only_while_it_is_used(qapp):
+    from types import SimpleNamespace
+    from hugmesh_studio.gui.pages import progress as progress_mod
+    label = QtWidgets.QLabel()
+    fake = SimpleNamespace(gen_pass_label=label,
+                           wiz=SimpleNamespace(generated_login_pass="abcde-fghij-kmnop-qrstu"))
+    wl = SimpleNamespace(base=SimpleNamespace(local_pass="abcde-fghij-kmnop-qrstu"))
+    progress_mod.ProgressPage._show_generated_pass(fake, wl)
+    assert not label.isHidden() and "abcde-fghij-kmnop-qrstu" in label.text()
+    assert "not saved anywhere" in label.text()
+    wl.base.local_pass = "typed-over-it"
+    progress_mod.ProgressPage._show_generated_pass(fake, wl)
+    assert label.isHidden() and label.text() == ""
 
 
 def test_mismatched_confirmation_is_refused_and_nothing_collected(wiz):
@@ -158,7 +188,11 @@ def test_rendered_login_group_shows_confirm_row_and_refusal(wiz, tmp_path):
     p_conf = _visible_box(home.local_pass_confirm_row, login)
     p_show = _visible_box(home.show_pass, login)
     p_err = _visible_box(home.login_err, login)
+    p_gen = _visible_box(home.gen_pass_btn, login)
     assert p_pass.y() < p_conf.y() < p_show.y() < p_err.y()
+    # Generate sits on the password row, to the right of the box, inside the group.
+    assert p_gen.x() > p_pass.x() and abs(p_gen.y() - p_pass.y()) < 12
+    assert login.rect().contains(home.gen_pass_btn.mapTo(login, home.gen_pass_btn.rect().bottomRight()))
     for w in (home.local_pass_confirm_row, home.login_err):
         top = w.mapTo(login, w.rect().topLeft())
         assert login.rect().contains(top), f"{w!r} drawn outside the login group"
