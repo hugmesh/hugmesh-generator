@@ -13,6 +13,7 @@ from ..qt import QtCore, QtWidgets
 from ._scroll import scrollable
 from ._widgets import fold_into
 from ...core import cross_dracut
+from ...core import login_password
 from ...core.config import (
     HOME_DESKTOP_FIELDS, PLATFORM_LABELS, ImageConfig, encrypt_root_always,
     external_media_applies, home_options_allowed, image_class, local_login_applies,
@@ -411,9 +412,10 @@ class HomePage(QtWidgets.QWizardPage):
             "tailnet-only and mesh: first boot creates Local User with it. When a KEYS "
             "stick provisions the image's users, this account is made IN ADDITION to "
             "them (a KEYS account with the same name keeps its KEYS password). On every "
-            "image it is an administrator only if 'Administrator' is ticked. Left blank on a "
-            "non-standalone image, a keyless first boot makes Local User with a random "
-            "one-time password shown on the console.")
+            "image it is an administrator only if 'Administrator' is ticked. Generate makes a "
+            "strong one, and the build screen shows it. Where this is the image's own "
+            "account, Next does the same when both boxes are blank; elsewhere a blank "
+            "password on a keyless first boot is a random one-time one shown on the console.")
         self.local_note.setWordWrap(True)
         ll.addWidget(self.local_note)
         self.local_user = QtWidgets.QLineEdit()
@@ -432,7 +434,28 @@ class HomePage(QtWidgets.QWizardPage):
         self.local_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.local_pass.setPlaceholderText(
             "you log in with this; hashed at build time, never saved")
-        ll.addWidget(_row("Login Password", self.local_pass))
+        # GENERATE (the operator's ask, 2026-12-14): a strong, typeable password in
+        # both fields, shown, and on the build screen afterwards. Next does the same
+        # when both fields are empty (validatePage), so no image is built with a
+        # password nobody saw.
+        pass_row = QtWidgets.QHBoxLayout()
+        pass_row.setContentsMargins(0, 0, 0, 0)
+        pass_row.addWidget(self.local_pass, 1)
+        self.gen_pass_btn = QtWidgets.QPushButton("Generate")
+        self.gen_pass_btn.setObjectName("home_generate_login_password")
+        self.gen_pass_btn.setToolTip(
+            "Fill both fields with a strong password (four groups of five letters and "
+            "digits, no look-alikes) and show it. It is shown again on the build "
+            "screen and never saved: write it down.")
+        self.gen_pass_btn.clicked.connect(self._generate_pass)
+        pass_row.addWidget(self.gen_pass_btn)
+        pass_w = QtWidgets.QWidget()
+        pass_w.setLayout(pass_row)
+        ll.addWidget(_row("Login Password", pass_w))
+        self.gen_pass_note = QtWidgets.QLabel("")
+        self.gen_pass_note.setObjectName("home_generated_login_password_note")
+        self.gen_pass_note.setWordWrap(True)
+        self.gen_pass_note.setVisible(False)
         self.local_pass_confirm = QtWidgets.QLineEdit()
         self.local_pass_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.local_pass_confirm.setPlaceholderText("type the same password again")
@@ -441,6 +464,7 @@ class HomePage(QtWidgets.QWizardPage):
         self.show_pass = QtWidgets.QCheckBox("Show password")
         self.show_pass.toggled.connect(self._toggle_show_pass)
         ll.addWidget(self.show_pass)
+        ll.addWidget(self.gen_pass_note)
         # --local-admin: the ONLY way the local account becomes an administrator, on
         # every image (operator rule: no admin unless asked). Unticked on a standalone
         # image or a keyless boot, root is locked too, so nobody on the device can use
@@ -654,6 +678,19 @@ class HomePage(QtWidgets.QWizardPage):
 
     def _local_admin_changed(self, admin: bool) -> None:
         self.local_admin_note.setText(LOCAL_ADMIN_NOTE[bool(admin)])
+
+    def _generate_pass(self) -> str:
+        pw = login_password.generate()
+        self.local_pass.setText(pw)
+        self.local_pass_confirm.setText(pw)
+        self.show_pass.setChecked(True)
+        # in memory only (never on cfg's saved fields): the build screen shows it
+        self.wiz.generated_login_pass = pw
+        self.gen_pass_note.setText(
+            "Generated a Login Password. Write it down: it is shown again on the build "
+            "screen and is never saved anywhere.")
+        self.gen_pass_note.setVisible(True)
+        return pw
 
     def _toggle_show_pass(self, shown: bool) -> None:
         mode = (QtWidgets.QLineEdit.EchoMode.Normal if shown
@@ -931,6 +968,14 @@ class HomePage(QtWidgets.QWizardPage):
         user_problem = username_problem("Local User", typed_user) if login_ok else ""
         if not user_problem:
             c.local_user = typed_user
+        if (login_ok and default_user_is_local_user(c, self.wiz)
+                and not self.local_pass.text() and not self.local_pass_confirm.text()):
+            # Both empty: make one (the operator's ask: "just do it if the user selects
+            # next"). The build screen shows it, so it is never a password nobody saw.
+            # Only where Local User IS the image's account (--local-user): on an ARM
+            # desktop a password typed here ADDS a --local-user beside the -u account,
+            # so Next must not invent one there (Generate still does, when pressed).
+            self._generate_pass()
         if login_ok and self.local_pass.text() != self.local_pass_confirm.text():
             self.login_err.setText(
                 "The two passwords do not match. Type the same password in both "
