@@ -161,6 +161,13 @@
 # only seeded member is svc-test-ingest (the app-test-ingest machine account, see the casdoor-init
 # APPS map). It grants no route-access rows: the Job calls admin-bff in-cluster, not via the gateway.
 #
+# ROLE_NODE_REPORT ("Node self-report") is the NARROW machine role a node reports to admin-bff
+# with (hugmesh-generator#748, option A): admin-bff admits it on exactly POST
+# /bff/internal/device-enrollment/self-report and POST /bff/internal/tor/onions (admin-bff #232).
+# It is seeded EMPTY: each device gets its own client (node-report-<device id>, minted with its
+# key stick by gen-provision-keys.sh), and admin-bff adds that device's machine account when it
+# creates the client. It grants no route-access rows: nodes call admin-bff in-cluster.
+#
 # ⚠️ WHY THERE IS AN "applications" BLOCK BELOW, AND WHY IT MUST STAY.
 # CASDOOR REFUSES TO CREATE A USER IN AN ORGANIZATION THAT HAS NO APPLICATION.
 # Verbatim, from the pinned casbin/casdoor:3.80.0 (deployment.yaml) source:
@@ -297,7 +304,8 @@ data:
         { "owner": "hugmesh", "name": "ROLE_API",       "displayName": "API service",     "users": ["hugmesh/svc-api"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_ADMIN_API", "displayName": "Admin API",       "users": ["hugmesh/svc-admin-bff"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_SERVICE",   "displayName": "Internal service-to-service", "users": ["hugmesh/svc-signup-gate"], "roles": [], "domains": [], "isEnabled": true },
-        { "owner": "hugmesh", "name": "ROLE_TEST_INGEST", "displayName": "Test-run event ingest (machine, ingest-only)", "users": ["hugmesh/svc-test-ingest"], "roles": [], "domains": [], "isEnabled": true }
+        { "owner": "hugmesh", "name": "ROLE_TEST_INGEST", "displayName": "Test-run event ingest (machine, ingest-only)", "users": ["hugmesh/svc-test-ingest"], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_NODE_REPORT", "displayName": "Node self-report (machine, one client per device)", "users": [], "roles": [], "domains": [], "isEnabled": true }
       ],
       "users": [
         { "owner": "hugmesh", "name": "svc-pki-gateway", "displayName": "svc-pki-gateway", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false },

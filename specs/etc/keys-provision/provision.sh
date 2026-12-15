@@ -4131,6 +4131,51 @@ provision_go_live_tokens() {
     return 0
 }
 
+# ── Node report credential (#748): this device's own client for the report channel ──
+# gen-provision-keys.sh mints, per device, a Casdoor client id + secret for the node
+# report endpoints (ROLE_NODE_REPORT only, hugmesh-admin-bff-api#232) and puts them on the
+# stick under KEYS/node-report/. Here: the secret goes to
+# /etc/hugmesh/registry/node-report-secret (0600, root), and node.env gets the three keys
+# hugmesh-node-report-token reads (NODE_REPORT_TOKEN_URL, NODE_REPORT_CLIENT_ID,
+# NODE_REPORT_CLIENT_SECRET_FILE). Runs AFTER every node.env writer (Layer-A policy sync,
+# device-registry, domain-registry rewrite the whole file) and only REPLACES its own three
+# lines, so their lines survive. No KEYS/node-report/ (an older stick): nothing changes,
+# and the reports keep their legacy credential. The secret is never logged.
+provision_node_report_credential() {
+    local src="${BASE}/node-report" reg_dir=/etc/hugmesh/registry
+    local dest="${reg_dir}/node-report-secret" cid url env_f tmp
+    [ -d "${src}" ] || { log "node-report: KEYS/node-report/ absent — reports keep their legacy credential"; return 0; }
+    cid="$(tr -d '[:space:]' < "${src}/client_id" 2>/dev/null)"
+    url="$(tr -d '[:space:]' < "${src}/token_url" 2>/dev/null)"
+    if ! [[ "${cid}" =~ ^node-report-[a-z0-9-]+$ ]]; then
+        warn "node-report: KEYS/node-report/client_id missing or malformed — not installed"
+        return 0
+    fi
+    if [ ! -s "${src}/client_secret" ]; then
+        warn "node-report: KEYS/node-report/client_secret missing — not installed"
+        return 0
+    fi
+    if [ -n "${url}" ] && ! [[ "${url}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9/._-]*$ ]]; then
+        warn "node-report: KEYS/node-report/token_url is not an https URL — leaving it empty"
+        url=""
+    fi
+    mkdir -p "${reg_dir}"
+    ( umask 077; cp -f "${src}/client_secret" "${dest}" ) || { warn "node-report: could not install the secret"; return 0; }
+    chmod 0600 "${dest}"; chown root:root "${dest}" 2>/dev/null || true
+    env_f="${reg_dir}/node.env"
+    tmp="$(mktemp "${reg_dir}/.node.env.XXXXXX")" || { warn "node-report: could not update node.env"; return 0; }
+    {
+        [ -f "${env_f}" ] && grep -vE '^(NODE_REPORT_TOKEN_URL|NODE_REPORT_CLIENT_ID|NODE_REPORT_CLIENT_SECRET_FILE)=' "${env_f}"
+        echo "NODE_REPORT_TOKEN_URL=${url}"
+        echo "NODE_REPORT_CLIENT_ID=${cid}"
+        echo "NODE_REPORT_CLIENT_SECRET_FILE=${dest}"
+    } > "${tmp}"
+    chmod 0644 "${tmp}" && mv -f "${tmp}" "${env_f}"
+    log "node-report: installed the report client ${cid} (secret 0600; value not logged)${url:+ — token from ${url}}"
+    [ -n "${url}" ] || warn "node-report: no token URL (the stick was made without a CLUSTER_DOMAIN) — reports keep their legacy credential"
+    return 0
+}
+
 # ── Domain-registry -> brand-repo bridge (#4): enable the signed-export reconcile ──
 # The bridge ingests the signed #118 cross-domain domain-registry export and emits a
 # per-domain CA + per-brand GitOps repo into a node-local staging dir. It is a
@@ -5497,6 +5542,7 @@ main() {
         provision_tailscale
         provision_device_registry   # Layer-B sshd enforcement (ADMIN nodes) — after mesh join, before k8s
         provision_domain_registry   # #4 domain-registry -> brand-repo bridge (default-off; reuses Layer-B key) — after device-registry stages the pubkey
+        provision_node_report_credential   # #748: this device's own report client — after every node.env writer
         provision_node_storage      # NODE-STORAGE reconcile enable (pull twin of the registry sync; inert with no registered pool)
         provision_kubernetes
         provision_backup
