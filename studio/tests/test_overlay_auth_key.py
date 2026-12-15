@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import pytest
 
-from hugmesh_studio.core import mesh_token
-from hugmesh_studio.gui.pages import localmesh as localmesh_mod
+# The Qt half; the Qt-free mint test is tests/test_overlay_key.py, so it still runs in
+# the job that installs no Qt binding (hugmesh-generator#537).
+qt = pytest.importorskip("hugmesh_studio.gui.qt",
+                         reason="no Qt binding (PySide6/PyQt6) installed")
 
-from test_docker_golive import lm_page, qapp  # noqa: F401  (fixtures)
+from hugmesh_studio.core import mesh_token  # noqa: E402
+from hugmesh_studio.gui.pages import localmesh as localmesh_mod  # noqa: E402
+
+from test_docker_golive import lm_page, qapp  # noqa: E402,F401  (fixtures)
 
 KEY = "hskey-auth-0123456789abcdef0123456789abcdef"
 
@@ -100,23 +105,3 @@ def test_a_typed_key_or_a_test_mesh_is_left_alone(lm_page, monkeypatch):  # noqa
     lm_page.env_prod.setChecked(True)
     lm_page.boot_auth_key.setText("tskey-typed-by-the-operator")
     assert lm_page.overlay_key_on_next() is True
-
-
-def test_the_mint_asks_the_running_headscale_for_a_single_use_key():
-    seen = []
-
-    def runner(argv, **kw):
-        seen.append(argv)
-        import types
-        if argv[:2] == ["docker", "ps"]:
-            return types.SimpleNamespace(returncode=0, stdout="hugmesh-headscale\n", stderr="")
-        if "inspect" in argv:
-            return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
-        return types.SimpleNamespace(returncode=0, stdout=KEY + "\n", stderr="")
-    key, container = localmesh_mod._mint_overlay_key(runner)
-    assert (key, container) == (KEY, "hugmesh-headscale")
-    create = [a for a in seen if "preauthkeys" in a][0]
-    assert create[:6] == ["docker", "exec", "hugmesh-headscale", "headscale", "preauthkeys",
-                          "create"]
-    assert f"{localmesh_mod.OVERLAY_KEY_HOURS * 3600}s" in create
-    assert "--reusable" not in create
