@@ -18,7 +18,7 @@ There are two independent axes. Pick one option from each:
 ## 1 — Generate everything and serve it locally
 
 **Studio → Local Docker mesh → Generate** (nine steps; the last one holds the
-**Generate && start** button), or the ncurses menu → *Local mesh — from scratch*,
+**Start a mesh…** button), or the ncurses menu → *Local mesh — from scratch*,
 or `make mesh-bootstrap-plan` then `make mesh-bootstrap-up`. See
 [LOCAL-STACK.md](LOCAL-STACK.md).
 

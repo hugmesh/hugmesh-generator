@@ -113,7 +113,7 @@ running: a record is the configuration, plus what was true when it was saved (wh
 lanes were up, the volume inventory, credential **pointers**, never a password). The
 Actions-row button saves the same way; its credential-copy box is offered only while a
 mesh is running. A record saved before the mesh's first bring-up restores through
-**Load into the form** and **Generate && start**; its Restore refuses before any
+**Load into the form** and **Start a mesh…**; its Restore refuses before any
 preflight. Records live in `<Studio state dir>/meshes/<id>.json`
 (`python3 -m hugmesh_studio.core.saved_meshes list|show|delete`). A record saved while
 neither the Docker mesh nor the DevOps lane was up is a **draft** ("never ran"). The
@@ -164,7 +164,7 @@ resolves. The source directory is read exactly as the build reads it, so `~` is 
 expanded (type the full path) and the block names the same folder the coverage line
 above it counts. The block re-reads the disk when a run finishes, so folders the
 Studio just cloned become openable without touching a control (the end-to-end
-scenario below finishes a run the way *Generate & start* does and reads the rows
+scenario below finishes a run the way *Start a mesh…* does and reads the rows
 after it, so removing that re-read turns it red). A folder that is not
 there yet is a disabled button with the reason beside it ("not downloaded yet…",
 "no hugmesh-<name> checkout in …"); a service that runs a stock image (Akkoma,
@@ -472,10 +472,10 @@ back**, to return it). Its tabs:
   - **Where your checkouts are**: the folder that holds your `hugmesh-*` checkouts
     (empty = the folder that holds this generator checkout, or `$HUGMESH_REPOS_ROOT`).
   - the **local AI agent launcher** described below.
-- **Local mesh** — the local-mesh Actions box (Generate & start, Stop mesh, Check
+- **Local mesh** — the local-mesh Actions box (Start a mesh…, Stop mesh, Check
   readiness, the DevOps lane, Add user, Save this mesh, …). The status line is copied
   just above the buttons, so a press that is refused says why right there. Off the
-  local-mesh steps (the Welcome page, say) the first press of **Generate & start** only
+  local-mesh steps (the Welcome page, say) the first press of **Start a mesh…** only
   arms it ("Press again to start"): the settings have not been reviewed yet.
 - **Running mesh** — every pod and container of both lanes, with addresses, doors and
   replicas. It keeps refreshing on any page while it is on screen.
@@ -511,7 +511,7 @@ what [docs/LOCAL-AI-ASSISTANT.md](../docs/LOCAL-AI-ASSISTANT.md) tells a person 
   machine again (read-only: `GET /api/tags`, `POST /api/show`, never a generation);
   **Copy command** is always available. Nothing starts without a press. No dialogs.
 - **Lane** follows the lane whose verb last ran on the page (Start DevOps lane sets it to
-  the kind cluster, Generate & start to the Docker mesh) and only changes what the brief
+  the kind cluster, Start a mesh… to the Docker mesh) and only changes what the brief
   says about rebuilding a service; a lane you pick by hand stays until the next verb. The
   **App** list follows the Repo source choice of the window's local-mesh page.
 - A press makes `<state dir>/agent-work/<mesh>/<repo>` with `git clone --no-hardlinks`,

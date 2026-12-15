@@ -3,7 +3,7 @@
 "A TABLE of saved meshes shown when one tries to generate a new mesh, from which a
 saved entry can be started/restored (and deleted), instead of always generating
 from scratch." The page hosts this widget ABOVE its Actions row, so the table is in
-front of the operator before they reach 'Generate && start'.
+front of the operator before they reach 'Start a mesh…'.
 
 Modelled on :class:`.sessions_widget.PreviousBuildsWidget` but simpler — no filter
 row, no per-record window — and DIFFERENT in one deliberate way: it never hides
@@ -624,6 +624,19 @@ class SavedMeshesWidget(QtWidgets.QWidget):
     def records(self) -> list:
         return [r.rec for r in self._rows if r.rec is not None]
 
+    def plan_of(self, rec_id: str) -> "sm.RestorePlan":
+        """The row's current plan (what Start/Restore would do), or an unchecked one."""
+        for r in self._rows:
+            if r.rec is not None and r.rec.id == rec_id:
+                return r.plan
+        return sm.RestorePlan()
+
+    def running_own_projects(self) -> list:
+        """Saved meshes with their own compose project whose probe says they are up."""
+        return [r.rec for r in self._rows
+                if r.rec is not None and sm.is_own_project(r.rec)
+                and (r.probe or {}).get("mesh_running") is True]
+
     def record_count(self) -> int:
         return len(self._rows)
 
@@ -818,7 +831,7 @@ class SavedMeshesWidget(QtWidgets.QWidget):
             other = ("This record is from another checkout or host "
                      f"({rec.generator_dir} on {rec.hostname or '?'}) — it points at "
                      "another mesh's volumes. Load it into the form and use "
-                     "'Generate && start', or restore it cold.")
+                     "'Start a mesh…', or restore it cold.")
             own = sm.is_own_project(rec)
             lane_why = _own_project_refusal(self.generator_dir, rec) if own else ""
             if self._mesh_up is True:

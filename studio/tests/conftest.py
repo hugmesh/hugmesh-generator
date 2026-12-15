@@ -488,6 +488,49 @@ def _inert_mesh_monitor(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _start_dialog_presses_start(request, monkeypatch):
+    """Answer the local-mesh page's "Start a mesh" dialog for the tests that start.
+
+    Start opens a modal that lists the meshes, their names and services and asks
+    for a press of its own Start button (gui/pages/_start_mesh_dialog.py). Dozens of
+    test files drive ``_bootstrap_up`` to test what a start DOES (the services gate,
+    the egress refusal, the stage tree, the saved-mesh routes); a real modal there
+    would block the run. This stand-in still gets the page's real choices (so
+    ``_start_choices`` and ``start_plan.plan_for`` run on every one of those
+    starts), and presses Start on the choice the page preselected, without going
+    live. The dialog's own suite opts out with
+    ``pytestmark = pytest.mark.real_start_dialog`` and drives the real one.
+    """
+    if request.node.get_closest_marker("real_start_dialog"):
+        return
+    try:
+        from hugmesh_studio.gui.pages import localmesh
+    except Exception:                                   # noqa: BLE001 - no Qt
+        return
+
+    class _PressesStart:
+        last = None
+
+        def __init__(self, choices, *, running_text, selected="", parent=None):
+            self.choices = list(choices)
+            self.running_text = running_text
+            self.selected = selected or (choices[0].key if choices else "")
+            _PressesStart.last = self
+
+        def exec(self):
+            from hugmesh_studio.gui.qt import QtWidgets
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+        def chosen_key(self):
+            return self.selected
+
+        def go_live_domains(self):
+            return ()
+
+    monkeypatch.setattr(localmesh.LocalMeshPage, "start_dialog_cls", _PressesStart)
+
+
+@pytest.fixture(autouse=True)
 def _inert_entry_probes(request, monkeypatch):
     """Make the local-mesh page's PAGE-ENTRY probes non-shelling by default.
 

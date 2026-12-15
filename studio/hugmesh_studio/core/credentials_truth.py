@@ -863,7 +863,7 @@ def assess(*, mesh_running: bool | None, volumes_present: bool | None,
                     "in the stopped mesh's identity store.",
                     "The kept identity volume still holds the PREVIOUS seed, so the "
                     "shared-password personas may work after a start, but nothing "
-                    "here can prove it. `Generate && start` re-mints; a plain start "
+                    "here can prove it. `Start a mesh…` re-mints; a plain start "
                     "+ `make stack-seed` reconciles every persona to the file's "
                     "value. " + file_line + " " + seed_line,
                     marker=UNVERIFIED, stage2=None, sa_seeded=False)
@@ -936,7 +936,7 @@ def assess(*, mesh_running: bool | None, volumes_present: bool | None,
             STATE_NO_MESH,
             "No mesh is running — nothing is seeded. These are the accounts a "
             "bring-up WOULD create.",
-            "No compose containers and no identity volume. `Generate && start` "
+            "No compose containers and no identity volume. `Start a mesh…` "
             "mints a superadmin, brings the stack up and seeds every account below "
             "with the run-state password (reusing the file's value when the file "
             "exists). " + file_line + " " + seed_line,

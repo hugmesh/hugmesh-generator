@@ -1095,7 +1095,7 @@ def capture(generator_dir: str, cfg, node, boot, *, label: str = "",
                f"{vols} data volume(s) of this mesh were on disk, so it came up "
                "before; this configuration was not running when saved. " if vols
                else "")
-            + "'Load into the form' and then 'Generate && start' (or 'Start DevOps "
+            + "'Load into the form' and then 'Start a mesh…' (or 'Start DevOps "
               "lane') brings it up"
             + ("." if (prior or vols or kind_running is None) else
                "; a Restore needs credential files that a first bring-up has not "
@@ -1529,7 +1529,7 @@ def restore_plan(rec: SavedMesh, *, volumes_present: bool | None = None,
         mint = (f"starting it beside a build (`python -m hugmesh_studio.core.images_mesh "
                 f"start {rec.id} --not-building`) mints them in its own worktree"
                 if is_own_project(rec) else
-                "'Load into the form' and 'Generate && start' mint them")
+                "'Load into the form' and 'Start a mesh…' mint them")
         return RestorePlan(
             MODE_RESEED,
             f"Restore (reseed): {gone}, and no credential files existed when it was "

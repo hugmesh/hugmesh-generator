@@ -1084,9 +1084,9 @@ class LocalMeshBootstrap:
     @staticmethod
     def teardown_refusal(osname: str | None = None) -> str:
         """Why Stop / 'Stop && clean Docker' / Restore cannot run in a NATIVE Windows
-        Studio (the MSI): the WSL2 sentence 'Generate && start' already gives ("" anywhere
+        Studio (the MSI): the WSL2 sentence 'Start a mesh…' already gives ("" anywhere
         else). Those three never reached guard_host_local, so they failed with a raw
-        "[WinError 2]" (or advised 'Generate && start', which refuses there too). Public
+        "[WinError 2]" (or advised 'Start a mesh…', which refuses there too). Public
         so the page refuses 'Stop && clean Docker' BEFORE its destructive
         confirmation. ``osname`` is ``os.name`` unless a test passes another — and is
         passed on only when given: the suite pins the host by swapping in
@@ -1359,7 +1359,7 @@ class LocalMeshBootstrap:
         c = self.cfg
         overlay = self.overlay_will_attach()
         lines: list[str] = []
-        lines.append("Generate & start a NEW local Docker mesh FROM SCRATCH")
+        lines.append("Start a NEW local Docker mesh a NEW local Docker mesh FROM SCRATCH")
         lines.append("=" * 56)
         lines.append("")
         lines.append(f"ENV:        {c.env}"
@@ -2032,7 +2032,7 @@ class LocalMeshBootstrap:
             _note(f"[restore] refused — {self.lane_refusal}")
             return False, log
         # FIRST on native Windows, as start_saved does: the checks below end in advice
-        # ('Generate && start') that refuses there too, and _prepare (the only other
+        # ('Start a mesh…') that refuses there too, and _prepare (the only other
         # place restore meets guard_host_local) comes after them.
         blocker = self.teardown_refusal(osname)
         if blocker:
@@ -2066,7 +2066,7 @@ class LocalMeshBootstrap:
                       f"start {getattr(rec, 'id', '')} --not-building`, which mints "
                       "one in its own worktree."
                       if self._own_project() else
-                      "Load it into the form and use 'Generate && start' to mint one.")
+                      "Load it into the form and use 'Start a mesh…' to mint one.")
             _note("[restore] refused — no superadmin password is available: the "
                   f"secrets bundle at {self.secrets_json} is not there and this record "
                   "kept no copy (a mesh saved before its first bring-up has none yet). "
@@ -2085,7 +2085,7 @@ class LocalMeshBootstrap:
         if not password:
             _note("[creds] no superadmin password is available: the secrets bundle "
                   f"at {self.secrets_json} is gone and this record kept no copy — "
-                  "use 'Generate && start' to mint a new one.")
+                  "use 'Start a mesh…' to mint a new one.")
             return False, log
         # NOTE: log the USERNAME + WHERE the password came from — never the value.
         _note(f"[creds] reusing superadmin '{user}' "
@@ -2226,7 +2226,7 @@ class LocalMeshBootstrap:
             # is the part that previously needed insider knowledge.
             log.append("[stack-clean] done — every container, volume and built image "
                        "of this stack is gone (other projects' images untouched).")
-            log.append("[stack-clean] to start a NEW mesh: press 'Generate & start'. "
+            log.append("[stack-clean] to start a NEW mesh: press 'Start a mesh…'. "
                        "It rebuilds the maven prerequisites automatically, then does a "
                        "full COLD build (hours) — output streams here.")
         return (ok_stack and ok_mesh), log

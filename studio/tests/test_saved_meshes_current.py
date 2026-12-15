@@ -272,7 +272,7 @@ def test_restoring_a_never_run_record_refuses_before_any_preflight(tmp_path,
     ok, log = boot.restore(rec)
     assert ok is False
     assert any("no superadmin password is available" in ln for ln in log), log
-    assert any("Generate && start" in ln for ln in log)
+    assert any("Start a mesh…" in ln for ln in log)
 
 
 def test_a_record_saved_before_the_whole_look_existed_is_not_changed_by_it():

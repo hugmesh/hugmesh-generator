@@ -493,8 +493,11 @@ def _launches(monkeypatch, ctl):
     return launched
 
 
-def test_generate_on_another_page_arms_first_and_then_says_why_it_cannot_start(
+def test_start_on_another_page_asks_in_the_start_dialog_then_says_why_it_cannot_start(
         shell, qapp, monkeypatch):
+    # The two-press arming is gone (operator ask 2026-12-14): every Start opens the
+    # Start a mesh dialog (tests/conftest.py presses its Start), and a refusal after
+    # it is still on screen next to the button.
     wiz = open_at(shell, qapp)
     dock, ctl = wiz.local_ai_dock, wiz.localmesh_page
     launched = _launches(monkeypatch, ctl)
@@ -503,26 +506,21 @@ def test_generate_on_another_page_arms_first_and_then_says_why_it_cannot_start(
     dock.show_tab("mesh")
     settle(qapp)
     assert not isinstance(wiz.currentPage(), (lm.LocalMeshPage, lm._LocalMeshStep))
-    # first press on the Welcome page: armed, nothing started, and it says so HERE
+    ctl.start_dialog_cls.last = None
     ctl.boot_start_btn.click()
     settle(qapp)
+    asked = ctl.start_dialog_cls.last
+    assert asked is not None, "Start ran without the Start a mesh dialog"
+    assert [c.key for c in asked.choices][0] == "form"
     assert launched == []
-    assert ctl.boot_start_btn.text() == "Press again to start"
+    assert ctl.boot_start_btn.text() == "Start a mesh…"
     assert dock.current_tab() == "mesh", "the panel jumped away from the button"
-    assert ctl.action_status.isVisible() and "Press it again" in ctl.action_status.text()
-    assert _visible_text_in(wiz, "Press it again"), "the reason is not on screen"
-    r = rect_in(wiz, ctl.action_status)
-    assert wiz.rect().contains(r) and r.height() >= 14, r
-    shot(wiz, "refused-armed-on-welcome")
-    # second press: the gate runs, refuses, and the refusal is next to the button
-    ctl.boot_start_btn.click()
-    settle(qapp)
-    assert launched == []
-    assert ctl.boot_start_btn.text() == "Generate && start"
     assert "bad domain" in ctl.status.text()
     assert ctl.action_status.isVisible() and "bad domain" in ctl.action_status.text()
-    assert _visible_text_in(wiz, "bad domain"), "a refused Generate & start is invisible"
-    shot(wiz, "refused-generate-on-welcome")
+    assert _visible_text_in(wiz, "bad domain"), "a refused Start is invisible"
+    r = rect_in(wiz, ctl.action_status)
+    assert wiz.rect().contains(r) and r.height() >= 14, r
+    shot(wiz, "refused-start-on-welcome")
 
 
 def test_on_the_bringup_step_one_press_runs_the_gate_and_its_refusal_is_on_screen(
@@ -536,7 +534,7 @@ def test_on_the_bringup_step_one_press_runs_the_gate_and_its_refusal_is_on_scree
     assert dock.current_tab() == "mesh"
     ctl.boot_start_btn.click()
     settle(qapp)
-    assert launched == [] and ctl.boot_start_btn.text() == "Generate && start"
+    assert launched == [] and ctl.boot_start_btn.text() == "Start a mesh…"
     assert _visible_text_in(wiz, "bad domain")
     # a press that passes the gate still starts on the first click on this step
     monkeypatch.setattr(ctl, "_domain_row_problems", lambda: [])
@@ -601,8 +599,7 @@ def test_without_a_panel_the_status_line_stays_on_the_page_and_has_no_copy(qapp)
         settle(qapp)
         assert page.status.isVisible() and "stop it first" in page.status.text()
         assert page.action_status.isHidden(), "the copy doubled the line on a panel-less page"
-        # and no second press is asked for there
-        assert page.boot_start_btn.text() == "Generate && start"
+        assert page.boot_start_btn.text() == "Start a mesh…"
     finally:
         dlg.close()
         dlg.deleteLater()

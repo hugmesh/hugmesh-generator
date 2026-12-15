@@ -105,7 +105,7 @@ UI_OWNERS: dict[str, tuple[str, ...]] = {
 #: files survive a reset anyway". A checkout that is ahead is reported KEPT and
 #: left alone. ``existing`` mode sets STACK_NO_CLONE=1, so the script never runs.
 CLONE_MODE_NOTICE = (
-    "Download mode: ‘Generate & start’ first runs `make stack-clone`, which fetches "
+    "Download mode: ‘Start a mesh…’ first runs `make stack-clone`, which fetches "
     "every checkout under .stack-src and git-resets it to origin/main — uncommitted "
     "edits to tracked files there are LOST. Only a checkout holding local commits is "
     "kept as it is (untracked files survive). To keep edits, choose ‘Build from a "
@@ -116,7 +116,7 @@ EXISTING_MODE_NOTICE = (
     "folders are exactly what the next build compiles.")
 
 NOT_DOWNLOADED_REASON = (
-    "not downloaded yet: ‘Download the source’ happens when ‘Generate & start’ runs "
+    "not downloaded yet: ‘Download the source’ happens when ‘Start a mesh…’ runs "
     "make stack-clone (or run `make stack-clone` in the hugmesh-generator checkout)")
 NO_SOURCE_DIR_REASON = (
     "no source directory chosen yet: pick one under ‘Build from a source tree I "
