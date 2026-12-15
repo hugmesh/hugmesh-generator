@@ -1134,7 +1134,9 @@ def leaks_in(o, ns, path=""):
         img = o.get("image")
         if isinstance(img, str) and BACKEND_NAME.search(img):
             out.append((path, "image " + img))
-        if o.get("name") in TWO_REALM_ENV and ("value" in o or "valueFrom" in o):
+        # `name` is not always a string: an ESO dataFrom.find carries name: {regexp: ...}
+        # (node-report-clients), and a dict cannot be looked up in a set.
+        if isinstance(o.get("name"), str) and o["name"] in TWO_REALM_ENV and ("value" in o or "valueFrom" in o):
             out.append((path, "env " + o["name"]))
         if (((o.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") == "casdoor-games-app") if isinstance(o.get("valueFrom"), dict) else False:
             out.append((path, "env from the casdoor-games-app client Secret"))

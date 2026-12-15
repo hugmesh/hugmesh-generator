@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|130|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|131|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -118,6 +118,9 @@ APPS=(
 # 153/151/130: +1 unserved for node-report-externalsecret.tpl.yaml (hugmesh/device/<id>/node-report,
 # hugmesh-generator#748), a per-device template like device-ssh's, rendered by the device's
 # provisioning and never listed in resources.
+# The apps/04 render count (131, APPS above) is one more than EXP_SERVED: node-report-clients'
+# dataFrom.find.path (hugmesh/device) is a brand-bearing Vault path but not a `key:` literal,
+# so the census below does not see it; the render (lib/eso_brand_render.py) does.
 EXP_TOTAL=153      # every "key: hugmesh/" literal under specs/cluster
 EXP_LIVE=151       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
 EXP_SERVED=130     # ... carried by apps/04 (files listed in its kustomization resources)
