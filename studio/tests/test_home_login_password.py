@@ -188,7 +188,11 @@ def test_rendered_login_group_shows_confirm_row_and_refusal(wiz, tmp_path):
     p_conf = _visible_box(home.local_pass_confirm_row, login)
     p_show = _visible_box(home.show_pass, login)
     p_err = _visible_box(home.login_err, login)
+    p_gen = _visible_box(home.gen_pass_btn, login)
     assert p_pass.y() < p_conf.y() < p_show.y() < p_err.y()
+    # Generate sits on the password row, to the right of the box, inside the group.
+    assert p_gen.x() > p_pass.x() and abs(p_gen.y() - p_pass.y()) < 12
+    assert login.rect().contains(home.gen_pass_btn.mapTo(login, home.gen_pass_btn.rect().bottomRight()))
     for w in (home.local_pass_confirm_row, home.login_err):
         top = w.mapTo(login, w.rect().topLeft())
         assert login.rect().contains(top), f"{w!r} drawn outside the login group"
