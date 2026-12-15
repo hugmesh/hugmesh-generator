@@ -37,6 +37,7 @@ folder last picked in the GUI.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -245,16 +246,54 @@ def _remove_empty_parents(target: str, rel: str) -> None:
         parent = os.path.dirname(parent)
 
 
-def _lock(target: str):
+#: How many times the Windows lock asks again. Each msvcrt.LK_LOCK call itself retries
+#: for about 10 seconds before it gives up, so this is about 10 minutes: far longer
+#: than a placement takes, short enough that a stuck Studio does not hang another.
+_WIN_LOCK_TRIES = 60
+
+
+@contextlib.contextmanager
+def _lock(target: str, fcntl_mod=None, msvcrt_mod=None):
+    """Hold the placement lock beside ``target`` (one Studio places at a time).
+
+    POSIX: an exclusive ``flock``. Windows has no ``fcntl``, and until #977 the lock was
+    then silently skipped, so two Studios starting together could both extract into
+    the same folder; there it is an ``msvcrt.locking`` lock on the file's first byte,
+    released explicitly before the file closes. A lock that cannot be taken there
+    raises OSError, which ``ensure`` reports, rather than placing unlocked."""
     lock_path = os.path.join(os.path.dirname(target), ".generator.lock")
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    fh = open(lock_path, "a+")
-    try:
-        import fcntl
-        fcntl.flock(fh, fcntl.LOCK_EX)
-    except (ImportError, OSError):
-        pass
-    return fh
+    if fcntl_mod is None and msvcrt_mod is None:
+        try:
+            import fcntl as fcntl_mod
+        except ImportError:
+            import msvcrt as msvcrt_mod
+    with open(lock_path, "a+") as fh:
+        if fcntl_mod is not None:
+            try:
+                fcntl_mod.flock(fh, fcntl_mod.LOCK_EX)
+            except OSError:
+                pass          # a filesystem without flock: place as before
+            yield fh
+            return
+        fd = fh.fileno()
+        fh.seek(0)
+        for attempt in range(_WIN_LOCK_TRIES):
+            try:
+                msvcrt_mod.locking(fd, msvcrt_mod.LK_LOCK, 1)
+                break
+            except OSError:
+                if attempt == _WIN_LOCK_TRIES - 1:
+                    raise OSError(f"another Studio has held {lock_path} for about "
+                                  "10 minutes; close it and start again") from None
+        try:
+            yield fh
+        finally:
+            fh.seek(0)
+            try:
+                msvcrt_mod.locking(fd, msvcrt_mod.LK_UNLCK, 1)
+            except OSError:
+                pass
 
 
 def ensure(seed: str | None = None, target: str | None = None) -> Placed:
