@@ -40,6 +40,24 @@ def _no_real_casdoor(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_headscale_key(monkeypatch):
+    """Answer "no headscale here" when a test reaches the prod overlay step's key
+    minting without a fake runner (2026-12-14). Next on that step with an empty key
+    asks the headscale in Docker on this computer for a single-use key; left live, a
+    walk through the steps on an operator's machine with a mesh up would mint a real
+    key there. A test that passes its own runner reaches the real code."""
+    from hugmesh_studio.core import mesh_token, overlay_key
+    real = overlay_key.mint
+
+    def _mint(runner=None):
+        if runner is None:
+            raise mesh_token.TokenError(
+                "tool", "No running headscale container was found (test host).")
+        return real(runner)
+    monkeypatch.setattr(overlay_key, "mint", _mint)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_studio_state_dir(monkeypatch, tmp_path):
     """Point EVERY test at a throwaway Studio state dir.
 

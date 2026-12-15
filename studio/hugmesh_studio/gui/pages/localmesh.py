@@ -144,7 +144,7 @@ from ...core.local_stack_node import (
     # can never name a different cluster than the verb deletes (#356).
     _kind_cluster_name as kind_cluster_name,
 )
-from ...core import mesh_monitor, probe_cancel
+from ...core import mesh_monitor, overlay_key, probe_cancel
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
     describe as local_describe, domain_local_slugs, kind_addon_slugs, local_groups,
@@ -162,6 +162,7 @@ from ...core import e2e_environments
 from ._credentials_dialog import CredentialsDialog
 from ._docker_golive_dialog import DockerGoLiveDialog, StateWorker, TunnelWorker, keep
 from ...core import docker_golive
+from ...core import mesh_token
 from .domain_services import DomainServicesWidget
 from .domains import DomainsTableWidget, InternalDomainEntry
 from ._mesh_monitor_widget import (MeshDomainWorker, MeshMonitorProbe,
@@ -321,6 +322,36 @@ MESH_INFRA_TITLE = "The mesh's own infrastructure (chosen once for the whole mes
 PROD_APEX_NOTE = ("A prod mesh needs its public apex domain in the first row — the "
                   "minted issuer and superadmin align with it. The mesh cannot "
                   "start without it.")
+
+
+#: How long a key from "Get a key" stays usable (single-use either way).
+OVERLAY_KEY_HOURS = overlay_key.HOURS
+
+#: Said when no headscale runs here: where a tailnet key does come from.
+NO_HEADSCALE_NOTE = (
+    "No headscale is running in Docker on this computer, so no key was made. A tailnet "
+    "key has to come from the tailnet's control server: create a pre-auth key on your "
+    "tailnet's admin page (Tailscale: Settings → Keys; headscale: headscale preauthkeys "
+    "create) and paste it here.")
+
+
+def _mint_overlay_key(runner=None) -> tuple[str, str]:
+    """(key, container): a single-use pre-auth key from the running headscale here.
+    Raises mesh_token.TokenError with the reason; the key is never logged."""
+    return overlay_key.mint(runner)
+
+
+class _KeyWorker(QtCore.QThread):
+    done = QtCore.Signal(str, str, str)      # key, container, error
+
+    def run(self):
+        try:
+            key, container = _mint_overlay_key()
+            self.done.emit(key, container, "")
+        except mesh_token.TokenError as e:
+            self.done.emit("", "", str(e))
+        except Exception as e:                   # noqa: BLE001
+            self.done.emit("", "", f"{type(e).__name__}: {e}")
 
 
 class _StatusProbe(QtCore.QThread):
@@ -1923,7 +1954,41 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.boot_auth_key = QtWidgets.QLineEdit()
         self.boot_auth_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — attaches the overlay)")
-        pg.addWidget(_row("Auth key", self.boot_auth_key))
+        # GET A KEY (the operator's ask, 2026-12-14): a tailnet key cannot be made up —
+        # it must come from the control server — so the button asks the headscale
+        # running in Docker on THIS computer (core.mesh_token.mint_preauth_key, the
+        # same mint the token dialog uses) for a single-use key. With none running it
+        # says where a key comes from instead. Next does the same once when the field
+        # is empty (LocalMeshOverlayPage.validatePage).
+        key_row = QtWidgets.QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.addWidget(self.boot_auth_key, 1)
+        self.get_key_btn = QtWidgets.QPushButton("Get a key")
+        self.get_key_btn.setObjectName("localmesh_get_auth_key")
+        self.get_key_btn.setToolTip(
+            "Make a single-use pre-auth key in the headscale running in Docker on this "
+            f"computer (valid {OVERLAY_KEY_HOURS} hours). A tailnet key cannot be made "
+            "up: without a headscale here, get one from your tailnet's admin page.")
+        self.get_key_btn.clicked.connect(lambda: self._get_auth_key())
+        key_row.addWidget(self.get_key_btn)
+        self.show_key = QtWidgets.QCheckBox("Show")
+        self.show_key.setObjectName("localmesh_show_auth_key")
+        self.show_key.toggled.connect(lambda on: self.boot_auth_key.setEchoMode(
+            QtWidgets.QLineEdit.EchoMode.Normal if on
+            else QtWidgets.QLineEdit.EchoMode.Password))
+        key_row.addWidget(self.show_key)
+        key_w = QtWidgets.QWidget()
+        key_w.setLayout(key_row)
+        pg.addWidget(_row("Auth key", key_w))
+        self.key_note = QtWidgets.QLabel("")
+        self.key_note.setObjectName("localmesh_auth_key_note")
+        self.key_note.setWordWrap(True)
+        self.key_note.setStyleSheet("color: gray;")
+        self.key_note.setVisible(False)
+        pg.addWidget(self.key_note)
+        self._key_worker = None
+        self._key_tried_on_next = False
+        self._key_missing_why = ""
         self.boot_login_server = QtWidgets.QLineEdit()
         self.boot_login_server.setPlaceholderText("optional self-hosted headscale URL")
         pg.addWidget(_row("Login server", self.boot_login_server))
@@ -1993,6 +2058,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         pub.addWidget(self.offline_btn)
         lay.addLayout(pub)
         self._public_state = None
+        # The tailnet auth key, shown again here with the addresses (the operator's
+        # ask): hidden until Show is ticked, never put in the plan or a log.
+        krow = QtWidgets.QHBoxLayout()
+        self.key_line = QtWidgets.QLabel("")
+        self.key_line.setObjectName("localmesh_auth_key_line")
+        self.key_line.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        krow.addWidget(self.key_line, 1)
+        self.show_key_last = QtWidgets.QCheckBox("Show")
+        self.show_key_last.setObjectName("localmesh_show_auth_key_last")
+        self.show_key_last.toggled.connect(lambda _on: self._refresh_key_line())
+        krow.addWidget(self.show_key_last)
+        lay.addLayout(krow)
+        self.key_line.setVisible(False)
+        self.show_key_last.setVisible(False)
 
         # ── SAVED MESHES (ask C) — ABOVE the Actions row on purpose: the operator
         # asked for the table to be in front of them when they try to generate a
@@ -2425,6 +2505,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_jwks.textChanged.connect(self._refresh_plan)
         self.boot_domain.textChanged.connect(self._refresh_plan)
         self.boot_auth_key.textChanged.connect(self._refresh_plan)
+        self.boot_auth_key.textChanged.connect(lambda _t: self._refresh_key_line())
         self.boot_login_server.textChanged.connect(self._refresh_plan)
         # the Domains step's prod-apex line follows row 0 as it is typed (GUI-21); the
         # slot is read-only (_render_domains_note). The env is switched on the step
@@ -3690,6 +3771,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         prod = self.env_prod.isChecked()
         self.prod_group.setVisible(prod)
         self._render_overlay_note()
+        self._refresh_key_line()
         self.src_dir.setEnabled(self.src_existing.isChecked())
         self.src_browse.setEnabled(self.src_existing.isChecked())
         # IdP endpoint fields enabled IFF an external provider is picked (casdoor
@@ -5519,6 +5601,67 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return
         self._probe_public()
 
+    # ── GET A KEY: the tailnet auth key from the headscale running here ─────────────
+    def _get_auth_key(self) -> bool:
+        """Start minting; returns False when one is already running."""
+        if self._key_worker is not None:
+            return False
+        self.get_key_btn.setEnabled(False)
+        self.key_note.setText("Asking the headscale on this computer for a key…")
+        self.key_note.setStyleSheet("color: gray;")
+        self.key_note.setVisible(True)
+        self._key_worker = keep(_KeyWorker())
+        self._key_worker.done.connect(self._key_done)
+        self._key_worker.start()
+        return True
+
+    def _key_done(self, key: str, container: str, err: str) -> None:
+        w, self._key_worker = self._key_worker, None
+        if w is not None:
+            w.wait(2000)
+            w.deleteLater()
+        self.get_key_btn.setEnabled(True)
+        self._key_missing_why = ""
+        if key:
+            self.boot_auth_key.setText(key)
+            self.key_note.setStyleSheet("color: gray;")
+            self.key_note.setText(
+                f"Made a single-use key in {container}, valid for {OVERLAY_KEY_HOURS} "
+                "hours. Tick Show to see it; it is shown again on the last step.")
+        else:
+            no_server = "No running headscale container" in err
+            self._key_missing_why = (NO_HEADSCALE_NOTE if no_server
+                                     else f"No key was made: {err}")
+            self.key_note.setStyleSheet("color: #c62828;")
+            self.key_note.setText(self._key_missing_why)
+        self.key_note.setVisible(True)
+        self._refresh_key_line()
+
+    def overlay_key_on_next(self) -> bool:
+        """LocalMeshOverlayPage.validatePage: a prod mesh with an empty key gets ONE
+        try at a key from the headscale here, and Next moves on at once (it never
+        waits on docker). The key, or why there is none, shows on the last step."""
+        if (self.env_prod.isChecked() and not self.boot_auth_key.text().strip()
+                and not self._key_tried_on_next):
+            self._key_tried_on_next = True
+            self._get_auth_key()
+        return True
+
+    def _refresh_key_line(self) -> None:
+        line = getattr(self, "key_line", None)
+        if line is None:
+            return
+        prod = self.env_prod.isChecked()
+        key = self.boot_auth_key.text().strip() if prod else ""
+        why = getattr(self, "_key_missing_why", "") if prod and not key else ""
+        line.setVisible(bool(key or why))
+        self.show_key_last.setVisible(bool(key))
+        if why:
+            line.setText("Tailnet auth key: none. " + why)
+        if key:
+            shown = self.show_key_last.isChecked()
+            line.setText("Tailnet auth key: " + (key if shown else "set (tick Show to see it)"))
+
     def _copy_onion(self):
         """Copy the published .onion address to the clipboard. A normal browser
         can't open a .onion, so we copy (for pasting into Tor Browser) rather than
@@ -5855,6 +5998,12 @@ class LocalMeshOverlayPage(_LocalMeshStep):
             return False
         ctl = self.ctl
         return True if ctl is None else bool(ctl.env_prod.isChecked())
+
+    def validatePage(self):
+        ctl = self.ctl
+        if ctl is not None and not ctl.overlay_key_on_next():
+            return False
+        return super().validatePage()
 
 
 class LocalMeshReviewPage(_LocalMeshStep):
