@@ -78,7 +78,8 @@ the bridge also HONORS the legacy post-squash spelling `systems.hugmesh.mesh.bri
 the canonical one wins when both exist. Only the canonical type is ever written.
 A mesh that ran under an older brand and still has flags under that brand's spelling sets
 `MESHBRIDGE_LEGACY_STATE_TYPES` (comma-separated, for example
-`systems.exampleorg.mesh.bridge`) on the bridge Deployment; those spellings are honored on
+`systems.exampleorg.mesh.bridge`) in the bridge Deployment's env entry of that name (empty
+by default); those spellings are honored on
 read after the built-in ones, gated by their own power-level entry, and never written.
 
 ```json
