@@ -229,6 +229,10 @@ jobs:
       # line; python 3.14 there, 3.12 here): 231 passed, 7 skipped (the seven
       # Qt-bound modules), rc=0; with the Studio venv (PyQt6): 379 passed,
       # 0 skipped, rc=0.
+      - name: Meshbridge codec and older-brand room flags (stdlib only)
+        # tests/meshbridge is not under studio/ and nothing else ran it (#906).
+        run: python -m unittest discover -v tests/meshbridge
+
       - name: Tor / per-domain pins (the named-file suite)
         env:
           HUGMESH_STUDIO_PYTHON: python
