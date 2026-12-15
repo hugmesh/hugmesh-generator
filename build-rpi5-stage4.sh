@@ -5342,6 +5342,7 @@ tar -C "${SYSROOT}" \
     "${HMR_PACK_OWNER_ARGS[@]}" \
     "${STAGE4_PACK_EXCLUDES[@]}" \
     -cJf "${STAGE4_TARBALL}" .
+hmr_pack_owner_cleanup
 
 info "Stage4 tarball: ${STAGE4_TARBALL}"
 info "Size: $(du -sh "${STAGE4_TARBALL}" | cut -f1)"

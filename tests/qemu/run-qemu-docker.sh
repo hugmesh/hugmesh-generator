@@ -905,6 +905,34 @@ sweep_mesh_networks() {
     return 0
 }
 
+# The rendezvous ${WORK}/mesh/<network> holds the control row's REUSABLE preauth
+# key (docker-entrypoint.sh publishes authkey + login_server there for the rows
+# that join). That key is a live credential for the emulated tailnet, so once the
+# fleet's network is gone (removed just now by sweep_mesh_networks, or by an
+# earlier stop) nothing may keep it on disk. A rendezvous whose network still
+# exists belongs to a fleet that is still up and is LEFT ALONE, and only
+# ${MESH_NAME_PREFIX}* directories are touched. The directory is the runner's own
+# (mkdir'd 0700 by this user), so the entrypoint's root-owned files in it can
+# still be unlinked here.
+sweep_mesh_rendezvous() {
+    local dir name
+    [ -n "${WORK:-}" ] && [ -d "${WORK}/mesh" ] || return 0
+    command -v docker >/dev/null 2>&1 || return 0
+    docker info >/dev/null 2>&1 || return 0        # daemon silent: never guess
+    for dir in "${WORK}/mesh/${MESH_NAME_PREFIX}"*; do
+        [ -d "${dir}" ] && [ ! -L "${dir}" ] || continue
+        name="$(basename "${dir}")"
+        docker network inspect "${name}" >/dev/null 2>&1 && continue
+        rm -f "${dir}/authkey" "${dir}/login_server" "${dir}/.authkey.part" 2>/dev/null || true
+        if [ -e "${dir}/authkey" ] || [ -e "${dir}/.authkey.part" ]; then
+            warn "could not remove the mesh preauth key under ${dir}: remove it by hand"
+            continue
+        fi
+        rmdir "${dir}" 2>/dev/null && info "removed the mesh rendezvous ${dir} (its network is gone)"
+    done
+    return 0
+}
+
 # ── Host-port allocation ────────────────────────────────────────────────────
 # A device's host ssh port is allocated HERE, and it has to be exclusive in two
 # directions at once:
@@ -1083,6 +1111,8 @@ cmd_stop_all() {
         # ...and the same is true of an empty mesh bridge: the fleet it was
         # created for is gone, so the wire goes with it.
         sweep_mesh_networks
+        # ...and with the wire gone, the preauth key published on it.
+        sweep_mesh_rendezvous
         return 0
     fi
     while IFS= read -r name; do
@@ -1100,6 +1130,9 @@ cmd_stop_all() {
     # this run's leftover; one that still has members belongs to a fleet this
     # sweep did not stop and is left standing.
     sweep_mesh_networks
+    # A stopped fleet's rendezvous still holds its control node's reusable
+    # preauth key; drop it with the network it was published for.
+    sweep_mesh_rendezvous
     info "${stopped} device container(s) stopped"
 }
 

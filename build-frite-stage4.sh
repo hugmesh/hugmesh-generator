@@ -2842,6 +2842,7 @@ tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' "${HMR_PACK_OWNER_ARGS[@]}" 
     --exclude='./usr/src' --exclude='./var/cache' --exclude='./tmp/*' \
     -I 'xz -T0 -6' -cpf "${STAGE4_TARBALL}" . \
     || { err "stage4 tar (with xattrs) failed — not falling back to an unlabelled tarball"; exit 1; }
+hmr_pack_owner_cleanup
 info "Stage4 tarball: ${STAGE4_TARBALL} ($(du -sh "${STAGE4_TARBALL}" | cut -f1))"
 slx_tar_label_gate "${STAGE4_TARBALL}" stage4 "${SLX_PROBE_TABLE}" \
     || { err "stage4 label gate failed — ${STAGE4_TARBALL} lost its SELinux labels"; exit 1; }
