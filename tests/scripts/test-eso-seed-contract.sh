@@ -654,6 +654,36 @@ for d in sys.argv[1:]:
 PY
 '
 
+# (n23) A dataFrom.find over a tree NOT in FIND_TREES. A find is a wildcard, so
+# the gate cannot prove it against the seeder; only the listed device tree
+# (node-report-clients, hugmesh-generator#748) is accepted. Widening the path
+# to the brand root would sync every seeded doc into one Secret.
+expect_catch "a dataFrom.find over a tree FIND_TREES does not list" \
+    "[form]" "is not supported by this gate" '
+python3 - "$T" <<PY
+import sys
+p = sys.argv[1] + "/manifests/external-secrets/node-report-clients-externalsecret.yaml"
+s = open(p, encoding="utf-8").read()
+assert "        path: hugmesh/device\n" in s
+s = s.replace("        path: hugmesh/device\n", "        path: hugmesh\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PY
+'
+
+# (n24) The seeder starting to write UNDER a find tree. node-report-clients
+# would sync that doc as if it were a device, so a recorded write there fails
+# the same way a write to an OPERATOR_SEEDED_PATHS path does (n20).
+expect_catch "a seeder write under the node-report device tree" \
+    "[find-tree]" "hugmesh/device" '
+python3 - '"${ALL_RUN_DIRS}"' <<PY
+import json, sys
+for d in sys.argv[1:]:
+    with open(d + "/vault.log", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(["kv", "put", "secret/hugmesh/device/dev-seeded/node-report",
+                             "client_secret=not-a-device"]) + "\n")
+PY
+'
+
 # -- CLASSIFICATION HYGIENE: the exemption list is only worth its prose -------
 #
 # Both controls below mutate the CHECKER, not the tree, so they need their own

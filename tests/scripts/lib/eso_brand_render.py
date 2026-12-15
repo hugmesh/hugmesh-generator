@@ -73,7 +73,9 @@ def main():
                     keys.append(k)
                     bases[k.split("/")[0]] = bases.get(k.split("/")[0], 0) + 1
             for e in spec.get("dataFrom", []) or []:
-                k = (e.get("extract") or {}).get("key")
+                # extract.key names one doc; find.path is the base of a tree
+                # (node-report-clients). Both start with the brand base.
+                k = (e.get("extract") or {}).get("key") or (e.get("find") or {}).get("path")
                 if k:
                     keys.append(k)
                     bases[k.split("/")[0]] = bases.get(k.split("/")[0], 0) + 1

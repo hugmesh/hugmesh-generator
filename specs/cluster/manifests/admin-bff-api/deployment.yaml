@@ -1048,6 +1048,10 @@ spec:
             - { name: pki,    mountPath: /pki,    readOnly: true }
             # Mesh-token issuer key + headscale API key (see APP_MESH_TOKEN_* above).
             - { name: mesh-token, mountPath: /run/secrets/mesh-token, readOnly: true }
+            # Every device's node report client secret (volume `node-report` below).
+            # NodeReportClientProvisioner reads /var/run/secrets/node-report/node-report-<deviceId>,
+            # its default node-report.provision.secret-dir, so no env is set for it.
+            - { name: node-report, mountPath: /var/run/secrets/node-report, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
@@ -1067,5 +1071,17 @@ spec:
         - name: mesh-token
           secret:
             secretName: admin-bff-mesh-token
+            optional: true
+            defaultMode: 0400
+        # ESO-synced (external-secrets/node-report-clients-externalsecret.yaml): ONE Secret,
+        # one key per device, node-report-<deviceId> -> {"client_secret": "..."}, found under
+        # the Vault tree hugmesh/device (hugmesh-generator#748). Mounted as a volume, so
+        # admin-bff needs no Secret read access, and kubelet refreshes the files when a new
+        # device syncs, so no restart. optional: true for the same reason as mesh-token: the
+        # device escrow is operator-written, and until one device exists the Secret does not.
+        # Read only while NODE_REPORT_PROVISION_ENABLED is on (it ships off).
+        - name: node-report
+          secret:
+            secretName: node-report-clients
             optional: true
             defaultMode: 0400
