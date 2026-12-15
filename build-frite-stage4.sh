@@ -2415,6 +2415,16 @@ else
         for must in CONFIG_PCI CONFIG_PCI_HOST_GENERIC CONFIG_MMC_SDHCI CONFIG_MMC_SDHCI_PCI CONFIG_VIRTIO_PCI CONFIG_DRM_VIRTIO_GPU CONFIG_VIRTIO_INPUT CONFIG_USB_XHCI_PCI CONFIG_DRM_VIRTIO_GPU_KMS; do
             grep -q "^${must}=y$" .config || { err "QEMU emulation kernel option ${must} is not =y after olddefconfig (check --defconfig); the emulated installer could not reach its eMMC, display or input"; exit 1; }
         done
+        # Onboard Ethernet must be BUILT IN (#872). The fragment asks for it, but a
+        # request is not a grant: with the defconfig's STMMAC_PLATFORM=m the
+        # dwmac-meson driver resolved to a module, with no message. The installed
+        # root boots without an initramfs, so a module-only NIC depends on udev
+        # autoload from the mounted root; refuse anything but =y here.
+        # tests/scripts/test-frite-kernel-emulation-symbols.sh runs this loop
+        # against a .config with each symbol at =m and missing.
+        for must in CONFIG_STMMAC_ETH CONFIG_STMMAC_PLATFORM CONFIG_DWMAC_MESON; do
+            grep -q "^${must}=y$" .config || { err "Onboard Ethernet kernel option ${must} is not =y after olddefconfig (check --defconfig); the La Frite NIC would not be built in"; exit 1; }
+        done
         # The kernelrelease string is the module-tree dir name (lib/modules/<kver>),
         # which dracut needs as --kver for the live initramfs.
         FRITE_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
