@@ -205,6 +205,41 @@ else
     rm -rf "${GW}"
 fi
 
+echo "-- 3c) onboard Ethernet is requested and guarded BUILT IN (#872) --"
+ETH_SYMBOLS=(CONFIG_STMMAC_ETH CONFIG_STMMAC_PLATFORM CONFIG_DWMAC_MESON)
+for s in "${ETH_SYMBOLS[@]}"; do
+    if grep -qx "${s}=y" "${FRAG}"; then ok "the fragment requests ${s}=y"; else bad "the fragment does not request ${s}=y"; fi
+done
+EGUARD="$(awk '/^[[:space:]]*for must in CONFIG_STMMAC_ETH /{f=1} f{print} f&&/^[[:space:]]*done[[:space:]]*$/{exit}' "${BUILDER}")"
+if [ -z "${EGUARD}" ]; then
+    bad "build-frite-stage4.sh has no 'for must in CONFIG_STMMAC_ETH ...' Ethernet guard after olddefconfig"
+else
+    have="$(printf '%s\n' "${EGUARD}" | sed -n 's/^[[:space:]]*for must in \(.*\); do[[:space:]]*$/\1/p' | tr ' ' '\n' | sed '/^$/d' | sort -u)"
+    want="$(printf '%s\n' "${ETH_SYMBOLS[@]}" | sort -u)"
+    [ "${have}" = "${want}" ] && ok "the Ethernet guard names exactly the three symbols" \
+        || bad "the Ethernet guard names '$(printf '%s' "${have}" | tr '\n' ' ')', want '$(printf '%s' "${want}" | tr '\n' ' ')'"
+    ln_old="$(grep -n 'CROSS_TARGET}-" olddefconfig' "${BUILDER}" | head -1 | cut -d: -f1)"
+    ln_eguard="$(grep -n 'for must in CONFIG_STMMAC_ETH ' "${BUILDER}" | head -1 | cut -d: -f1)"
+    ln_build="$(grep -n -- '-j"${JOBS}" Image modules dtbs' "${BUILDER}" | head -1 | cut -d: -f1)"
+    if [ -n "${ln_old}" ] && [ -n "${ln_eguard}" ] && [ -n "${ln_build}" ] && [ "${ln_old}" -lt "${ln_eguard}" ] && [ "${ln_eguard}" -lt "${ln_build}" ]; then
+        ok "the Ethernet guard runs after olddefconfig and before the Image is built"
+    else
+        bad "the Ethernet guard is not between olddefconfig (line ${ln_old:-?}) and the Image build (line ${ln_build:-?}): line ${ln_eguard:-?}"
+    fi
+    GW="$(mktemp -d "${TMPDIR:-/tmp}/frite-eth-guard.XXXXXX")"
+    run_eguard(){ ( cd "${GW}" && err(){ printf '%s\n' "$*" >&2; } && eval "${EGUARD}" ) >/dev/null 2>&1; }
+    printf '%s=y\n' "${ETH_SYMBOLS[@]}" > "${GW}/full.config"
+    cp "${GW}/full.config" "${GW}/.config"
+    if run_eguard; then ok "the Ethernet guard passes a .config with all three built in"; else bad "the Ethernet guard stops a .config with all three built in"; fi
+    for s in "${ETH_SYMBOLS[@]}"; do
+        { grep -v "^${s}=" "${GW}/full.config"; echo "${s}=m"; } > "${GW}/.config"
+        if run_eguard; then bad "the Ethernet guard accepted ${s}=m"; else ok "the Ethernet guard stops the build when ${s} is =m (the #872 resolution)"; fi
+        { grep -v "^${s}=" "${GW}/full.config"; printf '# %s is not set\n' "${s}"; } > "${GW}/.config"
+        if run_eguard; then bad "the Ethernet guard let a kernel without ${s} through"; else ok "the Ethernet guard stops the build when ${s} was pruned"; fi
+    done
+    rm -rf "${GW}"
+fi
+
 echo "-- 4) resolution: defconfig + merge_config -m + olddefconfig on a real tree --"
 find_tree(){
     local cand
