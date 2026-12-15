@@ -38,7 +38,7 @@ EXTRA_SLUGS: tuple = ("fleet", "golive", "local_ai", "review", "themes")
 
 TIPS: dict = {
     "welcome": (
-        "The Studio builds HugMesh images or runs a local Docker mesh; nothing starts until you press Build or Generate & start.",
+        "The Studio builds HugMesh images or runs a local Docker mesh; nothing starts until you press Build or Start a mesh….",
         "Ask the assistant below anything about this page; it answers from the project's own docs, on this machine.",
     ),
     "sessions": (
@@ -79,10 +79,10 @@ TIPS: dict = {
         "The overlay step applies to the kind lane only; the Docker mesh ignores it.",
     ),
     "localmesh_review": (
-        "Read the plan; nothing is generated until Generate & start on the next step.",
+        "Read the plan; nothing is generated until Start a mesh… on the next step.",
     ),
     "localmesh": (
-        "Generate & start writes the compose files and starts the mesh; the Running mesh tab shows its pods and doors.",
+        "Start a mesh… writes the compose files and starts the mesh; the Running mesh tab shows its pods and doors.",
         "Stop halts the mesh and keeps its data; the DevOps lane can be halted without deleting the cluster.",
     ),
     "phone": ("MDM phone enrols a phone against a running mesh; it builds no image.",),

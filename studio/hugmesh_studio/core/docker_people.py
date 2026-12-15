@@ -14,7 +14,7 @@ This module is the missing half:
 * :class:`PlannedPeople` is what the Users tab edits: the same ``users`` /
   ``effective_superdomain()`` surface the image route's ``ImageConfig`` gives it, over
   that field;
-* :func:`create_planned_people` runs once the mesh has started (Generate && start, a
+* :func:`create_planned_people` runs once the mesh has started (Start a mesh…, a
   saved mesh's Start, a restore): every planned person who is not on the mesh yet gets
   an account in the Casdoor their domain signs in through (``core.mesh_accounts``).
   Nobody is changed who is already there, and no password is set by hand: each new

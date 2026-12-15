@@ -5,7 +5,7 @@ the title of a QGroupBox, as a MNEMONIC marker: the ampersand is not drawn, the 
 character is underlined, and Alt+<that character> is bound. The key-zip step's
 "Import & apply" button rendered as "Import _apply" (the space underlined, Alt+Space
 grabbed) on both the cloud and the mesh path. No label in this GUI is an accelerator,
-so a literal ampersand is always spelled '&&' ("Generate && start", "Vaults && volumes…").
+so a literal ampersand is always spelled '&&' ("Stop && clean Docker…", "Vaults && volumes…").
 
 This extends test_pages_network_sections.py::test_section_titles_are_not_eaten_as_mnemonics.
 That test pins the Collapsible header and the "Services && Apps" group box one widget
@@ -135,7 +135,7 @@ def test_the_scan_is_not_vacuous():
     # QRadioButton 8). The floor is loose on purpose; it catches "found nothing".
     assert len(seen) >= 150, per_class
     labels = {(rel, cls, text) for rel, _line, cls, text in seen}
-    assert ("pages/localmesh.py", "QPushButton", "Generate && start") in labels
+    assert ("pages/localmesh.py", "QPushButton", "Stop && clean Docker…") in labels
     assert ("pages/localmesh.py", "QPushButton", "Vaults && volumes…") in labels
     assert ("pages/keyzip.py", "QPushButton", "Import && apply") in labels, (
         "the GUI-23 button is no longer a literal the scan can read")

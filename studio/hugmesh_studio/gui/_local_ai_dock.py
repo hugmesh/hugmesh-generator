@@ -17,7 +17,7 @@ adds tabs:
   local AI agent" on the Bring-up page (gui/pages/_local_agent_widget.py, unchanged in
   what it does). Every agent it starts gets a fresh project-context file
   (core/agent_context.py).
-* **Local mesh** — the local-mesh Actions box (Generate & start, Stop, DevOps lane, …).
+* **Local mesh** — the local-mesh Actions box (Start a mesh…, Stop, DevOps lane, …).
 * **Running mesh** — the pods and containers of both lanes (the running-mesh monitor).
 * **Mesh run** — the staged view and log of the verb that is running.
 * **Image builds** — every image build this Studio is running, with a way to show it.

@@ -144,7 +144,7 @@ from ...core.local_stack_node import (
     # can never name a different cluster than the verb deletes (#356).
     _kind_cluster_name as kind_cluster_name,
 )
-from ...core import mesh_monitor, probe_cancel
+from ...core import mesh_monitor, probe_cancel, start_plan
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
     describe as local_describe, domain_local_slugs, kind_addon_slugs, local_groups,
@@ -161,6 +161,7 @@ from ...tui.superbrand_step import CREATE_KEY, MeshWrites, session_for
 from ...core import e2e_environments
 from ._credentials_dialog import CredentialsDialog
 from ._docker_golive_dialog import DockerGoLiveDialog, StateWorker, TunnelWorker, keep
+from ._start_mesh_dialog import StartChoice, StartMeshDialog
 from ...core import docker_golive
 from .domain_services import DomainServicesWidget
 from .domains import DomainsTableWidget, InternalDomainEntry
@@ -737,7 +738,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     #: The subtitle once the bottom panel holds the actions, the stages and the table.
     #: Two lines at most — the wizard header clips the rest mid-sentence (GUI-14).
     DOCKED_SUBTITLE = (
-        "Press 'Generate & start' on the panel's Local mesh tab (at the bottom) to bring "
+        "Press 'Start a mesh…' on the panel's Local mesh tab (at the bottom) to bring "
         "the mesh up; its Mesh run tab reports progress. Exit closes the Studio; the mesh "
         "keeps running.")
 
@@ -793,7 +794,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._running_label = ""
         # Generate && start pressed from a page outside the local-mesh steps (the panel
         # makes the button reachable from every page): the first press only arms it.
-        self._start_armed = 0
+        self._go_live_after_start: tuple[str, ...] = ()
         # apply_bootstrap() in flight: _refresh_plan returns early so the plan
         # preview re-renders ONCE at the end, not once per setter (ask C).
         self._applying_bootstrap = False
@@ -806,7 +807,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "not reported."]
         self.setTitle("Bring-up and monitor")
         # Two lines at most — the wizard header clips the rest mid-sentence (GUI-14).
-        self.setSubTitle("Press 'Generate && start' to bring the mesh up on THIS "
+        self.setSubTitle("Press 'Start a mesh…' to bring the mesh up on THIS "
                          "machine; the stages and table below report what happens. "
                          "Exit closes the Studio; the mesh keeps running in Docker.")
         self.setFinalPage(True)
@@ -1028,7 +1029,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.completeChanged.connect(self._sync_monitor_gate)
 
         # Run the gate ONCE now that every widget it touches exists, so
-        # 'Generate & start' is armed (and carries its tooltip) from first paint.
+        # 'Start a mesh…' is armed (and carries its tooltip) from first paint.
         self._sync_boot_gate()
         # …and the teardown verbs greyed with the WSL2 sentence on native Windows.
         self._sync_native_windows_gate()
@@ -1077,7 +1078,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # ENTERING THE PAGE MUST TELL YOU WHAT IS ALREADY RUNNING. The stage tree
         # only ever showed THIS session's runs, so after a Studio restart it was
         # empty and the page looked identical whether the mesh was up or down —
-        # "Stop mesh" was enabled with nothing to stop, and "Generate && start"
+        # "Stop mesh" was enabled with nothing to stop, and "Start a mesh…"
         # invited a second bring-up over a live stack (operator report
         # 2026-08-14). Probe the real compose project instead of assuming.
         self._probe_mesh_state()
@@ -1296,7 +1297,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "controlled mesh on THIS machine: mint the Casdoor/DB/observability "
             "secrets + a fresh superadmin, bring up the full platform stack, and (in "
             "prod) attach the tailscale overlay. Nothing runs until you press "
-            "'Generate && start' on the last step — the read-only plan on the review "
+            "'Start a mesh…' on the last step — the read-only plan on the review "
             "step before it is exactly what that button will do.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -1996,7 +1997,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
         # ── SAVED MESHES (ask C) — ABOVE the Actions row on purpose: the operator
         # asked for the table to be in front of them when they try to generate a
-        # new mesh, so it sits between "what is running" and "Generate && start".
+        # new mesh, so it sits between "what is running" and "Start a mesh…".
         # Collapsed when empty (with a VISIBLE grey line, never a hidden widget),
         # auto-expanded when records exist; a manual fold wins for the session
         # (Collapsible.set_default_expanded). Every docker/git call the rows need
@@ -2029,12 +2030,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
         # A WRAPPING block, not a row. These fourteen actions in a QHBoxLayout
         # made the page's minimum width the SUM of all fourteen buttons — wider
-        # than a laptop screen, so everything past "Generate && start" drifted
+        # than a laptop screen, so everything past "Start a mesh…" drifted
         # off the right edge with no way to resize or scroll to it (operator
         # report 2026-08-14). FlowLayout reports a ONE-BUTTON minimum and wraps
         # onto as many rows as the window is narrow enough to need.
         brow_box, brow = flow_box("Actions")
-        self.boot_start_btn = QtWidgets.QPushButton("Generate && start")
+        self.boot_start_btn = QtWidgets.QPushButton("Start a mesh…")
         self.boot_down_btn = QtWidgets.QPushButton("Stop mesh")
         self.boot_start_btn.clicked.connect(self._bootstrap_up)
         self.boot_down_btn.clicked.connect(self._bootstrap_down)
@@ -2319,10 +2320,18 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.action_status.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
         self.action_status.setVisible(False)
+        # WHICH MESH IS RUNNING (operator ask 2026-12-14): the tray and the saved list
+        # can start a saved mesh or the one on the form, so the Actions box says which
+        # one is up, by name, above Start a mesh… / Stop mesh.
+        self.running_now = QtWidgets.QLabel("Running now: checking…")
+        self.running_now.setObjectName("localmesh_running_now")
+        self.running_now.setWordWrap(True)
+        self.running_now.setStyleSheet("font-weight: bold;")
         actions_part = QtWidgets.QWidget()
         _ap = QtWidgets.QVBoxLayout(actions_part)
         _ap.setContentsMargins(0, 0, 0, 0)
         _ap.setSpacing(4)
+        _ap.addWidget(self.running_now)
         _ap.addWidget(self.action_status)
         _ap.addWidget(brow_box)
         lay.addWidget(actions_part)
@@ -3242,6 +3251,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     def _verb_done(self, ok: bool):
         self._running = False
         self._running_label = ""
+        if not ok:
+            # a start that failed or was cancelled never goes live on its own later
+            self._go_live_after_start = ()
         # FLUSH BEFORE SETTLING: up to one drain interval of output can still be
         # banked when the verb finishes, and those are exactly the lines that say
         # HOW it finished. Draining after _settle_run would file them under a run
@@ -3651,7 +3663,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
     # ── BOOTSTRAP handlers ───────────────────────────────────────────────────────
     def _refresh_code_folders(self):
         """Re-read the Code folders block from the current source choice and Domains
-        table. Called from _refresh_plan AND when a verb finishes: 'Generate & start'
+        table. Called from _refresh_plan AND when a verb finishes: 'Start a mesh…'
         runs make stack-clone, which creates the very folders this block reported as
         'not downloaded yet', and no form control changes when it does."""
         self.code_folders.refresh(self.boot.cfg.source_mode, self.boot.cfg.source_dir,
@@ -3775,7 +3787,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 f"was started, such as the Studio inside WSL2.")
         elif running:
             self._mesh_state_label.setText(
-                f"Mesh state: RUNNING — {detail}. 'Generate && start' would bring up "
+                f"Mesh state: RUNNING — {detail}. Starting again would bring it up "
                 f"a second time over the live stack; stop it first if you want a "
                 f"clean bring-up.")
         else:
@@ -3788,6 +3800,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         probe_public = getattr(self, "_probe_public", None)
         if callable(probe_public):
             probe_public()
+        sync_running = getattr(self, "_sync_running_now", None)
+        if callable(sync_running):
+            sync_running()
+        go_after = getattr(self, "_go_live_once_up", None)
+        if running and callable(go_after):
+            go_after()
         # The front-door tooltip names the LIVE node's addresses, never a copy.
         try:
             self.open_web_btn.setToolTip(self._open_web_tooltip(self.boot._stack_node()))
@@ -3840,12 +3858,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._sync_monitor_gate()
 
     def _sync_boot_gate(self):
-        """Arm 'Generate && start' whenever no verb is already running.
+        """Arm 'Start a mesh…' whenever no verb is already running.
 
         THERE IS NO ACKNOWLEDGEMENT ANY MORE. A tick-box reading "I understand this
         will MINT credentials and START containers on this machine" used to gate this
         button; it was removed on operator report. It restated the button's own label
-        ("Generate && start"), sat under a read-only plan preview that already spells
+        ("Start a mesh…"), sat under a read-only plan preview that already spells
         out exactly what an ``up`` generates and starts, and everything it warned
         about happens on THIS machine and is undone from this same page (Stop mesh /
         Stop && clean Docker). The three OTHER "I understand" boxes in Studio stay:
@@ -3959,38 +3977,117 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return True
         return page is None or isinstance(page, (LocalMeshPage, _LocalMeshStep))
 
-    def _start_confirmed(self) -> bool:
-        """THE SECOND PRESS. With the bottom panel, Generate && start can be pressed on
-        any page, the Welcome page included, before a single local-mesh step was seen;
-        one press would then start a mesh on settings nobody looked at. Off the
-        local-mesh steps the first press only arms the button (its text and the line
-        above it say so) and a second press within 15 seconds starts. No dialog."""
-        if "actions" not in self._docked or self._on_flow_page() or self._start_armed:
-            self._disarm_start()
-            return True
-        self._arm_seq = getattr(self, "_arm_seq", 0) + 1
-        self._start_armed = token = self._arm_seq
-        try:
-            where = self.wiz.currentPage().title() or "this"
-        except Exception:                        # noqa: BLE001
-            where = "this"
-        self.boot_start_btn.setText("Press again to start")
-        self._refuse(
-            f"You are on the ‘{where}’ page, not on the local-mesh steps: Generate & "
-            "start would use the mesh settings exactly as they are now, without your "
-            "review. Press it again within 15 seconds to start anyway, or walk the "
-            "local-mesh steps first.")
-        QtCore.QTimer.singleShot(15000, lambda: self._disarm_start(token))
-        return False
+    # ── Start a mesh… (operator ask 2026-12-14) ────────────────────────────────────
+    #: The dialog class; a test swaps in a stand-in that answers without a window.
+    start_dialog_cls = StartMeshDialog
 
-    def _disarm_start(self, token: int = 0) -> None:
-        if not self._start_armed or (token and token != self._start_armed):
-            return
-        self._start_armed = 0
+    def _form_mesh_label(self) -> str:
+        """The name of the mesh on the form: the saved record it is, else the name a
+        save would give it."""
         try:
-            self.boot_start_btn.setText("Generate && start")
-        except RuntimeError:                     # the page went away first
+            _state, tied, _ch = self.saved_meshes.current_state()
+        except Exception:                        # noqa: BLE001 - no saved list yet
+            tied = None
+        if tied is not None:
+            return tied.label or tied.id
+        try:
+            return saved_meshes.derived_label_of(self._current_mesh_config())
+        except Exception:                        # noqa: BLE001 - a half-built form
+            return "the mesh on the form"
+
+    def _running_now_text(self) -> str:
+        """Which mesh is up, by name: this checkout's (named after the last mesh the
+        Studio started on it) and every saved mesh running under its own project."""
+        names: list[str] = []
+        if self._mesh_up is True:
+            last = start_plan.last_started(self.generator_dir)
+            names.append(last or f"the mesh on this checkout ({vaults.DEFAULT_PROJECT})")
+        try:
+            names += [f"{r.label or r.id} (its own project)"
+                      for r in self.saved_meshes.running_own_projects()]
+        except Exception:                        # noqa: BLE001 - no saved list yet
             pass
+        if not names and self._mesh_up is None:
+            return "Running now: checking…"
+        return "Running now: " + (", ".join(names) if names else "no mesh")
+
+    def _sync_running_now(self) -> None:
+        lbl = getattr(self, "running_now", None)
+        if lbl is not None:
+            lbl.setText(self._running_now_text())
+
+    def _start_choices(self) -> tuple[list, str]:
+        """The meshes Start a mesh… offers: the form's, then every saved one."""
+        gen = self.generator_dir
+        live = getattr(self, "_public_state", None)
+        kw = dict(https_port=self._public_https_port(), live=live,
+                  has_token=docker_golive.has_token(gen),
+                  was_live=docker_golive.last_domains(gen))
+        form = self._current_mesh_config()
+        try:
+            state, tied, _ch = self.saved_meshes.current_state()
+        except Exception:                        # noqa: BLE001
+            state, tied = "unsaved", None
+        label = self._form_mesh_label()
+        suffix = {"changed": " (changed since saved)", "unsaved": " (not saved)"}.get(
+            state, "")
+        running = "A mesh is running on this checkout: stop it first (Stop mesh)."
+        choices = [StartChoice(
+            "form", f"The mesh on the form: {label}{suffix}",
+            start_plan.plan_for(form, label=label,
+                                saved=tied.config if tied is not None else None,
+                                form=form, **kw),
+            refusal=running if self._mesh_up is True else "")]
+        for rec in self.saved_meshes.records():
+            plan = self.saved_meshes.plan_of(rec.id)
+            mode = getattr(plan, "mode", saved_meshes.MODE_UNKNOWN)
+            refusal = ""
+            if mode not in (saved_meshes.MODE_START, saved_meshes.MODE_RESEED):
+                refusal = getattr(plan, "sentence", "") or "Not checked yet."
+            what = ("restore: its data is gone, so it is seeded again"
+                    if mode == saved_meshes.MODE_RESEED else "saved")
+            choices.append(StartChoice(
+                rec.id, f"Saved mesh: {rec.label or rec.id} ({what})",
+                start_plan.plan_for(
+                    rec.config, label=rec.label or rec.id, saved=rec.config,
+                    form=form if tied is not None and tied.id == rec.id else None,
+                    **(kw if not saved_meshes.is_own_project(rec) else
+                       dict(kw, live=None, was_live=(), has_token=False))),
+                refusal=refusal))
+            if saved_meshes.is_own_project(rec):
+                choices[-1] = dataclasses.replace(choices[-1], plan=dataclasses.replace(
+                    choices[-1].plan, go_live_default=False, go_live_blocker=(
+                        "It runs as its own project beside a node image; Go live… "
+                        "publishes this checkout's mesh only.")))
+        return choices, "form"
+
+    def _confirm_start(self):
+        """(mesh key, names to publish once it runs) once the operator pressed Start
+        in the dialog, or None. Nothing starts without it, on any page."""
+        choices, selected = self._start_choices()
+        dlg = self.start_dialog_cls(choices, running_text=self._running_now_text(),
+                                    selected=selected, parent=self)
+        self._start_dialog = dlg
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return dlg.chosen_key(), dlg.go_live_domains()
+
+    def _go_live_once_up(self) -> None:
+        """Called whenever the mesh reads as running: when the Start dialog asked to
+        go live after the start, publish the planned names once, with the token saved
+        by an earlier Go live…; never asked again for the same start."""
+        domains = tuple(getattr(self, "_go_live_after_start", ()) or ())
+        if not domains:
+            return
+        self._go_live_after_start = ()
+        if not docker_golive.has_token(self.generator_dir):
+            self._refuse("Not published: going live after the start needs a public "
+                         "domain and a saved tunnel token (use Go live…).")
+            return
+        argv, env = docker_golive.up_command(self.generator_dir, domains,
+                                             access_confirmed=True,
+                                             https_port=self._public_https_port())
+        self._run_tunnel(argv, env, "Going live after the start…")
 
     def _bootstrap_up(self):
         # THE PER-DOMAIN SERVICES GATE (#494/#495), on the docker/local-mesh half of
@@ -4013,7 +4110,32 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # this is the backstop for any other way they got here (the TUI's words, one
         # helper) — and only then the services gate, which is about the rows that
         # can: fixing a row may change which domains still need their page.
-        if not self._start_confirmed():
+        answer = self._confirm_start()
+        if answer is None:
+            return
+        key, go_live = answer
+        self._go_live_after_start = ()
+        self._start_chosen(key)
+        if self._running:
+            # the names to publish once it runs (() = start without going live); set
+            # only when a start really began, so a refused one never publishes later
+            self._go_live_after_start = tuple(go_live)
+
+    def _start_chosen(self, key: str) -> None:
+        """Start the mesh the Start dialog chose: "form" (this page's form) or the
+        id of a saved mesh."""
+        if key != "form":
+            rec = next((r for r in self.saved_meshes.records() if r.id == key), None)
+            if rec is None:
+                self._refuse("Cannot start: that saved mesh is no longer on disk.")
+                return
+            plan = self.saved_meshes.plan_of(rec.id)
+            mode = getattr(plan, "mode", saved_meshes.MODE_UNKNOWN)
+            if mode not in (saved_meshes.MODE_START, saved_meshes.MODE_RESEED):
+                self._refuse(f"Cannot start ‘{rec.label or rec.id}’: "
+                             + getattr(plan, "sentence", "it was not checked yet."))
+                return
+            self._start_saved(rec, mode)
             return
         row_problems = self._domain_row_problems()
         if row_problems:
@@ -4039,6 +4161,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             self._note(f"WARNING: {warn}")
         self._note("[bootstrap] generating credentials + starting the full "
                    "platform stack from scratch …")
+        start_plan.record_started(self.generator_dir, self._form_mesh_label())
         boot = self.boot
         self._launch("Bootstrapping",
                      lambda on_line, cancel: boot.up(on_line=on_line, cancel=cancel),
@@ -4376,7 +4499,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         "enters the record. ON: both files are ALSO copied into the record's "
         "own folder under the Studio state dir at 0600, which is what brings "
         "the SAME accounts and passwords back after 'Stop && clean Docker' "
-        "(the next 'Generate && start' re-mints them otherwise).")
+        "(the next 'Start a mesh…' re-mints them otherwise).")
 
     def _probe_saved(self, records):
         """Kick off the off-thread per-record probe (docker volumes/images/ps + a
@@ -4704,6 +4827,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return
         boot = self.boot
         label = rec.label or rec.id
+        start_plan.record_started(self.generator_dir, label)
         if mode == saved_meshes.MODE_START:
             self._note(f"[saved-mesh] starting '{label}' — reattaching its data "
                        "volumes; nothing is re-minted or re-seeded …")

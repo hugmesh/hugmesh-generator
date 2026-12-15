@@ -61,6 +61,17 @@ def token_path(generator_dir: str | os.PathLike) -> Path:
     return state_dir(generator_dir) / "tunnel-token"
 
 
+def last_domains(generator_dir: str | os.PathLike) -> tuple[str, ...]:
+    """The names the tunnel published last time it went up, until it is taken down
+    (the script writes them on up and removes them on down). () when it never went
+    up or was taken offline."""
+    try:
+        text = (state_dir(generator_dir) / "domains").read_text(encoding="utf-8")
+    except OSError:
+        return ()
+    return clean_domains(text.split())
+
+
 def has_token(generator_dir: str | os.PathLike) -> bool:
     p = token_path(generator_dir)
     try:

@@ -2,7 +2,7 @@
 address, and which of them the browser may safely be pointed at.
 
 WHY TWO LANES (invariant I11). The local-mesh page drives two unrelated back-ends
-from one screen: "Generate && start" is the docker COMPOSE project ``hugmesh-local``
+from one screen: "Start a mesh…" is the docker COMPOSE project ``hugmesh-local``
 (containers, no pods), and "Start DevOps lane (Kubernetes)" is the KIND cluster of
 the same name (pods, no containers the compose project knows about). The page's
 ``_mesh_up`` answers ONLY compose (``LocalStackNode.status()`` is ``compose ps -q``),
