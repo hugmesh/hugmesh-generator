@@ -63,6 +63,7 @@ from ...core import platform_info
 from ...core import qemu_tests
 from ...core import root_size_floor
 from ...core import secret_files
+from ...core import secureboot_keys
 from ...core import worklist as worklist_mod
 from ...core.build_driver import BuildDriver
 from ...core.config import (COMPRESS_LEVEL_CHOICES, COMPRESS_LEVEL_DEFAULT,
@@ -999,6 +1000,29 @@ class BuildPage(QtWidgets.QWizardPage):
         cert_note.setWordWrap(True)
         cert_note.setStyleSheet("color: gray;")
         sbl.addWidget(cert_note)
+        # "Make Secure Boot keys" (operator ask 2026-12-14): make the key + cert ONCE,
+        # before the build, in a folder the operator keeps, instead of the builder's
+        # throwaway key that changes with every build (core/secureboot_keys.py).
+        make_row = QtWidgets.QHBoxLayout()
+        make_row.setContentsMargins(0, 0, 0, 0)
+        self.make_sb_btn = QtWidgets.QPushButton("Make Secure Boot keys")
+        self.make_sb_btn.setObjectName("build_make_secureboot_keys")
+        self.make_sb_btn.setToolTip(
+            "Make a new RSA-4096 signing key and its cert (10 years) in the Studio's "
+            "folder and fill both fields. The key is owner-only; keep a copy of it.")
+        self.make_sb_btn.clicked.connect(self._make_secureboot_keys)
+        make_row.addWidget(self.make_sb_btn)
+        make_row.addStretch(1)
+        make_w = QtWidgets.QWidget()
+        make_w.setLayout(make_row)
+        sbl.addWidget(make_w)
+        self.make_sb_note = QtWidgets.QLabel("")
+        self.make_sb_note.setObjectName("build_make_secureboot_note")
+        self.make_sb_note.setWordWrap(True)
+        self.make_sb_note.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.make_sb_note.setVisible(False)
+        sbl.addWidget(self.make_sb_note)
         self.sb_section = collapsible("Secure Boot signing (x86)", sb)
         lay.addWidget(self.sb_section)
 
@@ -1145,6 +1169,44 @@ class BuildPage(QtWidgets.QWizardPage):
         self.keys_usb.textEdited.connect(lambda _t: self._drop_held("keys_usb"))
         self.secureboot_key.textEdited.connect(
             lambda _t: self._drop_held("secureboot_key"))
+
+    def _make_secureboot_keys(self) -> None:
+        """Make a key + cert and fill the two fields. A field already filled is
+        never replaced: the operator clears it first, so a key in use is not
+        swapped out from under them by one press."""
+        note = self.make_sb_note
+        if self.secureboot_key.text().strip() or self.secureboot_cert.text().strip():
+            note.setStyleSheet("color: #c62828;")
+            note.setText("The signing key or cert is already set. Clear both fields "
+                         "to make new keys; the files they name are left alone.")
+            note.setVisible(True)
+            return
+        brand = getattr(getattr(self.wiz, "cfg", None), "brand", "") or ""
+        self.make_sb_btn.setEnabled(False)
+        QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            made = secureboot_keys.make(secureboot_keys.default_folder(), brand)
+        except (secureboot_keys.SecureBootKeyError, OSError, RuntimeError) as e:
+            note.setStyleSheet("color: #c62828;")
+            note.setText(f"No Secure Boot key was made. {e}")
+            note.setVisible(True)
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self.make_sb_btn.setEnabled(True)
+        self._drop_held("secureboot_key")
+        self.secureboot_key.setText(made.key)
+        self.secureboot_cert.setText(made.cert)
+        if not self.secure_boot.isChecked():
+            self.secure_boot.setChecked(True)
+        note.setStyleSheet("color: gray;")
+        note.setText(f"Made a new signing key and cert in {made.folder}. The key file "
+                     "is readable by you only. Keep a copy somewhere safe: images "
+                     "signed with it boot only on machines that trust this key, and "
+                     "a lost key cannot sign updates for them.")
+        note.setVisible(True)
+        self._refresh_held_labels()
+        self._preview()
 
     # ---- held-in-memory secret files (core/secret_files.py) ---------------------
     def _held_label(self) -> QtWidgets.QLabel:
