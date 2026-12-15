@@ -38,7 +38,7 @@ import os
 import shlex
 
 from ..core import emulation as emu
-from ..core import emulation_save, golive_target
+from ..core import emulated_onions, emulation_save, golive_target, mesh_controls
 from ..core import mesh_emulation as me
 from ..core import platform_info, qemu_devices, qemu_tests, qemu_windows
 from ..core.domain_services import session_boot_gate_reason
@@ -54,6 +54,8 @@ __all__ = ["MeshEmuScreen", "BACKEND_KEY", "WHPX_ONE_AT_A_TIME", "WHPX_NOT_HERE"
 #: The key that opens the Go-Live screen on the mesh's front door (the GUI page's
 #: "Go live from this mesh…" button). Not b/q/r and not a digit.
 GO_LIVE_KEY = "g"
+#: On a device's detail: read that device's Tor onions over its ssh channel (#1179).
+ONION_KEY = "o"
 GO_LIVE_ACTION = "Go live from this mesh…"
 
 
@@ -393,10 +395,40 @@ def whpx_detail_lines(eplan: emu.EmulationPlan, planned: me.PlannedDevice,
     return lines
 
 
+def onion_lines(dev, report: emulated_onions.OnionReport | None,
+                which=None) -> list[str]:
+    """The detail's Tor block (#1179): the onions this device exported, primary first,
+    each with the Tor Browser command; or why there is none. ``report`` is the last
+    read (the screen's ``o`` makes one); a report from a device that has stopped since,
+    or from an earlier run of it, is shown as stale, never as current."""
+    running = dev is not None and dev.is_running
+    if report is None:
+        if not running:
+            return []
+        return ["tor onions:", f"  press {ONION_KEY} to read this device's onions "
+                "(one read-only ssh round trip)"]
+    out = ["tor onions:"]
+    stale = emulated_onions.stale_note(report, dev)
+    if stale:
+        out.append(f"  (stale: {stale})")
+    out += ["  " + ln for ln in emulated_onions.describe(report)]
+    if report.state == emulated_onions.STATE_OK and not stale:
+        argv = mesh_controls.tor_browser_argv(report.onions[0].url, which=which)
+        if argv:
+            out.append("  open the primary in Tor Browser (a normal browser cannot reach "
+                       "a .onion):")
+            out.append("    " + shlex.join(argv))
+        else:
+            out.append("  " + mesh_controls.tor_browser_missing_reason())
+    return out
+
+
 def device_detail_lines(eplan: emu.EmulationPlan, planned: me.PlannedDevice,
                         devices: list, boot_refusal: str = "",
                         backend: str = qemu_windows.BACKEND_DOCKER,
-                        osname: str | None = None) -> list[str]:
+                        osname: str | None = None,
+                        onion_report: emulated_onions.OnionReport | None = None
+                        ) -> list[str]:
     """The per-device detail: identity, section statuses WITH their detail text,
     and the copy-ready command hints (start / ssh / QMP / web tunnel / save).
 
@@ -443,6 +475,7 @@ def device_detail_lines(eplan: emu.EmulationPlan, planned: me.PlannedDevice,
             lines.append("web front door — start the tunnel, then browse "
                          f"{me.front_door_url(plan)}:")
             lines.append("  " + shlex.join(emu.web_tunnel_argv(dev, planned)))
+        lines += onion_lines(dev, onion_report)
     elif boot_refusal:
         lines.append("not running — and not started from here:")
         lines.append("  ! refused: " + boot_refusal)
@@ -452,6 +485,8 @@ def device_detail_lines(eplan: emu.EmulationPlan, planned: me.PlannedDevice,
             emu.start_device_argv(eplan, planned.label)))
         lines.append(f"once up, ssh lands on {me.SSH_HOST}:{planned.ssh_port} "
                      "(planned — the device registry is authoritative).")
+    if not (dev is not None and dev.is_running and dev.ssh_host_port > 0 and dev.ssh_key):
+        lines += onion_lines(dev, onion_report)
     if gateway:
         lines += go_live_lines(plan, devices, backend)
     lines.append("")
@@ -485,6 +520,9 @@ class MeshEmuScreen:
         self._refusal = ""               # #637: the picked session's boot refusal
         #: A qemu_windows.BACKENDS id; chosen on first entry, then the operator's.
         self._backend = ""
+        #: The last onion read per device label (#1179); shown stale once the
+        #: device stops or restarts, never silently as current.
+        self._onions: dict[str, emulated_onions.OnionReport] = {}
 
     @property
     def _whpx(self) -> bool:
@@ -525,9 +563,11 @@ class MeshEmuScreen:
             devices = [] if self._whpx else self._devices()
             gl = (f" · {GO_LIVE_KEY} = {GO_LIVE_ACTION}"
                   if self._detail.label == self._plan.gateway_label else "")
+            ol = "" if self._whpx else f" · {ONION_KEY} = read tor onions"
             return device_detail_lines(self._eplan, self._detail, devices,
-                                       self._refusal, self._backend, self.osname) + \
-                ["", f"({switch_hint()}r = refresh{gl} · "
+                                       self._refusal, self._backend, self.osname,
+                                       onion_report=self._onions.get(self._detail.label)) + \
+                ["", f"({switch_hint()}r = refresh{gl}{ol} · "
                      "q = back to the device list)"]
         # Under WHPX only the plan line: the front door rides the Docker backend's
         # web tunnel, which this backend does not have.
@@ -590,6 +630,8 @@ class MeshEmuScreen:
                 self._sub = "table"
             elif low == GO_LIVE_KEY and self._detail is not None:
                 self._go_live(j)
+            elif low == ONION_KEY and self._detail is not None:
+                self._read_onions(j)
             # r (or anything else) re-renders — the detail reads live state
             return
         # table
@@ -606,6 +648,20 @@ class MeshEmuScreen:
         self._detail = self._plan.devices[row]
         self._sub = "detail"
 
+
+    def _read_onions(self, j) -> None:
+        """``o`` on a device's detail: one read-only ssh round trip for its onions."""
+        assert self._plan is not None and self._detail is not None
+        if self._whpx:
+            j.status = "reading onions needs the Docker backend's device record"
+            return
+        dev = qemu_devices.device_by_label(self._devices(), self._detail.label)
+        if dev is None or not dev.is_running:
+            j.status = f"{self._detail.label} is not running — start it first"
+            return
+        rep = emulated_onions.read(dev)
+        self._onions[dev.label] = rep
+        j.status = f"{dev.label}: " + emulated_onions.describe(rep)[0]
 
     def _go_live(self, j) -> None:
         """``g`` on the front door's detail: the Go-Live screen over this one, on that
