@@ -67,7 +67,7 @@ SPAWN = "flatpak-spawn"
 HOST_TOOLS = (
     "docker", "docker-compose", "make", "git", "gh", "kubectl", "kind", "helm",
     "qemu-system-*", "qemu-img", "remote-viewer", "spicy",
-    "ssh", "scp", "ssh-keygen", "lsblk", "lspci", "losetup", "shred", "pgrep",
+    "ssh", "scp", "ssh-keygen", "openssl", "lsblk", "lspci", "losetup", "shred", "pgrep",
     "sudo", "pkexec", "ollama", "npx", "npm", "node",
     # mesh_controls.TOR_BROWSER_COMMANDS
     "torbrowser-launcher", "torbrowser", "tor-browser", "start-tor-browser",
