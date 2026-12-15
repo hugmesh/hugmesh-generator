@@ -115,13 +115,17 @@ APPS=(
 # 152/150/130: role-sync-casdoor (hugmesh/casdoor-apps, property role-sync) in hugmesh-backend REPLACES that
 # casdoor-app-secrets copy (net 0) and hugmesh-forum gets its own (+1): the dedicated Casdoor client the
 # admin-sync jobs read role membership with.
-EXP_TOTAL=152      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=150       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+# 153/151/130: +1 unserved for node-report-externalsecret.tpl.yaml (hugmesh/device/<id>/node-report,
+# hugmesh-generator#748), a per-device template like device-ssh's, rendered by the device's
+# provisioning and never listed in resources.
+EXP_TOTAL=153      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=151       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
 EXP_SERVED=130     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
-EXP_UNSERVED=16    # ... in files NOT listed in resources: azure-intune 3 (commented out,
-                   #     opt-in), device-ssh .tpl 4 (a template), meshbridge 5, tube 4.
+EXP_UNSERVED=17    # ... in files NOT listed in resources: azure-intune 3 (commented out,
+                   #     opt-in), device-ssh .tpl 4 (a template), node-report .tpl 1 (a
+                   #     template), meshbridge 5, tube 4.
                    #     Not served, so not read; add one to resources and target (a) of
                    #     the replacements block picks it up automatically.
 
