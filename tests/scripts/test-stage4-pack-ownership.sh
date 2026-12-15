@@ -271,6 +271,38 @@ else
     bad "census read nothing but the flags are: $(printf '%s' "${o}" | tr '\n' ' ')"
 fi
 
+# The map directory must not outlive the pack (#898): every build left a
+# ${TMPDIR}/hmr-pack.XXXXXX behind for good. The census that read nothing above
+# still made one (mktemp runs before the census), so it drives the real path as
+# any user.
+T5="${WORK}/tmp5"; mkdir -p "${T5}"
+leftover="$(TMPDIR="${T5}" PATH="${WORK}/bin-empty:${PATH}" bash -c '. "$1"; info(){ :; }; warn(){ :; }
+    hmr_pack_owner_args "$2"; before="$(ls -d "${TMPDIR}"/hmr-pack.* 2>/dev/null | wc -l)"
+    hmr_pack_owner_cleanup; after="$(ls -A "${TMPDIR}" | wc -l)"; echo "${before} ${after} [${HMR_PACK_MAP_DIR}]"' _ "${LIB}" "${U3}" 2>/dev/null)"
+[ "${leftover}" = "1 0 []" ] && ok "cleanup: the pack's map directory is gone after hmr_pack_owner_cleanup" \
+    || bad "cleanup: map directories before/after cleanup: '${leftover}' (want '1 0 []')"
+# It removes only a directory of its own shape, whatever HMR_PACK_MAP_DIR says.
+mkdir -p "${T5}/keep"; : > "${T5}/keep/owner-map"
+TMPDIR="${T5}" bash -c '. "$1"; HMR_PACK_MAP_DIR="$2"; hmr_pack_owner_cleanup; HMR_PACK_MAP_DIR=""; hmr_pack_owner_cleanup' _ "${LIB}" "${T5}/keep" 2>/dev/null
+[ -f "${T5}/keep/owner-map" ] && ok "cleanup: a directory that is not an hmr-pack.XXXXXX is never touched" \
+    || bad "cleanup: removed a directory hmr_pack_owner_args did not make"
+for b in "${ARM_BUILDERS[@]}"; do
+    # The cleanup is the first command after the pack's tar lines.
+    # A tar command ends on a line with no trailing backslash that the next
+    # line does not continue with `||`.
+    nxt="$(awk '/^hmr_pack_owner_args "\$\{SYSROOT\}"$/ {on=1; next}
+                !on {next}
+                pend && /^[[:space:]]*\|\|/ {pend=0; intar=1}
+                pend {print; exit}
+                /^tar / {intar=1}
+                intar && !/\\$/ {intar=0; pend=1}' "${b}")"
+    if [ "${nxt}" = "hmr_pack_owner_cleanup" ]; then
+        ok "$(basename "${b}"): removes the map directory right after packing"
+    else
+        bad "$(basename "${b}"): the command after its pack is '${nxt}', not hmr_pack_owner_cleanup"
+    fi
+done
+
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

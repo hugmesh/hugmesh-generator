@@ -621,6 +621,9 @@ grep -q 'mesh_args=()' "${RUNNER}" \
     || bad "fleet: mesh docker-run additions are not isolated in one array"
 grep -q 'sweep_mesh_networks' "${RUNNER}" \
     && ok "fleet: --stop-all-devices sweeps mesh networks" || bad "fleet: no mesh-network sweep on stop-all"
+[ "$(sed -n '/^cmd_stop_all() {/,/^}/p' "${RUNNER}" | grep -c '^ *sweep_mesh_rendezvous$')" -eq 2 ] \
+    && ok "fleet: --stop-all-devices drops the preauth-key rendezvous on both paths" \
+    || bad "fleet: --stop-all-devices does not sweep the mesh rendezvous on both paths"
 grep -q 'mesh0.nmconnection' "${HERE}/docker-entrypoint.sh" \
     && ok "entrypoint: writes the static-IP profile into the KEYS payload" || bad "entrypoint: no KEYS network profile"
 grep -q 'never-default=true' "${HERE}/docker-entrypoint.sh" \
@@ -635,7 +638,7 @@ echo "== [fleet] the mesh BRIDGE lifecycle, against a fake docker =="
 # reasoning, which is the part that can quietly delete somebody else's network.
 netfns="${work}/netfns.sh"; : > "${netfns}"
 for fn in mesh_network_name own_network mesh_network_ensure mesh_network_members \
-          sweep_mesh_networks; do
+          sweep_mesh_networks sweep_mesh_rendezvous; do
     sed -n "/^${fn}() {/,/^}/p" "${RUNNER}" >> "${netfns}"
     grep -q "^${fn}() {" "${netfns}" || bad "fleet: could not extract ${fn} from the runner"
 done
@@ -699,6 +702,26 @@ chmod +x "${fakedir}/bin/docker"
         || echo "OK the empty mesh network is removed"
     [ -f "${fakedir}/state/hugmesh-local_default" ] \
         && echo "OK a foreign network is NEVER removed" || echo "BAD swept a foreign network"
+
+    # The rendezvous: the control row's reusable preauth key must not outlive the
+    # network it was published for, and a live fleet's must stay.
+    WORK="${fakedir}/work"
+    for n in "${n1}" "${n2}" not-ours; do
+        mkdir -p "${WORK}/mesh/${n}"
+        echo "tskey-fake" > "${WORK}/mesh/${n}/authkey"
+        echo "http://hs" > "${WORK}/mesh/${n}/login_server"
+    done
+    echo "tskey-fake" > "${WORK}/mesh/${n1}/.authkey.part"
+    echo "1" > "${fakedir}/state/${n2}"          # n2's fleet is still up; n1's network is gone
+    sweep_mesh_rendezvous
+    [ ! -e "${WORK}/mesh/${n1}/authkey" ] && [ ! -e "${WORK}/mesh/${n1}/.authkey.part" ] \
+        && echo "OK a gone network's preauth key is removed" || echo "BAD the preauth key outlived its network"
+    [ ! -d "${WORK}/mesh/${n1}" ] && echo "OK its rendezvous directory goes too" \
+        || echo "BAD the rendezvous directory was left"
+    [ -s "${WORK}/mesh/${n2}/authkey" ] && echo "OK a live fleet's rendezvous is untouched" \
+        || echo "BAD removed the key of a fleet that is still up"
+    [ -s "${WORK}/mesh/not-ours/authkey" ] && echo "OK a directory that is not a harness network is untouched" \
+        || echo "BAD swept a directory the harness does not own"
 ) > "${work}/netlife.txt" 2>&1
 while IFS= read -r line; do
     case "${line}" in

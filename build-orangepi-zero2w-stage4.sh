@@ -2687,6 +2687,7 @@ tar -C "${SYSROOT}" --xattrs-include='*.*' "${HMR_PACK_OWNER_ARGS[@]}" \
 tar -C "${SYSROOT}" "${HMR_PACK_OWNER_ARGS[@]}" \
     --exclude='./usr/src' --exclude='./var/cache' --exclude='./tmp/*' \
     -cJf "${STAGE4_TARBALL}" .
+hmr_pack_owner_cleanup
 info "Stage4 tarball: ${STAGE4_TARBALL} ($(du -sh "${STAGE4_TARBALL}" | cut -f1))"
 
 LIVE_PATH="(not built)"

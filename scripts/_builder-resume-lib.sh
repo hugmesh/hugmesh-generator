@@ -184,6 +184,21 @@ hmr_pack_owner_args() {
     return 0
 }
 
+# hmr_pack_owner_cleanup — removes the map directory hmr_pack_owner_args made,
+# once the stage4 tar that read it has run. Without it every pack left a
+# ${TMPDIR:-/tmp}/hmr-pack.XXXXXX behind, one per build, for good (#898). It only
+# ever removes a directory of that exact shape, so an unset or edited
+# HMR_PACK_MAP_DIR can never point it at anything else.
+hmr_pack_owner_cleanup() {
+    local d="${HMR_PACK_MAP_DIR}"
+    HMR_PACK_MAP_DIR=""
+    case "${d}" in "${TMPDIR:-/tmp}"/hmr-pack.??????) ;; *) return 0 ;; esac
+    [ -d "${d}" ] && [ ! -L "${d}" ] || return 0
+    rm -f -- "${d}/owner-map" "${d}/group-map"
+    rmdir -- "${d}" 2>/dev/null || true
+    return 0
+}
+
 # ── 2. Which seed a build system came from ────────────────────────────────────
 # The marker lives BESIDE the sysroot (<build root>/sysroot.seed), never inside
 # it: nothing inside the sysroot survives the clean step or stays out of the
