@@ -357,3 +357,55 @@ def test_a_real_copy_of_the_package_under_app_finds_the_app_seed(tmp_path):
     assert got["file"].startswith(str(package)), got
     assert not str(app_seed).startswith(got["prefix"]), got
     assert got["seed"] == str(app_seed), got
+
+
+# ── #977: the placement lock on Windows (no fcntl there) ────────────────────────────
+class _FakeMsvcrt:
+    LK_LOCK, LK_UNLCK = 1, 0
+
+    def __init__(self, fail=0):
+        self.calls = []
+        self.fail = fail
+
+    def locking(self, fd, mode, nbytes):
+        self.calls.append((mode, nbytes))
+        if mode == self.LK_LOCK and self.fail:
+            self.fail -= 1
+            raise OSError(36, "Resource deadlock avoided")
+
+
+def _windows_modules(monkeypatch, fake):
+    """Answer ``import fcntl`` the way Windows does, and ``import msvcrt`` with ``fake``."""
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+
+
+def test_on_windows_the_placement_is_locked_and_unlocked(tmp_path, monkeypatch):
+    fake = _FakeMsvcrt()
+    _windows_modules(monkeypatch, fake)
+    target = str(tmp_path / "share" / "generator")
+    with managed_generator._lock(target):
+        assert fake.calls == [(fake.LK_LOCK, 1)]      # held while placing
+    assert fake.calls == [(fake.LK_LOCK, 1), (fake.LK_UNLCK, 1)]
+
+
+def test_on_windows_a_busy_lock_is_asked_for_again(tmp_path, monkeypatch):
+    fake = _FakeMsvcrt(fail=2)
+    _windows_modules(monkeypatch, fake)
+    with managed_generator._lock(str(tmp_path / "generator")):
+        pass
+    assert [m for m, _ in fake.calls] == [1, 1, 1, 0]
+
+
+def test_on_windows_a_lock_never_released_is_reported_not_skipped(tmp_path, placed,
+                                                                   monkeypatch):
+    """The old code placed UNLOCKED when it could not lock; now ensure() says why."""
+    seed, target = placed
+    seedmaker.make(str(seed), str(_repo(tmp_path)), log=open(os.devnull, "w"))
+    fake = _FakeMsvcrt(fail=10**6)
+    _windows_modules(monkeypatch, fake)
+    monkeypatch.setattr(managed_generator, "_WIN_LOCK_TRIES", 3, raising=False)
+    got = managed_generator.ensure()
+    assert got.error and "another Studio has held" in got.error
+    assert not os.path.exists(os.path.join(target, managed_generator.RECORD))
+    assert [m for m, _ in fake.calls] == [1, 1, 1]
