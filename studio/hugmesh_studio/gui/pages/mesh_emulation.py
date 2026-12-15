@@ -84,6 +84,7 @@ from ...tui.meshemu import GO_LIVE_ACTION
 from ...core.domain_services import session_boot_gate_reason
 from ...core.local_stack_node import LocalStackNode
 from . import _emulation_common as common
+from ._emulated_onions_box import EmulatedOnionsBox
 from ._mesh_monitor_widget import MeshMonitorSection, emulation_hints
 from ._scroll import scrollable
 from ._widgets import label_finish_as_exit
@@ -617,6 +618,10 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
             _rep_head.setToolTip(_REPLICAS_TIP)
         lay.addWidget(self.devices)
 
+        # ── each running device's Tor onions (#1179) ─────────────────────────────
+        self.onions_box = EmulatedOnionsBox(self)
+        lay.addWidget(self.onions_box)
+
         # ── the running mesh's pods and containers (#336) ────────────────────────
         # A DIFFERENT mesh from the table above, and the note says so: the rows above
         # are emulated QEMU guests booted from this session's images, and this section
@@ -878,6 +883,7 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
             self.status = None
             self._rows = []
             self.devices.setRowCount(0)
+            self.onions_box.set_devices([])
             self._sync_controls()
             return
         try:
@@ -1053,6 +1059,7 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
                 row.run_state = ""
             row.saves = _saved_copies(work, row.dev)
             self._paint_row(i, row)
+        self.onions_box.set_devices([row.dev for row in self._rows])
         self._sync_controls()
         self._sync_poll()
 
@@ -1071,6 +1078,9 @@ class MeshEmulationPage(QtWidgets.QWizardPage):
             row.run_state = ""
             row.saves = []
             self._paint_row(i, row)
+        self.onions_box.set_devices(
+            [], refusal="Reading onions needs the Docker backend: a QEMU for Windows "
+                        "record names no ssh key or login yet.")
         self._sync_controls()
         self._sync_poll()
 
