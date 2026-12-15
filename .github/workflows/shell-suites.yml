@@ -785,6 +785,7 @@ jobs:
               tests/scripts/test-pki-role-san-coverage.sh
               tests/scripts/test-prod-gate-env-apps.sh
               tests/scripts/test-provision-keys-escrow-guard.sh
+              tests/scripts/test-node-report-credential.sh
               tests/scripts/test-python-targets-seed.sh
               tests/scripts/test-run-ungated-lane.sh
               tests/scripts/test-url-embedded-credentials.sh

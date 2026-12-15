@@ -3966,6 +3966,7 @@ orphan-guards-verify:
         tests/scripts/test-first-run-lib.sh
         tests/scripts/test-headscale-embedded-derp.sh
         tests/scripts/test-headscale-oidc-secret-staging.sh
+        tests/scripts/test-node-report-credential.sh
         tests/scripts/test-host-accept-keywords.sh
         tests/scripts/test-host-bdep-pool.sh
         tests/scripts/test-host-mutation-guard.sh

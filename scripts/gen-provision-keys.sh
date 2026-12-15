@@ -491,7 +491,8 @@ fi
 # wizard's default --out was moved off keys-out after a real near-collision, but
 # an operator can still point both tools at one directory. So: before deleting,
 # scan the existing tree for vault-seed/device files this script did NOT create
-# (ours are exactly <id>/ssh/dial_private_key{,.pub} + <id>/ingest.json) and
+# (ours are exactly <id>/ssh/dial_private_key{,.pub}, <id>/node-report/client_secret
+# and <id>/ingest.json) and
 # REFUSE if any exist. Deliberately NO --force override: the escape hatch is the
 # operator moving the escrow (or deleting the directory themselves), so the
 # destructive step can never happen as a flag-typo side effect.
@@ -511,6 +512,7 @@ if [ -d "${OUT_DIR}/vault-seed/device" ]; then
         ! -regex '.*/device/[^/]+/ingest\.json' \
         ! -regex '.*/device/[^/]+/ssh/dial_private_key' \
         ! -regex '.*/device/[^/]+/ssh/dial_private_key\.pub' \
+        ! -regex '.*/device/[^/]+/node-report/client_secret' \
         2>/dev/null)"
     if [ -n "${FOREIGN_ESCROW}" ]; then
         {
@@ -1001,10 +1003,45 @@ if [ "${GEN_DEVICE_SSH}" = true ]; then
     # mistaken for the image-baked one; keep the .pub next to the private key for
     # the ingest step but DO NOT leave it where the image bake globs ssh/host/.
 
+    # (2b) NODE REPORT client (#748, operator decision 2026-12-10: option A; "Yes,
+    # build it" 2026-12-14). The node reports to admin-bff (enrollment self-report,
+    # Tor onion report) with ITS OWN Casdoor client-credentials token, which carries
+    # only ROLE_NODE_REPORT (hugmesh-admin-bff-api#232), never the mesh-wide
+    # X-Internal-Token. Minted here, per device, with every key stick:
+    #   KEYS/node-report/client_id      non-secret: node-report-<device id>
+    #   KEYS/node-report/client_secret  0600: the stick carries it, provision.sh puts it
+    #                                   at /etc/hugmesh/registry/node-report-secret 0600
+    #   KEYS/node-report/token_url      Casdoor's token endpoint on the mesh's own
+    #                                   issuer (empty without a CLUSTER_DOMAIN: the node
+    #                                   then keeps the legacy credential)
+    #   vault-seed/device/<id>/node-report/client_secret   VAULT ONLY: admin-bff creates
+    #                                   the Casdoor client from it and binds it to the
+    #                                   device on its first report
+    # A new stick is a new secret (the whole bundle regenerates), so re-keying a device
+    # rotates its report credential; the old client stops working once admin-bff
+    # replaces it. The secret is never printed.
+    NR_DIR="${OUT_DIR}/node-report"
+    NR_VSEED="${OUT_DIR}/vault-seed/device/${DEVICE_ID}/node-report"
+    NR_CLIENT_ID="node-report-${DEVICE_ID}"
+    mkdir -p "${NR_DIR}" "${NR_VSEED}"
+    if [ ! -s "${NR_VSEED}/client_secret" ]; then
+        ( umask 077; openssl rand -hex 32 > "${NR_VSEED}/client_secret" )
+    fi
+    chmod 0600 "${NR_VSEED}/client_secret" 2>/dev/null || true
+    ( umask 077; cp -f "${NR_VSEED}/client_secret" "${NR_DIR}/client_secret" )
+    chmod 0600 "${NR_DIR}/client_secret" 2>/dev/null || true
+    printf '%s\n' "${NR_CLIENT_ID}" > "${NR_DIR}/client_id"
+    NR_TOKEN_URL=""
+    if [ -n "${CLUSTER_DOMAIN:-}" ]; then
+        NR_TOKEN_URL="https://id.${CLUSTER_DOMAIN}/api/login/oauth/access_token"
+    fi
+    printf '%s\n' "${NR_TOKEN_URL}" > "${NR_DIR}/token_url"
+    chmod 0644 "${NR_DIR}/client_id" "${NR_DIR}/token_url" 2>/dev/null || true
+
     # (3) Non-secret ingest metadata the image-gen Job POSTs to the BFF. Contains
     # ONLY fingerprints + dial_user + dial PUBLIC key — NO private material.
     INGEST="${OUT_DIR}/vault-seed/device/${DEVICE_ID}/ingest.json"
-    DEVICE_ID="${DEVICE_ID}" DIAL_USER="${DIAL_USER}" \
+    DEVICE_ID="${DEVICE_ID}" DIAL_USER="${DIAL_USER}" NR_CLIENT_ID="${NR_CLIENT_ID}" \
     HOST_KEY_FP="${HOST_KEY_FP}" DIAL_PUB_FP="${DIAL_PUB_FP}" \
     HOST_KEY_PUB="$(cat "${HOST_KEY}.pub")" DIAL_PUB="${DIAL_PUB}" \
     python3 - "${INGEST}" <<'PY'
@@ -1016,6 +1053,8 @@ meta = {
     "host_key_pub": os.environ["HOST_KEY_PUB"], # device sshd HOST public key (non-secret)
     "dial_pub_fp": os.environ["DIAL_PUB_FP"],   # SHA256:... of the dial PUBLIC key
     "dial_pub":    os.environ["DIAL_PUB"],      # dial PUBLIC key (non-secret)
+    # #748: the Casdoor client this device reports with (its secret is Vault-only)
+    "node_report_client_id": os.environ["NR_CLIENT_ID"],
 }
 with open(sys.argv[1], "w") as fh:
     json.dump(meta, fh, indent=2)
@@ -1026,6 +1065,8 @@ PY
     echo "  ${HOST_KEY}{,.pub}        (device sshd HOST keypair -> BAKED to /etc/ssh by provision_ssh_host_keys; fp ${HOST_KEY_FP})"
     echo "  ${OUT_DIR}/ssh/${DIAL_USER}.authorized_keys   (dial PUBLIC key -> baked into ${DIAL_USER} authorized_keys; PUBLIC only)"
     echo "  ${DIAL_KEY}   (dial PRIVATE key -> VAULT ONLY: never baked, never bundled, never logged)"
+    echo "  ${NR_DIR}/{client_id,client_secret,token_url}   (node report client ${NR_CLIENT_ID}: secret 0600 on the stick, never printed)"
+    echo "  ${NR_VSEED}/client_secret   (node report secret -> VAULT ONLY: admin-bff creates the Casdoor client from it)"
     echo "  ${INGEST}     (non-secret ingest metadata the image-gen Job POSTs to the BFF: fingerprints + dial_user + public keys)"
 fi
 
