@@ -77,6 +77,8 @@ REPOS=(
   hugmesh-owncast-ui
   hugmesh-owncast-bff-api
   hugmesh-mesh-bff-api
+  hugmesh-superadmin-service-catalog-ui
+  hugmesh-games
   hugmesh-tube-ui
   hugmesh-tube-bff-api
   hugmesh-character-studio-ui

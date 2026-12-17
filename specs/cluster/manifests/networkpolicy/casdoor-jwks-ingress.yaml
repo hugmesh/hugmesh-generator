@@ -122,3 +122,25 @@ spec:
             matchLabels: { app: hugmesh-games }
       ports:
         - { protocol: TCP, port: 8000 }
+---
+# remote-fragment's sync runs as a once-mode init container and a sidecar loop; both
+# fetch a client-credentials token from Casdoor (fragment-sync-casdoor) before reading
+# the manifest. Without this allow the call timed out (30 s) and the pod sat in
+# Init:CrashLoopBackOff, so no remote UI fragment was ever published on a policy-enforced lane.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: remote-fragment-to-casdoor
+  namespace: hugmesh-pki
+  labels: { app: casdoor, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector:
+    matchLabels: { app: casdoor }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-frontend } }
+          podSelector:
+            matchLabels: { app: hugmesh-remote-fragment }
+      ports:
+        - { protocol: TCP, port: 8000 }
