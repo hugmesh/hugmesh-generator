@@ -69,33 +69,7 @@ def test_dumb_term_forces_the_fallback(monkeypatch):
     monkeypatch.setenv("TERM", "dumb")
     assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty()) is False
     monkeypatch.delenv("TERM")                    # unset TERM defaults to dumb too
-    assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty(), osname="posix") is False
-
-
-# ── native Windows: a console sets no TERM at all ─────────────────────────────────────
-# PowerShell, cmd and Windows Terminal never set TERM, and urwid's Windows screen
-# (urwid.display._win32_raw_display) does not read it. Reading an unset TERM as "dumb"
-# there sent every Windows console to the plain prompts with a notice that urwid or the
-# TTY was missing, when both were there.
-def test_a_windows_console_without_term_gets_the_rich_ui(monkeypatch):
-    _rich_environment(monkeypatch)
-    monkeypatch.delenv("TERM")
-    assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty(), osname="nt") is True
-
-
-def test_a_windows_console_with_term_dumb_still_falls_back(monkeypatch):
-    _rich_environment(monkeypatch)
-    monkeypatch.setenv("TERM", "dumb")
-    assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty(), osname="nt") is False
-
-
-def test_a_windows_console_still_needs_a_tty_and_urwid(monkeypatch):
-    _rich_environment(monkeypatch)
-    monkeypatch.delenv("TERM")
-    assert tui_app.have_tui(stdin=io.StringIO(), stdout=_Tty(), osname="nt") is False
-    _rich_environment(monkeypatch, urwid_present=False)
-    monkeypatch.delenv("TERM")
-    assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty(), osname="nt") is False
+    assert tui_app.have_tui(stdin=_Tty(), stdout=_Tty()) is False
 
 
 def test_missing_urwid_forces_the_fallback_not_a_crash(monkeypatch):

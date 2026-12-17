@@ -24,15 +24,10 @@ FALLBACK_NOTICE = ("urwid/TTY not available — using the plain text prompts "
                    "rich UI — it is ~arch on Gentoo, see studio/README.md).")
 
 
-def have_tui(stdin=None, stdout=None, osname: str | None = None) -> bool:
+def have_tui(stdin=None, stdout=None) -> bool:
     """True when the rich urwid renderer is usable — build-menu.sh's gate, ported:
     ``NO_TUI`` unset, a real interactive TTY on both ends, a sane ``TERM``, and
-    urwid importable. Checked with ``find_spec`` so a *no* never half-imports it.
-
-    ``TERM`` unset means "dumb" on POSIX, as in build-menu.sh. On native Windows it
-    does not: PowerShell, cmd and Windows Terminal never set ``TERM``, and urwid's
-    Windows screen does not read it, so only an explicit ``TERM=dumb`` falls back
-    there. ``osname`` is ``os.name`` unless a test passes another."""
+    urwid importable. Checked with ``find_spec`` so a *no* never half-imports it."""
     if os.environ.get("NO_TUI"):
         return False
     stdin = stdin if stdin is not None else sys.stdin
@@ -42,8 +37,7 @@ def have_tui(stdin=None, stdout=None, osname: str | None = None) -> bool:
             return False
     except (AttributeError, ValueError):
         return False                       # closed/replaced streams: not a TTY
-    unset_term = "" if (osname or os.name) == "nt" else "dumb"
-    if os.environ.get("TERM", unset_term) == "dumb":
+    if os.environ.get("TERM", "dumb") == "dumb":
         return False
     try:
         return importlib.util.find_spec("urwid") is not None
