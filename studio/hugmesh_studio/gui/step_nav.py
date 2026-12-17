@@ -28,7 +28,7 @@ NARROW_SCREEN_PX = 1100
 #: Below this WINDOW width the nav folds itself to the rail (until the person chooses).
 #: The page needs the room: the front-door state line and the domain tables are measured
 #: to fit above the fold at 640 px, and the list takes 190 of them.
-NARROW_WINDOW_PX = 1000
+NARROW_WINDOW_PX = 1200
 #: Below this the list goes away entirely, rail included: at 640 px the 46 px a rail takes
 #: (its width plus the side-widget margins) wrapped the front-door state line past the fold.
 HIDE_WINDOW_PX = 720
