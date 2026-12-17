@@ -411,7 +411,7 @@ CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
 # the apps/users/roles structure; these secrets are injected by casdoor-init).
 # The init Job needs the admin PLAINTEXT to call the Casdoor API, so we keep it
 # alongside the -6 hash. Secrets live only in Vault / the USB bundle, never git.
-CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest role-sync harbor headscale"
+CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest mod-delegate role-sync harbor headscale"
 CASDOOR_APP_KV_ARGS=()
 CASDOOR_APP_JSON_ENV=()
 for _app in ${CASDOOR_APPS}; do
@@ -1108,6 +1108,13 @@ data = {
         "test-ingest-casdoor": {
             "clientId": "app-test-ingest",
             "clientSecret": app_secrets["test-ingest"],
+        },
+        # mod-bff's NARROW moderation-delegate Casdoor client-credentials machine account
+        # (app-mod-delegate -> ROLE_MOD_DELEGATE; hugmesh-admin-bff-api#110). Carved out of
+        # casdoor-apps exactly like test-ingest-casdoor, in the namespace mod-bff runs in.
+        "mod-delegate-casdoor": {
+            "clientId": "app-mod-delegate",
+            "clientSecret": app_secrets["mod-delegate"],
         },
         # SSO back-channel secrets. Three independent Vault paths so each
         # ExternalSecret materializes a focused single-key k8s Secret.

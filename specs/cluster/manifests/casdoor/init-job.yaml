@@ -138,6 +138,13 @@ data:
         # init_data.json; admin-bff admits it on that one endpoint only), NOT to ROLE_ADMIN: a CI Job
         # must not hold the admin surface to report its own results.
         "test-ingest": "ROLE_TEST_INGEST",
+        # client-credentials machine app mod-bff uses for ban and domain-lock writes to admin-bff
+        # (hugmesh-admin-bff-api#110, operator answer B). A pure MOD's own token is refused on
+        # /bff/admin/**, so mod-bff calls as this login and names the moderator in a header that
+        # admin-bff verifies. Bound to the NARROW ROLE_MOD_DELEGATE (declared in init_data.json;
+        # admin-bff admits it on /bff/internal/moderation-delegate/** only, and refuses any target
+        # who holds ADMIN, SUPERADMIN or MOD), NOT to ROLE_ADMIN or ROLE_SERVICE.
+        "mod-delegate": "ROLE_MOD_DELEGATE",
         # client-credentials machine app the homeserver/forum admin-sync Jobs use to READ
         # Casdoor role membership (akkoma-admin-sync, akkoma-domainlock-sync, tuwunel-admin-sync,
         # forum-admin-sync). They used to mount casdoor-app-secrets, which holds one secret PER

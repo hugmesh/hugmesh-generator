@@ -263,6 +263,27 @@ spec:
             # test-fe-bff-route-lane-parity.sh asserts both lanes carry this pin
             # as the string "0".
             - { name: APP_BFF_EXCHANGE_CACHE_TTL_MS, value: "0" }
+            # Moderation delegate (hugmesh-admin-bff-api#110, operator answer B). admin-bff refuses
+            # a pure MOD's own token on /bff/admin/**, so the ban and domain-lock writes go instead
+            # to /bff/internal/moderation-delegate/** as mod-bff's OWN narrow machine login
+            # (app-mod-delegate -> ROLE_MOD_DELEGATE), naming the moderator in a header admin-bff
+            # verifies; admin-bff refuses any target who holds ADMIN, SUPERADMIN or MOD. SHIPS
+            # DARK: turn the flag on once the admin-bff and mod-bff images that carry #110 are
+            # deployed. The credentials are optional so the pod starts before ESO has synced the
+            # Secret; with the flag on and no secret, mod-bff refuses to start (fail closed).
+            - { name: ADMIN_BFF_MODERATION_DELEGATE_ENABLED, value: "false" }
+            - name: ADMIN_BFF_MODERATION_DELEGATE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: mod-delegate-casdoor
+                  key: clientId
+                  optional: true
+            - name: ADMIN_BFF_MODERATION_DELEGATE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: mod-delegate-casdoor
+                  key: clientSecret
+                  optional: true
           # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
           # so curl PRESENTS this pod's client cert and validates the server cert
           # against the cluster CA (--resolve maps the SAN to loopback). See
