@@ -23,27 +23,6 @@ spec:
           type: container_t
           level: "s0:c21"
       initContainers:
-        # Wait for casdoor-pg before casdoor starts (generator#396 item 4). On a
-        # fresh cluster casdoor and casdoor-pg start together; casdoor panics on its
-        # first DB connect while Postgres is still initialising, and the pod shows
-        # two restarts (~20 s of the bring-up's casdoor-init wait) that read as a
-        # fault but are not one. pg_isready only asks whether the server accepts
-        # connections: no credentials, no query. The image is the one casdoor-pg
-        # itself runs on the same pki node, so nothing extra is pulled. It waits for
-        # as long as it takes, so a database that never comes up shows as Init on
-        # this pod with a log line every 10 s, not as a crash loop.
-        - name: wait-for-casdoor-pg
-          image: postgres:16-alpine
-          command: ["sh", "-c"]
-          args:
-            - |
-              n=0
-              until pg_isready -q -h casdoor-pg -p 5432 -d casdoor; do
-                n=$((n + 1))
-                [ $((n % 5)) -eq 0 ] && echo "casdoor-pg not accepting connections yet (${n} checks)"
-                sleep 2
-              done
-              echo "casdoor-pg is accepting connections"
         # Casdoor doesn't expand beego's "${ENV||default}" syntax inside
         # app.conf (confirmed live — see app-conf-configmap.yaml). Render the
         # real conf/app.conf here instead, into an emptyDir the main container
