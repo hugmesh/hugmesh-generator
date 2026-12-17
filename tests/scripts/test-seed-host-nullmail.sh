@@ -147,4 +147,8 @@ for f in "$REPO"/build-*-stage4.sh; do
      && grep -q '^post_src_compile()' "$REPO/specs-$b/portage/env/gnome-base/librsvg" \
      && grep -q '^cp -R "${SPECS_DIR}/portage/env/gnome-base" "${SYSROOT}/etc/portage/env/"' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
 done
+echo "=== T. x86 keeps checkpolicy on the same (testing) release as libsepol ==="
+if grep -q '^sys-apps/checkpolicy ~amd64' "$REPO/specs-x86/portage/package.accept_keywords/selinux" && grep -q '^sys-libs/libsepol ~amd64' "$REPO/specs-x86/portage/package.accept_keywords/selinux"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
+echo "=== U. rpi5 desktop list does not request netsurf (nsgenbind has no cross build) ==="
+if grep -q '^www-client/netsurf' "$REPO/specs-rpi5/portage/packages-desktop.list"; then echo "  FAIL"; fail=1; else echo "  PASS"; fi
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

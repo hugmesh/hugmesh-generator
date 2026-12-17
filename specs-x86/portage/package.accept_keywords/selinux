@@ -4,6 +4,10 @@ sys-libs/libselinux ~amd64
 # which is still ~amd64 — same convention as the pin above (2026-07-08 proof
 # build's autounmask replay demanded it for the NEXT @world resolution).
 sys-libs/libsepol ~amd64
+# checkpolicy compiles against libsepol's headers: stable checkpolicy-3.11 does not build against the
+# ~amd64 libsepol-3.12 above (checkpolicy.c: 'POLICYDB_VERSION_PERMISSIVE' undeclared; every x86 build of
+# 2026-12-11). Keep the pair on the same release.
+sys-apps/checkpolicy ~amd64
 #
 # NO sec-policy/* line here, on purpose. Every sec-policy package is cut from
 # ONE refpolicy release: selinux-base installs the interface headers
