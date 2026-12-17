@@ -59,12 +59,14 @@ spec:
             - { name: TUBE_MEDIA_KEY,
                 valueFrom: { secretKeyRef: { name: tube-media-key, key: mediaKey } } }
             # DEK for tube access-token encryption (ESO -> tube-token-dek Secret).
-            - { name: TUBE_TOKEN_DEK,
+            # The image binds tube.google.dek <- TUBE_GOOGLE_DEK; the old name TUBE_TOKEN_DEK is
+            # read by nothing, so TokenCipher saw a blank DEK and the BFF crash-looped.
+            - { name: TUBE_GOOGLE_DEK,
                 valueFrom: { secretKeyRef: { name: tube-token-dek, key: dek } } }
             # Google OAuth2 client for YouTube subscription sync.
-            - { name: GOOGLE_OAUTH_CLIENT_ID,
+            - { name: TUBE_GOOGLE_CLIENT_ID,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientId } } }
-            - { name: GOOGLE_OAUTH_CLIENT_SECRET,
+            - { name: TUBE_GOOGLE_CLIENT_SECRET,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientSecret } } }
           resources:
             requests: { cpu: 300m, memory: 384Mi }
