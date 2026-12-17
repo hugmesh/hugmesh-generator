@@ -160,6 +160,7 @@ replacements:
           - name: hugmesh-forum-bff-api-mtls
           - name: hugmesh-mesh-bff-api-mtls
           - name: hugmesh-mod-bff-api-mtls
+          - name: hugmesh-remote-fragment-mtls
           - name: hugmesh-pki-gateway-mtls
           - name: hugmesh-superadmin-gateway-mtls
           - name: hugmesh-user-bff-api-mtls
