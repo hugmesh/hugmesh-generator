@@ -614,7 +614,8 @@ spec:
           # Matrix external-client right and sends it back with a code. Before mastodon-oauth
           # (/oauth/**), which would otherwise take it.
           - id: matrix-sso-authorize
-            uri: http://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
+            # https: user-bff serves mutual TLS only; this gateway presents its client certificate.
+            uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /oauth/matrix/authorize
             filters:
               - SetPath=/bff/user/matrix-sso/authorize
