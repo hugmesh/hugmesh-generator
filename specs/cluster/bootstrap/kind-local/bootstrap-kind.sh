@@ -914,8 +914,9 @@ if ! grep -q 'HTTPRoute' <<<"${_excl}"; then
   - "*"'
   kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
     -p "$(jq -nc --arg v "${_excl}" '{data:{"resource.exclusions":$v}}')" >/dev/null
-  kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller \
-    deploy/argocd-repo-server >/dev/null 2>&1 || true
+  # No restart here: the controller restart below (and the repo-server roll its `set env`
+  # causes) already pick this key up, and a second `rollout restart` inside the same second
+  # is refused ("restart has already been triggered within the past second") and kills kind-up.
 fi
 
 # Poll the mesh git every 30s (default 180s + jitter). Argo only deploys what it has noticed:
