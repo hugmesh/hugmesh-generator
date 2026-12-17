@@ -1599,6 +1599,10 @@ fi
 # could not track it, and a hand-listed name that drifts from the file's
 # metadata.name is precisely how an Application becomes invisible here.
 for f in ${ADDON_APP_FILES[@]+"${ADDON_APP_FILES[@]}"}; do
+  # An ApplicationSet (games-instances, optional-services, ...) generates its Applications at
+  # runtime and has no Application of its own to wait for; it is applied, and its children are
+  # reported by the controller. Only a file with NO kind at all is the "declares nothing" case.
+  if grep -q '^kind: ApplicationSet$' "${CLUSTER_DIR}/apps/${f}"; then continue; fi
   addon_app_name="$(app_object_name "${f}")"
   [ -n "${addon_app_name}" ] || {
     echo "FATAL: add-on manifest specs/cluster/apps/${f} declares no Application metadata.name — it would be applied and then never waited for, never reported, and its failure would be invisible." >&2
