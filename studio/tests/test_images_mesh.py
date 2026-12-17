@@ -36,17 +36,6 @@ GENERATOR_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
     __file__))))
 
 
-@pytest.fixture(autouse=True)
-def _gate_answers_as_linux(monkeypatch):
-    """These cases measure the memory and port gate, which runs on Linux: answer the
-    native-Windows gate as Linux whatever OS runs the suite. The Windows cases pin
-    "nt" themselves (an explicit ``osname=`` still wins over this)."""
-    from functools import partial
-    from hugmesh_studio.core import platform_info
-    monkeypatch.setattr(platform_info, "native_windows_blocker",
-                        partial(platform_info.native_windows_blocker, osname="posix"))
-
-
 def _images_cfg() -> ImageConfig:
     """A node-image mesh as the GUI walk leaves it: an apex, two added domains (one
     with its own Tor front door, one with its own sign-in), the own domain's services
@@ -300,41 +289,6 @@ def test_a_refused_start_starts_nothing_and_creates_no_worktree(saved, monkeypat
     assert not ok and not called
     assert not os.path.exists(lane.worktree)
     assert any("not enough memory" in ln for ln in lines)
-
-
-# ── native Windows: the local stack cannot run, so the gate says THAT ─────────────
-# The Launch page's "Start this mesh locally" gate used to refuse on Windows only by
-# accident, with "this host's memory could not be read (/proc/meminfo)".
-def test_on_native_windows_the_gate_refuses_with_the_wsl2_sentence_only():
-    plan = images_mesh.plan_alongside(_boot(), building=False, meminfo=_meminfo(64, 60),
-                                      env={}, is_free=_all_free, holder=lambda p: "",
-                                      osname="nt")
-    assert not plan.ok
-    assert plan.reasons == [images_mesh.start_blocker(osname="nt")]
-    assert "WSL2" in plan.reasons[0] and "meminfo" not in " ".join(plan.reasons)
-
-
-def test_off_windows_the_same_host_still_fits():
-    plan = images_mesh.plan_alongside(_boot(), building=False, meminfo=_meminfo(64, 60),
-                                      env={}, is_free=_all_free, holder=lambda p: "",
-                                      osname="posix")
-    assert plan.ok, plan.reasons
-    assert images_mesh.start_blocker(osname="posix") == ""
-
-
-def test_on_native_windows_a_start_says_why_and_makes_no_worktree(saved, monkeypatch):
-    _pin_native_windows(monkeypatch)
-    called = []
-    monkeypatch.setattr(LocalMeshBootstrap, "up",
-                        lambda *a, **k: called.append("up") or (True, []))
-    lane = images_mesh.AlongsideMesh(GENERATOR_DIR, saved)
-    lines = []
-    mi = _meminfo(64, 60)
-    ok, _ = lane.start(building=False, on_line=lines.append, meminfo=mi, env={},
-                       is_free=_all_free, holder=lambda p: "")
-    assert not ok and not called
-    assert not os.path.exists(lane.worktree)
-    assert any("WSL2" in ln for ln in lines), lines
 
 
 def _scratch_repo(tmp_path) -> str:

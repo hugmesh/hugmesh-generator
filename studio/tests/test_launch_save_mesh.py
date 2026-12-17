@@ -37,9 +37,6 @@ HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
 @pytest.fixture(autouse=True)
 def _pinned_host(monkeypatch):
     monkeypatch.setattr(wizard_mod, "detect", lambda builder_image="hugmesh-builder": HOST)
-    # HOST is Linux, so the native-Windows gate answers as Linux too, whatever OS runs
-    # the suite (the Windows cases pin "nt" themselves)
-    _pin_host(monkeypatch, "posix")
 
 
 @pytest.fixture(scope="session")
@@ -128,36 +125,6 @@ def test_strip_is_drawn_above_the_cards_on_the_mesh_flow(qapp, wiz, tmp_path):
     assert strip.autosave_cb.isChecked() and not strip.start_cb.isChecked()
     assert page.continue_card.isEnabled()
     _shot(wiz, "launch-save-strip.png")
-
-
-def _pin_host(monkeypatch, osname):
-    from functools import partial
-    from hugmesh_studio.core import platform_info
-    monkeypatch.setattr(platform_info, "native_windows_blocker",
-                        partial(platform_info.native_windows_blocker, osname=osname))
-
-
-def test_on_native_windows_start_locally_is_greyed_with_the_wsl2_sentence(
-        qapp, wiz, tmp_path, monkeypatch):
-    """The local stack cannot run in a native Windows Studio. The box used to be
-    offered and then refused for "memory could not be read (/proc/meminfo)"."""
-    _pin_host(monkeypatch, "nt")
-    wiz.images_mesh_start_local = True           # e.g. ticked earlier in this window
-    page = _launch(wiz, _mesh_cfg(tmp_path))
-    _settle(qapp)
-    cb = page.mesh_strip.start_cb
-    assert cb.isVisible() and not cb.isEnabled() and not cb.isChecked()
-    assert wiz.images_mesh_start_local is False
-    assert cb.toolTip().startswith("Disabled: The local stack") and "WSL2" in cb.toolTip()
-    assert page.continue_card.isEnabled()        # the build itself is unaffected
-    _shot(wiz, "launch-start-locally-windows.png")
-
-
-def test_off_windows_start_locally_stays_offered(qapp, wiz, tmp_path, monkeypatch):
-    _pin_host(monkeypatch, "posix")
-    page = _launch(wiz, _mesh_cfg(tmp_path))
-    cb = page.mesh_strip.start_cb
-    assert cb.isEnabled() and cb.toolTip() == ""
 
 
 def test_strip_is_hidden_off_the_mesh_flow(qapp, wiz, tmp_path):

@@ -560,8 +560,7 @@ def build_memory_cap(backend: str | None, env=None, meminfo: dict | None = None,
 def plan_alongside(boot_cfg, *, building: bool, backend: str | None = None,
                    limits: "resource_limits.ResourceLimits | None" = None,
                    meminfo: dict | None = None,
-                   env=None, is_free=None, holder=None,
-                   osname: str | None = None) -> AlongsidePlan:
+                   env=None, is_free=None, holder=None) -> AlongsidePlan:
     """Whether the mesh ``boot_cfg`` describes can start beside a node-image build on
     this host, and with which ports. PURE given its probes (``meminfo``, ``is_free``,
     ``holder`` — the tests pass fakes); the defaults read /proc and bind-test.
@@ -579,15 +578,7 @@ def plan_alongside(boot_cfg, *, building: bool, backend: str | None = None,
     (``limits`` overrides it for a caller that already resolved it). A caller that
     does not say which ``backend`` the build runs on is refused while ``building``
     — a gate that guesses the cap is the gate that let a mesh starve a build.
-
-    In a NATIVE Windows Studio it refuses with :func:`start_blocker`'s sentence and
-    nothing else: the local stack cannot run there at all, and the memory and port
-    checks would only add "memory could not be read (/proc/meminfo)", which is all
-    the operator was told before. ``osname`` is for tests.
     """
-    blocker = start_blocker(osname)
-    if blocker:
-        return AlongsidePlan(ok=False, reasons=[blocker])
     env = os.environ if env is None else env
     # the probes are looked up at CALL time (a def-time default could not be
     # replaced by a caller patching this module, and the CLI passes none)
@@ -753,16 +744,6 @@ def project_running_ids(project: str) -> list[str] | None:
     if r.returncode != 0:
         return None
     return [x for x in (r.stdout or "").split() if x]
-
-
-def start_blocker(osname: str | None = None) -> str:
-    """Why a node-image mesh cannot START beside the build in a NATIVE Windows Studio
-    (the MSI), "" anywhere else: the local stack runs `make` and bash scripts. The
-    same sentence, and the same pinning rule for ``osname``, as
-    :func:`teardown_blocker`."""
-    if osname is None:
-        return platform_info.native_windows_blocker("The local stack")
-    return platform_info.native_windows_blocker("The local stack", osname=osname)
 
 
 def teardown_blocker(osname: str | None = None) -> str:
