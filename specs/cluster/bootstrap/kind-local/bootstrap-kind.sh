@@ -794,6 +794,12 @@ esac
 log "Namespaces"
 kubectl apply -f "${CLUSTER_DIR}/namespaces/namespaces.yaml"
 
+# kind runs only ingress-nginx-internal (hostNetwork); the policy profile's tier-ingress
+# names the public controller, so without this every door request times out upstream.
+log "Admitting the kind edge controller through the tier-ingress policies"
+KIND_NODE_IP="$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+sed "s/NODE_IP_PLACEHOLDER/${KIND_NODE_IP}/" "${SCRIPT_DIR}/kind-edge-netpol.yaml" | kubectl apply -f -
+
 # ─────────────────────────────────────────────────────────────────────────
 # 3b) LOCAL-DEV cluster CA. On a real node the `cluster-ca` Secret is
 #     provisioned OFFLINE by keys-provision from the KEYS USB
