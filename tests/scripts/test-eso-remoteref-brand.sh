@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|132|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|131|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -121,11 +121,9 @@ APPS=(
 # The apps/04 render count (131, APPS above) is one more than EXP_SERVED: node-report-clients'
 # dataFrom.find.path (hugmesh/device) is a brand-bearing Vault path but not a `key:` literal,
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
-# 154/152/131: +1 for mod-delegate-casdoor (hugmesh/casdoor-apps, property mod-delegate: mod-bff's
-# moderation-delegate Casdoor machine account, hugmesh-admin-bff-api#110).
-EXP_TOTAL=154      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=152       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=131     # ... carried by apps/04 (files listed in its kustomization resources)
+EXP_TOTAL=153      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=151       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=130     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=17    # ... in files NOT listed in resources: azure-intune 3 (commented out,
