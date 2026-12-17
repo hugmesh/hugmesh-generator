@@ -604,12 +604,8 @@ def test_enter_on_a_dock_button_presses_that_button_and_escape_there_closes_noth
         assert dock.work_window is not None and dock.work_window.isVisible(), \
             "Enter on Current work did not open the work window"
     elif button == "send_btn":
-        # The answer is asked on a worker thread that first reads the page and the state
-        # folder; on a loaded Windows runner that took longer than wait_for's default 5 s
-        # (this case failed there on 3 runs with every other test green). It returns as
-        # soon as the prompt has gone, so the longer limit costs nothing when it works.
-        assert wait_for(qapp, lambda: sent == ["a question"] and not dock._busy,
-                        timeout=40.0), "Enter on Send did not send the prompt"
+        assert wait_for(qapp, lambda: sent == ["a question"] and not dock._busy), \
+            "Enter on Send did not send the prompt"
     else:
         assert dock.answer.toPlainText() == "", "Enter on Clear did not clear the answer"
     # Escape on the button: nothing is cancelled and the key never reaches the wizard

@@ -315,9 +315,6 @@ def main(argv=None) -> int:
     ap.add_argument("--print-command", action="store_true",
                     help="headless: print the build command for a saved FLAT config and "
                          "exit (fails loudly on a worklist envelope — use --print-commands)")
-    from . import __version__ as _studio_version
-    ap.add_argument("--version", action="version", version=f"hugmesh-studio {_studio_version}",
-                    help="print the Studio's version and exit")
     ap.add_argument("--print-commands", action="store_true",
                     help="headless: print one build command per materialized image for a "
                          "worklist ENVELOPE (or a flat config = one command) and exit")
