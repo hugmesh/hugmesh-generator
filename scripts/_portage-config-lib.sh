@@ -223,21 +223,6 @@ pcs_seed_host_mesa_clc() {
     return 0
 }
 
-# pcs_seed_host_intltool — lxde-base/lxde-common's configure runs HOST intltool-update and dies with
-#   "intltool-update: command not found / Your intltool is too old" (measured, rpi-desktop 2026-12-17).
-#   dev-util/intltool is a BDEPEND, which --with-bdeps=n never merges to /. Install it on the build
-#   host. Disposable builder container only. Never fatal.
-pcs_seed_host_intltool() {
-    command -v emerge >/dev/null 2>&1 || return 0
-    command -v intltool-update >/dev/null 2>&1 && return 0
-    if emerge --noreplace --quiet --oneshot dev-util/intltool >/dev/null 2>&1; then
-        echo "[portage-config] seeded host dev-util/intltool (lxde-common configure)" >&2
-    else
-        echo "[portage-config] WARN: could not seed host dev-util/intltool — lxde-common's configure will fail" >&2
-    fi
-    return 0
-}
-
 # pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
 # image logs. The container is --rm, so without this a failed package's compile output
 # (the only record of WHY) is lost with it. Never fatal.

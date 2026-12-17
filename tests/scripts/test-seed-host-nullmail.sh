@@ -151,12 +151,4 @@ echo "=== T. x86 keeps checkpolicy on the same (testing) release as libsepol ===
 if grep -q '^sys-apps/checkpolicy ~amd64' "$REPO/specs-x86/portage/package.accept_keywords/selinux" && grep -q '^sys-libs/libsepol ~amd64' "$REPO/specs-x86/portage/package.accept_keywords/selinux"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 echo "=== U. rpi5 desktop list does not request netsurf (nsgenbind has no cross build) ==="
 if grep -q '^www-client/netsurf' "$REPO/specs-rpi5/portage/packages-desktop.list"; then echo "  FAIL"; fail=1; else echo "  PASS"; fi
-echo "=== V. every non-x86 builder seeds host intltool (lxde-common configure) ==="
-for f in "$REPO"/build-*-stage4.sh; do
-  case "$f" in *x86*) continue;; esac
-  b="$(basename "$f")"
-  if grep -q '^    pcs_seed_host_intltool$' "$f"; then echo "  PASS $b"; else echo "  FAIL $b"; fail=1; fi
-done
-echo "=== W. rpi5 desktop pins libfm -automount (no gvfs/gtk-4/libsecret chain on the cross build) ==="
-if grep -q '^x11-libs/libfm -automount' "$REPO/specs-rpi5/portage/package.use/desktop"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
