@@ -482,7 +482,10 @@ if ($LanBind -and ($LanBind -notmatch '^(127\.|localhost$|::1$|\[::1\]$)')) {
   if ($lanProblems.Count -gt 0) {
     throw ("Refusing STACK_BIND_ADDR=$LanBind: $($lanProblems.Count) Casdoor(s) cannot be shown to have left the factory admin.`n  - " +
            ($lanProblems -join "`n  - ") +
-           "`n  Bring the stack up on loopback (unset STACK_BIND_ADDR), run the seed (make stack-seed) so the admin moves, then set STACK_BIND_ADDR again.")
+           "`n  Bring the stack up on loopback (unset STACK_BIND_ADDR), run the seed " +
+           "(bash tests/stack/seed-e2e.sh; set SEED_CASDOOR_ONLY=1 first to skip the " +
+           "social tier, same as make stack-seed does without SOCIAL=1 -- there is no " +
+           "make on Windows) so the admin moves, then set STACK_BIND_ADDR again.")
   }
 }
 
