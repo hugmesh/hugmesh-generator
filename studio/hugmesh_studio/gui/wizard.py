@@ -292,6 +292,13 @@ class StudioWizard(QtWidgets.QWizard):
             self, collapsed=_available_geometry().width() < NARROW_SCREEN_PX)
         self.setSideWidget(self.step_nav)
 
+    def resizeEvent(self, event):  # noqa: N802 — Qt override
+        super().resizeEvent(event)
+        nav = getattr(self, "step_nav", None)
+        if nav is not None:
+            # a narrow window folds the list to its rail so the page keeps its width
+            nav.fit_to_window(self.width())
+
     def _about_text(self) -> str:
         """The About-box body: name, version and the runtime Qt license note. Kept as a
         pure method (no dialog) so a headless test can assert the version + the license

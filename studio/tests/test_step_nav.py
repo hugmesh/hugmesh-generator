@@ -107,3 +107,39 @@ def test_collapsing_gives_the_page_its_width_back(wiz):
     nav.set_collapsed(True)
     QtWidgets.QApplication.processEvents()
     assert wiz.currentPage().width() > open_page_w
+
+
+def test_a_narrow_window_folds_the_list_and_a_wide_one_opens_it(qapp):
+    """The page needs its width (the front-door state line is measured above the fold at
+    640 px), so the list folds itself when the WINDOW is narrow, whatever the screen."""
+    import time
+    from hugmesh_studio.gui import wizard as wm
+    from hugmesh_studio.gui.step_nav import NARROW_WINDOW_PX
+    w = wm.StudioWizard(GENERATOR_DIR)
+    w.show()
+    for width, folded in ((NARROW_WINDOW_PX - 100, True), (NARROW_WINDOW_PX + 200, False)):
+        w.resize(width, 700)
+        end = time.monotonic() + 3
+        while time.monotonic() < end and w.step_nav.collapsed != folded:
+            qapp.processEvents(); time.sleep(0.01)
+        assert w.step_nav.collapsed is folded, width
+    # a very narrow window drops the list altogether, rail included
+    from hugmesh_studio.gui.step_nav import HIDE_WINDOW_PX
+    w.resize(HIDE_WINDOW_PX - 100, 700)
+    end = time.monotonic() + 3
+    while time.monotonic() < end and not w.step_nav.detached:
+        qapp.processEvents(); time.sleep(0.01)
+    assert w.step_nav.detached
+    w.resize(NARROW_WINDOW_PX + 200, 700)
+    end = time.monotonic() + 3
+    while time.monotonic() < end and w.step_nav.detached:
+        qapp.processEvents(); time.sleep(0.01)
+    assert not w.step_nav.detached
+    # a person who pressed the toggle is left alone
+    w.step_nav.toggle.click()
+    kept = w.step_nav.collapsed
+    w.resize(NARROW_WINDOW_PX - 300, 700) if not kept else w.resize(NARROW_WINDOW_PX + 300, 700)
+    for _ in range(30):
+        qapp.processEvents(); time.sleep(0.01)
+    assert w.step_nav.collapsed is kept
+    w.close()

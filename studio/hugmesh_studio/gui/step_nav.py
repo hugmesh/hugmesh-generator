@@ -21,10 +21,17 @@ import traceback
 
 from .qt import Qt, QtCore, QtWidgets
 
-__all__ = ["StepNav", "NARROW_SCREEN_PX"]
+__all__ = ["StepNav", "NARROW_SCREEN_PX", "NARROW_WINDOW_PX", "HIDE_WINDOW_PX"]
 
 #: Below this available screen width the nav starts collapsed.
 NARROW_SCREEN_PX = 1100
+#: Below this WINDOW width the nav folds itself to the rail (until the person chooses).
+#: The page needs the room: the front-door state line and the domain tables are measured
+#: to fit above the fold at 640 px, and the list takes 190 of them.
+NARROW_WINDOW_PX = 1000
+#: Below this the list goes away entirely, rail included: at 640 px the 46 px a rail takes
+#: (its width plus the side-widget margins) wrapped the front-door state line past the fold.
+HIDE_WINDOW_PX = 720
 _OPEN_W = 190
 _RAIL_W = 28
 
@@ -34,6 +41,8 @@ class StepNav(QtWidgets.QWidget):
         super().__init__(wizard)
         self._wiz = wizard
         self._collapsed = bool(collapsed)
+        self._detached = False      # taken out of the wizard (very narrow window)
+        self._manual = False        # the person pressed the toggle: stop folding for them
         self.setObjectName("studioStepNav")
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -70,6 +79,9 @@ class StepNav(QtWidgets.QWidget):
         self.toggle.setToolTip("Show the step list" if self._collapsed
                                else "Hide the step list")
         self.setFixedWidth(_RAIL_W if self._collapsed else _OPEN_W)
+        self._relayout()
+
+    def _relayout(self) -> None:
         # QWizard sizes the side-widget column once per layout pass and caches it; a
         # style flip is the public way to make it lay out again at the new width.
         wiz = self._wiz
@@ -77,8 +89,37 @@ class StepNav(QtWidgets.QWidget):
         wiz.setWizardStyle(QW.ClassicStyle)
         wiz.setWizardStyle(QW.ModernStyle)
 
+    @property
+    def detached(self) -> bool:
+        return self._detached
+
+    def fit_to_window(self, width: int) -> None:
+        """Fold to the rail when the window is narrow and open again when it is wide, unless
+        the person has pressed the toggle (their choice then stands)."""
+        if getattr(self, "_fitting", False):
+            return
+        self._fitting = True            # the style flip below resizes the window again
+        try:
+            gone = width < HIDE_WINDOW_PX
+            if gone != self._detached:
+                # QWizard keeps the side column's margins while a widget is hidden in it;
+                # taking the widget out frees them (it is only hidden, never deleted).
+                self._detached = gone
+                self._wiz.setSideWidget(None if gone else self)
+                if not gone:
+                    self.show()
+                self._relayout()
+            if self._manual or gone:
+                return
+            want = width < NARROW_WINDOW_PX
+            if want != self._collapsed:
+                self.set_collapsed(want)
+        finally:
+            self._fitting = False
+
     def _on_toggle(self) -> None:
         try:
+            self._manual = True
             self.set_collapsed(not self._collapsed)
         except Exception:
             _log("toggle")
