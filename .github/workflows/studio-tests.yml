@@ -484,6 +484,7 @@ jobs:
           tests/test_self_check_windows.py
           tests/test_tui_command_words.py
           tests/test_tui_desktop.py
+          tests/test_tui_degradation.py
           tests/test_windows_measure_tree.py
           tests/test_build_disk_space_guard.py
           tests/test_windows_nul_stdin.py
