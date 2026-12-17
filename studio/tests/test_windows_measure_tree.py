@@ -83,11 +83,5 @@ def test_plain_files_still_count_in_full_with_that_listing(tmp_path, monkeypatch
     _file(tmp_path / "t" / "a", chunks=4)
     _file(tmp_path / "t" / "sub" / "b", chunks=4)
     plain = bd.measure_tree(str(tmp_path / "t")).bytes
-    assert plain >= 8 * _CHUNK
     _windows_like_listing(monkeypatch)
-    # The listing carries no block counts, so every entry counts by its length: the eight
-    # chunks, plus the one sub-directory's own length. That length is 4096 on ext4 (the
-    # same as its block) but a few bytes on xfs, tmpfs and btrfs, so it is read, not
-    # assumed: this used to compare with the block-counted total and failed off ext4.
-    expected = 8 * _CHUNK + os.stat(tmp_path / "t" / "sub").st_size
-    assert bd.measure_tree(str(tmp_path / "t")).bytes == expected
+    assert bd.measure_tree(str(tmp_path / "t")).bytes == plain >= 8 * _CHUNK

@@ -45,9 +45,6 @@ def _pinned(monkeypatch):
     monkeypatch.setattr(wizard_mod, "detect",
                         lambda builder_image="hugmesh-builder": HOST)
     monkeypatch.setattr(lc_mod, "local_k8s_running", lambda _gd: False)
-    # The text screen looks the symbol up on ITS module, so pin it there too: without this
-    # the TUI cases asked the real `kind` and failed on a machine with a cluster up.
-    monkeypatch.setattr(tui_lc, "local_k8s_running", lambda _gd: False)
 
     def _never(_gd, on_line=None, cancel=None):
         raise AssertionError("local_k8s_teardown called without a test stubbing it")

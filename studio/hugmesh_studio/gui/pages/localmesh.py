@@ -343,7 +343,7 @@ def _mint_overlay_key(runner=None) -> tuple[str, str]:
 
 
 class _KeyWorker(QtCore.QThread):
-    done = Signal(str, str, str)      # key, container, error
+    done = QtCore.Signal(str, str, str)      # key, container, error
 
     def run(self):
         try:
