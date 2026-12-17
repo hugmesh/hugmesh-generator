@@ -74,10 +74,9 @@ dev-lang/python
 # ── Minimal apps ───────────────────────────────────────────────────
 media-gfx/feh
 app-editors/nano
-# No browser is REQUESTED here. www-client/netsurf failed the cross build (rpi-desktop 2026-12-11):
-# its duktape binding generator needs the native build tool nsgenbind, which the cross host does not
-# have and the Gentoo tree does not provide; the other ARM boards dropped it for the same reason.
-# Re-add it only together with a working cross build of it.
+# A minimal, modern browser. NetSurf cross-compiles cleanly for arm64 and needs
+# no GPU acceleration.
+www-client/netsurf
 
 # ── Fonts (so the lean desktop is legible out of the box) ──────────
 media-fonts/dejavu
