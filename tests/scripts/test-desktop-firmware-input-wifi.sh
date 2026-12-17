@@ -109,11 +109,4 @@ grep -q 'xd_apply_packages STAGE4_PACKAGES true' "${REPO}/build-frite-stage4.sh"
 for f in build-rpi5-stage4.sh build-jetson-stage4.sh build-orangepi5-stage4.sh build-orangepi4-lts-stage4.sh; do
   grep -q 'xd_apply_packages STAGE4_PACKAGES ${ROLE_CLIENT}' "${REPO}/${f}" && ok "${f}: gated on ROLE_CLIENT" || bad "${f}: not gated on ROLE_CLIENT"
 done
-echo "=== Z. raspberrypi-wifi-ucode is dropped when linux-firmware is wanted (soft block) ==="
-_pk=(sys-firmware/raspberrypi-wifi-ucode x11-misc/pcmanfm)
-xd_apply_packages _pk true true "" >/dev/null 2>&1
-case " ${_pk[*]} " in *raspberrypi-wifi-ucode*) bad "ucode kept with firmware on";; *) ok "ucode dropped with firmware on";; esac
-_pk=(sys-firmware/raspberrypi-wifi-ucode x11-misc/pcmanfm)
-xd_apply_packages _pk true false "" >/dev/null 2>&1
-case " ${_pk[*]} " in *raspberrypi-wifi-ucode*) ok "ucode kept with --no-linux-firmware";; *) bad "ucode dropped with firmware off";; esac
 [ "${fail}" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

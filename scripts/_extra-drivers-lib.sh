@@ -143,11 +143,6 @@ xd_apply_packages() {
     local is_desktop="$2" want_fw="$3" extra="${4:-}" p keep=() have_fw=false add
     [ "${is_desktop}" = true ] || return 0
     for p in "${_xd_arr[@]}"; do
-        # raspberrypi-wifi-ucode soft-blocks linux-firmware (both install brcm/*; measured rpi-desktop
-        # 2026-12-11), and linux-firmware carries the same Wi-Fi blobs: drop it when firmware is wanted.
-        if [ "${p}" = "sys-firmware/raspberrypi-wifi-ucode" ] && [ "${want_fw}" = true ]; then
-            continue
-        fi
         if [ "${p}" = "sys-kernel/linux-firmware" ]; then
             [ "${want_fw}" = true ] && ! ${have_fw} && { keep+=("${p}"); have_fw=true; }
             continue
