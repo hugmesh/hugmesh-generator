@@ -213,7 +213,7 @@ def test_the_door_answers_the_list_from_disk_and_proxies_the_rest_to_the_gateway
     assert look_serving.KIND_GATEWAY_UPSTREAM in conf
     # per-request resolution, so a recreated gateway is found again (the Docker door's lesson)
     assert "resolver kube-dns.kube-system.svc.cluster.local" in conf and "set $fe_gateway" in conf
-    assert conf.count('add_header Cache-Control "no-store" always;') == 2
+    assert conf.count('add_header Cache-Control "no-store" always;') == 3   # theme, domains, matrix well-known
 
 
 @pytest.mark.skipif(shutil.which("nginx") is None, reason="no nginx binary to parse the text")
@@ -269,3 +269,12 @@ def test_the_script_only_ever_deletes_what_it_labelled():
     assert look_serving.KIND_LABEL + "=true" in text
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
     assert "sudo" not in code
+
+
+def test_kind_door_serves_matrix_wellknown_for_the_domain_typed():
+    """A person typing a domain into a Matrix app must be sent back to THAT door, not to the
+    mesh's own (often unresolvable) host: the door answers /.well-known/matrix/client itself."""
+    from hugmesh_studio.core import look_serving as ls
+    conf = ls.kind_door_conf()
+    assert "location = /.well-known/matrix/client" in conf
+    assert '"base_url":"$door_proto://$http_host"' in conf

@@ -117,6 +117,15 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           env:
+            # ── Matrix single sign-on provider for a person's own Matrix app ──────────────
+            # Dark unless the shared Secret matrix-sso (ESO) AND the public URL exist.
+            - { name: APP_MATRIX_SSO_ENABLED, value: "true" }
+            - name: APP_MATRIX_SSO_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: matrix-sso, key: clientSecret, optional: true } }
+            - name: APP_MATRIX_SSO_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: matrix-sso, key: signingKey, optional: true } }
+            - name: APP_MATRIX_SSO_PUBLIC_URL
+              valueFrom: { configMapKeyRef: { name: matrix-sso-public, key: url, optional: true } }
             # ── API-to-API mTLS (server side) ─────────────────────────────────
             # Require a client cert chaining to the cluster CA. Store passwords come
             # from /stores/application.properties (in-pod generated, loaded via

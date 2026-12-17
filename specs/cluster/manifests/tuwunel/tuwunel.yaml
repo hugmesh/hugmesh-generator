@@ -256,6 +256,19 @@ spec:
                   name: coturn-public-config
                   key: turn-uris
                   optional: true
+            # ── Matrix single sign-on (a person's own Matrix app) ─────────────────────────
+            # The provider is user-bff's /bff/user/matrix-sso/*. clientSecret is shared with
+            # user-bff through ONE Secret (ESO, secret/<brand>/matrix-sso); the public URL is the
+            # domain people type into their app (ConfigMap matrix-sso-public, written by
+            # scripts/kind-local-domains.sh). Kubernetes expands $(VAR) from EARLIER env entries,
+            # so the secret never appears in this file. With either source absent the entries
+            # stay unset/literal and the sign-in button simply fails, never a bypass.
+            - name: MATRIX_SSO_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: matrix-sso, key: clientSecret, optional: true } }
+            - name: MATRIX_SSO_PUBLIC_URL
+              valueFrom: { configMapKeyRef: { name: matrix-sso-public, key: url, optional: true } }
+            - name: TUWUNEL_IDENTITY_PROVIDER
+              value: '[{brand="Sign in",client_id="app-tuwunel",client_secret="$(MATRIX_SSO_CLIENT_SECRET)",issuer_url="$(MATRIX_SSO_PUBLIC_URL)",callback_url="$(MATRIX_SSO_PUBLIC_URL)/_matrix/client/unstable/login/sso/callback/app-tuwunel",default=true,discovery_url="http://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080/bff/user/matrix-sso/openid-configuration",scope=["openid","profile"],userid_claims=["preferred_username"],trusted=true,registration=true}]'
           volumeMounts:
             - { name: config, mountPath: /etc/tuwunel }
             - { name: data,   mountPath: /var/lib/tuwunel }
