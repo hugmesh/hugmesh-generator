@@ -257,6 +257,15 @@ def test_local_node_refusal_b1(tmp_path):
         str(tmp_path), which=lambda n: "/usr/sbin/" + n)
 
 
+def test_local_node_refusal_names_the_node_path_with_slashes_on_every_host():
+    """The default /etc/hugmesh is the NODE's path. On Windows os.path.join made the
+    Go Live preflight read "/etc/hugmesh\\release-state does not exist"."""
+    etc = "/etc/hugmesh-not-on-this-host"
+    why = gt.local_node_refusal(etc, which=lambda n: None)
+    assert f"{etc}/release-state does not exist" in why
+    assert "\\" not in why
+
+
 @pytest.mark.parametrize("ip, refused", [
     ("10.0.2.15", True), ("10.0.2.2", True), ("10.77.0.3", True),
     ("203.0.113.10", False), ("10.0.3.1", False), ("10.78.0.1", False),
