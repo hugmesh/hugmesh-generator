@@ -145,15 +145,6 @@ services:
       - key: CASDOOR_ORG
         mustEqual: casdoor.org
         why: "finding #11 again — same IdP authority, different consumer."
-      - key: ADMIN_BFF_MODERATION_DELEGATE_CLIENT_SECRET
-        fromSecret: mod-delegate-casdoor/clientSecret
-        optional: true
-        why: >-
-          hugmesh-admin-bff-api#110. The moderation-delegate login is a Casdoor application
-          only casdoor-init registers (app-mod-delegate); its secret lives in the central
-          casdoor-apps Vault path. Optional because the delegate ships dark: the pod must
-          start before ESO syncs, and mod-bff itself refuses to start with the flag on and
-          no secret.
 
   # ── admin-bff — route-access CRUD, the session→JWT exchange SERVER, broker. ─
   - name: hugmesh-admin-bff-api
