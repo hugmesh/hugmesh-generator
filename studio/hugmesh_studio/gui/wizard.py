@@ -13,6 +13,7 @@ import sys
 
 from .qt import BINDING, QtCore, QtGui, QtWidgets
 from .branding_icon import brand_icon
+from .step_nav import NARROW_SCREEN_PX, StepNav
 from .. import __version__
 from ..core import crashlog
 from ..core import rerun_step
@@ -284,6 +285,19 @@ class StudioWizard(QtWidgets.QWizard):
         for p in self._pages:
             self.addPage(p)
         self._page_ids = dict(zip([slug for slug, _ctor in present], self.pageIds()))
+        # The left-hand step list (gui/step_nav.py): the steps walked so far, one click
+        # back to any of them, collapsible to a rail. Starts collapsed on a narrow screen
+        # so the page keeps its room.
+        self.step_nav = StepNav(
+            self, collapsed=_available_geometry().width() < NARROW_SCREEN_PX)
+        self.setSideWidget(self.step_nav)
+
+    def resizeEvent(self, event):  # noqa: N802 — Qt override
+        super().resizeEvent(event)
+        nav = getattr(self, "step_nav", None)
+        if nav is not None:
+            # a narrow window folds the list to its rail so the page keeps its width
+            nav.fit_to_window(self.width())
 
     def _about_text(self) -> str:
         """The About-box body: name, version and the runtime Qt license note. Kept as a
