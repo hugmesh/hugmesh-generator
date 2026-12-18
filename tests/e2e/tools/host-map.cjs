@@ -26,14 +26,4 @@ if (rules.length) {
     if (options && options.all) return process.nextTick(callback, null, [{ address: hit.ip, family: 4 }]);
     return process.nextTick(callback, null, hit.ip, 4);
   };
-
-  // Playwright's APIRequestContext resolves through dns.promises.lookup, which the callback
-  // form above does not cover: without this its requests went to the REAL hugmesh.net.
-  const realP = dns.promises.lookup;
-  dns.promises.lookup = async function lookup(hostname, options) {
-    const hit = rules.find((r) => r.re.test(hostname));
-    if (!hit) return realP.call(dns.promises, hostname, options);
-    if (options && options.all) return [{ address: hit.ip, family: 4 }];
-    return { address: hit.ip, family: 4 };
-  };
 }
