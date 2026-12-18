@@ -7,6 +7,7 @@
 #                                                 member is joined into; NAME: lower-case letters,
 #                                                 digits, . _ -
 #   bash scripts/kind-default-room.sh off         stop auto-joining (the room itself is kept)
+#   bash scripts/kind-default-room.sh sync                        follow the domain's own settings (tuwunel default_room*, server_name)
 #   bash scripts/kind-default-room.sh status      what is set, and what the last room job said
 #
 # Writes the ConfigMap matrix-default-room (ns hugmesh-backend) that tuwunel (new members) and the
@@ -17,14 +18,24 @@ set -uo pipefail
 CTX="${KIND_CONTEXT:-kind-hugmesh-local}"; NS=hugmesh-backend; SERVER="${MATRIX_SERVER_NAME:-hugmesh.net}"
 K() { kubectl --context "${CTX}" -n "${NS}" "$@"; }
 fail() { echo "FAIL: $1" >&2; exit "${2:-1}"; }
+HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="${HERE}/.."; PY="${PYTHON:-python3}"
+LOOKS="${KIND_LOOKS_DIR:-${ROOT}/tests/stack/.looks}"
 cmd="${1:-status}"
+if [ "${cmd}" = "sync" ]; then   # follow the domain's own settings (Studio GUI/TUI/CLI, admin console)
+  [ -f "${LOOKS}/domains.json" ] || fail "no domains.json under ${LOOKS} (set KIND_LOOKS_DIR)" 2
+  eval "$(cd "${ROOT}/studio" && "${PY}" -m hugmesh_studio.core.app_attributes kind-matrix "${LOOKS}/domains.json")" || fail "could not read the domain settings"
+  [ -n "${KM_DOMAIN:-}" ] || fail "no real public domain recorded" 2
+  SERVER="${KM_SERVER_NAME}"; TOPIC="${KM_DEFAULT_ROOM_TOPIC:-}"
+  if [ -n "${KM_DEFAULT_ROOM}" ]; then set -- on "${KM_DEFAULT_ROOM_NAME}"; else set -- off; fi
+  cmd="$1"
+fi
 case "${cmd}" in
   on)
     name="${2:-general}"
     printf '%s' "${name}" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,39}$' \
       || fail "room name '${name}' must be lower-case letters, digits, . _ - (max 40)" 2
     K create configmap matrix-default-room --from-literal="name=${name}" \
-      --from-literal="auto-join=[\"#${name}:${SERVER}\"]" --dry-run=client -o yaml | K apply -f - >/dev/null \
+      --from-literal="auto-join=[\"#${name}:${SERVER}\"]" --from-literal="topic=${TOPIC:-}" --dry-run=client -o yaml | K apply -f - >/dev/null \
       || fail "could not write ConfigMap matrix-default-room"
     echo "==> default room ON: #${name}:${SERVER}"
     ;;

@@ -66,7 +66,8 @@ def test_clean_keeps_only_valid_non_default_known_values():
 def test_effective_and_preview_show_defaults_and_flag_changes():
     eff = aa.effective("tuwunel", {"allow_federation": True})
     assert eff == {"allow_federation": True, "new_user_displayname_suffix": "",
-                   "default_room": False, "default_room_name": "general"}
+                   "default_room": False, "default_room_name": "general",
+                   "server_name": "", "default_room_topic": "Everyone on this mesh. Say hello."}
     rows = {r["key"]: r for r in aa.preview("tuwunel", {"allow_federation": True})}
     assert rows["allow_federation"]["value"] == "on" and not rows["allow_federation"]["default"]
     assert rows["new_user_displayname_suffix"]["default"] is True
@@ -193,3 +194,15 @@ def test_phpbb_declares_starting_categories():
     a = {x["key"]: x for x in aa.SCHEMAS["phpbb"]["attributes"]}["default_categories"]
     assert a["type"] == "string" and "General Discussion" in a["default"]
     assert a["env"] == "HUGMESH_FORUM_DEFAULT_CATEGORIES"
+
+
+def test_kind_matrix_uses_the_first_real_domain_and_defaults_the_server_name_to_it():
+    rows = [{"name": "x.localhost"}, {"name": "hugmesh.net"},
+            {"name": "brand.example",
+             "app_attributes": {"tuwunel": {"default_room": True, "default_room_name": "lounge"}}}]
+    got = aa.kind_matrix(rows)
+    assert got["domain"] == "brand.example" and got["server_name"] == "brand.example"
+    assert got["default_room"] == "1" and got["default_room_name"] == "lounge"
+    rows[2]["app_attributes"]["tuwunel"]["server_name"] = "chat.brand.example"
+    assert aa.kind_matrix(rows)["server_name"] == "chat.brand.example"
+    assert aa.kind_matrix([{"name": "a.localhost"}]) == {}

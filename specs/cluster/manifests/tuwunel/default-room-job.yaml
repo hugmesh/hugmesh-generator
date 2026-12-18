@@ -65,9 +65,11 @@ data:
             return None
 
     rid = room_id()
+    created = False
     if not rid:
+        created = True
         body = {"room_alias_name": NAME, "name": NAME, "preset": "public_chat", "visibility": "public",
-                "topic": "Everyone on this mesh. Say hello."}
+                "topic": os.environ.get("DEFAULT_ROOM_TOPIC") or "Everyone on this mesh. Say hello."}
         rid = call("POST", f"{MATRIX}/_matrix/client/v3/createRoom", body).get("room_id")
         print(f"default room: created {ALIAS} ({rid})")
     else:
@@ -78,26 +80,25 @@ data:
         data = call("GET", f"{CASDOOR}/api/get-role?id={ORG}/ROLE_USER", headers=auth)
         return [u.split("/")[-1] for u in ((data.get("data") or {}).get("users") or [])]
 
-    admin_rid = None
-    try:
-        enc = urllib.parse.quote(ADMIN_ROOM, safe="")
-        admin_rid = call("GET", f"{MATRIX}/_matrix/client/v3/directory/room/{enc}").get("room_id")
-    except urllib.error.HTTPError as e:
-        print(f"  WARN admin room {ADMIN_ROOM} not resolvable ({e}); cannot force-join existing members")
-    ok = 0
+    # Existing members: INVITE them (the server's own user cannot run admin commands - tuwunel only
+    # obeys admin-room commands from a human admin - so a force-join is not available here). The room is
+    # public, so they can also join from the room directory; new members are joined by auto_join_rooms.
+    q = urllib.parse.quote(rid, safe="")
+    invited = already = 0
     for lp in members():
         user = f"@{lp}:{SERVER}"
-        if not admin_rid:
-            break
-        # tuwunel's admin command channel: the bot reads commands posted in the admin room.
-        cmd = f"!admin users force-join-room {user} {rid}"
         try:
-            call("POST", f"{MATRIX}/_matrix/client/v3/rooms/{urllib.parse.quote(admin_rid, safe='')}"
-                         "/send/m.room.message", {"msgtype": "m.text", "body": cmd})
-            ok += 1
+            call("POST", f"{MATRIX}/_matrix/client/v3/rooms/{q}/invite", {"user_id": user}); invited += 1
         except urllib.error.HTTPError as e:
-            print(f"  note {user}: {e}")
-    print(f"default room: asked the homeserver to join {ok} existing member(s) into {ALIAS}")
+            msg = e.read().decode("utf-8", "replace")
+            if "already in the room" in msg or "is already joined" in msg or e.code == 403 and "already" in msg:
+                already += 1
+            else:
+                print(f"  note {user}: HTTP {e.code} {msg[:100]}")
+    print(f"default room: invited {invited} existing member(s) into {ALIAS} ({already} already in)")
+    if created:
+        call("PUT", f"{MATRIX}/_matrix/client/v3/rooms/{q}/send/m.room.message/welcome-{int(time.time())}",
+             {"msgtype": "m.text", "body": f"Welcome to #{NAME}. Everyone on this mesh can read and write here."})
 ---
 apiVersion: batch/v1
 kind: Job
@@ -129,10 +130,14 @@ spec:
           env:
             - name: DEFAULT_ROOM_NAME
               valueFrom: { configMapKeyRef: { name: matrix-default-room, key: name, optional: true } }
+            - name: DEFAULT_ROOM_TOPIC
+              valueFrom: { configMapKeyRef: { name: matrix-default-room, key: topic, optional: true } }
             - { name: CASDOOR_URL, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000" }
             - { name: CASDOOR_ORG, value: "hugmesh" }
             - { name: MATRIX_URL,  value: "http://tuwunel.hugmesh-backend.svc.cluster.local:8008" }
-            - { name: MATRIX_SERVER_NAME, value: "hugmesh.net" }
+            # The homeserver's name: ConfigMap matrix-server-name (scripts/kind-matrix-name.sh), else hugmesh.net.
+            - name: MATRIX_SERVER_NAME
+              valueFrom: { configMapKeyRef: { name: matrix-server-name, key: name, optional: true } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
