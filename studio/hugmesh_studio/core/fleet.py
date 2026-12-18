@@ -97,14 +97,10 @@ FLEET_LANE_NOTE = (
     "‘Shared options’ step.")
 
 
-def fleet_own_domain(cluster_domain: str, brand: str = "") -> str:
+def fleet_own_domain(cluster_domain: str) -> str:
     """Row 0's name: the ``--cluster-domain`` the fleet passes, else the builders'
-    default (what the images are really built for): ``<brand>.net`` for a named brand
-    (x86 and rpi5 derive it the same way after parsing), ``hugmesh.net`` for the
-    testing brand or none."""
-    from .mesh_domain import default_domain_for
-    return (cluster_domain or "").strip() or (
-        default_domain_for(brand) if (brand or "").strip() else FLEET_DEFAULT_DOMAIN)
+    default (what the images are really built for)."""
+    return (cluster_domain or "").strip() or FLEET_DEFAULT_DOMAIN
 
 
 class FleetDomains(LocalMeshDomains):
@@ -114,13 +110,13 @@ class FleetDomains(LocalMeshDomains):
     A distinct name only so a reader of either route knows which one it is."""
 
 
-def seed_fleet_domains(state: FleetDomains, cluster_domain: str, brand: str = "") -> None:
+def seed_fleet_domains(state: FleetDomains, cluster_domain: str) -> None:
     """Enter the Domains step: row 0 becomes the fleet's own domain. First visit seeds
     it; a later visit after the Cluster domain changed RENAMES row 0 (keeping every
     added row) and prunes the stale reviewed marker — a renamed domain is one nobody
     has walked under that name. Both faces call this."""
     from .domain_services import record_reviewed
-    own = fleet_own_domain(cluster_domain, brand)
+    own = fleet_own_domain(cluster_domain)
     if not state.domains:
         state.domains = [Domain(name=own, title="")]
     elif state.own_name != own:

@@ -276,7 +276,6 @@ ROLE="generic"          # generic | pki | backend | frontend | omnibus | desktop
                         # be/fe are accepted aliases — see scripts/_roles-lib.sh)
 DESKTOP="none"          # derived: 'light' for --role desktop, else none (--print-plan/banner display only)
 CLUSTER_DOMAIN="hugmesh.net"
-CLUSTER_DOMAIN_SET=false   # true once --cluster-domain is given (an explicit value is never re-derived)
 # Orchestration superdomain (WS-SUPER-B): the mesh control plane's MagicDNS suffix every
 # node joins. "" = builder default (legacy byte-identical). The Studio emits --superdomain
 # <effective> only for MESH builds; permanently internal, never the go-live apex.
@@ -1244,7 +1243,7 @@ while [[ $# -gt 0 ]]; do
         -C|--config)          CONFIG_FILE="$2";        shift 2 ;;  # sourced above
         --env)                ENV="$2";                shift 2 ;;
         --release-tag)        RELEASE_TAG="$2";        shift 2 ;;
-        --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; CLUSTER_DOMAIN_SET=true; shift 2 ;;
+        --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
@@ -1363,14 +1362,6 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
-# The default domain follows the brand NAME (operator decision 30, hugmesh-generator#347):
-# a brand "acme" given no --cluster-domain (and no brand.conf CLUSTER_DOMAIN) is acme.net,
-# never hugmesh.net. Only the testing brand "hugmesh" keeps hugmesh.net. An explicit
-# --cluster-domain (even hugmesh.net) is never changed.
-if [ "${CLUSTER_DOMAIN_SET}" != true ] && [ "${CLUSTER_DOMAIN}" = "hugmesh.net" ] \
-   && [ -n "${BRAND}" ] && [ "${BRAND}" != "hugmesh" ]; then
-    CLUSTER_DOMAIN="${BRAND}.net"
-fi
 # --headscale-public-derp / HEADSCALE_PUBLIC_DERP: one spelling, checked before any work.
 case "${HEADSCALE_PUBLIC_DERP}" in
     true|1|yes|on)   HEADSCALE_PUBLIC_DERP=true ;;

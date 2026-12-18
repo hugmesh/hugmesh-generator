@@ -928,8 +928,7 @@ class FleetPage(QtWidgets.QWidget):
     def _seed_domains(self) -> None:
         """Enter Domains: row 0 = the fleet's own domain (re-synced with the Cluster
         domain field on every entry), then fill the table from the state."""
-        seed_fleet_domains(self.fleet_domains, self.cluster_domain.text(),
-                             str(getattr(getattr(self, "wiz", None), "brand", "") or ""))
+        seed_fleet_domains(self.fleet_domains, self.cluster_domain.text())
         self.domains_table.fill(self.fleet_domains.domains, self.fleet_domains.own_name)
         self.domains_note.setVisible(False)
 
