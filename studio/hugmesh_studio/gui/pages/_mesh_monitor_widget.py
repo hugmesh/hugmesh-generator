@@ -386,6 +386,13 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             b.clicked.connect(lambda _c=False, v=verb: self._domain_clicked(v))
             drow.addWidget(b)
             self.domain_btns[verb] = b
+        self.domain_open_btn = QtWidgets.QPushButton("Open door")
+        self.domain_open_btn.setToolTip(
+            "Open the selected domain's front door in your browser: the first door among "
+            "this domain's rows that can be opened. When none can, the note below says why "
+            "(usually: press 'Open the browser door' first).")
+        self.domain_open_btn.clicked.connect(self._domain_open_clicked)
+        drow.addWidget(self.domain_open_btn)
         dlay.addWidget(drow_w)
         self.domain_note = _grey_note(_DOMAIN_NONE)
         dlay.addWidget(self.domain_note)
@@ -480,6 +487,9 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         self.footer = footer
 
         self._snapshot: MonitorSnapshot | None = None
+        #: Set by a page that knows the Studio's own domain list (the Local mesh page).
+        self.extra_domains: tuple[str, ...] = ()
+        self.own_domain: str = ""
         self._row_keys: list[str] = []
         self._buttons: dict[str, QtWidgets.QPushButton] = {}
         self._button_urls: dict[str, str] = {}
@@ -814,11 +824,18 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         """Refill the combo from THIS snapshot's single-domain rows, keeping the
         chosen domain when it is still there, then re-arm the four buttons."""
         domains = snap.domains() if snap is not None else ()
+        # The mesh's own domain (the superdomain the Domains step names) and every domain the
+        # Studio's config lists are choices even when no row serves them yet, so the combo is
+        # never empty on a mesh that is configured but not running.
+        listed = list(domains) + [d for d in self.extra_domains if d and d not in domains]
+        if self.own_domain and self.own_domain not in listed:
+            listed.insert(0, self.own_domain)
         keep = self.current_domain()
         want = []
-        for d in domains:
-            n = sum(1 for u in snap.units if u.domain == d)
-            want.append((f"{d} ({n} row{'s' if n != 1 else ''})", d))
+        for d in sorted(listed, key=lambda x: (x != self.own_domain, x)):
+            n = sum(1 for u in (snap.units if snap is not None else ()) if u.domain == d)
+            tag = "own domain, " if d == self.own_domain else ""
+            want.append((f"{d} ({tag}{n} row{'s' if n != 1 else ''})", d))
         have = [(self.domain_combo.itemText(i), self.domain_combo.itemData(i))
                 for i in range(self.domain_combo.count())]
         if have != want:
@@ -840,10 +857,34 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             return None
         return mesh_controls.domain_plan(snap.units, dom, verb)
 
+    def domain_door(self, dom: str):
+        """``(url, "")`` for the first openable door among this domain's rows, else
+        ``("", why)``. Pure of Qt state, so a test can call it."""
+        snap = self._snapshot
+        rows = [u for u in (snap.units if snap else ()) if u.domain == dom]
+        if not rows:
+            return "", f"No rows belong to {dom} yet."
+        for u in rows:
+            if u.door.url and not u.door.blocked:
+                return u.door.url, ""
+        why = next((u.door.blocked for u in rows if u.door.blocked), "")
+        return "", why or f"None of {dom}'s rows has a door."
+
+    def _domain_open_clicked(self) -> None:
+        dom = self.current_domain()
+        if not dom:
+            return
+        url, why = self.domain_door(dom)
+        if url:
+            self.open_requested.emit(url)
+        else:
+            self.domain_note.setText(f"Not opened: {why}")
+
     def _paint_domain_buttons(self) -> None:
         dom = self.current_domain()
         has = bool(dom)
         self.domain_combo.setEnabled(has and not self._domain_busy)
+        self.domain_open_btn.setEnabled(has)
         if not has:
             self.domain_note.setText(_DOMAIN_NONE)
         for verb, b in self.domain_btns.items():

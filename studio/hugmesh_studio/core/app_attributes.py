@@ -62,10 +62,41 @@ SCHEMAS: dict[str, dict[str, Any]] = {
              "type": "string", "default": "", "max": 24,
              "env": "TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX", "restart": "rollout",
              "help": "Appended to a new user's display name (for example a tag for this domain)."},
+            {"key": "default_room", "label": "Default room for everyone", "type": "bool",
+             "default": False, "env": "HUGMESH_MATRIX_DEFAULT_ROOM", "restart": "rollout",
+             "help": "On: one public room exists on this homeserver and every member is joined "
+                     "into it automatically (new members as they arrive, existing members when "
+                     "the room is first made), so members can message each other from day one."},
+            {"key": "server_name", "label": "Matrix server name", "type": "string",
+             "default": "", "max": 120,
+             "pattern": r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$",
+             "env": "HUGMESH_MATRIX_SERVER_NAME", "restart": "rollout",
+             "help": "What this homeserver is called: the part after the colon in @you:name and "
+                     "#room:name. Empty means this domain's own name, so the brand shows in every "
+                     "Matrix app. Changing it later renames every account and room, so on the "
+                     "cluster lane it is applied together with a wipe of the homeserver's data."},
+            {"key": "default_room_topic", "label": "Default room topic", "type": "string",
+             "default": "Everyone on this mesh. Say hello.", "max": 200,
+             "env": "HUGMESH_MATRIX_DEFAULT_ROOM_TOPIC", "restart": "rollout",
+             "help": "The topic line of the default room. Used only when the default room is on."},
+            {"key": "default_room_name", "label": "Default room name", "type": "string",
+             "default": "general", "max": 40, "pattern": r"^[a-z0-9][a-z0-9._-]*$",
+             "env": "HUGMESH_MATRIX_DEFAULT_ROOM_NAME", "restart": "rollout",
+             "help": "The room's address (lower-case letters, digits, . _ -), for example "
+                     "general gives #general on this homeserver. Used only when the default "
+                     "room is on."},
         ],
     },
-    "phpbb": {"note": "The forum. Its board settings (name, rules, registration) live in the "
-                      "forum's own admin panel, not in configuration.", "attributes": []},
+    "phpbb": {"note": "The forum. Its other board settings (name, rules, registration) live in the "
+                      "forum's own admin panel, not in configuration.",
+              "attributes": [
+                  {"key": "default_categories", "label": "Starting categories", "type": "string",
+                   "default": "General Discussion,Announcements,Help & Support,Off-Topic", "max": 400,
+                   "env": "HUGMESH_FORUM_DEFAULT_CATEGORIES", "restart": "rollout",
+                   "help": "Comma-separated category names created on the forum if they are missing, so "
+                           "the board is never empty. Leave it empty to start with none. Existing "
+                           "categories are never changed or removed."},
+              ]},
     "games": {"note": _THEME_ONLY, "attributes": []},
     "owncast": {"note": _THEME_ONLY, "attributes": []},
     "tube": {"note": _THEME_ONLY, "attributes": []},
@@ -315,3 +346,37 @@ def schemas_json() -> str:
     import json
     return json.dumps({"version": 1, "apps": SCHEMAS}, indent=2, sort_keys=True,
                       ensure_ascii=False) + "\n"
+
+
+def kind_matrix(domains) -> dict[str, str]:
+    """The cluster lane's Matrix settings, from the FIRST domain that is a real public name (not
+    *.localhost / the mesh's own hugmesh.net): ``server_name`` (empty attribute -> the domain itself),
+    ``default_room`` ("1"/""), ``default_room_name``, ``default_room_topic``. {} when no such domain.
+    One homeserver serves the lane, so one domain's values apply (the same rule as :func:`lane_env`)."""
+    for d in domains or ():
+        get = d.get if isinstance(d, dict) else (lambda k, _d=d: getattr(_d, k, None))
+        name = str(get("name") or "").strip()
+        if not name or name == "localhost" or name.endswith(".localhost") or name == "hugmesh.net" \
+                or name.endswith(".hugmesh.net"):
+            continue
+        v = effective("tuwunel", clean(get("app_attributes")).get("tuwunel"))
+        return {"domain": name,
+                "server_name": str(v.get("server_name") or name),
+                "default_room": "1" if v.get("default_room") else "",
+                "default_room_name": str(v.get("default_room_name") or "general"),
+                "default_room_topic": str(v.get("default_room_topic") or "")}
+    return {}
+
+
+if __name__ == "__main__":      # `python -m hugmesh_studio.core.app_attributes kind-matrix domains.json`
+    from .entry import bootstrap as _bootstrap   # the Mac PATH hook: core/entry.py
+    _bootstrap()
+    import json as _json
+    import shlex
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "kind-matrix":
+        rows = _json.load(open(sys.argv[2])).get("domains", [])
+        for _k, _v in kind_matrix(rows).items():
+            print(f"KM_{_k.upper()}={shlex.quote(_v)}")
+    else:
+        raise SystemExit("usage: app_attributes kind-matrix DOMAINS_JSON")

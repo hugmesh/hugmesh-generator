@@ -1,0 +1,103 @@
+# Basic forum categories (app attribute phpbb.default_categories). A fresh phpBB has none, so the
+# forum UI showed an empty board. This PostSync Job lists the categories through the extension API
+# (same Casdoor client-credentials JWT as forum-admin-sync) and creates each configured name that is
+# missing. Names come from the ConfigMap `forum-default-categories` (key `categories`, comma
+# separated; written by the Studio / admin console attribute); absent => the built-in basic set.
+# An empty value turns seeding off. Idempotent; fail-soft (a dead forum or Casdoor exits 0).
+# NOTE: creating a category needs the extension's ADMIN role, and a Casdoor client-credentials token
+# carries no roles, so on its own this Job answers 403 ("Admin role required") and says so. It starts
+# working the day the extension accepts a machine admin principal; until then the categories are made
+# by an admin (the web forum admin page, or `POST /bff/forum/admin/categories` as an admin session).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forum-default-categories-script
+  namespace: hugmesh-forum
+  labels: { app.kubernetes.io/name: phpbb, app.kubernetes.io/part-of: hugmesh.net }
+data:
+  seed.py: |
+    #!/usr/bin/env python3
+    import json, os, sys, time, urllib.parse, urllib.request, urllib.error
+    CASDOOR = os.environ.get("CASDOOR_URL", "http://casdoor.hugmesh-pki.svc.cluster.local:8000")
+    PHPBB   = os.environ.get("PHPBB_API", "http://phpbb.hugmesh-forum.svc.cluster.local:80") + "/api/v1/hugmesh"
+    RAW     = os.environ.get("DEFAULT_CATEGORIES")
+    if RAW is None:
+        RAW = "General Discussion,Announcements,Help & Support,Off-Topic"
+    NAMES = [n.strip() for n in RAW.split(",") if n.strip()]
+    if not NAMES:
+        print("default categories: off (empty list)"); sys.exit(0)
+    cid = open("/secrets/casdoor/clientId").read().strip()
+    csec = open("/secrets/casdoor/clientSecret").read().strip()
+    def call(method, path, body=None, tok=None):
+        h = {"Authorization": "Bearer " + tok, "X-HugMesh-JWT": tok, "Content-Type": "application/json"}
+        req = urllib.request.Request(PHPBB + path, method=method, headers=h,
+                                     data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.loads(r.read() or "{}")
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"{method} {path} -> HTTP {e.code} {e.read()[:160]!r}") from e
+    try:
+        form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": cid, "client_secret": csec}).encode()
+        with urllib.request.urlopen(urllib.request.Request(CASDOOR + "/api/login/oauth/access_token", data=form), timeout=15) as r:
+            tok = json.loads(r.read() or "{}").get("access_token") or ""
+        if not tok: raise RuntimeError("no access_token")
+        for _ in range(40):
+            try:
+                have = call("GET", "/categories", tok=tok); break
+            except RuntimeError as e:
+                if " HTTP 401" in str(e) or " HTTP 403" in str(e): raise
+                time.sleep(5)
+            except Exception:
+                time.sleep(5)
+        else:
+            print("default categories: forum not answering; will retry on the next sync"); sys.exit(0)
+        rows = have if isinstance(have, list) else have.get("categories", [])
+        existing = {str(c.get("name", "")).strip().lower() for c in rows}
+        for n in NAMES:
+            if n.lower() in existing:
+                print(f"  have  {n}"); continue
+            call("POST", "/admin/categories", {"name": n}, tok=tok); print(f"  made  {n}")
+    except Exception as e:   # fail soft: never crash-loop the sync wave
+        print(f"default categories: could not seed ({e}); exiting 0"); sys.exit(0)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: forum-default-categories
+  namespace: hugmesh-forum
+  labels: { app.kubernetes.io/name: phpbb, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: { app: forum-default-categories }
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: seed
+          image: python:3.12-alpine
+          command: ["python3", "/script/seed.py"]
+          env:
+            - name: DEFAULT_CATEGORIES
+              valueFrom: { configMapKeyRef: { name: forum-default-categories, key: categories, optional: true } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: script, mountPath: /script, readOnly: true }
+            - { name: casdoor, mountPath: /secrets/casdoor, readOnly: true }
+      volumes:
+        - name: script
+          configMap: { name: forum-default-categories-script, defaultMode: 0555 }
+        - name: casdoor
+          secret: { secretName: role-sync-casdoor }

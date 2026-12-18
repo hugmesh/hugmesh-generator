@@ -10,6 +10,8 @@ resources:
   # manifests/velero/rbac.yaml (manual sync, arrives with Velero). Identity without
   # authority until backups are deliberately enabled.
   - backups-effector-sa.yaml
+  # The Argo CD tab: read/sync Applications and edit workload resources (argocd-admin-rbac.yaml).
+  - argocd-admin-rbac.yaml
   - hpa.yaml
   - pdb.yaml
 # First-party images now pull from the in-cluster Harbor container registry

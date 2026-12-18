@@ -113,6 +113,29 @@ cmd_up() {
   look kind-bundle > "${BUNDLE}" || fail "nothing to serve (see the message above)"
   log "Applying to ${CTX} (ns ${NS})"
   K apply -f "${BUNDLE}" || fail "kubectl apply failed"
+  # The public URL the Matrix single-sign-on provider is reached on (ConfigMap matrix-sso-public,
+  # read by tuwunel's identity_provider and user-bff's provider; see manifests/tuwunel). One value:
+  # KIND_MATRIX_SSO_URL, else https://<the first recorded domain that is a real public name>
+  # (not *.localhost, not the mesh's own hugmesh.net). None found: the ConfigMap is left alone and
+  # the provider stays dark.
+  local sso_url="${KIND_MATRIX_SSO_URL:-}" d
+  if [ -z "${sso_url}" ]; then
+    for d in $(domain_names); do
+      case "${d}" in *.localhost|localhost|hugmesh.net|*.hugmesh.net) continue ;; esac
+      sso_url="https://${d}"; break
+    done
+  fi
+  if [ -n "${sso_url}" ]; then
+    log "Matrix sign-in public URL: ${sso_url}"
+    K -n hugmesh-backend create configmap matrix-sso-public --from-literal="url=${sso_url}" \
+      --dry-run=client -o yaml | K apply -f - >/dev/null || fail "could not write ConfigMap matrix-sso-public"
+  fi
+  # The apply above points the domain Ingresses at the look door. When the Anubis gate is
+  # installed (scripts/kind-anubis.sh), that silently un-gated the public door: put it back.
+  if K -n "${NS}" get deploy hugmesh-anubis >/dev/null 2>&1; then
+    log "Anubis is installed: sending the domain Ingresses back through the gate"
+    bash "${REPO}/scripts/kind-anubis.sh" up || fail "could not re-apply the Anubis gate (the door is un-gated until scripts/kind-anubis.sh up succeeds)"
+  fi
   # One Ingress carries every domain host and one ConfigMap every file, so applying
   # REPLACES them: a domain that is gone is gone from both, nothing to prune.
   K -n "${NS}" rollout status deploy/hugmesh-look-door --timeout=180s \

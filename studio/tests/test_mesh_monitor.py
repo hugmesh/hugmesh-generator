@@ -192,7 +192,7 @@ def test_kind_units_join_pods_services_endpoints_and_ingress(catalog):
     assert not any("kubernetes.default" in u.cluster_path for u in units)
     # ALL pods: every canned pod became a row, exactly once
     names = [i["metadata"]["name"] for i in cluster_objects()["items"] if i["kind"] == "Pod"]
-    assert sorted(u.name for u in units) == sorted(names)
+    assert sorted(u.name for u in units if u.owner != "Ingress") == sorted(names)
 
 
 def test_readiness_comes_from_endpoints_not_phase(catalog):
@@ -519,7 +519,7 @@ def test_snapshot_kind_running_alone_counts_as_running(tools):
     assert snap.kind.running is True and "hugmesh-local" in snap.kind.detail
     assert snap.any_running is True
     pods = [i for i in cluster_objects()["items"] if i["kind"] == "Pod"]
-    assert len(snap.units) == len(pods)           # every pod keeps its row (ask A)
+    assert len([u for u in snap.units if u.owner != "Ingress"]) == len(pods)  # every pod keeps its row (ask A)
     # ...but the Job's Succeeded pod is `completed`: outside the N/N headline (#378)
     done = [i for i in pods if i["status"]["phase"] == "Succeeded"
             and any(o["kind"] == "Job" for o in i["metadata"]["ownerReferences"])]
@@ -840,3 +840,73 @@ def test_snapshot_carries_the_lane_the_live_view_session_serves(tools, tmp_path,
     monkeypatch.setattr(mm.view_doors, "live_doors", lambda gd, env=None: {})
     snap = mm.snapshot(GENERATOR_DIR, _kind_node(json.dumps(cluster_objects())), env=tools)
     assert snap.view_doors == () and snap.view_lane == ""
+
+
+# ── domains named by Ingress hosts (the Running mesh section on a lane the Studio did not render) ──
+
+def _ing(name, hosts, cls="nginx", ns="hugmesh-frontend"):
+    return {"metadata": {"name": name, "namespace": ns},
+            "spec": {"ingressClassName": cls,
+                     "rules": [{"host": h, "http": {"paths": []}} for h in hosts]}}
+
+
+def test_apex_of_names_the_domain_a_host_belongs_to():
+    assert mm.apex_of("hs.example.org") == "example.org"
+    assert mm.apex_of("example.org") == "example.org"
+    assert mm.apex_of("*.hugmesh.net") == "hugmesh.net"
+    assert mm.apex_of("abc123.onion") == ""
+    assert mm.apex_of("10.0.0.1") == ""
+    assert mm.apex_of("") == ""
+
+
+def test_an_ingress_host_puts_its_domain_in_the_running_mesh_list():
+    units = mm._ingress_door_units(
+        [_ing("look-door-domains", ["chat.example.org"]),
+         _ing("headscale-door", ["hs.example.org"], ns="hugmesh-pki"),
+         _ing("fe", ["hugmesh.net", "*.hugmesh.net"])], {"nginx"})
+    assert sorted({u.domain for u in units}) == ["example.org", "hugmesh.net"]
+    d = next(u for u in units if u.name == "ingress/headscale-door")
+    assert d.domain == "example.org" and d.ready and d.state == "ok" and not d.door.openable
+    assert "hs.example.org" in d.external
+
+
+def test_an_ingress_serving_two_domains_or_none_names_no_domain():
+    assert mm._ingress_door_units([_ing("both", ["a.example.org", "b.other.net"])], {"nginx"}) == []
+    assert mm._ingress_door_units([_ing("none", [])], {"nginx"}) == []
+
+
+def test_an_unserved_ingress_is_a_failed_row_not_a_silent_one():
+    (u,) = mm._ingress_door_units([_ing("x", ["a.example.org"], cls="gone")], {"nginx"})
+    assert not u.ready and u.state == "failed" and "gone" in u.phase
+
+
+def test_domain_door_picks_the_first_openable_door_or_says_why():
+    from hugmesh_studio.gui.pages._mesh_monitor_widget import MeshMonitorWidget
+    snap = type("S", (), {"units": [
+        mm.MeshUnit(lane="kind", namespace="a", name="x", owner="o", phase="", ready=True,
+                    reason="", state="ok", domain="d.org",
+                    door=mm.Door(blocked="press the browser door first")),
+        mm.MeshUnit(lane="kind", namespace="a", name="y", owner="o", phase="", ready=True,
+                    reason="", state="ok", domain="d.org",
+                    door=mm.Door(label="Open", url="https://127.0.0.1:9080/", via="view"))]})()
+    f = MeshMonitorWidget.domain_door
+    holder = type("H", (), {"_snapshot": snap})()
+    assert f(holder, "d.org") == ("https://127.0.0.1:9080/", "")
+    holder._snapshot = type("S", (), {"units": snap.units[:1]})()
+    assert f(holder, "d.org") == ("", "press the browser door first")
+    assert f(holder, "none.org")[0] == ""
+
+
+def test_domain_combo_lists_the_own_domain_and_configured_domains_without_rows():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from hugmesh_studio.gui.qt import QtWidgets
+    from hugmesh_studio.gui.pages._mesh_monitor_widget import MeshMonitorWidget
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    w = MeshMonitorWidget(None, scaling=True)
+    w.own_domain = "super.example.org"
+    w.extra_domains = ("super.example.org", "other.example.net")
+    w._paint_domains(None)
+    items = [w.domain_combo.itemData(i) for i in range(w.domain_combo.count())]
+    assert items == ["super.example.org", "other.example.net"]
+    assert "own domain" in w.domain_combo.itemText(0)

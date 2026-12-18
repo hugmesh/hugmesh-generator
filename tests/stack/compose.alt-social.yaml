@@ -82,6 +82,9 @@ services:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-forum-api
     profiles: ["phpbb"]
     environment:
+      # App attribute phpbb.default_categories (Studio GUI/TUI/CLI + admin console). The compose lane does not
+      # seed categories itself yet; the cluster lane does (forum/default-categories-job.yaml).
+      HUGMESH_FORUM_DEFAULT_CATEGORIES: "${HUG_ATTR_PHPBB_DEFAULT_CATEGORIES:-General Discussion,Announcements,Help & Support,Off-Topic}"
       PHPBB_DB_HOST: phpbb-db
       PHPBB_DB_PORT: "5432"
       PHPBB_DB_NAME: phpbb

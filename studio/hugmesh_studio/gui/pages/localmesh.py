@@ -343,7 +343,7 @@ def _mint_overlay_key(runner=None) -> tuple[str, str]:
 
 
 class _KeyWorker(QtCore.QThread):
-    done = QtCore.Signal(str, str, str)      # key, container, error
+    done = Signal(str, str, str)      # key, container, error
 
     def run(self):
         try:
@@ -5271,6 +5271,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # names (a service only one domain chose); a config that cannot be read
         # gives empty hints and the rows fall back to their labels.
         hints = mesh_monitor.domain_hints(getattr(self.boot, "cfg", None))
+        self.monitor.extra_domains = tuple(self.mesh_domains.names())
+        self.monitor.own_domain = self.mesh_domains.own_name or ""
         probe = own_probe(self, "_monitor_probe",
                           _MonitorProbe(self.generator_dir, node, parent=self,
                                         hints=hints))

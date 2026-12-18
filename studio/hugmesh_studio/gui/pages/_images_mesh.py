@@ -141,7 +141,16 @@ class ImagesMeshStrip(QtWidgets.QGroupBox):
         self.name_edit.setPlaceholderText(images_mesh.derived_label(
             self.wiz.cfg, getattr(self.wiz, "worklist", None)))
         self.autosave_cb.setChecked(bool(getattr(self.wiz, "images_mesh_autosave", True)))
-        self.start_cb.setChecked(bool(getattr(self.wiz, "images_mesh_start_local", False)))
+        # Native Windows: the local stack cannot run here at all. Greyed with the
+        # sentence, like the local-mesh page's verbs, instead of offering a start the
+        # gate can only refuse (it used to refuse for "/proc/meminfo" instead).
+        blocker = images_mesh.start_blocker()
+        self.start_cb.setEnabled(not blocker)
+        self.start_cb.setToolTip(f"Disabled: {blocker}" if blocker else "")
+        if blocker:
+            self.wiz.images_mesh_start_local = False   # setChecked(False) may not toggle
+        self.start_cb.setChecked(
+            not blocker and bool(getattr(self.wiz, "images_mesh_start_local", False)))
         self._sync_save_button()
         if self.start_cb.isChecked():
             self._probe_gate()

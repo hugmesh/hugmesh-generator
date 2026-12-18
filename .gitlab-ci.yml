@@ -146,6 +146,7 @@ lint:cluster-manifest-integrity:
     # stub, so bash (present in python:3-slim, Debian) is a hard requirement — a
     # regex cannot tell what a fused `for entry in ...` word list expands to.
     - bash tests/scripts/test-cluster-manifest-integrity.sh
+    - bash tests/scripts/test-pod-container-port-collision.sh
 
 # Database connection budget gate (hugmesh-generator#663). Each BFF's autoscaler
 # can run up to 6 pods, a rolling update adds 2 more, and every pod holds an
@@ -2268,13 +2269,14 @@ lint:artifact-neutrality-frite:
   script:
     - bash tests/scripts/test-verify-artifact-neutrality-frite.sh
 
-# x86 distfile fetch BOUND (issue #322): specs-x86/portage/make.conf.tmpl's
+# Distfile fetch BOUND (issue #322): specs-x86/portage/make.conf.tmpl's
 # FETCHCOMMAND/RESUMECOMMAND are curl with a --speed-limit/--speed-time rate floor,
 # because portage's default `wget -T 60` is a READ timeout that a trickling
 # transfer never trips (a 1.02 GB GitHub archive blocked the standalone-thick
 # payload for over an hour at 0 bytes/22 min). EXECUTED: the suite renders the
 # template as the builder does, parses it as portage does, and runs both commands
-# against local trickling / silent / 404 / Range-ignoring / Range-capable servers.
+# against local trickling / silent / 404 / Range-ignoring / Range-capable servers,
+# then holds every ARM spec template to the same two lines byte for byte (box 4).
 # curl + python3 (fixture servers) + GNU coreutils/diffutils (timeout, cmp).
 lint:x86-fetch-bound:
   stage: lint
@@ -2287,7 +2289,7 @@ lint:x86-fetch-bound:
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - changes:
-        - specs-x86/portage/make.conf.tmpl
+        - specs-*/portage/make.conf.tmpl
         - tests/scripts/test-x86-fetchcommand-bound.sh
 
 # The PAYLOAD PRE-FETCH (issue #322 slice 2; decision 24 on #347 "A: fetch

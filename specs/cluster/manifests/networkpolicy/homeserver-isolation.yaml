@@ -129,6 +129,9 @@ spec:
             matchLabels: { app: hugmesh-user-bff-api }
         - podSelector:
             matchLabels: { app: tuwunel-admin-sync }
+        # The default-room Job (tuwunel/default-room-job.yaml) creates #<name> and joins members.
+        - podSelector:
+            matchLabels: { app: tuwunel-default-room }
       ports:
         - { protocol: TCP, port: 4443 }   # mTLS proxy sidecar (cluster-CA client certs)
         - { protocol: TCP, port: 8008 }   # tuwunel http (in-pod localhost; sync job admin-room)
