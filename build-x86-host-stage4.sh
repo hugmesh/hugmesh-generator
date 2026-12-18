@@ -4135,10 +4135,7 @@ fi
 if ${SECURE_BOOT}; then
     command -v sbsign >/dev/null 2>&1 \
         || warn "sbsign not found (install app-crypt/sbsigntools in the builder): UKI/GRUB will NOT be signed — Secure Boot chain won't verify"
-    # NOT `find … | grep -q .`: under `set -o pipefail` a missing /usr/lib/shim makes find exit 1, so
-    # the pipeline "failed" even though /usr/share/shim/BOOTX64.EFI was found and every build warned
-    # "no shim" while the builder had it. Capture the first hit and test that instead.
-    [ -n "$(find /usr/share/shim /usr/lib/shim \( -name 'BOOTX64.EFI' -o -name 'shimx64.efi' \) 2>/dev/null | head -1 || true)" ] \
+    find /usr/share/shim /usr/lib/shim \( -name 'BOOTX64.EFI' -o -name 'shimx64.efi' \) 2>/dev/null | grep -q . \
         || warn "no shim under /usr/share/shim or /usr/lib/shim (install sys-boot/shim in the builder): artifacts boot via bare GRUB (no shim Secure Boot chain)"
 fi
 
