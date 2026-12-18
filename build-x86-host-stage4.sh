@@ -6613,6 +6613,13 @@ cp "${SCRIPT_DIR}/scripts/_emerge-plan-lib.sh" "${SYSROOT}/tmp/hugmesh-emerge-pl
 # here, where the message is one line and nothing has been compiled yet.
 cp "${SCRIPT_DIR}/scripts/_emerge-prefetch-lib.sh" "${SYSROOT}/tmp/hugmesh-emerge-prefetch-lib.sh" \
     || { err "emerge-prefetch lib staging failed (scripts/_emerge-prefetch-lib.sh -> ${SYSROOT}/tmp) — the payload pre-fetch could not be installed"; exit 1; }
+# ── DISTDIR watchdog lib staging (issue #322 box 3) ──────────────────────────
+# Same staging pattern as the two libs above. Degradable like the plan preview:
+# the watchdog only prints a WARN when a background distfile download stops
+# growing, so a failed cp falls back to the no-op functions defined inside the
+# heredoc and the build goes on exactly as it did before the watchdog existed.
+cp "${SCRIPT_DIR}/scripts/_distdir-watchdog-lib.sh" "${SYSROOT}/tmp/hugmesh-distdir-watchdog-lib.sh" \
+    || info "WARN: DISTDIR watchdog lib staging failed — a stalled background fetch will not be reported"
 # ── sendfile-noise re-patch (lib staging) ────────────────────────────────────
 # pcs_quiet_sendfile_noise patched THIS sysroot's portage long before the chroot
 # (see the call next to the /etc/portage sync). That patch does not survive the
@@ -6764,6 +6771,18 @@ fi
 HUGMESH_ALLOW_MISSING_PACKAGES=${ALLOW_MISSING_PACKAGES}
 . /tmp/hugmesh-emerge-prefetch-lib.sh
 # ── END payload PRE-FETCH (in-chroot init) ───────────────────────────────────
+# ── DISTDIR watchdog (in-chroot init; issue #322 box 3) ──────────────────────
+# Sourced here, started just before the world merge and stopped right after the
+# image merge (see the calls next to _emerge_notice_sink). No-op fallback when
+# the staging cp above failed: the watchdog is a report, never a gate.
+if [ -f /tmp/hugmesh-distdir-watchdog-lib.sh ]; then
+    . /tmp/hugmesh-distdir-watchdog-lib.sh
+else
+    echo "[build-x86] WARN: DISTDIR watchdog lib not staged — a stalled background fetch will not be reported"
+    hugmesh_distdir_watchdog_start() { return 0; }
+    hugmesh_distdir_watchdog_stop() { return 0; }
+fi
+# ── END DISTDIR watchdog (in-chroot init) ────────────────────────────────────
 # ── PAYLOAD PLAN FAIL-FAST GATE (issue #223) ──────────────────────────────────
 # When the image plan preview resolves, this is a no-op. When it FAILS, the lib
 # keeps the resolver output at the path below, and this gate decides honestly:
@@ -7067,6 +7086,13 @@ _emerge_notice_sink() {
     awk '/^>>> Failed to (emerge|install) / || /^ \* emerge --keep-going: / { print >> "/tmp/hugmesh-emerge-failures.log" } { print }'
 }
 : > /tmp/hugmesh-emerge-failures.log
+# DISTDIR watchdog (issue #322 box 3): the pre-fetch above fetches in the
+# foreground with visible retries, but the two merges below still fetch, in the
+# background and silently, whatever it did not resolve. While they run, a
+# background loop prints one WARN line when an in-progress download has written
+# no bytes for 10 minutes (scripts/_distdir-watchdog-lib.sh). It removes and
+# kills nothing, and it ends by itself if this shell exits before the stop call.
+hugmesh_distdir_watchdog_start
 # Apply our profile/USE across @world without churning the toolchain.
 # ── BEGIN shared block: emerge-plan preview (world) ───────────────────────────
 # Read-only --pretend pass with the SAME argument vector as the merge directly
@@ -7129,6 +7155,8 @@ emerge --update --deep --newuse --keep-going \
              | grep -E 'USE changes|keyword changes|^# |^>=|^<|^=|Change USE|necessary|masked by' \
              || true
          echo "[build-x86] ===== END AUTOUNMASK-PRETEND ====="; }
+# Both payload merges are done: nothing below fetches, so stop the watchdog.
+hugmesh_distdir_watchdog_stop
 # Rebuild the dynamic-linker cache: with sandbox/postinst hooks disabled in this
 # chroot, ldconfig can be skipped after a merge, leaving e.g. libsqlite3.so.0
 # present on disk but absent from /etc/ld.so.cache — python wheel builds then die
