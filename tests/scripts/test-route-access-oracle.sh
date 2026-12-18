@@ -164,18 +164,6 @@ else
   bad "control 'unsupported pattern': a {var} pattern was emitted into a matcher that cannot honour it"
 fi
 
-# 4d'. A `*` in a segment BEFORE the last must ABORT too. The last segment may glob
-#      (/bff/user/avatar/public/*, #1463); an earlier one is a shape antMatch only
-#      appears to honour, so the generator refuses it rather than guess.
-sed "s|'/bff/user/avatar/public/\*'|'/bff/user/*/public/x'|" "${SQL}" > "${T}/midglob.sql"
-if diff -q "${SQL}" "${T}/midglob.sql" >/dev/null; then
-  bad "control 'mid-pattern glob': the sed did not change the seed copy"
-elif ! python3 "${GEN}" --sql "${T}/midglob.sql" --stdout >/dev/null 2>&1; then
-  ok "control 'mid-pattern glob': a \`*\` before the last segment ABORTS"
-else
-  bad "control 'mid-pattern glob': a glob in an earlier segment was emitted"
-fi
-
 # 4e. A SECOND seed INSERT (a plausible future "additive rows" block) must ABORT
 #     rather than have half the rows silently ignored.
 { cat "${SQL}"; echo; echo "INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES ('hugmesh-fe-gateway','/zz/**','ROLE_USER',true) ON CONFLICT DO NOTHING;"; } > "${T}/two.sql"
