@@ -46,6 +46,17 @@ Feature: the media/games offline guard survives a compose stack that happens to 
     When I run the shell command "grep -c 'E2E_CREDENTIALS_FILE' tests/scripts/test-e2e-func-media-games.sh"
     Then the command succeeded
 
+  # Decision 64 = SEED, built 2026-12-18: with no credential anywhere and a
+  # compose door that answers, the guard seeds the stack's Casdoor personas
+  # with seed-e2e.sh (Casdoor only) instead of pinning the scenarios to skip,
+  # and E2E_SELF_SEED=0 keeps the old pin-and-skip as an opt-out.
+  @issue:generator-562
+  Scenario: the guard seeds the live stack itself when no credential exists
+    When I run the shell command "grep -c 'SEED_CASDOOR_ONLY=1 E2E_CREDENTIALS_FILE=' tests/scripts/test-e2e-func-media-games.sh"
+    Then the command succeeded
+    When I run the shell command "grep -c 'E2E_SELF_SEED:-1' tests/scripts/test-e2e-func-media-games.sh"
+    Then the command succeeded
+
   # The false claim goes, or becomes true. #562's own scope bullet: "the
   # docstring's 'offline by construction' claim needs to either become true or be
   # corrected to state the real precondition". With decision 64 it is corrected.

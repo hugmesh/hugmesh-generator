@@ -17,11 +17,12 @@
 #      operator's own `hugmesh-local` stack (or any other reachable one)
 #      happens to be up, `@env:docker`-tagged scenarios correctly switch from
 #      SKIPPING to RUNNING FOR REAL. Those scenarios sign in for real, so this
-#      suite resolves a credential EXACTLY the way `tests/stack/seed-e2e.sh`
-#      does (env override, else the run-state file, else generate) with ONE
-#      change: the generate step is redirected to a RUN-LOCAL file (below), so
-#      the operator's own `.e2e-credentials` is READ but never WRITTEN. Three
-#      regimes, and the docstring promises only what each one delivers:
+#      suite resolves a credential the way `tests/stack/seed-e2e.sh` does (env
+#      override, else the run-state file, read only, including the main
+#      checkout's file when run from a worktree), and when there is none and
+#      the door answers it SEEDS one (below). An `.e2e-credentials` that holds
+#      a key is READ but never WRITTEN. Three regimes, and the docstring
+#      promises only what each one delivers:
 #        (a) an operator credential (E2E_PASSWORD exported, or a run-state
 #            file that `make stack-seed` wrote) AND a reachable door: the
 #            `@env:docker` scenarios run against the live stack as themselves.
@@ -29,16 +30,23 @@
 #            stale credential (a run-state file that no longer matches the
 #            stack's Casdoor — the same ~30-failed-logins exposure seed-e2e.sh's
 #            own leg 1c names), and the lane's per-scenario errors tell which.
-#        (b) NO operator credential: a run-local one is generated so nothing
-#            can throw, and — because a freshly generated credential
-#            authenticates NOWHERE by construction — every environment door
-#            probe is pinned to a closed loopback port, so `@env:*` scenarios
-#            SKIP with a named reason even when a stack is up, instead of
-#            hammering a live Casdoor with ~30 x retries wrong-password logins
-#            per lane run (x9 lane runs per guard run) to report a red the code
-#            already predicts. Green with nothing started.
-#        (c) door unreachable: the `@env:*` scenarios skip with a named reason
-#            exactly as before. Green with nothing started.
+#        (b) NO operator credential, and the compose door ANSWERS: the guard
+#            SELF-SEEDS (decision 64 = seed, generator#562, built 2026-12-18).
+#            It runs `tests/stack/seed-e2e.sh` with SEED_CASDOOR_ONLY=1 against
+#            the live stack, writing the canonical run-state file (the one
+#            `make stack-seed` writes: an exported E2E_CREDENTIALS_FILE, else
+#            the MAIN checkout's `.e2e-credentials`, also from a worktree). That
+#            file held no key, so nothing an operator relied on is replaced.
+#            The `@env:docker` scenarios then run for real as in (a). A seed
+#            that fails is a FAIL line naming it, never a quiet skip.
+#            E2E_SELF_SEED=0 opts out: a run-local credential is generated and
+#            every environment door probe is pinned to a closed loopback port,
+#            so `@env:*` scenarios SKIP with a named reason (the pre-2026-12-18
+#            behaviour). The pin, not the generated credential, is what keeps
+#            those scenarios from signing in with a value that matches nothing.
+#        (c) NO operator credential and NO door: nothing to seed. A run-local
+#            credential is generated and the door probes are pinned exactly as
+#            in (b)'s opt-out. Green with nothing started.
 #      The pre-#562 behaviour — throwing identically on all 60 affected
 #      scenarios the moment a real door answered — is gone in every regime;
 #   2. every catalogued function is named by a scenario (the census), and the
@@ -58,15 +66,13 @@
 # asserts the tree is byte-identical to how it started.
 #
 # OFFLINE-SAFE, NOT OFFLINE-ONLY. Starts NOTHING itself: no stack, no cluster,
-# no emulator, no image build. It DOES, however, notice and use a stack that is
-# ALREADY running for an unrelated reason — but ONLY when this box holds an
-# operator credential for it (regime (a) above); without one it pins the door
-# probes closed and stays offline in effect (regime (b)). That is a property of
-# the scenarios it runs plus the credential resolution below, not of this
-# wrapper alone. `make stack-seed` is NEVER invoked here: it would rewrite the
-# operator's `.e2e-credentials` and reseed their live identities under a new
-# password — a side effect no guard may have. If you want regime (a), seed the
-# stack yourself first (`make stack-seed`) or export E2E_PASSWORD.
+# no emulator, no image build. It DOES notice and use a compose stack that is
+# ALREADY running for an unrelated reason: with an operator credential it signs
+# in as the personas (regime (a)); with none it seeds the stack's Casdoor
+# personas itself and then signs in (regime (b)). Seeding writes the canonical
+# `.e2e-credentials` ONLY when that file holds no key, so an operator's existing
+# credential is never rotated by a guard. With no door, or E2E_SELF_SEED=0, it
+# pins the door probes closed and stays offline in effect.
 #
 # NOT IN .github/workflows/shell-suites.yml, deliberately. That job runs on the
 # `bash:5` image and this script needs node + the Playwright install + a Qt6
@@ -208,38 +214,36 @@ trap 'exit 143' INT TERM HUP
 BACKUP="${WORK}/backup"
 mkdir -p "${BACKUP}"
 
-# ── credential resolution: read-only, then RUN-LOCAL (decision 64, generator#562)
-# generator#562's chosen option: "such suites call make stack-seed (or resolve
-# credentials the same way) themselves before asserting anything, so 'the stack
-# happens to be up' degrades to a normal green run instead of a credentials
-# throw". `make stack-seed` itself is never invoked here (see the header), so
-# this resolves credentials the SAME WAY it does, via the one shared generator
-# (tests/stack/e2e-password.sh, SOURCED per its own contract, never executed),
-# with its precedence kept intact and its WRITE redirected:
+# ── credential resolution: read-only, then SELF-SEED, then RUN-LOCAL
+# (decision 64 = seed, generator#562). The issue's chosen option: "such suites
+# call make stack-seed (or resolve credentials the same way) themselves before
+# asserting anything, so 'the stack happens to be up' degrades to a normal
+# green run instead of a credentials throw". Precedence:
 #
 #   1. E2E_PASSWORD already exported          -> used as is (provenance: env)
 #   2. the run-state file, READ ONLY           -> used as is (provenance: file)
-#        the operator's own E2E_CREDENTIALS_FILE if they exported one, else the
-#        default ${REPO}/.e2e-credentials that `make stack-seed` writes. Read via
-#        e2e_password_read(), which never writes; the file is byte-identical
-#        after this block whether or not it holds the key. This is the step
-#        that makes regime (a) a normal, authenticated run from a seeded
-#        checkout — the first cut of this fix overrode the path unconditionally
-#        and so could never authenticate against the operator's own stack.
-#   3. nobody has one                          -> GENERATE (provenance: generated)
+#        an exported E2E_CREDENTIALS_FILE, else this checkout's
+#        .e2e-credentials, else the MAIN checkout's (a worktree root has none,
+#        while `make stack-seed` writes the main checkout's). Read via
+#        e2e_password_read(), which never writes; a file that holds the key is
+#        byte-identical after this block.
+#   3. none, and the compose door answers      -> SEED (provenance: seeded)
+#        tests/stack/seed-e2e.sh with SEED_CASDOOR_ONLY=1, the Casdoor half of
+#        `make stack-seed` (the media/games personas are Casdoor accounts; the
+#        social leg would die on a tuwunel volume seeded by a password this box
+#        no longer holds). It writes the canonical file from step 2, which held
+#        no key, so no credential an operator relied on is rotated. A failed
+#        seed is a FAIL line, then step 4. E2E_SELF_SEED=0 skips this step.
+#   4. still none                              -> GENERATE (provenance: generated)
 #        via e2e_password_ensure() with E2E_CREDENTIALS_FILE pointed at THIS
-#        run's scratch dir, never the default path — a guard must never write the
-#        operator's file (tests/stack/e2e-password.sh: "NEVER commit a real
-#        value"; the standing rule on this repo: never execute e2e-password.sh
-#        directly, never touch the operator's .e2e-credentials). ${WORK} is
-#        removed by the EXIT trap armed right after mktemp above, so this
-#        credential never outlives the run it was generated for.
+#        run's scratch dir, never the default path. ${WORK} is removed by the
+#        EXIT trap armed right after mktemp above, so this credential never
+#        outlives the run it was generated for.
 #
-# A generated credential is registered against NO account (that is full persona
-# seeding, tests/stack/seed-e2e.sh, deliberately NOT a guard's job), so in that
-# case every environment door probe is pinned to a closed loopback port below:
+# A generated credential is registered against NO account, so in that case
+# every environment door probe is pinned to a closed loopback port below:
 # `@env:*` scenarios then skip with a named reason instead of each spending
-# ~90 s x retries on a sign-in that can only 401 — and instead of tripping
+# ~90 s x retries on a sign-in that can only 401, and instead of tripping
 # whatever failed-sign-in limit the live Casdoor applies to the e2e-* personas.
 # The pin URL carries the reason in its path so the JSON skip annotation names
 # it. Playwright's own SNAP_BASE_URL is NOT touched: the probe merely falls back
@@ -253,30 +257,98 @@ mkdir -p "${BACKUP}"
 # subshell forks, so any `set` change inside it dies with the subshell; only
 # the printed value crosses back via stdout.
 E2E_CREDENTIAL_PROVENANCE=""
+CRED_CANDIDATE=""
+CRED_UNREADABLE=0
+# read_cred_file <path>: prints the key's value; rc 0 found, 1 unreadable,
+# anything else = no key. Never writes (e2e_password_read only reads).
+read_cred_file() {
+  (
+    export E2E_CREDENTIALS_FILE="$1"
+    # shellcheck source=../stack/e2e-password.sh
+    . "${REPO}/tests/stack/e2e-password.sh"
+    e2e_password_read E2E_PASSWORD
+  )
+}
+# The MAIN checkout's root, even from a linked worktree: `make stack-seed` is
+# run from the main checkout and writes its `.e2e-credentials` there, while a
+# worktree root holds none. Without this, every run from an agent worktree
+# landed in the no-credential path although the box held a good credential.
+MAIN_CHECKOUT="${REPO}"
+if common_dir="$(git -C "${REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+   && [ -n "${common_dir}" ] && [ "$(basename "${common_dir}")" = ".git" ]; then
+  MAIN_CHECKOUT="$(dirname "${common_dir}")"
+fi
 if [ -n "${E2E_PASSWORD:-}" ]; then
   export E2E_PASSWORD
   E2E_CREDENTIAL_PROVENANCE="env"
 else
-  # 2. run-state file, read only. rc 1 = present but unreadable (a root-owned
-  # file from a sudo QEMU run): e2e_password_read prints the fix and this
-  # guard falls through to a run-local credential rather than dying on it.
-  CRED_CANDIDATE="${E2E_CREDENTIALS_FILE:-${REPO}/.e2e-credentials}"
-  read_rc=0
-  E2E_PASSWORD="$(
-    export E2E_CREDENTIALS_FILE="${CRED_CANDIDATE}"
-    # shellcheck source=../stack/e2e-password.sh
-    . "${REPO}/tests/stack/e2e-password.sh"
-    e2e_password_read E2E_PASSWORD
-  )" || read_rc=$?
-  if [ "${read_rc}" -eq 0 ] && [ -n "${E2E_PASSWORD}" ]; then
-    export E2E_PASSWORD
-    E2E_CREDENTIAL_PROVENANCE="file"
+  # 2. run-state file, read only. An exported E2E_CREDENTIALS_FILE is the only
+  # candidate when set; otherwise this checkout's root, then the main
+  # checkout's. rc 1 = present but unreadable (a root-owned file from a sudo
+  # QEMU run): e2e_password_read prints the fix and the guard goes on without it.
+  if [ -n "${E2E_CREDENTIALS_FILE:-}" ]; then
+    set -- "${E2E_CREDENTIALS_FILE}"
+  elif [ "${MAIN_CHECKOUT}" != "${REPO}" ]; then
+    set -- "${REPO}/.e2e-credentials" "${MAIN_CHECKOUT}/.e2e-credentials"
+  else
+    set -- "${REPO}/.e2e-credentials"
+  fi
+  for cand in "$@"; do
+    read_rc=0
+    value="$(read_cred_file "${cand}")" || read_rc=$?
+    if [ "${read_rc}" -eq 0 ] && [ -n "${value}" ]; then
+      E2E_PASSWORD="${value}"
+      export E2E_PASSWORD
+      CRED_CANDIDATE="${cand}"
+      E2E_CREDENTIAL_PROVENANCE="file"
+      break
+    fi
+    [ "${read_rc}" -eq 1 ] && CRED_UNREADABLE=1
+  done
+  set --
+  [ -n "${CRED_CANDIDATE}" ] || CRED_CANDIDATE="${E2E_CREDENTIALS_FILE:-${MAIN_CHECKOUT}/.e2e-credentials}"
+fi
+
+# 3. SELF-SEED (decision 64 = seed). No credential anywhere, and the compose
+# door that steps/dimensions.ts will probe answers: seed the stack's Casdoor
+# personas with tests/stack/seed-e2e.sh, the same machinery `make stack-seed`
+# runs, writing the canonical file CRED_CANDIDATE. That file held no key (the
+# read above found none), so no credential anyone relied on is rotated. Not
+# when the file was unreadable: the seed could not write it either, and a
+# credential it could not record would leave the live personas on a password
+# nobody holds. Any HTTP status counts as "answers" (the gateway is
+# default-deny, so 401/403 prove it is serving), exactly like the probe.
+DOCKER_DOOR="${SNAP_ENV_DOCKER_BASE_URL:-${SNAP_BASE_URL:-https://localhost:${PUBLIC_HTTPS_PORT:-8488}}}"
+DOCKER_DOOR="${DOCKER_DOOR%/}"
+SELF_SEED_FAILED=""
+if [ -z "${E2E_CREDENTIAL_PROVENANCE}" ] && [ "${E2E_SELF_SEED:-1}" != "0" ] \
+   && [ "${CRED_UNREADABLE}" -eq 0 ] && command -v curl >/dev/null 2>&1; then
+  door_code="$(curl -sk -o /dev/null --max-time 5 -w '%{http_code}' "${DOCKER_DOOR}/" 2>/dev/null || true)"
+  if [ -n "${door_code}" ] && [ "${door_code}" != "000" ]; then
+    info "e2e credential: none on this box, and ${DOCKER_DOOR}/ answers (HTTP ${door_code}): seeding the stack's Casdoor personas (tests/stack/seed-e2e.sh, SEED_CASDOOR_ONLY=1) into ${CRED_CANDIDATE}"
+    seed_rc=0
+    ( cd "${MAIN_CHECKOUT}" \
+      && SEED_CASDOOR_ONLY=1 E2E_CREDENTIALS_FILE="${CRED_CANDIDATE}" \
+         bash "${REPO}/tests/stack/seed-e2e.sh" ) >"${WORK}/self-seed.log" 2>&1 || seed_rc=$?
+    read_rc=0
+    value=""
+    [ "${seed_rc}" -eq 0 ] && { value="$(read_cred_file "${CRED_CANDIDATE}")" || read_rc=$?; }
+    if [ "${seed_rc}" -eq 0 ] && [ "${read_rc}" -eq 0 ] && [ -n "${value}" ]; then
+      E2E_PASSWORD="${value}"
+      export E2E_PASSWORD
+      E2E_CREDENTIAL_PROVENANCE="seeded"
+    else
+      SELF_SEED_FAILED="seed-e2e.sh rc=${seed_rc}, credential read rc=${read_rc}"
+      info "  self-seed FAILED (${SELF_SEED_FAILED}); last lines of its log:"
+      tail -n 15 "${WORK}/self-seed.log" | sed 's/^/         /'
+    fi
   fi
 fi
+
 if [ -z "${E2E_CREDENTIAL_PROVENANCE}" ]; then
-  # 3. generate, run-local. Overrides any operator-exported E2E_CREDENTIALS_FILE
-  # from here on — it held no usable key (or was unreadable), and the one thing
-  # this guard must never do is write to it.
+  # 4. generate, run-local. Overrides any operator-exported E2E_CREDENTIALS_FILE
+  # from here on — it held no usable key (or was unreadable), and this step
+  # must never write to it.
   E2E_CREDENTIALS_FILE="${WORK}/.e2e-credentials"
   export E2E_CREDENTIALS_FILE
   E2E_PASSWORD="$(
@@ -289,7 +361,7 @@ if [ -z "${E2E_CREDENTIAL_PROVENANCE}" ]; then
     export E2E_PASSWORD
     E2E_CREDENTIAL_PROVENANCE="generated"
   else
-    echo "test-e2e-func-media-games.sh: could not self-seed a run-local E2E_PASSWORD (see the message above from tests/stack/e2e-password.sh)." >&2
+    echo "test-e2e-func-media-games.sh: could not generate a run-local E2E_PASSWORD (see the message above from tests/stack/e2e-password.sh)." >&2
     echo "This guard checked NOTHING. Exiting 2 rather than letting every scenario fail identically on a missing credential." >&2
     exit 2
   fi
@@ -301,8 +373,20 @@ case "${E2E_CREDENTIAL_PROVENANCE}" in
   file)
     info "e2e credential: E2E_PASSWORD read from ${CRED_CANDIDATE} (read only, file untouched); a reachable stack's @env:* scenarios will sign in with it"
     ;;
+  seeded)
+    info "e2e credential: self-seeded into ${CRED_CANDIDATE}; the @env:docker scenarios will sign in as the freshly seeded personas"
+    ;;
   generated)
-    info "e2e credential: none on this box (no E2E_PASSWORD, no key in ${CRED_CANDIDATE}) — generated a run-local one at ${E2E_CREDENTIALS_FILE} (mode 600, removed with \${WORK} on exit), never the operator's ${REPO}/.e2e-credentials"
+    if [ "${E2E_SELF_SEED:-1}" = "0" ]; then
+      why="E2E_SELF_SEED=0"
+    elif [ -n "${SELF_SEED_FAILED}" ]; then
+      why="the self-seed failed"
+    elif [ "${CRED_UNREADABLE}" -eq 1 ]; then
+      why="the run-state file is unreadable, so a seed could not record its credential"
+    else
+      why="no compose door answers at ${DOCKER_DOOR}/"
+    fi
+    info "e2e credential: none on this box (no E2E_PASSWORD, no key in ${CRED_CANDIDATE}) and no self-seed (${why}) — generated a run-local one at ${E2E_CREDENTIALS_FILE} (mode 600, removed with \${WORK} on exit)"
     NO_CRED_PIN="http://127.0.0.1:1/no-e2e-credential-on-this-box"
     for knob in SNAP_ENV_DOCKER_BASE_URL SNAP_ENV_QEMU_BASE_URL SNAP_ENV_KIND_PROBE_URL; do
       if [ -n "${!knob:-}" ] && [ "${!knob}" != "${NO_CRED_PIN}" ]; then
@@ -312,9 +396,13 @@ case "${E2E_CREDENTIAL_PROVENANCE}" in
     export SNAP_ENV_DOCKER_BASE_URL="${NO_CRED_PIN}"
     export SNAP_ENV_QEMU_BASE_URL="${NO_CRED_PIN}"
     export SNAP_ENV_KIND_PROBE_URL="${NO_CRED_PIN}/"
-    info "  every @env:* door probe is pinned to ${NO_CRED_PIN} — those scenarios SKIP (named reason) even if a stack is up; to run them for real: make stack-seed, or export E2E_PASSWORD"
+    info "  every @env:* door probe is pinned to ${NO_CRED_PIN} — those scenarios SKIP (named reason); to run them for real: make stack-seed, or export E2E_PASSWORD"
     ;;
 esac
+# A self-seed that was tried and failed is a finding, not a skip: the stack is
+# up and this guard could not make it usable. Counted once, here, so the final
+# tally cannot come out green over it.
+[ -n "${SELF_SEED_FAILED}" ] && fail "self-seed against the live compose stack failed (${SELF_SEED_FAILED}); the @env:docker scenarios were pinned to skip"
 
 # Every file the battery is allowed to touch, backed up BEFORE anything runs so
 # the trap can restore from a known-good copy rather than from git (which would

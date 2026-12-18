@@ -307,7 +307,9 @@ honest facts beat one blended number.
 
 Verify with `bash ../scripts/test-e2e-func-media-games.sh` (starts nothing;
 eight mutations M1–M8, tree restored on exit; with no e2e credential on the box
-its `@env:*` scenarios skip even if a stack is up — see its header).
+and a compose stack up, it seeds the stack's Casdoor personas itself and runs
+the `@env:docker` scenarios; `E2E_SELF_SEED=0` makes them skip instead — see
+its header).
 
 ## 3. Steps
 
