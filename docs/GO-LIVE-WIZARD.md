@@ -14,6 +14,25 @@ action, flips the box live.
 
 ---
 
+## This page in one picture
+
+A new mesh is private: only your own network can reach it. **Going live** opens it to the
+internet. The go-live wizard does this in a careful order, shows you what it will change
+before it changes anything, and can undo it at any time.
+
+```mermaid
+flowchart LR
+  where["See where you stand<br/>(status)"] --> preview["Preview the DNS records<br/>(dry run: nothing changes)"]
+  preview --> dns["Add the records<br/>at your registrar"]
+  dns --> live["Go live<br/>(you confirm first)"]
+  live --> public["Public within about a minute"]
+  public -. "change your mind" .-> back["Roll back<br/>(closes again within a minute)"]
+```
+
+The same wizard drives every front end: the Studio, the terminal menu, the command line
+and the web console all call one shared driver, so they offer the same choices and behave
+the same way.
+
 ## How posture actually flips (what the wizard trips, and never reimplements)
 
 The merged `RELEASE_STATE` feature already baked two files onto every image:
@@ -702,3 +721,16 @@ network) and mirrors `test-domain-reconcile-verify.sh`'s verify-side rigor
 reference AND an independent python re-derivation). It adds go-live-specific apply-side
 cases against the REAL driver in a sandboxed `GL_ETC_HUGMESH`: commit, rollback, the
 absence no-op contract, idempotency, and the two fail-closed defaults gates.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| go live | Make the mesh reachable from the internet. |
+| posture | Whether the mesh is currently private or public. |
+| dry run | A preview that shows what would change, without changing anything. |
+| registrar | The company where you bought your domain name; you add DNS records there. |
+| DNS record | A line that tells the internet which address a name points to. |
+| marker | The file `/etc/hugmesh/go-live`; while it exists, the mesh is public. |
+| provider | A way of being reachable: your own domain, Tor, Dynamic DNS, a tunnel… |
+| superadmin | The account allowed to take the mesh public. |

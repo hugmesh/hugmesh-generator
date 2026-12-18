@@ -16,14 +16,12 @@ the source.
 
 The pipeline at a glance:
 
-```
- prereqs → clone → brand.conf + knobs → BUILD images ──┐
-                                                        │  (per arch: Pi5 aarch64 / x86 amd64)
- gen-cluster-secrets ─ gen-provision-keys ─ make-keys-usb (KEYS stick, one per node)
-                                                        │
- flash-disk (OS .img/.iso to SD/USB/NVMe) ─ insert KEYS ─ BOOT (self-provisions)
-                                                        │
- pki node first → ArgoCD app-of-apps → workers join → platform converges
+```mermaid
+flowchart LR
+  a["prereqs"] --> b["clone"] --> c["brand.conf + knobs"] --> d["BUILD images<br/>(Pi 5 aarch64 / x86 amd64)"]
+  d --> e["gen-cluster-secrets"] --> f["gen-provision-keys"] --> g["make-keys-usb<br/>(one KEYS stick per node)"]
+  g --> h["flash-disk<br/>(.img/.iso to SD/USB/NVMe)"] --> i["insert KEYS, BOOT<br/>(self-provisions)"]
+  i --> j["pki node first"] --> k["ArgoCD app-of-apps"] --> l["workers join"] --> m["platform converges"]
 ```
 
 There are **two front doors** to every build step:
@@ -37,6 +35,41 @@ Both produce identical artifacts. This guide leads with `make` and gives the
 direct-script equivalent at each step.
 
 ---
+
+## This page in one picture
+
+This is the complete path for building a real mesh from the command line, in the order you
+do it. If you prefer a desktop app, the Studio runs these same steps for you; this page is
+the same journey with the commands visible.
+
+```mermaid
+flowchart TB
+  subgraph prep["Get ready"]
+    direction LR
+    p0["0 · Install the tools"] --> p1["1 · Get the generator"] --> p2["2 · Choose your settings<br/>(brand.conf)"]
+  end
+  subgraph build["Build"]
+    direction LR
+    b3["3 · Build an image<br/>for each machine"] --> b4["4 · Make the mesh's<br/>shared secrets"] --> b5["5 · Make each machine's<br/>keys folder"]
+  end
+  subgraph run["Run"]
+    direction LR
+    r6["Write the KEYS sticks"] --> r7["Flash the images"] --> r8["Start the pki machine first"] --> r9["The others join;<br/>services install"]
+  end
+  prep --> build --> run
+```
+
+There are two ways to run every build step, and both give the same result:
+
+```mermaid
+flowchart LR
+  you["You"] --> make["make targets<br/>(recommended)"]
+  you --> scripts["The scripts directly"]
+  make --> docker["Builds inside a Docker container.<br/>Your computer needs no special tools<br/>and no root."]
+  scripts --> gentoo["Runs as root on a Gentoo<br/>build computer (NATIVE=1)."]
+  docker --> same["Identical images"]
+  gentoo --> same
+```
 
 ## 0. Prerequisites
 
@@ -624,6 +657,14 @@ toggle. Schema + examples: [`keys-template/README.md`](../keys-template/README.m
 
 ## 6. Write the KEYS USB (`make-keys-usb.sh`)
 
+```mermaid
+flowchart LR
+  secrets["gen-cluster-secrets.sh<br/>(once per mesh)"] --> keys["gen-provision-keys.sh -r ROLE<br/>(once per machine)"]
+  keys --> folder["keys-ROLE/ folder"]
+  folder --> usb["sudo make-keys-usb.sh /dev/sdX keys-ROLE<br/>(erases that stick)"]
+  usb --> stick["A FAT32 stick labelled KEYS"]
+```
+
 Format a USB as a single FAT32 partition labelled `KEYS` and copy a keys dir onto
 it. **One stick per node.** Requires root (it partitions/formats a block device).
 
@@ -732,6 +773,19 @@ desktop images that have a Login Password); see [`docs/STANDALONE-DESKTOP.md`](S
 
 Boot the **pki** node first. It is the Kubernetes control plane. Two keys in its
 KEYS `provision.json` decide what `keys-provision` does at first boot, in this order:
+
+```mermaid
+flowchart TB
+  boot["pki node, first boot"] --> q1{"kubernetes.bootstrap<br/>on the stick?"}
+  q1 -->|"false (the template)"| staged["Stage the kubeadm config and stop.<br/>You run kubeadm init by hand."]
+  q1 -->|true| init["kubeadm init:<br/>the cluster exists"]
+  staged -. "after kubeadm init" .-> q2
+  init --> q2{"hugmesh.gitops.enabled?"}
+  q2 -->|"true (the template)"| argo["Install ArgoCD and the root app-of-apps"]
+  q2 -->|false| none["No services installed"]
+  argo --> join["backend, frontend and host nodes join<br/>with the token on their own sticks"]
+  join --> converge["ArgoCD installs every service"]
+```
 
 1. **`kubernetes.bootstrap`** decides whether it runs `kubeadm init` (on the first
    control plane; an additional one runs `kubeadm join`). The shipped template
@@ -962,3 +1016,18 @@ so CI builds from a complete in-VPN copy. See [`docs/DEVOPS.md`](DEVOPS.md).
 - **Mail/OAuth not working** → both are absent by default. Supply real creds via
   the KEYS USB / env and re-run `gen-cluster-secrets.sh`. Empty creds mean native
   login + admin-approval, by design.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| generator | This project, `hugmesh-generator`: the build scripts, the KEYS template and the cluster configuration. |
+| `brand.conf` | Your settings file: your brand, your domain and the build options. |
+| role | The job a machine does: `pki`, `backend`, `frontend`, and others. |
+| stage4 image | A complete, ready-to-boot operating system image, built for one role. |
+| KEYS stick | The USB stick that carries one machine's secrets and settings to its first start. |
+| cluster secrets | Secrets the whole mesh shares, made once by `gen-cluster-secrets.sh`. |
+| provisioning keys | One machine's own keys folder, made by `gen-provision-keys.sh`. |
+| flash | Write an image onto an SD card, USB drive or disk. |
+| ArgoCD / GitOps | ArgoCD installs every service from the configuration in the image and keeps it that way. |
+| pki node | The first machine. It creates the cluster and runs sign-in and the private network. |

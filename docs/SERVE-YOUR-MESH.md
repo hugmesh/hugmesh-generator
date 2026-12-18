@@ -15,6 +15,37 @@ There are two independent axes. Pick one option from each:
 
 ---
 
+## This page in one picture
+
+This guide gets you from nothing to a sign-in page you can open in a browser. It has two
+parts. First you start a complete mesh on one computer and open it there. Then, only if
+you want to, you make it reachable from outside your own network.
+
+```mermaid
+flowchart TB
+  subgraph local["Part 1 · Serve it on this computer"]
+    direction LR
+    gen["Generate every password<br/>and secret, offline"] --> up["Start every service<br/>(make stack-up)"]
+    up --> seed["Create the first admin<br/>account (stack-seed)"]
+    seed --> open["Open the sign-in page<br/>https://localhost:8488"]
+  end
+  subgraph public["Part 2 · Open it to the world (optional)"]
+    direction LR
+    tor["Tor onion address"]
+    ddns["Dynamic DNS name"]
+    tunnel["Cloudflare tunnel"]
+    own["Your own domain<br/>or a router port"]
+  end
+  local --> public
+```
+
+You make two choices along the way:
+
+1. **Which environment.** `test` keeps everything on your own network with no public
+   web address, and is the safe default. `prod` is the real thing, with a public domain.
+2. **How people reach it.** Leave it on your own network, or pick one of the ways shown in
+   part 2. Each one is explained below, and you can add one later.
+
 ## 1 — Generate everything and serve it locally
 
 **Studio → Local Docker mesh → Generate** (nine steps; the last one holds the
@@ -81,22 +112,17 @@ logs) and tells you the exact public address. Its dry run is `make go-live`.
 
 ## The whole thing, at a glance
 
-```
-        Studio · Local Mesh · “…from scratch”
-        (or  make mesh-bootstrap-up  /  ncurses menu)
-                          │
-        mint all creds ──►│──► make stack-up ──► make stack-seed
-                          │        (full platform stack, superadmin seeded)
-                          ▼
-                 SERVED LOCALLY  ── https://localhost:8488
-                          │
-                          │   (optional) Studio · Go Live
-                          ▼
-   ┌─────────────┬─────────────┬───────────────────┬──────────────┐
-   │  tor-onion  │   duckdns   │ cloudflare-tunnel │  byo-domain  │  …
-   │  v3 .onion  │ dynamic DNS │   zero-trust      │  own domain  │
-   └─────────────┴─────────────┴───────────────────┴──────────────┘
-                 PUBLICLY REACHABLE
+```mermaid
+flowchart TB
+  start["Studio · Local Mesh · from scratch<br/>(or make mesh-bootstrap-up, or the terminal menu)"]
+  start --> creds["Mint every credential, offline"]
+  creds --> up["make stack-up<br/>(the full platform)"]
+  up --> seed["make stack-seed<br/>(superadmin created)"]
+  seed --> local["Served locally<br/>https://localhost:8488"]
+  local -. "optional: Studio · Go Live" .-> tor["tor-onion<br/>v3 .onion"]
+  local -.-> ddns["duckdns<br/>dynamic DNS"]
+  local -.-> cf["cloudflare-tunnel<br/>zero trust"]
+  local -.-> byo["byo-domain<br/>your own domain"]
 ```
 
 ## Previewing the themed platform first
@@ -111,6 +137,19 @@ non-login panes are *representative mockups* and say so in-pane: the live chat/f
 UIs are separate Angular apps, and only the login page has a captured snapshot. The result
 note under the button always names the written file and the open mechanism used. If no
 browser can be launched (or the launch could not be verified), open that file by hand.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| mesh | Your set of HugMesh services, running together. |
+| front door | The address people open in their browser: the sign-in page and everything behind it. |
+| superadmin | The first, all-powerful account, created for you. Its password is saved only in `keys-out/vault/secrets.json`. |
+| `test` / `prod` | `test` is private to your network; `prod` uses a real public domain. |
+| Tor onion | A private address that works in Tor Browser, with no open ports and no public IP. |
+| Dynamic DNS | A web name that follows your home connection when its IP address changes. |
+| tunnel | An outbound connection that lets visitors in without opening ports on your router. |
+| Go Live | The Studio step (and `hugmesh-go-live` command) that makes a mesh reachable from outside. |
 
 ## See also
 

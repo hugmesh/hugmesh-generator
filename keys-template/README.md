@@ -16,6 +16,44 @@ sudo ./scripts/make-keys-usb.sh /dev/sdX ./keys-template
 …after running `./scripts/gen-provision-keys.sh` to fill in password hashes
 and SSH keys.
 
+## This page in one picture
+
+A **KEYS stick** is a USB stick, formatted as FAT32 and labelled `KEYS`, that carries one
+machine's passwords, keys and settings. The machine reads it once, on its first start.
+The image on the machine holds no secrets at all, which is why one image can be used on
+many machines.
+
+```mermaid
+flowchart LR
+  gen["gen-provision-keys.sh<br/>fills in password hashes and SSH keys"] --> folder["A keys folder<br/>for one machine"]
+  folder --> usb["make-keys-usb.sh<br/>writes it to a stick labelled KEYS"]
+  usb --> boot["First start: keys-provision<br/>reads the stick, read-only"]
+  boot --> applied["Users, SSH keys, certificates,<br/>network and cluster settings applied"]
+  applied --> marker["A marker stops it running again<br/>(unless you add .provision-force)"]
+```
+
+There are two main kinds of stick, because the first machine and the others need
+different things:
+
+```mermaid
+flowchart TB
+  subgraph pki["pki stick (the first machine)"]
+    direction TB
+    u["users.json: the accounts"]
+    full["provision.json: every service setting"]
+    ca["The cluster's certificate authority"]
+    vault["The Vault token"]
+  end
+  subgraph worker["worker stick (backend, frontend, host)"]
+    direction TB
+    join["The cluster join code"]
+    netkey["The private network key"]
+    cacert["The cluster's CA certificate"]
+    rootkey["An emergency root SSH key"]
+  end
+  pki -->|"workers get everything else<br/>from the pki machine"| worker
+```
+
 ## Two KEYS USB types: pki (config) vs worker (keys only)
 
 - **pki node USB** — the *config* stick: `users.json` (default accounts), the
@@ -292,3 +330,16 @@ Each entry under `users[]`:
   `./scripts/gen-provision-keys.sh`.
 - Keep the KEYS stick offline / in a safe once provisioning is done — it
   holds the cluster CA and preauth keys. Re-encrypt or wipe before reuse.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| KEYS stick | The FAT32 USB stick labelled `KEYS` that one machine reads at its first start. |
+| `provision.json` | The settings file on the stick: hostname, role, network, cluster, storage, backups. |
+| `users.json` | The accounts to create. Only the pki stick has it. |
+| pki / worker | The first machine, which holds the full configuration, and the others, which only need keys to join. |
+| join code | The token and CA hash a worker uses to join the cluster. |
+| Vault | The cluster's safe for passwords and keys. |
+| `.provision-force` | An empty file that makes a machine read its stick again. |
+| break-glass key | An emergency SSH key for when nothing else works. |

@@ -34,6 +34,32 @@ them to a GitHub Release with `SHA256SUMS`, its cosign signature bundle
 page on the documentation site. Nothing built on a developer machine is ever published;
 the local scripts below are dry runs.
 
+## This page in one picture
+
+Pick the package for your computer, check that the download is genuine, install it, and
+start the Studio. The Studio needs the HugMesh build scripts; some packages carry them and
+some ask you for a copy.
+
+```mermaid
+flowchart TB
+  os{"Your computer"}
+  os -->|Windows| msi["Windows installer (.msi)"]
+  os -->|Linux| lin{"Which kind?"}
+  lin --> flat["Flatpak<br/>(any distribution, x86_64 or ARM64)"]
+  lin --> tar["Tarball<br/>(x86_64)"]
+  os -->|macOS| dmg["Disk image (.dmg)"]
+  msi --> verify["Check the download<br/>(SHA256SUMS + signature)"]
+  flat --> verify
+  tar --> verify
+  dmg --> verify
+  verify --> start["Start the Studio"]
+  start --> scripts{"Does this package carry<br/>the build scripts?"}
+  scripts -->|yes| ready["It sets them up for you"]
+  scripts -->|no| clone["It asks for a folder where<br/>you cloned hugmesh-generator"]
+```
+
+The Downloads page on hugmesh.net says, for each file, whether it carries the scripts.
+
 ## Verifying a download
 
 Every published file has a GitHub build-provenance attestation, and `SHA256SUMS` is
@@ -641,3 +667,16 @@ spctl --assess --type open --context context:primary-signature -v hugmesh-studio
 
 When a certificate exists, these steps belong in the release workflow's `macos` jobs,
 gated on a secret the way Authenticode is in the `msi` job.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| MSI | The Windows installer format. |
+| Flatpak | A Linux app package that runs on any distribution and installs for one user, without root. |
+| tarball | A compressed folder (`.tar.gz`) you unpack and run. |
+| DMG | The macOS disk image format. |
+| SHA256SUMS | A file listing each download's fingerprint, so you can check nothing changed. |
+| signature (Sigstore) | Proof that the fingerprint file really came from the HugMesh release process. |
+| generator | The build scripts the Studio runs (`hugmesh-generator`). |
+| Gatekeeper | The macOS check that warns before opening an app from outside the App Store. |
