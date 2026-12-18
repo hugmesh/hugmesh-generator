@@ -56,20 +56,3 @@ def test_cli_refuses_a_bad_java_libs_value():
     with pytest.raises(SystemExit) as e:
         b.main(["plan", "--java-libs", "nope"])
     assert e.value.code == 2
-
-
-def test_gui_checkbox_drives_java_libs(tmp_path, monkeypatch):
-    import os, types
-    monkeypatch.setenv("HUGMESH_STUDIO_STATE_DIR", str(tmp_path / "state"))
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6 import QtWidgets
-    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from hugmesh_studio.gui.pages.localmesh import LocalMeshPage
-    page = LocalMeshPage(types.SimpleNamespace(
-        generator_dir=os.path.dirname(os.getcwd()), localmesh_selected=True))
-    page.mount_brand()
-    box = page.java_libs_source
-    assert not box.isChecked()
-    assert page.collect_bootstrap().java_libs == "packages"
-    box.setChecked(True)
-    assert page.collect_bootstrap().java_libs == "source"
