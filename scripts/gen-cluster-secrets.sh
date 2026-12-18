@@ -52,9 +52,6 @@ OUT_DIR="${REPO_DIR}/keys-out/vault"
 
 # ── brand.conf (built-in defaults < brand.conf < env) ───────────────
 BRAND="${BRAND:-hugmesh}"
-# the default domain follows the brand name: acme -> acme.net; the testing brand keeps
-# the literal default below (hugmesh.net)
-if [ -z "${CLUSTER_DOMAIN:-}" ] && [ "${BRAND}" != "hugmesh" ]; then CLUSTER_DOMAIN="${BRAND}.net"; fi
 CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"
 # VAULT_ADDR NEVER REACHES THE ClusterSecretStore, ON PURPOSE (issue #531, decision
 # 88 = B): VAULT_ADDR only steers the WRITE side (this script). The reader's
