@@ -98,7 +98,8 @@ const PUBLIC_ROLES = new Set(['PUBLIC', 'ROLE_ANONYMOUS']);
  *                      Must NOT swallow a textual sibling: `/admin/**` rejects
  *                      `/administrator`.
  *   `/<seg>` literal — exact match
- *   `/*.css`-style   — single-segment glob; `*` never spans a `/`
+ *   `/*.css`-style   — glob in the last segment only, after any literal prefix
+ *                      (`/bff/user/avatar/public/*`); `*` never spans a `/`
  */
 export function antMatch(pattern: string, path: string): boolean {
   if (pattern === '/**') return true;

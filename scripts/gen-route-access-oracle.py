@@ -261,9 +261,12 @@ def pattern_shape(p: str) -> str:
     if "**" in p:
         raise ValueError(f"url_pattern {p!r} has a mid-pattern ** the oracle does not implement")
     if "*" in p:
-        # e.g. /*.css — a single-segment glob. `*` must not span a `/`.
-        if p.count("/") != 1:
-            raise ValueError(f"url_pattern {p!r} globs across more than one segment")
+        # e.g. /*.css or /bff/user/avatar/public/* — a glob in the LAST segment only.
+        # `*` never spans a `/` (antMatch turns it into [^/]*), so a literal prefix
+        # before it is exact; a `*` in an earlier segment is a shape it does not model.
+        head, _, last = p.rpartition("/")
+        if "*" in head:
+            raise ValueError(f"url_pattern {p!r} globs in a segment before its last")
         return "segment-glob"
     return "literal"
 
