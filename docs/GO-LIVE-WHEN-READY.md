@@ -109,10 +109,6 @@ check now. Both read only the node's own files, never a Studio session.
 A domain whose **Go live when ready** is set is also taken live by the local Start dialog
 by default: "Go live after it starts" opens ticked, with no extra field to fill in, because
 choosing the setting is the consent. The blockers are unchanged: a test mesh is never
-published and a mesh with no public domain has nothing to publish. A tunnel cannot be
-opened without its token, but the token is no longer a dead end: when go-live is set up and
-no token is saved, the Start dialog shows a masked **tunnel token** field. Paste it once,
-tick the same statement Go live… asks for, and Start saves the token (owner-only, never
-logged) before anything starts and goes live after it. Later starts find it saved. A token
-with spaces or line breaks is refused and nothing starts. A domain with no go-live set keeps the old behaviour
+published, a mesh with no public domain has nothing to publish, and a tunnel cannot be
+opened without its saved token. A domain with no go-live set keeps the old behaviour
 (ticked only if it was live last time).
