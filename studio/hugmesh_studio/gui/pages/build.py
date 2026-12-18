@@ -46,34 +46,44 @@ keeps, and clear_unsupported keys on the capability table, never on visibility.
 """
 from __future__ import annotations
 
+import collections
 import copy
 import os
 
 
 from ..qt import Qt, QtCore, QtWidgets, Signal
 from .. import console
+from ..styles import ERROR, muted
 from ._scroll import scrollable
+from ...core import ansi
 from ...core import build_sessions
 from ...core import cross_dracut
 from ...core import flash_targets
+from ...core import platform_info
+from ...core import qemu_tests
 from ...core import root_size_floor
 from ...core import secret_files
+from ...core import secureboot_keys
 from ...core import worklist as worklist_mod
 from ...core.build_driver import BuildDriver
 from ...core.config import (COMPRESS_LEVEL_CHOICES, COMPRESS_LEVEL_DEFAULT,
                             ENV_CHOICES, FLAVOR_MEDIA_PLATFORMS, ImageConfig,
                             UNAFFILIATED_ROLE, clamp_compress_level,
-                            effective_installer_ui, field_default,
+                            effective_installer_ui, field_default, field_in_scope,
                             image_class, resolve_installer_ui_default,
                             resolve_platform_defaults)
 from ...core.worklist_driver import WorklistDriver
 from ._device_table import DeviceTable
 from ._gating import (clear_unsupported, gate_widgets, gate_widgets_role_class,
                       platform_supports, unsupported_note)
-from ._widgets import _file_picker, _row, collapsible
+from ._widgets import _file_picker, _row, collapsible, hold_thread
 from .packages_dialog import PackagesDialog
 
 # mesh roles whose image carries a GPU stack (the summary "GPU" chip).
+#: How much of a "Build builder image now" transcript the Review log keeps (its tail,
+#: which holds the failure and the exit line); well under console.DEFAULT_MAX_BLOCKS.
+_BUILDER_IMAGE_KEEP_LINES = 2000
+
 _GPU_MESH_ROLES = ("backend-gpu", "edge-ai", "be+gpu", "edge_ai", "gpu-host")
 
 # Why the Installer-UI combo is greyed on a headless node image. Two DIFFERENT true
@@ -141,7 +151,8 @@ def _installer_iso_note(platform: str) -> str:
                 "This builder has no per-artifact ISO flags — its media is the "
                 "\"Flavor\" dropdown on the \"Target machine & image type\" step "
                 "(live | installer | both), whose default, both, already builds an "
-                "installer ISO.")
+                "installer medium (an .installer.iso, or on frite a raw "
+                ".installer.img that u-boot can boot).")
     # jetson, and only jetson: build-jetson-stage4.sh contains no installer.iso at all.
     return (f"Not available on the {p} builder: only the x86 builder parses "
             "--installer-iso. This platform's builder produces no installer ISO.")
@@ -303,10 +314,18 @@ _JOBS_HELP = (
     "(native Windows or macOS — not WSL2, which has a real <tt>/proc/meminfo</tt> and "
     "takes the memory rule). <tt>HUGMESH_BUILD_JOBS</tt> overrides it outright, and a "
     "config you load keeps the number it was saved with.</p>"
-    "<p>Raising it costs CPU and a lot more RAM; lower it on a memory-tight host. A "
-    "docker build additionally runs under a container memory cap "
-    "(<tt>HUGMESH_BUILD_MEMORY</tt>) that protects the host; a native build has no such "
-    "ceiling.</p></qt>")
+    "<p>Raising it costs CPU and a lot more RAM; lower it on a memory-tight host. "
+    + ("The Windows Studio cannot read this PC's memory, so a docker build gets a "
+       "container memory cap only when <tt>HUGMESH_BUILD_MEMORY</tt> sets one; Docker "
+       "Desktop's own memory limit applies either way.</p></qt>" if os.name == "nt" else
+       "On a Mac every build runs in the Linux VM of Docker Desktop, colima or "
+       "OrbStack, so the memory that counts is that VM's (set in the runtime's own "
+       "settings); a docker build gets a container cap only when "
+       "<tt>HUGMESH_BUILD_MEMORY</tt> sets one.</p></qt>"
+       if platform_info.host_kind() == "darwin" else
+       "A docker build additionally runs under a container memory cap "
+       "(<tt>HUGMESH_BUILD_MEMORY</tt>) that protects the host; a native build has no "
+       "such ceiling.</p></qt>"))
 
 
 def _flag_check(text):
@@ -320,6 +339,22 @@ def _flag_check(text):
     box.setChecked(True)
     box.setToolTip(_FLAG_TIP)
     return box
+
+
+# The bundle-source choice (#521): combo index -> ImageConfig.bundle_source value.
+_BUNDLE_DEFAULT, _BUNDLE_ON, _BUNDLE_OFF = 0, 1, 2
+_BUNDLE_VALUES = ("", True, False)
+_BUNDLE_SOURCE_TIP = (
+    "Default lets the image type decide: on for a standalone image (it can rebuild "
+    "itself), off for cloud and mesh images, and on a cluster node no flag at all, so "
+    "the builder leaves the source out. On and Off say it either way.")
+
+
+def _bundle_default_text(resolved):
+    """The Default item's words, with what Default means for THIS image when known."""
+    if resolved is None:
+        return "Default"
+    return "Default (on for this image)" if resolved else "Default (off for this image)"
 
 
 def _set_flag(box, value):
@@ -376,6 +411,34 @@ def _picker_row(parent, line_edit, caption, file_filter="All files (*)", directo
     h.addWidget(line_edit, 1)
     h.addWidget(btn)
     return w
+
+
+def hold_error_text(e: Exception, osname: str | None = None) -> str:
+    """A refused hold's reason, with the path as the user would type it.
+
+    str(OSError) embeds repr(filename), so on Windows every separator of the path read
+    back doubled ('C:\\\\Users\\\\...'). There the message is rebuilt from strerror and
+    the bare filename; a POSIX path has no backslashes, so Linux keeps str(e).
+    ``osname`` is ``os.name`` unless a test passes another."""
+    if ((osname or os.name) == "nt" and isinstance(e, OSError)
+            and e.filename is not None and e.strerror):
+        names = [str(e.filename)] + ([str(e.filename2)] if e.filename2 is not None else [])
+        return f"{e.strerror}: " + " -> ".join(names)
+    return str(e)
+
+
+def blocked_reason(problems) -> str:
+    """Why the Review page's Continue is greyed, in one line ("" = it is not).
+
+    The first blocking problem verbatim, plus a count of the rest pointing at the
+    Preflight pane at the bottom of the page, which lists every one of them."""
+    problems = list(problems or ())
+    if not problems:
+        return ""
+    text = f"Continue is disabled: {problems[0]}"
+    if len(problems) > 1:
+        text += f" (+{len(problems) - 1} more — see Preflight below)"
+    return text
 
 
 class _BuilderImageWorker(QtCore.QThread):
@@ -475,6 +538,22 @@ class BuildPage(QtWidgets.QWizardPage):
 
         lay = scrollable(self)
 
+        # ── GUI-15: WHY Continue is greyed, above the fold ─────────────────────────
+        # A blocking preflight problem used to surface ONLY in the monospace log pane
+        # at the very bottom of an ~1800px scroll page, while the summary below still
+        # read like a normal build: the operator saw a dead Continue and no reason. This
+        # line names the first problem at the top (the rest stay in the bottom pane,
+        # counted here) and is the Continue button's tooltip too — both are written by
+        # _set_problems, the one place every blocking path funnels through, and hidden
+        # (zero height) whenever nothing blocks. Plain text: a problem interpolates
+        # paths and user input, which must render as themselves.
+        self.blocked_note = QtWidgets.QLabel("")
+        self.blocked_note.setWordWrap(True)
+        self.blocked_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.blocked_note.setStyleSheet(f"color: {ERROR}; font-weight: bold;")
+        self.blocked_note.setVisible(False)
+        lay.addWidget(self.blocked_note)
+
         # ── ASK 22: the summary — the review, in one block, above the knobs ────────
         # Plain text (it interpolates an output PATH and entry ids, which must render as
         # themselves) and refreshed by _preview(), so it always describes the config the
@@ -497,7 +576,11 @@ class BuildPage(QtWidgets.QWizardPage):
         # The row wrappers are kept as attributes only where a later gate touches them;
         # these four are ungated, so the tooltip set here is the one that survives.
         self.backend = QtWidgets.QComboBox()
-        self.backend.addItems(["auto", "native", "docker"])
+        # No "native" on Windows or macOS: it is sudo + bash + a Gentoo chroot, and
+        # both have a sudo (Windows 11's sudo.exe) that let the elevation preflight
+        # pass before the build failed.
+        self.backend.addItems(["auto", "docker"] if platform_info.builds_in_docker_vm()
+                              else ["auto", "native", "docker"])
         self.backend.setToolTip(_BACKEND_HELP)
         backend_row = _row("Backend", self.backend)
         backend_row.setToolTip(_BACKEND_HELP)
@@ -633,13 +716,17 @@ class BuildPage(QtWidgets.QWizardPage):
         self.grow.addItems(["", "fill", "none"])
         self.grow.lineEdit().setPlaceholderText("fill | none | <size e.g. 16G, 50%>  (empty = builder default)")
         im.addWidget(_row("First-boot root growth (--grow)", self.grow))
-        # image stamps (G30): -v/--version is all-platform, --release-tag x86-only
+        # image stamps (G30): -v/--version is all-platform; --release-tag is the tag an
+        # ENV=prod build pins first-party :dev images to (x86, rpi5, Orange Pi node roles)
         self.version = QtWidgets.QLineEdit()
         self.version.setPlaceholderText("-v/--version image stamp (empty = builder default)")
         self.release_tag = QtWidgets.QLineEdit()
-        self.release_tag.setPlaceholderText("--release-tag image stamp (empty = deterministic build stamp)")
+        self.release_tag.setPlaceholderText("--release-tag: ENV=prod image pin, e.g. 2026.07-rc1 (empty = the UTC build date)")
         im.addWidget(_row("Version stamp", self.version))
-        im.addWidget(_row("Release tag", self.release_tag))
+        # the ROW is what gets gated (label + field as one unit): hiding only the line
+        # edit left a bare "Release tag" label on every builder that takes no tag.
+        self.release_tag_row = _row("Release tag", self.release_tag)
+        im.addWidget(self.release_tag_row)
         # issue #232 "explain defaults": what each field does when left alone, in one
         # visible place — values read from the builders (INSTALLER_UI resolution
         # build-x86-host-stage4.sh:1903; GROW_POLICY="fill" x86:296 / rpi5:213;
@@ -651,7 +738,7 @@ class BuildPage(QtWidgets.QWizardPage):
             "measured role payload; an empty growth policy is the builder's "
             "\"fill\" (the root grows to fill the disk on first boot); an empty "
             "Version stamp uses the builder's pinned release version; an empty "
-            "Release tag becomes a deterministic build stamp.")
+            "Release tag pins an ENV=prod build's images to the UTC build date.")
         im.addWidget(self.image_defaults_hint)
         # Expanded and never auto-folded: it carries the per-mode musts (the Packages…
         # entry point, the installer-UI honesty combo) and the unaffiliated bundle note.
@@ -690,13 +777,10 @@ class BuildPage(QtWidgets.QWizardPage):
         #             The box now emits --live-iso explicitly where it used to emit
         #             nothing; the builder was already doing it.
         #   bundle_source                                                -> no change BY
-        #             THIS LANE, and deliberately not claimed as "the builder was already
-        #             doing it": ImageConfig.bundle_source has defaulted True since long
-        #             before ask 13, so nothing here moved. The builder's own default is
-        #             BUNDLE_SOURCE="" resolved at x86:1495 to standalone?true:false — so
-        #             on a NODE build Studio has always overridden it to true. That is
-        #             pre-existing behaviour, out of this lane's scope, and recorded here
-        #             rather than smoothed over.
+        #             THIS LANE. Since #521 it is a three-way choice (Default / On / Off):
+        #             Default is on for a standalone image and off otherwise, and on a
+        #             cluster NODE it emits no flag, so the builder's own default
+        #             (BUNDLE_SOURCE="" -> standalone?true:false) picks false there.
         #
         # So three of the five genuinely change output and two do not. That distinction was
         # not visible anywhere before; it is now a caption beside each box, and
@@ -781,10 +865,25 @@ class BuildPage(QtWidgets.QWizardPage):
         self.build_tar = _art_row(
             _flag_check("Rootfs tar"), "→ fs.tar.xz — the mounted-filesystem tarball "
             "(--tar / --no-tar)", "build_tar")
-        self.bundle_source = _art_row(
-            QtWidgets.QCheckBox("Bundle the generator source into the image"),
+        # A three-way choice (#521, operator decision A, the anubis pattern): Default lets
+        # the image type decide (on for a standalone image, off otherwise, and on a
+        # cluster node no flag at all), On and Off are explicit. A two-state box had no
+        # way to say "nobody chose", so it always emitted a flag.
+        self.bundle_source_row = QtWidgets.QWidget()
+        _bs_lay = QtWidgets.QHBoxLayout(self.bundle_source_row)
+        _bs_lay.setContentsMargins(0, 0, 0, 0)
+        _bs_lab = QtWidgets.QLabel("Bundle the generator source into the image")
+        self.bundle_source = QtWidgets.QComboBox()
+        self.bundle_source.addItems([_bundle_default_text(None), "On", "Off"])
+        self.bundle_source.setToolTip(_BUNDLE_SOURCE_TIP)
+        _bs_lab.setBuddy(self.bundle_source)
+        _bs_lay.addWidget(_bs_lab)
+        _bs_lay.addWidget(self.bundle_source)
+        _bs_lay.addStretch(1)
+        _art_row(
+            self.bundle_source_row,
             "→ the generator tree + /usr/sbin/hugmesh-regenerate INSIDE every artifact "
-            "— a self-hosting image (--bundle-source)", "bundle_source")
+            "— a self-hosting image (--bundle-source / --no-bundle-source)", "bundle_source")
         # shown INSTEAD of an enabled checkbox when the unaffiliated role is selected
         self.bundle_note = QtWidgets.QLabel(
             "Source bundling does not apply — unaffiliated build (bundling the HugMesh "
@@ -929,6 +1028,29 @@ class BuildPage(QtWidgets.QWizardPage):
         cert_note.setWordWrap(True)
         cert_note.setStyleSheet("color: gray;")
         sbl.addWidget(cert_note)
+        # "Make Secure Boot keys" (operator ask 2026-12-14): make the key + cert ONCE,
+        # before the build, in a folder the operator keeps, instead of the builder's
+        # throwaway key that changes with every build (core/secureboot_keys.py).
+        make_row = QtWidgets.QHBoxLayout()
+        make_row.setContentsMargins(0, 0, 0, 0)
+        self.make_sb_btn = QtWidgets.QPushButton("Make Secure Boot keys")
+        self.make_sb_btn.setObjectName("build_make_secureboot_keys")
+        self.make_sb_btn.setToolTip(
+            "Make a new RSA-4096 signing key and its cert (10 years) in the Studio's "
+            "folder and fill both fields. The key is owner-only; keep a copy of it.")
+        self.make_sb_btn.clicked.connect(self._make_secureboot_keys)
+        make_row.addWidget(self.make_sb_btn)
+        make_row.addStretch(1)
+        make_w = QtWidgets.QWidget()
+        make_w.setLayout(make_row)
+        sbl.addWidget(make_w)
+        self.make_sb_note = QtWidgets.QLabel("")
+        self.make_sb_note.setObjectName("build_make_secureboot_note")
+        self.make_sb_note.setWordWrap(True)
+        self.make_sb_note.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.make_sb_note.setVisible(False)
+        sbl.addWidget(self.make_sb_note)
         self.sb_section = collapsible("Secure Boot signing (x86)", sb)
         lay.addWidget(self.sb_section)
 
@@ -958,17 +1080,32 @@ class BuildPage(QtWidgets.QWizardPage):
         self.seed_url.setPlaceholderText("stage3 seed index URL (--seed-url)")
         pl.addWidget(_row("Seed URL", self.seed_url))
         # OWASP pen-test bake (G40) — PENTEST=1 is a FLEET/ENV knob the build driver
-        # forwards to the build environment, never a per-builder argv flag.
+        # forwards to the build environment, never a per-builder argv flag. HONEST
+        # COPY (2026-11-10): only scripts/build-all-roles.sh (the fleet lane) and the
+        # shell menu read PENTEST — no per-arch builder does — so for a single image
+        # this box runs no pen-test and no SCA. It says so, and points at the Fleet
+        # window, where the pen-test and its NVD API key box live. No key box here.
         self.pentest = QtWidgets.QCheckBox(
-            "OWASP pen-test bake (PENTEST=1 — env knob forwarded to the build, not a builder flag)")
+            "OWASP pen-test (PENTEST=1) — runs only on a fleet build")
+        self.pentest.setToolTip(
+            "Forwarded as the PENTEST=1 env value. Only the fleet lane "
+            "(scripts/build-all-roles.sh) reads it; a single-image builder does not.")
         pl.addWidget(self.pentest)
+        self.pentest_note = QtWidgets.QLabel(
+            "A single-image build does not run the pen-test. Use the Fleet window "
+            "(python -m hugmesh_studio --fleet, or Sessions → Fleet build…) and tick the pen-test "
+            "there: its SCA step needs an NVD API key, which you set in that window.")
+        self.pentest_note.setWordWrap(True)
+        self.pentest_note.setStyleSheet(muted())
+        pl.addWidget(self.pentest_note)
         # Post-build QEMU emulated-device tests. Like PENTEST this is a driver-level
         # step, not a builder flag (NON_ARGV_FIELDS), so it changes no argv.
         #
         # Gated on --env test: a prod build has the in-cluster test runner pruned out
         # of its ArgoCD app tree, so booting one would assert against a stack that was
         # deliberately removed. Greyed rather than hidden, because the reason is a
-        # decision the operator made one dropdown above and can reverse.
+        # decision the operator made one dropdown above and can reverse. A native
+        # Windows Studio greys it on either env (the runner is bash; see the gate).
         # THE LABEL NAMES THE LANE. It used to be reachable as "the e2e suite", which
         # is a DIFFERENT harness (tests/qemu/run-qemu-e2e.sh drives Playwright against
         # a booted image's UI; this box drives tests/qemu/run-qemu-docker.sh's in-guest
@@ -1024,6 +1161,15 @@ class BuildPage(QtWidgets.QWizardPage):
         self.log = console.attach(QtWidgets.QPlainTextEdit()); self.log.setReadOnly(True)
         lay.addWidget(self.log, 1)
         self.image_worker = None
+        # the last "Build builder image now" run, kept above every later preflight text
+        # (see _set_log): it streams into self.log only and no file records it. Only the
+        # tail is kept: _set_log re-lays it all out on every preflight pass, and 15000
+        # lines made each pass take seconds.
+        self._builder_image_lines: collections.deque[str] = collections.deque(
+            maxlen=_BUILDER_IMAGE_KEEP_LINES)
+        self._builder_image_dropped = 0
+        # why _preview could not assemble a command at all ("" = it could)
+        self._no_backend = ""
         # ── off-thread docker-probe plumbing (freeze fix) ──────────────────────────
         # _preview() splits into an INSTANT part (widgets -> cfg + command pane, no
         # daemon touch) and an OFF-THREAD part (the two docker probes) run by a
@@ -1051,6 +1197,44 @@ class BuildPage(QtWidgets.QWizardPage):
         self.keys_usb.textEdited.connect(lambda _t: self._drop_held("keys_usb"))
         self.secureboot_key.textEdited.connect(
             lambda _t: self._drop_held("secureboot_key"))
+
+    def _make_secureboot_keys(self) -> None:
+        """Make a key + cert and fill the two fields. A field already filled is
+        never replaced: the operator clears it first, so a key in use is not
+        swapped out from under them by one press."""
+        note = self.make_sb_note
+        if self.secureboot_key.text().strip() or self.secureboot_cert.text().strip():
+            note.setStyleSheet("color: #c62828;")
+            note.setText("The signing key or cert is already set. Clear both fields "
+                         "to make new keys; the files they name are left alone.")
+            note.setVisible(True)
+            return
+        brand = getattr(getattr(self.wiz, "cfg", None), "brand", "") or ""
+        self.make_sb_btn.setEnabled(False)
+        QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            made = secureboot_keys.make(secureboot_keys.default_folder(), brand)
+        except (secureboot_keys.SecureBootKeyError, OSError, RuntimeError) as e:
+            note.setStyleSheet("color: #c62828;")
+            note.setText(f"No Secure Boot key was made. {e}")
+            note.setVisible(True)
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self.make_sb_btn.setEnabled(True)
+        self._drop_held("secureboot_key")
+        self.secureboot_key.setText(made.key)
+        self.secureboot_cert.setText(made.cert)
+        if not self.secure_boot.isChecked():
+            self.secure_boot.setChecked(True)
+        note.setStyleSheet("color: gray;")
+        note.setText(f"Made a new signing key and cert in {made.folder}. The key file "
+                     "is readable by you only. Keep a copy somewhere safe: images "
+                     "signed with it boot only on machines that trust this key, and "
+                     "a lost key cannot sign updates for them.")
+        note.setVisible(True)
+        self._refresh_held_labels()
+        self._preview()
 
     # ---- held-in-memory secret files (core/secret_files.py) ---------------------
     def _held_label(self) -> QtWidgets.QLabel:
@@ -1093,7 +1277,7 @@ class BuildPage(QtWidgets.QWizardPage):
         except (OSError, ValueError) as e:
             secret_files.vault().drop(field)
             line_edit.setText(path)
-            self._refresh_held_labels(hold_errors={field: str(e)})
+            self._refresh_held_labels(hold_errors={field: hold_error_text(e)})
             self._preview()
             return
         line_edit.setText(entry.origin)     # abspath — keeps origin == collected cfg path
@@ -1195,8 +1379,15 @@ class BuildPage(QtWidgets.QWizardPage):
         # pattern), so the wizard can never re-set what RolePage cleared
         # (config.py suppresses the flag pair for unaffiliated as the final guard).
         unaffiliated = c.role == UNAFFILIATED_ROLE or c.unaffiliated
-        self.bundle_source.setEnabled(not unaffiliated)   # platform half: the gate map below
-        self.bundle_source.setChecked(False if unaffiliated else c.bundle_source)
+        self.bundle_source_row.setEnabled(not unaffiliated)   # platform half: the gate map below
+        probe = copy.copy(c)
+        probe.bundle_source = ""
+        self.bundle_source.setItemText(
+            _BUNDLE_DEFAULT, _bundle_default_text(probe.bundle_source_enabled()))
+        explicit = ImageConfig._tri_explicit(c.bundle_source, "bundle_source")
+        self.bundle_source.setCurrentIndex(
+            _BUNDLE_OFF if unaffiliated or explicit is False
+            else _BUNDLE_ON if explicit else _BUNDLE_DEFAULT)
         self.bundle_note.setVisible(unaffiliated)
         self.compress.setChecked(c.compress)
         # A --config JSON may carry any compress_level at all. clamp_compress_level is
@@ -1270,7 +1461,7 @@ class BuildPage(QtWidgets.QWizardPage):
         # exactly the orphan-caption bug the NetworkPage egress section already paid for.
         _A = self.artifact_labels
         gate_widgets(c.platform, {
-            "release_tag": self.release_tag,
+            "release_tag": self.release_tag_row,
             "build_img": (self.build_img, _A["build_img"]),
             "live_iso": (self.live_iso, _A["live_iso"]),
             "cached": (self.cached, _A["cached"]),
@@ -1289,7 +1480,7 @@ class BuildPage(QtWidgets.QWizardPage):
             # setEnabled above, because that one is a builder HARD CONFLICT the operator
             # must be able to read the reason for (bundle_note) — hiding it would delete
             # the explanation along with the control.
-            "bundle_source": (self.bundle_source, _A["bundle_source"]),
+            "bundle_source": (self.bundle_source_row, _A["bundle_source"]),
             # the SECTION, not sb_box: sb_box is now the section's collapsible CONTENT,
             # and Collapsible.set_expanded drives the content's setVisible — a gate
             # pinned on the content would be fought by every expand. Hiding the section
@@ -1299,6 +1490,20 @@ class BuildPage(QtWidgets.QWizardPage):
             "secure_boot": self.sb_section,
             "distdir": self.distdir_row,
         }, hide=True)
+        # --release-tag is also CLASS-scoped on the Orange Pi (FIELD_SCOPE, via
+        # _OPI_NODE_CLASS_FIELDS): a node role parses it, but the Orange Pi desktop's
+        # builder refuses every cluster choice and its argv never carries the flag. The
+        # platform gate above cannot say that, so ask the composed scope (the NetworkPage
+        # idiom for the other Orange Pi node-class fields) and hide the row; the collect
+        # path below resets the value to match. Platform-supported only: a builder with
+        # no flag at all (frite, jetson, ...) keeps the platform note gate_widgets set.
+        if platform_supports("release_tag", c.platform) and not field_in_scope("release_tag", c):
+            # (not out_of_scope_note: its class text describes a DESKTOP-only rule,
+            # and this one is the inverse — node-only)
+            gate_widgets_role_class(
+                self.release_tag_row, False,
+                "Only a cluster node role bakes a cluster tree to pin; the Orange Pi "
+                "desktop has none, and its builder refuses --release-tag.", hide=True)
         # gate_widgets blanks the tooltip on every SUPPORTED widget it gates — restore
         # the flag-pair explanation on the live boxes (an unsupported one keeps the
         # platform note the gate set), the NetworkPage restore idiom. secure_boot's gate
@@ -1344,7 +1549,18 @@ class BuildPage(QtWidgets.QWizardPage):
         emulated-device assertions would be checking for a stack the build removed on
         purpose. Greying (not hiding) keeps the reason legible: the operator set --env
         one row above and can set it back. Unticking on the way out stops a config
-        saved as prod from carrying a flag its own env forbids."""
+        saved as prod from carrying a flag its own env forbids.
+
+        A native Windows Studio (the MSI) greys it on either env: the runner is a bash
+        script, so ProgressPage could only skip it after the build with the WSL2
+        sentence, and offering it here promised a run that cannot happen. That sentence
+        is the tooltip instead, and a loaded config's tick is dropped as prod drops it."""
+        blocker = qemu_tests.native_blocker()
+        if blocker:
+            self.qemu_device_tests.setEnabled(False)
+            self.qemu_device_tests.setChecked(False)
+            self.qemu_device_tests.setToolTip(blocker)
+            return
         is_test = self.env.currentText() == "test"
         self.qemu_device_tests.setEnabled(is_test)
         if not is_test:
@@ -1460,7 +1676,7 @@ class BuildPage(QtWidgets.QWizardPage):
         # cleared in initializePage — force the field too, so a stale standalone
         # default can never linger in the config.
         c.bundle_source = (False if (c.role == UNAFFILIATED_ROLE or c.unaffiliated)
-                           else self.bundle_source.isChecked())
+                           else _BUNDLE_VALUES[self.bundle_source.currentIndex()])
         c.compress = self.compress.isChecked()
         # currentData() is an int for all ten entries; the None arm is the empty-combo
         # guard, so a construction change can never persist None into a saved config.
@@ -1493,9 +1709,11 @@ class BuildPage(QtWidgets.QWizardPage):
         c.seed_url = self.seed_url.text().strip()
         c.pentest = self.pentest.isChecked()
         # Only a test-env build can carry the post-build device tests (see the gate);
-        # collecting the raw checkbox would let a test->prod switch strand a True.
+        # collecting the raw checkbox would let a test->prod switch strand a True. A
+        # native Windows Studio carries none on either env: the runner is a bash script.
         c.qemu_device_tests = (self.qemu_device_tests.isChecked()
-                               and self.env.currentText() == "test")
+                               and self.env.currentText() == "test"
+                               and not qemu_tests.native_blocker())
         c.extra_flags = self.extra_flags.text().strip()
         # the greyed (platform-unsupported) widgets were still collected above —
         # reset those fields to their defaults so a value picked while another
@@ -1508,6 +1726,10 @@ class BuildPage(QtWidgets.QWizardPage):
             "sd_only", "build_tar", "skip_iso", "image_only", "secure_boot",
             "keys_usb", "secureboot_key", "secureboot_cert", "distdir",
         ))
+        # ...and release_tag's CLASS half (the row is hidden on the Orange Pi desktop):
+        # reset it there too, so a tag typed for a node row cannot linger into save().
+        if not field_in_scope("release_tag", c):
+            c.release_tag = field_default("release_tag")
         try:
             # DISPLAY the same command the real build will run: the actual build path
             # (WorklistDriver over synthesize->materialize) applies resolve_platform_defaults,
@@ -1537,9 +1759,28 @@ class BuildPage(QtWidgets.QWizardPage):
             self.cmd.setPlainText("")
             self._clear_wl_cmd()    # a build we just called unassemblable owes no argv
             self.summary.setText(f"Cannot assemble this build: {e}")
-            self.log.setPlainText(f"Command error: {e}")
+            self._set_log(f"Command error: {e}")
             self._set_problems([str(e)])
             return
+        except RuntimeError as e:
+            # No usable backend (BuildDriver.command): "auto" resolved to "none", e.g.
+            # Docker Desktop installed but not running on Windows. There is no argv to
+            # show, but the rest of the review still is, and the preflight below names
+            # the remedy and holds Continue. Escaping here left the page blank with
+            # Continue enabled, and every click raised again out of validatePage.
+            # Only that case: a RecursionError (a RuntimeError subclass) or any other
+            # RuntimeError from a native/docker assembly still propagates as before.
+            chosen = self._backend() or self.wiz.host.default_backend
+            if isinstance(e, RecursionError) or chosen in ("native", "docker"):
+                raise
+            self._no_backend = str(e)
+            self.cmd.setPlainText("")
+            self._clear_wl_cmd()
+            self._refresh_summary()
+            self._set_problems([f"Cannot assemble this build: {e}"])
+            self._schedule_recompute()
+            return
+        self._no_backend = ""
         self.cmd.setPlainText(cmdline)
         # An option edit re-renders the WHOLE config's argv, which invalidates any per-row
         # argv still on screen: it was assembled from the PREVIOUS values, by a _wl_driver
@@ -1627,7 +1868,7 @@ class BuildPage(QtWidgets.QWizardPage):
         Build button's busy state until the worker returns."""
         self._recompute_gen += 1
         self._set_busy(True)
-        self.log.setPlainText("Checking Docker availability…")
+        self._set_log("Checking Docker availability…")
         self._recompute_timer.start()
 
     def _run_recompute(self) -> None:
@@ -1646,9 +1887,13 @@ class BuildPage(QtWidgets.QWizardPage):
             self._on_preflight_done([f"cannot assemble the build: {e}"], False,
                                     self._recompute_gen)
             return
-        self._preflight_worker = _PreflightWorker(
+        # hold_thread: held for exactly as long as it runs, so neither a dropped page
+        # nor the test suite's end-of-session drain (which waits on that registry)
+        # can leave it running when its wrapper is collected (a qFatal). The debounce
+        # timer can fire it from ANY event pump, the drain's own included.
+        self._preflight_worker = hold_thread(_PreflightWorker(
             self.wiz.generator_dir, worklist, self.wiz.host, self._backend(),
-            self.wiz.driver, self._recompute_gen)
+            self.wiz.driver, self._recompute_gen))
         self._preflight_worker.done.connect(self._on_preflight_done)
         self._preflight_worker.start()
 
@@ -1661,7 +1906,12 @@ class BuildPage(QtWidgets.QWizardPage):
         if req_id != self._recompute_gen:
             self._recompute_timer.start()            # a newer request is pending — run it
             return
-        self._set_problems(list(problems))
+        problems = list(problems)
+        if self._no_backend and not problems:
+            # validatePage refuses while no command assembles: keep Continue greyed with
+            # the reason instead of enabling a button whose click does nothing.
+            problems = [f"Cannot assemble this build: {self._no_backend}"]
+        self._set_problems(problems)
         self.build_image_btn.setVisible(bool(image_missing))
         if self._problems:
             text = "Preflight:\n  - " + "\n  - ".join(self._problems)
@@ -1671,7 +1921,7 @@ class BuildPage(QtWidgets.QWizardPage):
         if warns:
             text += ("\nWarnings (advisory — the build is not blocked):\n  - "
                      + "\n  - ".join(warns))
-        self.log.setPlainText(text)
+        self._set_log(text)
         self._set_busy(False)
 
     def _set_busy(self, busy: bool) -> None:
@@ -1764,6 +2014,13 @@ class BuildPage(QtWidgets.QWizardPage):
 
     def _set_problems(self, problems: list[str]) -> None:
         self._problems = problems
+        note = blocked_reason(problems)
+        self.blocked_note.setText(note)
+        self.blocked_note.setVisible(bool(note))
+        try:
+            self.wiz.button(QtWidgets.QWizard.WizardButton.CommitButton).setToolTip(note)
+        except Exception:
+            pass
         self.completeChanged.emit()
 
     # ---- mesh worklist summary --------------------------------------------------
@@ -1779,7 +2036,7 @@ class BuildPage(QtWidgets.QWizardPage):
             self._materialized = []
             self._clear_wl_cmd()
             self.worklist_table.setRowCount(0)
-            self.log.setPlainText(f"Cannot assemble the worklist: {e}")
+            self._set_log(f"Cannot assemble the worklist: {e}")
             return
         # Every rebuild re-materializes the rows, so an argv rendered for the PREVIOUS
         # set can now belong to a row that moved or no longer exists. Clearing here is
@@ -1886,16 +2143,49 @@ class BuildPage(QtWidgets.QWizardPage):
         if self.image_worker and self.image_worker.isRunning():
             return
         self.build_image_btn.setEnabled(False)
-        console.write(self.log, "\n=== building the docker builder image ===")
+        head = "=== building the docker builder image ==="
+        self._builder_image_lines.clear()
+        self._builder_image_dropped = 0
+        self._builder_image_lines.append(head)
+        console.write(self.log, "\n" + head)
         self.image_worker = _BuilderImageWorker(self.wiz.driver)
-        self.image_worker.line.connect(lambda s: console.write(self.log, s))
+        self.image_worker.line.connect(self._builder_image_line)
         self.image_worker.done.connect(self._builder_image_finished)
         self.image_worker.start()
 
+    def _keep_builder_image_line(self, line: str) -> None:
+        lines = self._builder_image_lines
+        if len(lines) == lines.maxlen:
+            self._builder_image_dropped += 1     # the deque drops the oldest
+        lines.append(line)
+
+    def _builder_image_line(self, s: str) -> None:
+        self._keep_builder_image_line(
+            ansi.strip_ansi(ansi.collapse_carriage_returns(s)))
+        console.write(self.log, s)
+
     def _builder_image_finished(self, code):
-        console.write(self.log, f"=== builder image build exited {code} ===")
+        tail = f"=== builder image build exited {code} ==="
+        self._keep_builder_image_line(tail)
+        console.write(self.log, tail)
         self.build_image_btn.setEnabled(True)
         self._preview()
+
+    def _set_log(self, text: str) -> None:
+        """Replace the log pane's status text, keeping the builder-image transcript.
+
+        Every preflight pass rewrites this pane, and the one that follows "Build builder
+        image now" (via _preview) used to erase that build's whole output and exit code
+        the moment it finished: possibly twenty minutes of docker output, and the only
+        record of why it failed. The transcript (its last _BUILDER_IMAGE_KEEP_LINES lines)
+        stays on top; the status goes below."""
+        if self._builder_image_lines:
+            kept = "\n".join(self._builder_image_lines)
+            if self._builder_image_dropped:
+                kept = (f"=== builder image build: {self._builder_image_dropped} earlier "
+                        "lines not shown ===\n" + kept)
+            text = kept + "\n\n" + text
+        self.log.setPlainText(text)
 
     # ---- commit -----------------------------------------------------------------
     def isComplete(self) -> bool:
@@ -1909,23 +2199,23 @@ class BuildPage(QtWidgets.QWizardPage):
         """Commit the WorklistConfig and stash the run parameters ProgressPage reads, then
         advance (commit) to the terminal ProgressPage."""
         self._preview()
+        if self._no_backend:
+            return False                # nothing could run it; the preflight says why
         self.wiz.worklist = self._current_worklist()
         # Refuse an explicit root size below the builder's own derived payload
         # floor (core/root_size_floor.py mirrors the builder tables) — otherwise
         # the doom lands hours later in the .img pre-flight ("Payload NNNN MiB
         # exceeds the ... root partition"). 0 = role default, always accepted;
         # experts can still pass --img-size via Extra builder flags.
+        # root_size_floor.entry_errors is the one place the floor is applied: the
+        # headless --check reads it too, so the two cannot disagree.
         c = self.wiz.cfg
         self.img_size_err.setVisible(False)
-        if c.img_size:
-            for entry in self.wiz.worklist.entries:
-                err = root_size_floor.img_size_error(
-                    entry.platform, c.mode, entry.role, c.img_size,
-                    desktop=entry.desktop or c.desktop, capable=bool(c.capable))
-                if err:
-                    self.img_size_err.setText(err)
-                    self.img_size_err.setVisible(True)
-                    return False
+        too_small = root_size_floor.entry_errors(self.wiz.worklist.entries, c)
+        if too_small:
+            self.img_size_err.setText(too_small[0][1])
+            self.img_size_err.setVisible(True)
+            return False
         self.wiz.build_backend = self._backend()
         self.wiz.generate_node_keys = (self.gen_keys.isChecked()
                                        if self.wiz.cfg.mode == "mesh" else True)

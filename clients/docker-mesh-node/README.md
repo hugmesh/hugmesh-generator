@@ -1,34 +1,47 @@
-# HugMesh Docker mesh-node (FD-09)
+# HugMesh Docker mesh node
 
 Turn **any Linux or Windows machine that already runs Docker** into a background
-HugMesh mesh node — **no OS flash, no reinstall**. This is the *third* onboarding
-form, alongside the appliance images (Pi / x86) and the client desktop images
-(laptop / chromebook / desktop). It uses the **same local-file keys** the appliance
-images consume off the KEYS-USB, plus a **one-line Casdoor login**.
+HugMesh mesh node. **No OS flash, no reinstall.** This is the *third* onboarding
+form, after the appliance images (Pi / x86) and the client desktop images (laptop /
+chromebook / desktop). It reads the **same local-file keys** the appliance images
+read off the KEYS-USB, and adds a **one-line Casdoor login**.
 
-Use it when someone needs to lend a workstation/laptop to the mesh quickly, or when
-an admin hands out a copy-paste `docker run` to onboard a remote box.
+Use it to lend a workstation or laptop to the mesh quickly, or when an admin hands
+out a copy-paste `docker run` to onboard a remote box.
 
 ---
 
 ## What it does
 
 1. Reads keys from a local folder you point it at (mounted read-only at `/keys`).
+   - `tailscale/authkey` (or `authkey`): the one-time pre-auth key.
+   - `login-server`: the headscale control URL (or `SNAP_LOGIN_SERVER`).
+   - `casdoor.json`, `role`: optional, see `keys.example/`.
+   - `certs/cluster-ca.crt` (any `certs/*.crt` or `certs/*.pem`): **the mesh CA**, the same file the
+     KEYS USB carries. A private mesh serves headscale and Casdoor over its own CA, which the stock
+     Tailscale image does not trust. The container installs every certificate in `certs/` into its
+     trust store before it joins or logs in. If the control server's certificate does not verify, the
+     container stops with a message naming `certs/cluster-ca.crt`, not a TLS error; if only the
+     Casdoor issuer is untrusted, the Casdoor login is skipped with the same message and the join
+     goes ahead. A file in `certs/` that is not a certificate is refused by name. There is no
+     insecure or skip-verify option. A mesh served by a publicly trusted certificate needs no `certs/`.
 2. Starts `tailscaled` and runs `tailscale up` with the one-time pre-auth key,
    registering this machine on the HugMesh tailnet (Tailscale SSH enabled).
    - If the node is registered but **not yet approved**, it stays up and keeps
-     retrying — it becomes reachable the moment a superadmin admits it
+     retrying. It becomes reachable the moment a superadmin admits it
      (register-and-approve admission).
 3. Performs a **one-line Casdoor login** (OIDC device-code): it prints a URL + a
-   short code; you open the URL over the tailnet, enter the code, done.
+   short code; you open the URL over the tailnet, enter the code, done. Without a
+   device-code endpoint on the issuer, it prints a browser sign-in URL instead. It polls
+   up to 60 times. The node stays up either way.
 4. For `superadmin`, it prints the tailnet-only superadmin UI URL
    (`https://superadmin.<domain>/` — no public forward, ADR-17).
 5. Stays running in the background (`--restart unless-stopped`). Its tailnet
    identity persists in a named Docker volume across restarts.
 
-TUN vs userspace: when `/dev/net/tun` is available (most Linux hosts) it gets full
-kernel mesh routing. On Docker Desktop / locked-down hosts it falls back to
-**userspace networking** automatically — still joins the tailnet for onboarding.
+TUN vs userspace: with `/dev/net/tun` (most Linux hosts) the node gets full kernel
+mesh routing. On Docker Desktop and locked-down hosts it falls back to **userspace
+networking** on its own. That is enough to join the tailnet for onboarding.
 
 ---
 
@@ -66,14 +79,39 @@ kernel mesh routing. On Docker Desktop / locked-down hosts it falls back to
 
 `mesh-node.cmd` is a double-clickable wrapper for `mesh-node.ps1` (same flags).
 
+The launchers and installers also take `--name HOST` (`-Name`; the tailnet hostname)
+and `--image IMG` (`-Image`; default `hugmesh/mesh-node:latest`).
+
+---
+
+## Published image (BETA)
+
+GitHub Actions builds this folder on a GitHub-hosted runner and publishes it as
+`ghcr.io/hugmesh/hugmesh-mesh-node` (workflow `.github/workflows/mesh-node-release.yml`).
+The version is in `VERSION`; a release is the git tag `mesh-node-v<VERSION>`, which pushes
+`:<VERSION>`, `:beta` and `:sha-<12>`. `:latest` is never pushed. Each pushed digest is signed
+with cosign (keyless, GitHub OIDC) and carries a build-provenance and an SPDX SBOM attestation.
+
+Until the first `mesh-node-v*` release exists, build locally (`--build`); the launchers still
+default to the local name `hugmesh/mesh-node:latest`. To run the published beta instead:
+
+```sh
+docker pull ghcr.io/hugmesh/hugmesh-mesh-node:0.1.0-beta.1
+cosign verify ghcr.io/hugmesh/hugmesh-mesh-node:0.1.0-beta.1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/hugmesh/hugmesh-generator/.github/workflows/mesh-node-release.yml@refs/tags/mesh-node-v'
+gh attestation verify oci://ghcr.io/hugmesh/hugmesh-mesh-node:0.1.0-beta.1 --repo hugmesh/hugmesh-generator
+./mesh-node.sh --image ghcr.io/hugmesh/hugmesh-mesh-node:0.1.0-beta.1 --keys ./mykeys --role user
+```
+
 ---
 
 ## Install it (app icon, menu/Start shortcuts, autostart, task-bar tray)
 
-For a non-technical user, the installers add a **task-bar icon** + menu/Start-Menu
-shortcuts so the mesh node can be joined/left without a terminal. All per-user — **no
-root/admin**. The keys folder + role are recorded once (`launch.env`) and reused by
-every shortcut and the tray.
+For a non-technical user, the installers add a **task-bar icon** and menu or
+Start-Menu shortcuts, so the node can be joined and left without a terminal. All of it
+is per-user: **no root or admin**. The keys folder and role are recorded once
+(`launch.env`) and reused by every shortcut and the tray.
 
 ### Linux
 
@@ -114,7 +152,7 @@ Icons live in [`icons/`](icons) (`.svg` + `.png` for Linux, `.ico` for Windows).
 
 ## Keys layout
 
-The keys folder mirrors the KEYS-USB layout the appliance images consume
+The keys folder mirrors the KEYS-USB layout the appliance images read
 (see `specs/etc/keys-provision`). A worked example is in [`keys.example/`](keys.example):
 
 ```
@@ -130,16 +168,16 @@ To use the example: copy `keys.example/` to `mykeys/`, rename
 `tailscale/authkey.example` → `tailscale/authkey` and paste a real one-time key,
 then fill in `login-server` and `casdoor.json`.
 
-> **Never commit real keys.** The pre-auth key is single-use (SEC-08) and the
-> Casdoor client secret is *not* required here (device-code is a public-client
-> flow). Keys are mounted **read-only** at runtime and never baked into the image.
+> **Never commit real keys.** The pre-auth key is single-use (SEC-08). The Casdoor
+> client secret is *not* needed here (device-code is a public-client flow). Keys are
+> mounted **read-only** at runtime and never baked into the image.
 
 ---
 
 ## Admin-generated `docker run` (no scripts)
 
-The launchers above are convenience wrappers. An admin can hand out an equivalent
-raw command — this is exactly what `mesh-node.sh` runs under the hood:
+The launchers above are wrappers. An admin can hand out the raw command instead. It
+is what `mesh-node.sh` runs:
 
 **Linux (with kernel TUN):**
 ```sh
@@ -166,8 +204,8 @@ Then `docker logs -f hugmesh-mesh-node` to follow the join + Casdoor login.
 
 ## Environment overrides
 
-Anything in the keys folder can be overridden by env vars (handy for the raw
-`docker run` form):
+Env vars override anything in the keys folder (handy for the raw `docker run`
+form):
 
 | Var | Meaning |
 | --- | --- |

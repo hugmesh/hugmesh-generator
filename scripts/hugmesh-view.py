@@ -118,11 +118,16 @@ Every domain, upstream and port lives in scripts/hugmesh-view.tsv. Adding a
 domain is appending a row; moving a port off a collision is one env var
 (`HUGMESH_VIEW_PORT_<NAME>`); pointing the whole tool at a different mesh is
 `--catalog`. No mapping is hardcoded here.
+The Studio also writes tests/stack/.looks/view.tsv (gitignored) with one compose-lane
+row per added domain of the local stack, so `make view LANE=compose` opens each
+domain by its own name; it is read only together with the shipped catalog.
 
 NOT SUPPORTED, ON PURPOSE
 -------------------------
 WebSocket upgrades are not proxied (Vault's and ArgoCD's terminal panes will not
-work through this tool; their HTTP UIs do). This is a loopback development aid:
+work through this tool; their HTTP UIs do). Server-Sent Events ARE: a
+`text/event-stream` response is relayed line by line as it arrives instead of
+being read whole, so a live feed (Mastodon's streaming timeline) works here. This is a loopback development aid:
 it binds 127.0.0.1 only, disables upstream certificate verification by design,
 and must never be exposed off the workstation.
 """
@@ -131,6 +136,7 @@ from __future__ import annotations
 import argparse
 import glob
 import gzip
+import http.client
 import http.server
 import json
 import os
@@ -155,6 +161,12 @@ REPO = os.path.dirname(HERE)
 #: Default catalog. `--catalog` / HUGMESH_VIEW_TSV point elsewhere (a brand's
 #: own domain set, a second mesh, a test fixture).
 DEFAULT_CATALOG = os.path.join(HERE, "hugmesh-view.tsv")
+
+#: Rows GENERATED for the local stack's added domains (studio core/look_serving.py
+#: writes it when the Studio starts a mesh with added domains, and removes it when
+#: there are none; gitignored). Read together with the DEFAULT catalog only: a
+#: `--catalog` of your own is taken exactly as written.
+GENERATED_CATALOG = os.path.join(REPO, "tests", "stack", ".looks", "view.tsv")
 
 #: Where a background session records its pids so `stop` can find them — and so
 #: a CRASHED session's port-forwards can be swept instead of silently squatting
@@ -300,6 +312,28 @@ def load_catalog(path: str, env=None) -> list[Entry]:
         raise ViewError(f"catalog not found: {path}")
     with open(path, encoding="utf-8") as fh:
         return parse_catalog(fh.read(), env)
+
+
+def load_entries(path: str, env=None, generated: str | None = None) -> list[Entry]:
+    """The catalog at ``path`` plus, when ``path`` is the shipped default, the
+    generated per-domain rows (``GENERATED_CATALOG``) if that file exists. A row name
+    in both is refused like any other duplicate: a generated row must never silently
+    replace a shipped door."""
+    entries = load_catalog(path, env)
+    generated = GENERATED_CATALOG if generated is None else generated
+    if (os.path.abspath(path) != os.path.abspath(DEFAULT_CATALOG)
+            or not os.path.isfile(generated)):
+        return entries
+    try:
+        extra = load_catalog(generated, env)
+    except ViewError as exc:
+        raise ViewError(f"{generated}: {exc}") from None
+    names = [e.name for e in entries + extra]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise ViewError(f"{generated}: row name(s) already in the catalog: "
+                        f"{', '.join(dupes)}")
+    return entries + extra
 
 
 def select(entries: list[Entry], lane: str, only: list[str]) -> list[Entry]:
@@ -533,6 +567,21 @@ TEXTUAL = ("text/", "json", "javascript", "xml", "+json", "svg")
 def is_textual(content_type: str) -> bool:
     ct = (content_type or "").lower()
     return any(t in ct for t in TEXTUAL)
+
+
+def is_event_stream(content_type: str) -> bool:
+    """A Server-Sent Events response: it never ends, so it cannot be read whole.
+
+    `_relay` reads a normal response to the end before it sends the browser a
+    single byte, because the rewrite and the recomputed Content-Length need the
+    whole body. An event stream has no end: the upstream keeps it open and sends
+    a frame (or a heartbeat) every few seconds. Read whole, the browser never got
+    even the status line. mastodon-ui's live timeline
+    (GET /bff/user/mastodon/api/v1/streaming/user) then sat at "connecting"
+    forever, neither live nor polling (GUI-35). Such responses are relayed line
+    by line instead, see `_relay_stream`.
+    """
+    return (content_type or "").lower().split(";", 1)[0].strip() == "text/event-stream"
 
 
 def decompress(payload: bytes, encoding: str) -> bytes:
@@ -875,14 +924,30 @@ def make_handler(entry: Entry, upstream: str, hostmap: dict[str, str],
             # Location rewrite below. See NoFollowRedirects.
             opener = urllib.request.build_opener(
                 urllib.request.HTTPSHandler(context=ctx), NoFollowRedirects)
+            stream = None
             try:
                 resp = opener.open(req, timeout=60)
-                status, hdrs, payload = resp.status, resp.headers, resp.read()
+                status, hdrs = resp.status, resp.headers
+                # An event stream is relayed as it arrives, never read whole
+                # (is_event_stream says why). Only an identity-encoded one: the
+                # Accept-Encoding forced above makes that the normal case, and a
+                # compressed stream could not be rewritten line by line.
+                if (self.command != "HEAD"
+                        and is_event_stream(hdrs.get("Content-Type"))
+                        and (hdrs.get("Content-Encoding") or "identity").lower()
+                        == "identity"):
+                    stream, payload = resp, b""
+                else:
+                    payload = resp.read()
             except urllib.error.HTTPError as exc:      # 3xx/4xx/5xx: bodies too
                 status, hdrs, payload = exc.code, exc.headers, exc.read()
             except Exception as exc:                   # upstream down / TLS fail
                 self._fail(f"hugmesh-view [{entry.name}]: upstream {url} "
                            f"failed: {exc}\n")
+                return
+
+            if stream is not None:
+                self._relay_stream(status, hdrs, stream)
                 return
 
             payload = decompress(payload, hdrs.get("Content-Encoding"))
@@ -916,6 +981,57 @@ def make_handler(entry: Entry, upstream: str, hostmap: dict[str, str],
             self.end_headers()
             if not bodyless:
                 self.wfile.write(payload)
+
+        def _relay_stream(self, status, hdrs, resp):
+            """Relay an event stream frame by frame, as HTTP/1.1 chunks.
+
+            Same header treatment as a whole response (hop-by-hop and HSTS
+            dropped, Location/cookie/CSP rewritten), but there is no length to
+            send, so the body goes out chunked. Each LINE is rewritten on its
+            own: an SSE field never spans lines, so a hostname can never be cut
+            in half by a read boundary. A line is flushed the moment it is
+            complete, which is what makes the frame reach the browser in time.
+            """
+            self.send_response(status)
+            for k, v in hdrs.items():
+                lk = k.lower()
+                if lk in STRIP_DOWN:
+                    continue
+                if lk == "location":
+                    v = rewrite_text(v, hostmap)
+                elif lk == "set-cookie":
+                    v = rewrite_cookie(v)
+                elif lk in ("content-security-policy",
+                            "content-security-policy-report-only"):
+                    v = rewrite_csp(v, hostmap)
+                    if not v.strip():
+                        continue
+                self.send_header(k, v)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                while True:
+                    try:
+                        line = resp.readline()
+                    except (OSError, http.client.HTTPException):
+                        break              # upstream dropped or went silent
+                    if not line:
+                        break              # upstream ended the stream
+                    try:
+                        line = rewrite_text(line.decode("utf-8"),
+                                            hostmap).encode("utf-8")
+                    except UnicodeDecodeError:
+                        pass
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+                    self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except OSError:
+                # The browser went away (tab closed, EventSource re-dialled).
+                # Nothing to tell it; just stop reading the upstream.
+                self.close_connection = True
+            finally:
+                resp.close()
 
         def _fail(self, message: str):
             msg = message.encode()
@@ -1564,7 +1680,7 @@ def main(argv=None) -> int:
             return cmd_trust(args)
         if args.command == "untrust":
             return cmd_untrust(args)
-        entries = load_catalog(args.catalog, env)
+        entries = load_entries(args.catalog, env)
         if args.command == "list":
             return cmd_list(args, entries)
         return cmd_up(args, entries, env)

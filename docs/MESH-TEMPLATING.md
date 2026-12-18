@@ -66,7 +66,7 @@ at the repo root.
 tokens. Counting `{{TOKEN}}` in `templates/apps/*.hbs` (15 files) and
 `templates/manifests/casdoor/`, **9** are used and **2** are not:
 
-* **Used in `templates/apps/*.hbs` (8):** `BRAND` (138 uses), `CLUSTER_DOMAIN` (37),
+* **Used in `templates/apps/*.hbs` (8):** `BRAND` (137 uses), `CLUSTER_DOMAIN` (37),
   `HARBOR_PROJECT` (18), `BRAND_TITLE` (14), `ORG` (4, all in
   `13d-brand-repos.yaml.hbs`), `MFA_ENABLED` (3), `NS_PREFIX` (2), `ORG_SLUG` (1,
   in `05-casdoor.yaml.hbs`)
@@ -624,21 +624,22 @@ anchor find/replace. Each of these refusals aborts the render:
 - renaming a **directory**. Only files may be renamed, because a directory rename could
   silently move the `deploy/` discovery contract;
 - clobbering an existing destination;
-- the hardcoded **contract denylist**: `hugmesh-deploy.yaml` (plus the legacy
-  `snapdragon-deploy.yaml`), `.hugmesh-provenance.json` and `.hugmesh-mesh-admitted`
-  (and their legacy spellings), plus their siblings (`.sig`, the base-origin and
-  base-ref markers). Renaming those would break the 13d `pathsExist` discovery filter,
-  the fixed provenance manifest name and the publish launder-refusal stamp reads;
+- the hardcoded **contract denylist**: `hugmesh-deploy.yaml`,
+  `.hugmesh-provenance.json` and `.hugmesh-mesh-admitted`, plus their siblings
+  (`.sig`, the base-origin and base-ref markers). Renaming those would break the 13d
+  `pathsExist` discovery filter, the fixed provenance manifest name and the publish
+  launder-refusal stamp reads;
 - any file named in a `rename_denylist` array in `tokens.json`. Today that is the theme
   delivery chain.
 
-Both deploy-descriptor spellings are denylisted because both are live. The rebrand
-renamed the file in the adopting repos (8 of 9 per
-`specs/cluster/catalog/adopters.yaml`; all 9 on origin/main today), so 13d and
-13-service-catalog each carry a filter entry for each name. A missing optional `from`
-is a no-op (presence-tolerant, like anchors); `required: true` refuses. The
-recipe-touched backstop scan in `render-repo-tree.sh` follows the rename map, so a
-moved file is still scanned.
+Only one deploy-descriptor spelling is live. All nine adopters in
+`specs/cluster/catalog/adopters.yaml` ship `hugmesh-deploy.yaml`. The last
+pre-rebrand spelling was renamed in its repo on 2026-08-20 and its legacy filter
+entry retired on 2026-10-21, so 13d and 13-service-catalog each filter on that one
+name. A missing
+optional `from` is a no-op (presence-tolerant, like anchors); `required: true`
+refuses. The recipe-touched backstop scan in `render-repo-tree.sh` follows the
+rename map, so a moved file is still scanned.
 
 ## The `generator` archetype — the generator itself as a tenant-set member
 

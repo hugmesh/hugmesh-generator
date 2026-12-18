@@ -261,7 +261,10 @@ spec:
             # The extension's JWT validation config — the extension reads HUGMESH_*
             # (config_provider.php), NOT CASDOOR_ISSUER_URI. jwks_uri MUST be https://
             # (the provider fails closed otherwise). Per-brand Casdoor -> distinct issuer.
-            - { name: HUGMESH_JWKS_URI,   value: "https://id.hugmesh.net/.well-known/jwks" }
+            - { name: HUGMESH_JWKS_URI,   value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }  # in-cluster: the public issuer name does not resolve from a pod, so every request was a 401
+            # The extension refuses a plain-http JWKS unless this is set. The hop is pod -> casdoor Service inside the
+            # cluster (the public https name does not resolve from a pod, which made every forum call a 401).
+            - { name: HUGMESH_JWKS_ALLOW_INSECURE_HTTP, value: "1" }
             - { name: HUGMESH_JWT_ISSUER, value: "https://id.hugmesh.net" }
           securityContext:
             allowPrivilegeEscalation: false
@@ -273,10 +276,13 @@ spec:
             httpGet: { path: /api/v1/hugmesh/health, port: http }
             initialDelaySeconds: 30
             periodSeconds: 15
+            timeoutSeconds: 5     # the 1s default fails under CPU contention (kind shares one node)
           livenessProbe:
             httpGet: { path: /api/v1/hugmesh/health, port: http }
             initialDelaySeconds: 60
             periodSeconds: 20
+            timeoutSeconds: 5     # a 1s probe timeout got a healthy Apache SIGWINCH-killed every ~2 min under load
+            failureThreshold: 6
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 768Mi }

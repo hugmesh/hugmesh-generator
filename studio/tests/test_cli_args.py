@@ -6,10 +6,13 @@ no Qt required.
 """
 import getpass
 import json
+import os
+import re
 
 import pytest
 
 from hugmesh_studio.core.config import (
+    field_in_scope,
     BUILDER_SCRIPTS,
     COMPRESS_LEVEL_CHOICES,
     COMPRESS_LEVEL_DEFAULT,
@@ -57,7 +60,14 @@ from hugmesh_studio.core.config import (
 # `--cached` (not `--uncached`) since ask 13 flipped ImageConfig.cached to True; the two
 # all-platform members of that ask, --compress and --resume, ride ALL_TAIL below because
 # every builder parses them.
-X86_TAIL = ["--snort", "--installer-ui", "all", "--cached", "--live-toram", "--bundle-source"]
+X86_TAIL_BASE = ["--snort", "--installer-ui", "all", "--cached", "--live-toram"]
+# bundle_source is a mode-aware tri-state (#521): its Default resolves ON for a standalone
+# image and OFF otherwise. A standalone image carries --bundle-source; a cloud/mesh
+# desktop-class image carries --no-bundle-source; a mesh NODE carries neither, so the
+# builder's own `[ -z "${BUNDLE_SOURCE}" ]` sentinel picks false there.
+X86_TAIL = [*X86_TAIL_BASE, "--bundle-source"]
+X86_CLOUD_TAIL = [*X86_TAIL_BASE, "--no-bundle-source"]
+X86_NODE_TAIL = X86_TAIL_BASE
 
 # The invariant ALL-PLATFORM tail. ask 13, verbatim: "cached iso, live iso, bundle,
 # compress and resume should all be default on". compress and resume are the two that are
@@ -68,9 +78,13 @@ ALL_TAIL = ["--compress", "--resume"]
 # The default --local-user every x86 argv carries: the INVOKING user, derived here
 # INDEPENDENTLY of config.default_local_user() (same getpass call, different site) so
 # the golden lists still pin the emission rather than echo the implementation. Was the
-# literal "magus" — an operator name baked into the goldens, incidental to what these
-# tests assert.
-DEFAULT_LOCAL_USER = getpass.getuser()
+# literal "alex" — an operator name baked into the goldens, incidental to what these
+# tests assert. FOLDED into a legal login the same way (lowercase, [a-z0-9_-] only, no
+# leading digit or dash, 32 chars, else "user"): an account like "Alex" or "jane.doe"
+# is not a login the image can carry (tests/test_default_local_user.py).
+DEFAULT_LOCAL_USER = (re.sub(r"^[^a-z_]+", "", re.sub(r"[^a-z0-9_-]", "",
+                                                     getpass.getuser().strip().lower()))[:32]
+                      or "user")
 
 
 def pairs(args):
@@ -133,10 +147,14 @@ def test_mode_skipped_pages_match_the_page_catalog():
     # services the operator must answer for.
     assert MODE_SKIPPED_PAGES["standalone"] == ("idp", "worklist", "keyzip",
                                                 "domains_choice", "domains",
-                                                "domain_services",
+                                                "domain_services", "domain_ca_keys",
                                                 "users_choice", "users", "vault")
+    # "domain_ca_keys" (the Domain CA keys step) is mesh-only: the KEYS sticks it
+    # fills are a mesh's, and a cloud client takes trust from its stick's certs/.
     assert MODE_SKIPPED_PAGES["cloud"] == ("idp", "worklist",
-                                           "domains_choice", "users_choice", "vault")
+                                           "domains_choice", "users_choice", "vault",
+                                           "domain_ca_keys")
+    assert "domain_ca_keys" not in MODE_SKIPPED_PAGES["mesh"]
     for slug in ("domains", "domain_services", "users"):
         assert slug not in MODE_SKIPPED_PAGES["cloud"], (
             f"cloud must keep its {slug} table — the FD-08 --domains/--person-role tie "
@@ -306,8 +324,8 @@ def test_x86_unaffiliated_look_and_identity_split_covers_every_branding_field():
 
 
 def test_x86_unaffiliated_bundle_source_default_is_normalized_not_a_conflict():
-    """bundle_source defaults True (the branded-standalone self-hosting default), so
-    an untouched config must NOT raise — it is normalized like the wizard does on
+    """An explicit bundle_source=True left over from a branded standalone image must
+    NOT raise — it is normalized like the wizard does on
     role selection: the argv carries NEITHER --bundle-source NOR --no-bundle-source
     (the role presets no-bundled-source builder-side; only an EXPLICIT
     --bundle-source flag errors there)."""
@@ -363,7 +381,7 @@ def test_x86_client_roles_golden(role):
     args = ImageConfig(mode="cloud", role=role, platform="x86",
                        tailscale=True, sso=True).to_cli_args()
     assert args == ["--role", role, "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
-                    "--with-tailscale", "--with-sso", "--person-role", "user", *X86_TAIL, *ALL_TAIL]
+                    "--with-tailscale", "--with-sso", "--person-role", "user", *X86_CLOUD_TAIL, *ALL_TAIL]
 
 
 # ---- Chromebook: a coreboot/UEFI laptop-class DESKTOP image (ADR-16) ----------
@@ -491,7 +509,7 @@ def test_x86_mesh_roles_golden(role):
     # <brand>.internal). --superdomain rides the cluster/mesh identity block.
     assert args == ["--role", role, "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                     "--with-tailscale", "--with-sso",
-                    "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                    "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     assert "--person-role" not in args
     assert "--domains" not in args
 
@@ -736,6 +754,34 @@ def test_x86_iso_finish_pairs_flip():
     assert "--cached" in args and "--uncached" not in args
     assert "--no-live-toram" in args and "--live-toram" not in args
     assert "--no-bundle-source" in args and "--bundle-source" not in args
+
+
+@pytest.mark.parametrize("mode, role, value, expected", [
+    # Default: ON for a standalone image, OFF for a cloud desktop, quiet on a mesh node
+    ("standalone", "standalone-thick", "", "--bundle-source"),
+    ("standalone", "laptop", "", "--bundle-source"),
+    ("cloud", "laptop", "", "--no-bundle-source"),
+    ("mesh", "backend", "", None),
+    # an explicit choice is honoured wherever it is made, a node included (#521)
+    ("standalone", "standalone-thick", False, "--no-bundle-source"),
+    ("cloud", "laptop", True, "--bundle-source"),
+    ("mesh", "backend", True, "--bundle-source"),
+    ("mesh", "backend", False, "--no-bundle-source"),
+])
+def test_x86_bundle_source_tristate_emission(mode, role, value, expected):
+    """#521, operator decision A: bundle_source is Default / On / Off like anubis."""
+    args = ImageConfig(mode=mode, role=role, platform="x86",
+                       bundle_source=value).to_cli_args()
+    got = [a for a in args if a in ("--bundle-source", "--no-bundle-source")]
+    assert got == ([] if expected is None else [expected])
+
+
+def test_bundle_source_tristate_loads_from_json():
+    """A saved config that omits the key loads as Default, and 'true'/'false' strings
+    normalize to bools, the same as tailscale/sso."""
+    assert ImageConfig.from_dict({}).bundle_source == ""
+    assert ImageConfig.from_dict({"bundle_source": True}).bundle_source is True
+    assert ImageConfig.from_dict({"bundle_source": False}).bundle_source is False
 
 
 # ---- rpi5: server node roles (be/fe spelled out) -----------------------------
@@ -1209,7 +1255,13 @@ def test_cluster_identity_applies_stays_true_where_only_cluster_domain_is_parsed
         cfg = ImageConfig(mode="standalone", role=role, platform=plat,
                           cluster_domain="acme.example")
         assert cluster_identity_applies(cfg), f"{plat} bakes a cluster domain in standalone"
-        assert set(PLATFORM_FIELD_SUPPORT["games_domain"]) == {"x86", "rpi5"}
+        # x86 + rpi5, and the Orange Pi node boards (whose builders parse it for a NODE
+        # role only — FIELD_SCOPE carries that class rule; the orangepi5 DESKTOP above
+        # still does not take it).
+        assert set(PLATFORM_FIELD_SUPPORT["games_domain"]) == {
+            "x86", "rpi5", "orangepi5", "orangepi4-lts"}
+        if plat == "orangepi5":
+            assert not field_in_scope("games_domain", cfg)
 
 
 # ---- G18: explicit --person-role picker; node roles carry none ------------------
@@ -1452,7 +1504,9 @@ def test_g27_node_creds_never_persisted(tmp_path):
 
 
 def test_secret_fields_include_node_creds():
-    assert set(SECRET_FIELDS) == {"local_pass", "luks_pass", "user_password", "root_password"}
+    # extra_local_passes: the Desktop step's extra accounts' first-login passwords
+    assert set(SECRET_FIELDS) == {"local_pass", "luks_pass", "user_password", "root_password",
+                                  "extra_local_passes"}
 
 
 def test_g28_arm_local_user_without_standalone():
@@ -1482,7 +1536,27 @@ def test_g29_version_pins_and_skip_tailscale(platform, role, mode):
     assert "--skip-tailscale" in args
 
 
-def test_g30_version_all_release_tag_x86_only():
+@pytest.mark.parametrize("platform", sorted(BUILDER_SCRIPTS))
+def test_headscale_public_derp_opt_in_every_builder(platform):
+    """The public Tailscale DERP map is an OPT-IN (docs/HEADSCALE-DERP.md): off by
+    default on every platform, emitted as --headscale-public-derp when set, and the
+    builder that receives it really parses that exact flag."""
+    off = ImageConfig(mode="mesh", role="omnibus", platform=platform).to_cli_args()
+    on = ImageConfig(mode="mesh", role="omnibus", platform=platform,
+                     headscale_public_derp=True).to_cli_args()
+    assert "--headscale-public-derp" not in off
+    assert on.count("--headscale-public-derp") == 1
+    builder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                           BUILDER_SCRIPTS[platform])
+    with open(builder, encoding="utf-8") as fh:
+        src = fh.read()
+    assert "--headscale-public-derp) HEADSCALE_PUBLIC_DERP=true" in src, builder
+
+
+def test_g30_version_all_release_tag_on_the_cluster_tree_builders():
+    # --release-tag is the tag an ENV=prod build pins first-party :dev images to
+    # (scripts/_prod-gate-lib.sh). x86, rpi5 and the Orange Pi NODE roles bake a
+    # cluster tree and parse it; the builders with no cluster tree do not.
     x = ImageConfig(mode="mesh", role="omnibus", platform="x86", tailscale=True,
                     version="2026.07", release_tag="rc1").to_cli_args()
     assert ("--version", "2026.07") in pairs(x)
@@ -1490,7 +1564,23 @@ def test_g30_version_all_release_tag_x86_only():
     r = ImageConfig(mode="mesh", role="backend", platform="rpi5", tailscale=True,
                     version="2026.07", release_tag="rc1").to_cli_args()
     assert ("--version", "2026.07") in pairs(r)
-    assert "--release-tag" not in r
+    assert ("--release-tag", "rc1") in pairs(r)
+    assert r.count("--release-tag") == 1
+    for plat, role, ram in (("orangepi5", "pki", "8"), ("orangepi4-lts", "frontend", "4")):
+        o = ImageConfig(mode="mesh", role=role, platform=plat, ram_gb=ram,
+                        version="2026.07", release_tag="rc1").to_cli_args()
+        assert ("--release-tag", "rc1") in pairs(o), plat
+        assert o.count("--release-tag") == 1, plat
+    # the Orange Pi DESKTOP builder refuses every cluster choice: never emitted there
+    for plat in ("orangepi5", "orangepi4-lts"):
+        d = ImageConfig(mode="cloud", role=plat, platform=plat,
+                        version="2026.07", release_tag="rc1").to_cli_args()
+        assert "--release-tag" not in d, plat
+    for plat, role in (("frite", "frite"), ("jetson", "edge-ai")):
+        n = ImageConfig(mode="mesh", role=role, platform=plat,
+                        version="2026.07", release_tag="rc1").to_cli_args()
+        assert ("--version", "2026.07") in pairs(n), plat
+        assert "--release-tag" not in n, plat
 
 
 # ---- G31/G32/G33: home extras / media / cuda+grub-theme (x86) --------------------
@@ -1745,8 +1835,18 @@ def test_non_argv_fields_set():
         "login_footer_hidden", "login_footer_size", "login_footer_bg",
         "login_footer_text",
         "login_bg_effect",
+        # #654: the superbrand's shape/decoration (same channel as login_*), and the
+        # brand record path, which is a Studio-side resolver until a builder parses
+        # --brand-record (test_brand_record_copy_sites pins that hand-over).
+        "login_style", "login_decor", "brand_record",
         "additional_domains", "configure_users", "qemu_device_tests",
-        "domain_services_reviewed"}
+        "domain_services_reviewed",
+        # the pki node's LAN address + its "fixed" confirmation: the KEYS channel
+        # (gen-provision-keys.sh --pki-ip), never a builder argv.
+        "pki_lan_ip", "pki_lan_ip_fixed",
+        # mesh control over Tor: the consent to mint the control onion key on this
+        # computer (KEYS channel: gen-provision-keys.sh --mesh-control-onion-mint).
+        "mesh_control_onion_mint"}
     # no flow flag may reach ANY builder argv, on any platform, in any mode
     for mode, role in (("mesh", "omnibus"), ("cloud", "desktop")):
         cfg = ImageConfig(mode=mode, role=role, platform="x86",
@@ -1818,6 +1918,7 @@ _FIELD_PROBE = {
     "release_state": {"release_state": "public"}, "person_role": {"person_role": "admin"},
     "domains": {"domains": [Domain(name="probe.example")]},
     "local_user": {"local_user": "alice"}, "local_pass": {"local_pass": "pw"},
+    "local_admin": {"local_pass": "pw", "local_admin": True},
     "user_password": {"user_password": "pw"}, "root_password": {"root_password": "pw"},
     "standalone": {"standalone": True}, "capable": {"capable": True},
     # tailscale/sso are MODE-AWARE tri-states: the cloud/mesh baselines resolve
@@ -1828,9 +1929,11 @@ _FIELD_PROBE = {
     "headscale_version": {"headscale_version": "0.23"},
     "tailscale_version": {"tailscale_version": "1.60"},
     "skip_tailscale": {"skip_tailscale": True},
+    "headscale_public_derp": {"headscale_public_derp": True},
     "gpu_driver": {"gpu_driver": "nvidia"}, "nvidia_cuda": {"nvidia_cuda": True},
     "kernel_builtin": {"kernel_builtin": True},
     "enable_wifi": {"enable_wifi": True}, "enable_bluetooth": {"enable_bluetooth": True},
+    "linux_firmware": {"linux_firmware": False}, "extra_drivers": {"extra_drivers": "bt-uart,camera-mipi"},
     "theme": {"theme": "dark"}, "branding_dir": {"branding_dir": "/tmp/b"},
     "wallpaper": {"wallpaper": "/tmp/w.png"}, "grub_background": {"grub_background": "/tmp/g.png"},
     "grub_theme": {"grub_theme": "/tmp/gt"}, "login_background": {"login_background": "/tmp/l.png"},
@@ -1873,6 +1976,9 @@ _FIELD_PROBE = {
     "vault_external_addr": {"vault_addr": "https://vault.example:8200",
                             "vault_external_addr": "https://vault.example.net:8200"},
     "optional_services": {"optional_services": ["akkoma"]},
+    # the anubis tri-state (#384) has no flag of its own: it rides --optional-services
+    # as the `-anubis` token, so the probe needs only the force-off to show a difference.
+    "anubis": {"anubis": "off"},
     "exclude_services": {"exclude_services": ["games"]},
     "enable_games": {"enable_games": True},
     # managed backing services (I8/M2): the EMPTY default emits nothing (byte-identity),
@@ -1894,7 +2000,7 @@ _FIELD_PROBE = {
     "include_home_archive": {"include_home_archive": "/tmp/home.tar"},
     "seed_packages_from": {"seed_packages_from": "/tmp/pkgs"},
     "installer_ui": {"installer_ui": "cli"}, "cached": {"cached": False},
-    "live_toram": {"live_toram": False}, "bundle_source": {"bundle_source": False},
+    "live_toram": {"live_toram": False}, "bundle_source": {"bundle_source": True},
     "build_img": {"build_img": "off"}, "live_iso": {"live_iso": "on"},
     "installer_iso": {"installer_iso": True}, "build_tar": {"build_tar": "off"},
     "skip_iso": {"skip_iso": True}, "build_iso": {"build_iso": True},
@@ -1923,11 +2029,16 @@ _FIELD_PROBE = {
 }
 
 
-def _emits(platform, overrides):
-    """True iff applying ``overrides`` changes this platform's emitted argv. A raised
-    ValueError (a rejected combination, e.g. encrypt-root on jetson) counts as 'the
-    flag never reaches the builder' -> not supported."""
-    base = _BASELINES[platform]
+# The Orange Pi node boards emit the mesh's cluster choices for a NODE role only (their
+# desktop builder refuses them), so a field also counts as emitted there when it changes
+# the argv of the board's node baseline.
+_NODE_BASELINES = {
+    "orangepi5": dict(mode="mesh", role="pki", platform="orangepi5", ram_gb="8"),
+    "orangepi4-lts": dict(mode="mesh", role="frontend", platform="orangepi4-lts", ram_gb="4"),
+}
+
+
+def _emits_on(base, overrides):
     before = ImageConfig(**base).to_cli_args()
     try:
         after = ImageConfig(**{**base, **overrides}).to_cli_args()
@@ -1936,11 +2047,66 @@ def _emits(platform, overrides):
     return before != after
 
 
+def _emits(platform, overrides):
+    """True iff applying ``overrides`` changes this platform's emitted argv. A raised
+    ValueError (a rejected combination, e.g. encrypt-root on jetson) counts as 'the
+    flag never reaches the builder' -> not supported."""
+    if _emits_on(_BASELINES[platform], overrides):
+        return True
+    node = _NODE_BASELINES.get(platform)
+    return node is not None and _emits_on(node, overrides)
+
+
 def test_field_probe_covers_the_whole_capability_table():
     # `unaffiliated` (needs a standalone baseline) and `superdomain` (mesh-only gate,
     # so the mixed cloud/mesh baselines can't isolate it) are each probed by a dedicated
     # test below instead of the shared before/after differ.
-    assert set(_FIELD_PROBE) | {"unaffiliated", "superdomain"} == set(PLATFORM_FIELD_SUPPORT)
+    # `desktop_spec` (the Desktop step) needs a DESKTOP role on each board — the shared
+    # baselines are node roles on rpi5/jetson — so it has its own test below too.
+    assert set(_FIELD_PROBE) | {"unaffiliated", "superdomain", "desktop_spec",
+                                "mesh_control_transport"} \
+        == set(PLATFORM_FIELD_SUPPORT)
+
+
+# A desktop-producing role per board (the appliance boards have none: their only role).
+_DESKTOP_BASELINES = {
+    "x86": dict(mode="cloud", role="laptop", platform="x86"),
+    "rpi5": dict(mode="mesh", role="rpi5-desktop", platform="rpi5"),
+    "jetson": dict(mode="mesh", role="jetson-desktop", platform="jetson"),
+    "frite": dict(mode="cloud", role="frite", platform="frite"),
+    "orangepi5": dict(mode="cloud", role="orangepi5", platform="orangepi5"),
+    "orangepi4-lts": dict(mode="cloud", role="orangepi4-lts", platform="orangepi4-lts"),
+}
+
+
+def test_mesh_control_transport_emits_on_the_tor_builders_in_mesh_mode_only():
+    # Mesh-only (the Network page offers it only in mesh mode), so the mixed cloud/mesh
+    # baselines cannot isolate it: probe every board in mesh mode, then check that a
+    # value left over from a mesh walk never reaches a cloud or standalone image.
+    probe = {"mesh_control_transport": "lan+onion"}
+    derived = {p for p in _PROBE_PLATFORMS
+               if _emits_on(dict(_BASELINES[p], mode="mesh"), probe)
+               or (p in _NODE_BASELINES and _emits_on(_NODE_BASELINES[p], probe))}
+    assert derived == set(PLATFORM_FIELD_SUPPORT["mesh_control_transport"])
+    for mode in ("cloud", "standalone"):
+        for plat in ("x86", "rpi5"):
+            args = ImageConfig(mode=mode, role="desktop" if plat == "x86" else "rpi5-desktop",
+                               platform=plat, mesh_control_transport="onion").to_cli_args()
+            assert "--mesh-control-transport" not in args, (mode, plat)
+
+
+def test_desktop_spec_emits_exactly_on_the_desktop_builders():
+    probe = {"desktop_spec": {"use_lines": ["media-video/ffmpeg opus"]}}
+    derived = set()
+    for plat in _PROBE_PLATFORMS:
+        base = _DESKTOP_BASELINES.get(plat, _BASELINES[plat])
+        if _emits_on(base, probe):
+            derived.add(plat)
+    assert derived == set(PLATFORM_FIELD_SUPPORT["desktop_spec"])
+    # and never on a NODE role of a desktop-capable builder (its builder refuses the flags)
+    for base in (_BASELINES["rpi5"], _BASELINES["jetson"],
+                 dict(mode="mesh", role="backend", platform="x86")):
+        assert not _emits_on(base, probe), base
 
 
 @pytest.mark.parametrize("field", sorted(_FIELD_PROBE))
@@ -2339,12 +2505,12 @@ def test_enter_mesh_defaults_adds_exactly_encrypt_root_to_the_mesh_x86_golden():
     ISO, and with no --luks-pass the installer PROMPTS for a passphrase at install
     time. That is a real change to what a mesh build produces, made deliberately.
     """
-    # *ALL_TAIL as well as *X86_TAIL: ask 13 added --compress/--resume to every image's
-    # argv after this baseline was first written, so pinning only X86_TAIL made the
+    # *ALL_TAIL as well as *X86_NODE_TAIL: ask 13 added --compress/--resume to every image's
+    # argv after this baseline was first written, so pinning only the x86 tail made the
     # "baseline itself drifted" guard fire on a correct tree.
     old_golden = ["--role", "omnibus", "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                   "--with-tailscale", "--with-sso",
-                  "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                  "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     plain = ImageConfig(mode="mesh", role="omnibus", platform="x86")
     assert plain.to_cli_args() == old_golden, "the pre-ask-12 baseline itself drifted"
 
@@ -2356,12 +2522,12 @@ def test_enter_mesh_defaults_adds_exactly_encrypt_root_to_the_mesh_x86_golden():
         "enter_mesh_defaults changed the mesh argv by more than --encrypt-root")
     assert got.count("--encrypt-root") == 1
     # ...and the flag lands where to_cli_args puts it, not appended ad hoc.
-    # Built from X86_TAIL/ALL_TAIL rather than a literal: ask 13 moved that tail
+    # Built from X86_NODE_TAIL/ALL_TAIL rather than a literal: ask 13 moved that tail
     # (--uncached -> --cached, and --compress/--resume arrived), which is exactly the
     # kind of drift a hand-written golden absorbs silently.
     expected = ["--role", "omnibus", "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                 "--with-tailscale", "--with-sso",
-                "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     expected.insert(expected.index("--snort") + 1, "--encrypt-root")
     assert got == expected
 
@@ -2395,3 +2561,14 @@ def test_strip_platform_unsupported_noop_on_x86_baseline():
     cleared = strip_platform_unsupported(cfg)
     assert cfg.theme == "dark"        # theme IS x86-supported
     assert "theme" not in cleared
+
+
+def test_local_admin_rides_the_login_password_on_every_platform():
+    # --local-admin only means something with a Login Password (it says whether that
+    # extra local account may sudo on a KEYS-provisioned image), so it is emitted
+    # exactly when a password is, on every builder.
+    for platform, base in _BASELINES.items():
+        with_pw = ImageConfig(**base, local_pass="pw", local_admin=True).to_cli_args()
+        assert "--local-admin" in with_pw, platform
+        assert "--local-admin" not in ImageConfig(**base, local_admin=True).to_cli_args(), platform
+        assert "--local-admin" not in ImageConfig(**base, local_pass="pw").to_cli_args(), platform

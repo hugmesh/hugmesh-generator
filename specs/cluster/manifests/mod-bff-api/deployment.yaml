@@ -114,10 +114,15 @@ spec:
             - { name: SSL_TRUST_STORE_TYPE, value: "PKCS12" }
             - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/stores/" }
             # OAuth2 resource server: validate the cluster Casdoor JWT itself.
-            # JWKS auto-discovered from the issuer well-known; no jwk-set-uri /
-            # client secret needed (pure resource server, like federation-api).
+            # No client secret needed (pure resource server, like federation-api).
             - name: CASDOOR_ISSUER_URI
               value: "https://id.hugmesh.net"
+            # Key fetch stays IN-CLUSTER: the public issuer host need not resolve
+            # here (on kind it does not: hugmesh-generator#693). The issuer URI above
+            # stays the `iss` claim only. Same value as the gateway chart's
+            # casdoor.jwksUri; pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
+            - name: CASDOOR_JWKS_URI
+              value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
             # ── Casdoor identity contract (must AGREE with casdoor-init) ────────
             # The Casdoor ORGANIZATION logins resolve against. casdoor-init +
             # init_data.json create org `hugmesh`; this app's application.yml still
@@ -258,6 +263,27 @@ spec:
             # test-fe-bff-route-lane-parity.sh asserts both lanes carry this pin
             # as the string "0".
             - { name: APP_BFF_EXCHANGE_CACHE_TTL_MS, value: "0" }
+            # Moderation delegate (hugmesh-admin-bff-api#110, operator answer B). admin-bff refuses
+            # a pure MOD's own token on /bff/admin/**, so the ban and domain-lock writes go instead
+            # to /bff/internal/moderation-delegate/** as mod-bff's OWN narrow machine login
+            # (app-mod-delegate -> ROLE_MOD_DELEGATE), naming the moderator in a header admin-bff
+            # verifies; admin-bff refuses any target who holds ADMIN, SUPERADMIN or MOD. SHIPS
+            # DARK: turn the flag on once the admin-bff and mod-bff images that carry #110 are
+            # deployed. The credentials are optional so the pod starts before ESO has synced the
+            # Secret; with the flag on and no secret, mod-bff refuses to start (fail closed).
+            - { name: ADMIN_BFF_MODERATION_DELEGATE_ENABLED, value: "false" }
+            - name: ADMIN_BFF_MODERATION_DELEGATE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: mod-delegate-casdoor
+                  key: clientId
+                  optional: true
+            - name: ADMIN_BFF_MODERATION_DELEGATE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: mod-delegate-casdoor
+                  key: clientSecret
+                  optional: true
           # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
           # so curl PRESENTS this pod's client cert and validates the server cert
           # against the cluster CA (--resolve maps the SAN to loopback). See
@@ -285,7 +311,7 @@ spec:
             initialDelaySeconds: 45
             periodSeconds: 15
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
+            requests: { cpu: 100m, memory: 512Mi }  # idle JVM ~420Mi: see tests/scripts/test-bff-hpa-sizing.sh
             limits:   { cpu: "1",  memory: 768Mi }
           volumeMounts:
             - { name: tmp,    mountPath: /tmp }

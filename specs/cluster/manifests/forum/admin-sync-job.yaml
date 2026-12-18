@@ -210,7 +210,7 @@ spec:
         # ESO-materialized from Vault — never committed. casdoor-app-secrets holds
         # the OAuth2 client used to read ROLE_ADMIN/ROLE_FORUM_MOD/ROLE_FORUM membership.
         - name: casdoor
-          secret: { secretName: casdoor-app-secrets }
+          secret: { secretName: role-sync-casdoor }
 ---
 # 5-min CronJob — the de-provisioning safety net (self-heals missed events,
 # enforces the ROLE_ADMIN invariant, removes stale memberships idempotently).
@@ -261,4 +261,4 @@ spec:
             - name: script
               configMap: { name: forum-admin-sync-script, defaultMode: 0555 }
             - name: casdoor
-              secret: { secretName: casdoor-app-secrets }
+              secret: { secretName: role-sync-casdoor }

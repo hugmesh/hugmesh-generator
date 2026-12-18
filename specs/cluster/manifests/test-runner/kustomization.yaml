@@ -9,7 +9,12 @@ resources:
   - namespace-rbac.yaml   # SA + read-mostly ClusterRole + Job create/delete Role
   - pvc.yaml              # test-reports PVC (lean/ + heavy/ run artifacts)
   - orchestrator.yaml     # orchestrator ConfigMap + the trigger Deployment
-  - akkoma-peer.yaml      # TEST-ONLY 2nd federating peer (the non-federation proof's external observer, specs 19-22)
+  # TEST-ONLY 2nd federating peer (the non-federation proof's external observer, specs
+  # 19-22). It runs the published ghcr.io/hugmesh/hugmesh-akkoma at the same digest as the
+  # cluster's Akkoma. This bundle is synced from git on every ENV=test mesh whatever the
+  # akkoma selection, so the peer runs there even when akkoma is not selected.
+  # tests/scripts/test-akkoma-image-pin.sh refuses this line while the digest is a placeholder.
+  - akkoma-peer.yaml
 
 # The lean/heavy Job TEMPLATES are mounted into the orchestrator as the
 # test-job-lean / test-job-heavy ConfigMaps (projected volume in orchestrator.yaml)

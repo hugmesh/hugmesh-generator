@@ -39,6 +39,7 @@ from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from .. import choice_nav
 from ..qt import Qt, QtWidgets
 from ..styles import WARN
+from ...core.platform_info import DOCKER_DOWN, DOCKER_TIMEOUT
 from ._scroll import scrollable
 
 #: The README's getting-started section ("Quick start"), linked from the explainer.
@@ -79,6 +80,19 @@ class WelcomePage(QtWidgets.QWizardPage):
             "Welcome. Start building, or review what you've built before.")
         # the cards + two paragraphs can outgrow a small window: scroll, never clip
         lay = scrollable(self)
+
+        # REDO lands here (StudioWizard.load_session restart()s to this page), and a
+        # record that blanked plaintext secrets says so HERE, inline, at the top
+        # (sessions_widget.redo_secrets_note). A modal popped after the wizard had
+        # already moved used to say it instead (GUI-26). Hidden until a Redo sets it;
+        # every restart clears it (initializePage).
+        self.landing_note = QtWidgets.QLabel("")
+        self.landing_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.landing_note.setWordWrap(True)
+        # bold WARN, as this page's other warnings are drawn (_intro_html)
+        self.landing_note.setStyleSheet(f"color: {WARN}; font-weight: bold;")
+        self.landing_note.setVisible(False)
+        lay.addWidget(self.landing_note)
 
         # the hugmesh explainer, with the README getting-started guide one click away
         self.explainer = QtWidgets.QLabel(self._explainer_html())
@@ -150,14 +164,23 @@ class WelcomePage(QtWidgets.QWizardPage):
         up-front and how to fix it."""
         host = self.wiz.host
         if host.default_backend == "none":
+            # Native Windows with docker.exe present but the engine stopped or slow to
+            # answer: "Install Docker Desktop" was told to a user whose Docker Desktop
+            # was installed (and running, but busy). docker_remedy() says which.
+            win_engine = host.os == "windows" and host.docker_state in (DOCKER_DOWN,
+                                                                        DOCKER_TIMEOUT)
             return (
                 "This studio assembles and runs a HugMesh image build.<br><br>"
-                f'<b style="color:{WARN}">This machine can\'t build images yet.</b> '
+                + (f'<b style="color:{WARN}">This Studio can\'t build images until '
+                   f'Docker answers.</b> ' if win_engine else
+                   f'<b style="color:{WARN}">This machine can\'t build images yet.</b> ')
                 # Under WSL the generic "install Docker Desktop" line is not the fix —
                 # Docker Desktop is typically already installed and running on the
                 # Windows side, and simply not shared with THIS distro. docker_remedy()
                 # names that checkbox; without it the operator reinstalls a working app.
-                + (_as_html(host.docker_remedy()) if host.is_wsl else
+                # The Flatpak likewise: its remedy says whether the host bridge or the
+                # host's Docker is missing (never "run on Gentoo" to a Gentoo host).
+                + (_as_html(host.docker_remedy()) if host.is_wsl or win_engine or host.in_flatpak else
                    "Install Docker Desktop on Windows or macOS (and start it), or run "
                    "Studio on a Gentoo host to build natively.")
                 + " You can still configure and "
@@ -168,8 +191,11 @@ class WelcomePage(QtWidgets.QWizardPage):
             "This studio assembles and runs a HugMesh image build.<br><br>"
             f"Build backend: <b>{host.default_backend}</b> ({host.summary()})<br><br>"
             f"{self._slow_fs_html()}"
-            "On Gentoo it builds natively; everywhere else (including Windows) it drives "
-            "the dockerized build.")
+            + ("Installed as a Flatpak it drives this computer's Docker; a native "
+               "Gentoo build needs the Studio run from a hugmesh-generator checkout."
+               if host.in_flatpak else
+               "On Gentoo it builds natively; everywhere else (including Windows) it "
+               "drives the dockerized build."))
 
     def _slow_fs_html(self) -> str:
         """The /mnt/c trap, on the FIRST screen — or "" when the repo is on a local disk.
@@ -184,6 +210,26 @@ class WelcomePage(QtWidgets.QWizardPage):
         if not warning:
             return ""
         return (f'<b style="color:{WARN}">{_as_html(warning)}</b><br><br>')
+
+    # ── the landing note (Redo) ──────────────────────────────────────────────────
+    def initializePage(self):
+        # QWizard.restart() re-initialises the start page, and every restart that is
+        # not a Redo (Load config, a reset, a Redo of a record that kept everything)
+        # must not carry an earlier Redo's note forward.
+        super().initializePage()
+        self.show_landing_note("")
+
+    def show_landing_note(self, text: str) -> None:
+        """Show ``text`` at the top of this page, or hide the note for "".
+
+        A note is shown from the top of the page: Redo has just sent the operator
+        here, and in a short window this page still holds the scroll offset it was
+        left at (the Review card sits below the fold there), which cut the note's
+        first line off."""
+        self.landing_note.setText(text)
+        self.landing_note.setVisible(bool(text))
+        if text:
+            self._content_scroll.verticalScrollBar().setValue(0)
 
     # ── selection / flow ─────────────────────────────────────────────────────────
     def _selected_choice(self):

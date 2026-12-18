@@ -26,8 +26,7 @@
 #     rendered ssh[] under headscale default-deny SSH semantics. [REAL-LAYER-A]
 #   * NEEDS-LIVE-MESH (called out per scenario, never hidden): the live kill of an
 #     ALREADY-ESTABLISHED session, that a booted sshd with AuthorizedKeysFile none
-#     ignores any stale baked key, that a LIVE headscale REJECTS a forged
-#     --advertise-tags (forced tag wins), genuine :22 unreachability, and that
+#     ignores any stale baked key, genuine :22 unreachability, and that
 #     MOD/USER keys are refused at a real :22. These are MODELED here against
 #     constructed device/license/export/node state. [MODEL]
 
@@ -116,10 +115,13 @@ Feature: The device-license registry compiles to a default-deny ALLOW+DENY SSH b
 
   # ── LAYER A: headscale SSH ACL rendered from the same signed export ──
 
-  Scenario: A licensed admin reaches their own licensed node on :22 (ALLOW) [REAL-LAYER-A]
+  Scenario: A licensed admin's node gets its edge, but not from a member source [REAL-LAYER-A]
     Given node-a (fpA) appears in the export with a DEVICE-LICENSE for "alice"
     When the policy is rendered
-    Then there is an ssh accept whose dst is the server-forced tag:dev_<hash(fpA)>
+    Then there is an ssh accept whose dst is the server-forced tag:dev_<hash(fpA)> and whose src is tag:superadmin
+    And no member source (tag:hugmesh) reaches node-a:22 over Tailscale SSH
+    # Tailscale SSH answers :22 itself, so Layer B's sshd is not on that path; until
+    # per-operator identities land, an admin's licensed SSH is Layer B's (sshd)
 
   Scenario: The same admin cannot reach a superadmin/core node on :22 (DENY) [REAL-LAYER-A]
     Given core-1 is SUPERADMIN-owned and ABSENT from the export
@@ -143,9 +145,11 @@ Feature: The device-license registry compiles to a default-deny ALLOW+DENY SSH b
     # cross-mesh reach requires being force-tagged tag:superadmin on THAT mesh's control node
 
   Scenario: Server-forced destination tags are not self-applyable (forged-tag DENY) [REAL-LAYER-A]
-    Then tag:dev_* and tag:superadmin are listed in tagOwners as owned by the control "hugmesh" user only
+    Then tag:dev_* and tag:superadmin are listed in tagOwners with an EMPTY owner list
     And no preauth key lets a node self-advertise them
-    # the live REJECTION of a forged --advertise-tags (forced tag WINS) is [MODEL: needs a live headscale]
+    # the live REJECTION of a forged --advertise-tags is proven by
+    # test-headscale-security-tag-live.sh (a forced tag does NOT cancel a different
+    # advertised one; only the empty owner list refuses it)
 
   # ── MOD / USER ──
 

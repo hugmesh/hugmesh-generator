@@ -55,9 +55,32 @@ ensure OTP_SECRET        openssl rand -hex 64
 ensure DB_HOST           lit mastodon-db
 ensure DB_USER           lit mastodon
 ensure DB_NAME           lit mastodon
-ensure DB_PASS           lit mastodon
+# NO DB_PASS here (hugmesh-generator#857): compose.real.yaml sets it on every
+# mastodon service from MASTODON_DB_PASSWORD (tests/stack/gen-stack-db-env.sh), and
+# `environment:` beats this env_file, so a DB_PASS an older run left in the file
+# is ignored rather than trusted.
 ensure REDIS_HOST        lit mastodon-redis
 ensure ALTERNATE_DOMAINS lit mastodon-web:3000
+
+# A deployment reached by a PUBLIC host name (a tunnel, a reverse proxy) needs that name in ALTERNATE_DOMAINS too:
+# the front door hands Mastodon the client's own Host, and HostAuthorization answers an empty 403 to any name it
+# does not list, so a native client (Tusky, Ivory) got 403 on /api/v1/instance, /api/v1/apps and /oauth/*.
+# LOCAL_DOMAIN stays as it is (it is the federation identity, not the door). Comma-separated, idempotent:
+#   MASTODON_EXTRA_ALTERNATE_DOMAINS=social.example.org bash tests/stack/gen-mastodon-env.sh
+if [ -n "${MASTODON_EXTRA_ALTERNATE_DOMAINS:-}" ]; then
+  cur="$(grep -E '^ALTERNATE_DOMAINS=' "${ENV_FILE}" | tail -1 | cut -d= -f2-)"
+  want="${cur}"
+  IFS=',' read -ra _extra <<< "${MASTODON_EXTRA_ALTERNATE_DOMAINS}"
+  for d in "${_extra[@]}"; do
+    d="${d//[[:space:]]/}"
+    [ -z "${d}" ] && continue
+    case ",${want}," in *",${d},"*) ;; *) want="${want:+${want},}${d}" ;; esac
+  done
+  if [ "${want}" != "${cur}" ]; then
+    sed -i "s|^ALTERNATE_DOMAINS=.*|ALTERNATE_DOMAINS=${want}|" "${ENV_FILE}"
+    echo "  + ALTERNATE_DOMAINS (public host added)"
+  fi
+fi
 ensure ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY        openssl rand -hex 32
 ensure ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY  openssl rand -hex 32
 ensure ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT openssl rand -hex 32

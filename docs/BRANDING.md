@@ -10,9 +10,8 @@ a tenant copy, this file is re-filed as `docs/BRANDING-<org-slug>.md`, so each o
 copy carries a distinctly named branding doc. It is a deliberately safe, non-contract
 file. The rename engine (scripts/tooling/render-recipe.js) refuses to rename the
 contract set outright: `hugmesh-deploy.yaml`, `.hugmesh-provenance.json`,
-`.hugmesh-mesh-admitted`, their marker siblings, and the LEGACY_COMPAT pre-rebrand
-spellings of all three, which are still live on adopter repos' and other meshes'
-disks (see `specs/cluster/catalog/adopters.yaml`).
+`.hugmesh-mesh-admitted` and their marker siblings. Every adopter in
+`specs/cluster/catalog/adopters.yaml` ships the one live descriptor spelling.
 
 ## Rebranded in a tenant copy (the whole list)
 
@@ -36,12 +35,10 @@ disks (see `specs/cluster/catalog/adopters.yaml`).
   and the escaped-dot jsonpath spelling, and the API group in every spelling.
   `<sub>.hugmesh.net` as a host is not frozen; it rebrands to
   `<sub>.<CLUSTER_DOMAIN>`.
-* The retired pre-rebrand spellings of those constants. They are banned, not merely
-  unfrozen: `scripts/tooling/tokens.json` `retired_protocol_constants` names them,
-  and `token-classifier.isFrozen()` refuses them at emit exactly like the live ones,
-  so the templating path cannot bring a dead protocol token back. That block and the
-  drift guards are the only places in the tree licensed to spell them out. A ban rule
-  has to name what it bans.
+* The retired pre-rebrand spellings of those constants are gone from the tree
+  entirely. The pre-rebrand brand may not appear anywhere in a hugmesh repository,
+  and `studio/tests/test_org_export_neutrality.py` fails if it comes back in any
+  tracked file. The guard spells the token from parts, so it never names it whole.
 * `Makefile`, `tests/stack/compose.local.yaml` and the rest of the local-stack
   machinery. A tenant copy must keep `make stack-up` (building the local mesh)
   working byte for byte.

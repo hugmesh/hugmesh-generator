@@ -27,7 +27,10 @@ from __future__ import annotations
 
 import getpass
 import json
+import ntpath
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -41,9 +44,14 @@ from . import proc_text
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
-from .build_driver import BuildDriver
+from .build_driver import (BuildDriver, disk_space_refusal, disk_space_warning,
+                           dispatch_space_refusal)
+from . import domain_ca_keys
+from . import golive_tokens
+from . import mesh_control, pki_lan
 from . import roles
-from .config import DOMAIN_IDP_SUPERDOMAIN, ImageConfig, User, image_class
+from .config import (ImageConfig, User, brand_header_fields, image_class,
+                     manifest_domain_rows)
 from .platform_info import HostInfo, detect
 from .worklist import WorklistConfig, WorklistEntry
 
@@ -99,6 +107,24 @@ def keys_dir(out_dir: str, entry_id: str) -> str:
     return os.path.join(out_dir, f"keys-{entry_id}")
 
 
+def node_key_profiles(worklist) -> list[str] | None:
+    """The KEYS profile of every NODE image in ``worklist`` (the images the keys step
+    runs for), or None when there is no worklist yet. An entry with no declared
+    profile is skipped here; the keys step itself fails it loudly."""
+    if worklist is None:
+        return None
+    base = worklist.base
+    out = []
+    for e in worklist.entries:
+        if image_class(base.mode, e.role) != "node":
+            continue
+        try:
+            out.append(key_profile(e.role, e.platform))
+        except roles.RoleVocabularyError:
+            continue
+    return out
+
+
 def key_profile(role: str, platform: str = "") -> str:
     """The gen-provision-keys.sh ``--role`` profile for a Studio/builder role id.
 
@@ -128,8 +154,12 @@ class WorklistDriver:
     def __init__(self, generator_dir: str, worklist: WorklistConfig,
                  host: HostInfo | None = None, backend: str | None = None,
                  generate_keys: bool = True, graphical: bool = False,
-                 workdir: str | None = None):
+                 workdir: str | None = None,
+                 ca_store: "domain_ca_keys.DomainCAStore | None" = None):
         self.generator_dir = os.path.abspath(generator_dir)
+        # The Domain CA keys step's in-memory store (None = the process store). An
+        # empty store adds nothing to any gen-provision-keys.sh call.
+        self.ca_store = ca_store
         self.worklist = worklist
         self.host = host or detect()
         self.backend = backend or self.host.default_backend
@@ -208,12 +238,64 @@ class WorklistDriver:
         """Aggregate preflight problems (empty = OK) — the BLOCKING channel: this is
         what the Review page's problems pane renders and isComplete() keys on, and
         what ProgressPage refuses dispatch over."""
-        problems = self._output_dir_problems()
+        problems = self._output_dir_problems() + self._disk_space_problems()
+        # A mesh's KEYS sticks need the pki node's fixed LAN address (core/pki_lan.py):
+        # without it every worker dials a public URL that cannot answer before go-live.
+        # Blocking here, where the Review page and the dispatch refuse, and only when
+        # this run makes sticks.
+        if self.generate_keys and self._is_mesh():
+            pki_problem = pki_lan.problem(self.worklist.base)
+            if pki_problem:
+                problems.append(pki_problem)
+            problems += mesh_control.problems(self.worklist)
+            # The keys step mints the control onion where it runs: on this computer
+            # (needs tor here), or, on Windows, in the builder image, which has none.
+            # Refused here, before any image is built, not at the first keys step.
+            if (mesh_control.is_tor(self.worklist.base)
+                    and getattr(self.worklist.base, "mesh_control_onion_mint", False)):
+                mint = mesh_control.mint_problem(self._output_dir())
+                if mint:
+                    problems.append(mint)
+        # "Go live when ready" API keys (#1201) ride the KEYS sticks only: a provider
+        # that needs one must have it entered, and this run must make sticks.
+        base = self.worklist.base
+        needy = [n for n, p in base.go_live_domains() if golive_tokens.needs_token(p)]
+        if needy and not self.generate_keys:
+            problems.append(
+                f"{', '.join(needy)} go live when ready through a provider that needs an "
+                "API key, which reaches the node only on its KEYS stick: turn KEYS "
+                "generation on for this run")
+        elif needy:
+            problems += golive_tokens.missing_problems(base)
         per_entry = [(entry.id, BuildDriver(self.generator_dir, self.host,
                         graphical=self.graphical, workdir=self.workdir)
                       .preflight(cfg, self.backend))
                      for entry, cfg in self.materialize()]
         return problems + self._aggregate_per_entry(per_entry)
+
+    def _build_tree(self, entry: WorklistEntry) -> str:
+        """This image's ``wl-<id>`` dir under the work dir. On a RESTART into the same
+        session it holds the build system the earlier run left, and the free-space
+        check counts what that holds (build_driver.image_space)."""
+        return os.path.join(self._output_dir(), entry.build_subdir)
+
+    def _disk_space_problems(self) -> list[str]:
+        """Can the output filesystem take the NEXT image? (empty = yes)
+
+        Only the first entry blocks the session: a later one that will not fit is
+        refused by run_all()'s re-check when its turn comes, and an ARM image after it
+        may still fit. preflight_warnings() says up front when the whole list will not.
+
+        This runs on the GUI thread at dispatch, so it never measures a build tree an
+        earlier run left: it takes one as finished and refuses only what would not fit
+        even then. run_all() measures before it starts the image."""
+        materialized = self.materialize()
+        if not materialized:
+            return []
+        entry, cfg = materialized[0]
+        why = disk_space_refusal(cfg, self._output_dir(),
+                                 build_tree=self._build_tree(entry))
+        return [why] if why else []
 
     def _output_dir_problems(self) -> list[str]:
         """Can this run actually WRITE where it is about to write? (empty = yes)
@@ -245,10 +327,19 @@ class WorklistDriver:
             owner = pwd.getpwuid(os.stat(probe).st_uid).pw_name if pwd else str(os.stat(probe).st_uid)
         except (KeyError, OSError):
             owner = str(os.stat(probe).st_uid)
+        # The remedy prunes any directory named `sysroot`: a build system that a
+        # person chowns to themselves produces, on the next --resume, an image
+        # whose every directory is theirs and whose sshd and tor refuse to start
+        # (hugmesh-generator#659). Same shape as the Makefile's chown-artifacts.
+        user = getpass.getuser()
+        # Quoted: a path with a space in it would otherwise be two arguments to find.
         return [f"Output directory is not writable: {probe} is owned by '{owner}' and "
-                f"this Studio runs as '{getpass.getuser()}'. A native (sudo) build "
+                f"this Studio runs as '{user}'. A native (sudo) build "
                 f"leaves root-owned dirs behind; fix with: "
-                f"sudo chown -R {getpass.getuser()} {probe}"]
+                f"sudo find {shlex.quote(probe)} -type d -name sysroot -prune -o -exec chown -h {shlex.quote(user)} {{}} + "
+                f"(not 'chown -R' over the whole directory: the build system "
+                f"snap-build-*/sysroot under it must stay root's, or a later "
+                f"--resume builds a broken image)"]
 
     def preflight_warnings(self) -> list[str]:
         """Aggregate ADVISORY warnings (see BuildDriver.preflight_warnings) — the
@@ -259,7 +350,11 @@ class WorklistDriver:
                         graphical=self.graphical, workdir=self.workdir)
                       .preflight_warnings(cfg, self.backend))
                      for entry, cfg in self.materialize()]
-        return self._aggregate_per_entry(per_entry)
+        materialized = self.materialize()
+        space = disk_space_warning(
+            [cfg for _entry, cfg in materialized], self._output_dir(),
+            build_trees=[self._build_tree(entry) for entry, _cfg in materialized])
+        return self._aggregate_per_entry(per_entry) + ([space] if space else [])
 
     # ---- mesh manifest v2 (design 2.6) ------------------------------------
     def manifest_v2(self) -> dict:
@@ -274,18 +369,17 @@ class WorklistDriver:
                   for entry, cfg in self.materialize()]
         return {
             "format": 2,
-            "brand": base.brand, "brand_title": base.brand_title, "org": base.org,
-            "cluster_domain": base.cluster_domain,
-            "superdomain": base.effective_superdomain(),
-            # per-domain idp (issue #47) is OMIT-WHEN-DEFAULT, exactly like the v1
-            # shim (config.mesh_manifest): absent == superdomain for every consumer,
-            # so a superdomain-only envelope keeps its pre-#47 bytes.
-            "domains": [{"name": d.name, "title": d.title,
-                         "optional_services": list(d.optional_services),
-                         "images": list(d.images),
-                         **({"idp": d.idp}
-                            if d.idp != DOMAIN_IDP_SUPERDOMAIN else {})}
-                        for d in base.domains],
+            # The header and the rows come from the SAME two functions the v1 shim
+            # (config.mesh_manifest) calls (#654, D5): the header is a projection of
+            # the record's superbrand block, and the rows carry every Domain field by
+            # the field list — idp OMIT-WHEN-DEFAULT (#47), tor/look/ways/issuer_port/github_org
+            # OMIT-WHEN-EMPTY — so the two emitters cannot disagree and a field added
+            # to Domain reaches this envelope without a change here. (Until #654 this
+            # spelled its own four-key row and would have dropped any new field.)
+            **brand_header_fields(base.brand, base.brand_title, base.org,
+                                  base.cluster_domain, base.effective_superdomain(),
+                                  base.login_style, base.login_decor),
+            "domains": manifest_domain_rows(base.domains),
             # per-user `roles` (issue #228) is OMIT-WHEN-SINGLE too (User.to_dict), so
             # v2 and the v1 shim emit the same user rows byte for byte.
             "users": [u.to_dict() for u in self.manifest_users()],
@@ -294,6 +388,17 @@ class WorklistDriver:
             # as the v1 shim (config.mesh_manifest) emits it.
             **({"cluster_domain_services": list(base.cluster_domain_services)}
                if base.cluster_domain_services else {}),
+            # the own domain's export org: OMIT-WHEN-EMPTY, exactly as the v1 shim.
+            **({"cluster_domain_github_org": base.cluster_domain_github_org.strip()}
+               if (getattr(base, "cluster_domain_github_org", "") or "").strip() else {}),
+            # the own domain's sign-in methods (#1107): OMIT-WHEN-EMPTY, as the v1 shim.
+            **({"cluster_domain_signin_methods":
+                list(base.cluster_domain_signin_methods)}
+               if getattr(base, "cluster_domain_signin_methods", None) else {}),
+            # the own domain's "go live when ready" provider (#1201): OMIT-WHEN-EMPTY,
+            # as the v1 shim.
+            **({"cluster_domain_go_live": base.cluster_domain_go_live}
+               if getattr(base, "cluster_domain_go_live", "") else {}),
         }
 
     def manifest_users(self) -> list[User]:
@@ -350,22 +455,49 @@ class WorklistDriver:
             if on_entry_start:
                 on_entry_start(i)
 
-            driver = BuildDriver(self.generator_dir, self.host, graphical=self.graphical,
-                                 workdir=self.workdir)
-            with self._lock:
-                self._drivers[i] = driver
-            try:
-                code = driver.run(cfg, self.backend,
-                                  on_line=(lambda ln, i=i: on_line(i, ln)) if on_line else None)
-            except Exception as e:  # noqa: BLE001 - one image's raise must not strand the run
-                # #374: ElevationRefused (HUGMESH_STUDIO_NO_ELEVATION / pytest) or an
-                # OSError from Popen. Left to propagate, this entry stayed RUNNING and
-                # registered, on_entry_done never fired, and the session was recorded
-                # 'stopped' (the operator-Stop state). Fail THIS image and keep going —
-                # the same tolerate-failures contract as a non-zero exit.
+            # Re-check free space before EVERY image (defect L4). Earlier images' build
+            # trees and products stay in the session dir, so the disk that held image 1
+            # may not hold image 5. A refused image is never dispatched: it takes the
+            # normal FAILED path below, and its "!!" line is what the session record's
+            # error tail keeps, instead of an ENOSPC crash an hour into the build.
+            #
+            # On a RESTART the image's build tree from the earlier run is still in the
+            # session dir, and what it holds is not needed again. This is the build
+            # thread, so that tree is measured here when the answer depends on it (it
+            # can take minutes, hence the line before it and the Stop check during it).
+            refusal = dispatch_space_refusal(
+                cfg, self._output_dir(), build_tree=self._build_tree(entry),
+                should_stop=lambda i=i: self._stop_requested(i),
+                on_measure=(lambda tree, i=i: on_line(
+                    i, f"== free disk space: measuring the build tree an earlier run "
+                       f"left at {tree} (up to a few minutes on a slow disk) ..."))
+                if on_line else None)
+            if refusal is None or self._stop_requested(i):
+                # Stopped before anything was dispatched (most likely while the tree
+                # was being measured). There is no driver to cancel and no verdict to
+                # report: the row settles STOPPED below, with no exit code.
+                code = None
+            elif refusal:
                 if on_line:
-                    on_line(i, f"!! {e}")
+                    on_line(i, f"!! {entry.id} not started: {refusal}")
                 code = 1
+            else:
+                driver = BuildDriver(self.generator_dir, self.host,
+                                     graphical=self.graphical, workdir=self.workdir)
+                with self._lock:
+                    self._drivers[i] = driver
+                try:
+                    code = driver.run(cfg, self.backend,
+                                      on_line=(lambda ln, i=i: on_line(i, ln)) if on_line else None)
+                except Exception as e:  # noqa: BLE001 - one image's raise must not strand the run
+                    # #374: ElevationRefused (HUGMESH_STUDIO_NO_ELEVATION / pytest) or an
+                    # OSError from Popen. Left to propagate, this entry stayed RUNNING and
+                    # registered, on_entry_done never fired, and the session was recorded
+                    # 'stopped' (the operator-Stop state). Fail THIS image and keep going —
+                    # the same tolerate-failures contract as a non-zero exit.
+                    if on_line:
+                        on_line(i, f"!! {e}")
+                    code = 1
             with self._lock:
                 self._drivers.pop(i, None)
                 cancelled = i in self._cancelled or self._cancel_all.is_set()
@@ -385,11 +517,147 @@ class WorklistDriver:
             if on_entry_done:
                 on_entry_done(i, code)
 
+        if self.generate_keys and self._is_mesh():
+            self._hand_mesh_ca_on(on_line)
+        # The control onion's secret key leaves this computer on the pki stick only: it
+        # is removed here once a stick this run made holds an identical copy (a failed or
+        # stopped pki keys step keeps it, for the re-run). The address stays.
+        if self.generate_keys and self._is_mesh():
+            mesh_control.forget_secret(
+                self.worklist.base, self._output_dir(),
+                [r.keys_path for r in self.results if r.keys_ok and r.keys_path])
         return self.summary_exit_code()
+
+    def _hand_mesh_ca_on(self, on_line: Callable[[int, str], None] | None) -> None:
+        """Give every generated keys folder without one the pki stick's mesh CA CERTIFICATE.
+
+        The pki node's headscale serves HTTPS with a certificate from the mesh CA its
+        stick carries, and a node trusts it only through its own stick's ``certs/*.crt``
+        (docs/HEADSCALE-DERP.md). With the Domain CA keys step every stick already gets
+        ``--ca-cert``; without it the pki stick makes its own CA and the other sticks get
+        none, so they could not log in. Mirrors scripts/build-all-roles.sh. The
+        certificate only: a file that holds a private key is never copied."""
+        done = [(i, r.keys_path) for i, r in enumerate(self.results) if r.keys_ok and r.keys_path]
+        sources = [os.path.join(p, "certs", "cluster-ca.crt") for _, p in done
+                   if os.path.isfile(os.path.join(p, "certs", "cluster-ca.key"))
+                   and os.path.isfile(os.path.join(p, "certs", "cluster-ca.crt"))]
+        if not sources:
+            return
+        try:
+            with open(sources[0], "rb") as f:
+                data = f.read()
+        except OSError:
+            return
+        if b"PRIVATE KEY" in data or b"-----BEGIN CERTIFICATE-----" not in data:
+            return
+        for i, p in done:
+            certs = os.path.join(p, "certs")
+            if (os.path.isfile(os.path.join(certs, "cluster-ca.key"))
+                    or os.path.isfile(os.path.join(certs, "cluster-ca.crt"))):
+                continue
+            try:
+                os.makedirs(certs, exist_ok=True)
+                with open(os.path.join(certs, "cluster-ca.crt"), "wb") as f:
+                    f.write(data)
+            except OSError as e:
+                if on_line:
+                    on_line(i, f"!! could not copy the mesh CA into {certs}: {e} — this node "
+                               "cannot verify the mesh's headscale")
+                continue
+            if on_line:
+                on_line(i, f"mesh CA: certs/cluster-ca.crt from {os.path.dirname(os.path.dirname(sources[0]))} "
+                           "(this node trusts the mesh's headscale)")
+        others = [s for s in sources[1:] if open(s, "rb").read() != data]
+        if others and on_line:
+            on_line(done[0][0], "!! another pki stick has its OWN mesh CA ("
+                    + ", ".join(others) + "); nodes provisioned from it and from the other "
+                    "sticks do not trust each other's headscale")
+
+    def _genkeys_command(self, script: str, brand: str, args: list[str],
+                         osname: str | None = None,
+                         ca_dir: str | None = None) -> list[str]:
+        """argv for ``gen-provision-keys.sh <args>`` (``args`` carries ``--out DIR``).
+
+        On native Windows the script cannot be executed directly (WinError 193: it is
+        bash), so every mesh build there ended FAILED at its keys step. With the docker
+        backend it runs in the builder image instead, which is where the image build
+        already runs the same script and which carries its tools (jq, openssl,
+        ssh-keygen, python3, and keytool for the pki keystores); only the ``--out``
+        value changes, to the mounted folder.
+        ``osname`` is ``os.name`` unless a test passes another."""
+        if (osname or os.name) != "nt" or self.backend != "docker":
+            return [script, *args]
+        args = list(args)
+        i = args.index("--out") + 1
+        # ntpath, not os.path: this branch only runs for native Windows, and a test on
+        # Linux must split a C:\ path the way Windows does.
+        parent, name = ntpath.split(ntpath.abspath(args[i]))
+        args[i] = f"/keys/{name}"
+        mounts = ["-v", f"{self.generator_dir}:/src", "-v", f"{parent}:/keys"]
+        if ca_dir:
+            # The Domain CA keys material (a private temp dir) is mounted READ-ONLY
+            # at /ca and every path into it is rewritten; nothing else of it moves.
+            mounts += ["-v", f"{ca_dir}:/ca:ro"]
+            args = [self._ca_arg_in_container(a, ca_dir) for a in args]
+        if "--mesh-control-onion-dir" in args:
+            # The control onion dir is a HOST path too: passed raw, the script made a
+            # directory named after the Windows path inside the generator checkout
+            # (/src), and the onion key would have been written there. It is mounted
+            # at its own path; the Studio removes its secret key from the host folder.
+            j = args.index("--mesh-control-onion-dir") + 1
+            mounts += ["-v", f"{ntpath.abspath(args[j])}:{mesh_control.CONTAINER_ONION_DIR}"]
+            args[j] = mesh_control.CONTAINER_ONION_DIR
+        return ["docker", "run", "--rm", "--init", *mounts,
+                "-e", f"BRAND={brand}", "-w", "/src", self.host.builder_image,
+                "bash", "./" + GENKEYS_SCRIPT.replace(os.sep, "/"), *args]
+
+    @staticmethod
+    def _ca_arg_in_container(arg: str, ca_dir: str) -> str:
+        """A host path into the CA temp dir -> its /ca path (also NAME=PATH)."""
+        name, sep, value = arg.partition("=")
+        target = value if sep else arg
+        prefix = ca_dir.rstrip("\\/")
+        if not (target == prefix or target.startswith(prefix + "\\")
+                or target.startswith(prefix + "/")):
+            return arg
+        mapped = "/ca/" + ntpath.basename(target.replace("/", "\\"))
+        return f"{name}={mapped}" if sep else mapped
+
+    def _genkeys_line(self, line: str, out: str, osname: str | None = None) -> str:
+        """One line of ``gen-provision-keys.sh`` output as the operator should read it.
+
+        In the builder container (:meth:`_genkeys_command`) the script only knows the
+        mounted ``/keys/<name>``, and its closing "Next:" advice is a Linux ``sudo
+        ./scripts/make-keys-usb.sh /dev/sdX ...``: the log on Windows named a folder
+        that exists only in the container and a command that cannot run there. The
+        container path becomes the real folder (``out``), and the make-keys-usb step
+        becomes what to do on Windows. Elsewhere the script ran on the host with the
+        host path, so its lines are already true and pass unchanged."""
+        if (osname or os.name) != "nt" or self.backend != "docker":
+            return line
+        host = ntpath.abspath(out)
+        if "make-keys-usb.sh" in line and "/dev/sd" in line:
+            step = re.match(r"\s*(?:\d+\.\s+)?", line).group(0)
+            # make-keys-usb.sh partitions and formats a block device with parted and
+            # mkfs.vfat -F 32, copies the folder, and leaves vault-seed/ off the stick;
+            # the node finds the stick by its KEYS label. FAT32 only, never exFAT:
+            # only the x86 and rpi5 kernels carry exFAT, so a jetson/frite/orangepi
+            # node would not mount it and would come up unprovisioned. Windows'
+            # Format dialog offers FAT32 only up to 32 GB, hence the size.
+            return (f"{step}Make the KEYS stick: format a USB stick of 32 GB or less "
+                    f"as FAT32 (not exFAT or NTFS, which some nodes cannot mount) "
+                    f"with the volume label KEYS and copy everything in {host} onto "
+                    f"it except its vault-seed folder (that is for Vault only, never "
+                    f"the stick). make-keys-usb.sh does this on Linux; it cannot run "
+                    f"on Windows.")
+        name = re.escape(ntpath.basename(host))
+        return re.sub(r"(?<![\w./-])/keys/" + name + r"((?:/[^\s'\"(),]*)?)",
+                      lambda m: host + m.group(1).replace("/", "\\"), line)
 
     def _generate_keys(self, i: int, entry: WorklistEntry,
                        on_line: Callable[[int, str], None] | None,
-                       on_keys: Callable[[int, str, bool], None] | None) -> None:
+                       on_keys: Callable[[int, str, bool], None] | None,
+                       osname: str | None = None) -> None:
         """Generate the per-node KEYS folder (mesh, node-class, opt-in). A failure is
         recorded (keys_ok=False) and the partial folder removed — mirroring
         build-all-roles.sh, where a half-written keys-<role> must never look like a
@@ -398,25 +666,109 @@ class WorklistDriver:
         res = self.results[i]
         res.keys_path = keys_dir_
         script = os.path.join(self.generator_dir, GENKEYS_SCRIPT)
+        base = self.worklist.base
+        ca = None
+        profile = ""
         try:
             # INSIDE the try on purpose: key_profile() now RAISES for a role with no
             # declared profile instead of guessing "host". That must fail this one
             # image's keys step (recorded, partial folder removed) — never abort the
             # rest of the worklist, and never silently mis-provision.
-            cmd = [script, "--role", key_profile(entry.role, entry.platform),
-                   "--out", keys_dir_, "--random"]
-            proc = subprocess.Popen(cmd, cwd=self.generator_dir, stdout=subprocess.PIPE,
+            #
+            # The brand and the internal root name go WITH the call (#654, D5). Until
+            # then the script was started with neither: gen-provision-keys.sh reads
+            # BRAND from the environment (default hugmesh) and derives the superdomain
+            # as <BRAND>.internal, so a worklist built for brand acme / root
+            # acme.internal wrote provision.json entries for hugmesh.internal — the
+            # one file every node reads to join the mesh. --superdomain is the
+            # script's own flag; BRAND is its env knob (and the brands/<BRAND>.conf
+            # profile selector the builders use for the same images).
+            profile = key_profile(entry.role, entry.platform)
+            # Domain CA keys: written for THIS call only and removed in the finally
+            # below. The key path reaches the pki profile only (args_for).
+            st = self.ca_store or domain_ca_keys.store()
+            moved = domain_ca_keys.rekey_own(base, st)
+            if moved:
+                # the mesh's domain was renamed onto a row holding another
+                # domain's CA: no stick is made from a store that does not follow
+                # the config (every stick fails its keys step, with the reason)
+                raise domain_ca_keys.CAImportError(moved)
+            if profile == domain_ca_keys.KEY_PROFILE:
+                # The go-live checklist gates the KEY: while it is not READY no CA
+                # key is placed, and this pki stick is not made with a throwaway CA
+                # in its place either (the stick fails, with the reason).
+                refusal = domain_ca_keys.placement_refusal(
+                    base, st, node_key_profiles(self.worklist))
+                if refusal:
+                    raise domain_ca_keys.CAImportError(refusal)
+            # Only the pki stick's call ever has the key FILE written.
+            ca = domain_ca_keys.materialize(
+                st, with_key=(profile == domain_ca_keys.KEY_PROFILE))
+            ca_args = ca.args_for(profile) if ca is not None else []
+            if ca is not None and on_line:
+                on_line(i, ("domain CA: this pki stick gets the signing key "
+                            f"({domain_ca_keys.STICK_KEY_PATH}) and the public "
+                            "certificates" if "--ca-key" in ca_args else
+                            f"domain CA: this {profile} stick gets public "
+                            "certificates only"))
+            # The pki node's LAN address (core/pki_lan.py) goes onto EVERY stick: the
+            # pki's own /etc/hosts rows and each worker's pre-go-live control dial.
+            cmd = self._genkeys_command(script, base.brand, [
+                "--role", profile,
+                "--out", keys_dir_, "--random",
+                "--superdomain", base.effective_superdomain(),
+                *pki_lan.genkeys_args(base),
+                *mesh_control.genkeys_args(base, self._output_dir()), *ca_args], osname,
+                ca_dir=ca.root if ca is not None else None)
+            env = dict(os.environ)
+            env["BRAND"] = base.brand
+            proc = subprocess.Popen(cmd, cwd=self.generator_dir, env=env,
+                                    stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, bufsize=1,
                                     **proc_text.TEXT_IO)
             assert proc.stdout is not None
+            no_keytool = False
             for line in proc.stdout:
+                no_keytool = no_keytool or line.strip() == "ERROR: need keytool"
                 if on_line:
-                    on_line(i, line.rstrip("\n"))
+                    on_line(i, self._genkeys_line(line.rstrip("\n"), keys_dir_, osname))
             code = proc.wait()
+            if code != 0 and no_keytool and cmd[:2] == ["docker", "run"] and on_line:
+                # A builder image made before Dockerfile.build carried a JDK has no
+                # keytool, which the pki node's keystores (gen-keystores.sh) need.
+                on_line(i, f"!! the builder image {self.host.builder_image} has no "
+                           f"keytool (a JDK tool the pki keystores need). Rebuild it from "
+                           f"this checkout's Dockerfile.build, which installs one: docker "
+                           f"build -f Dockerfile.build -t {self.host.builder_image} . in "
+                           f"{self.generator_dir}")
+            if code == 0 and ca is not None:
+                # After the fact: did a CA private key land anywhere it must not?
+                problems = domain_ca_keys.scan_keys_dir(keys_dir_, profile, ca.spki)
+                for p in problems:
+                    if on_line:
+                        on_line(i, f"!! domain CA placement: {p}")
+                if problems:
+                    code = 1
+            if code == 0:
+                # "Go live when ready" API keys (#1201): onto this stick only when its
+                # role can be the public edge. Names only in the log, never values.
+                for dom in golive_tokens.write_tokens(keys_dir_, base, entry.role,
+                                                      entry.platform):
+                    if on_line:
+                        on_line(i, f"go live when ready: this stick carries the API key "
+                                   f"for {dom} ({golive_tokens.STICK_DIR}/{dom}.token, "
+                                   "0600)")
+        except domain_ca_keys.CAImportError as e:
+            if on_line:
+                on_line(i, f"!! keys generation not started: domain CA: {e}")
+            code = 1
         except (OSError, roles.RoleVocabularyError) as e:
             if on_line:
                 on_line(i, f"!! keys generation could not start: {e}")
             code = 1
+        finally:
+            if ca is not None:
+                ca.cleanup()
         res.keys_ok = (code == 0)
         if not res.keys_ok:
             shutil.rmtree(keys_dir_, ignore_errors=True)  # never leave a partial folder
@@ -437,6 +789,11 @@ class WorklistDriver:
         return 0
 
     # ---- cancel ------------------------------------------------------------
+    def _stop_requested(self, i: int) -> bool:
+        """Has the operator stopped image ``i`` (or the whole run)?"""
+        with self._lock:
+            return i in self._cancelled or self._cancel_all.is_set()
+
     def cancel(self, i: int) -> None:
         """Stop image ``i``: kill it if running, or skip it if not yet started (the
         sequential loop marks it stopped). Safe to call for a finished image."""

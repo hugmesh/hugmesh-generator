@@ -14,7 +14,9 @@
 #     for the chosen image tag).
 #   - admin + OIDC(Casdoor via ueberauth_oidcc) + Mastodon->Akkoma data import are
 #     follow-ups (documented in docs/architecture).
-#   - confirm the image ref (git.akkoma.dev/AkkomaGang/akkoma OR ghcr mirror).
+#   - image: ghcr.io/hugmesh/hugmesh-akkoma, built from upstream source by
+#     images/akkoma/ (upstream publishes no image). Every Akkoma ref in this tree
+#     carries the same digest; tests/scripts/test-akkoma-image-pin.sh enforces it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,32 +25,67 @@ metadata:
 data:
   config.exs: |
     import Config
+    # tzdata's release updater tries to write /opt/akkoma/lib/tzdata-*/priv/latest_remote_poll.txt,
+    # which is read-only here (non-root, read-only root fs): it crashed and restarted every 3 s,
+    # filling the log. The bundled timezone data ships in the release; no runtime poll is needed.
+    config :tzdata, :autoupdate, :disabled
     config :pleroma, Pleroma.Web.Endpoint,
-      url: [host: "mastodon.hugmesh.net", scheme: "https", port: 443],
+      url: [host: System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net"), scheme: "https", port: 443],
       http: [ip: {0, 0, 0, 0}, port: 4000],
       secret_key_base: System.get_env("SECRET_KEY_BASE"),
       signing_salt: System.get_env("SIGNING_SALT")
     config :pleroma, :instance,
       name: "HugMesh",
-      email: "admin@hugmesh.net",
-      registrations_open: false
+      email: System.get_env("AKKOMA_ADMIN_EMAIL", "admin@hugmesh.net"),
+      # ON at the homeserver for the same reason as tuwunel: the BFF brokers create each
+      # user's account through POST /api/v1/accounts. Closed, every mint fails. The only
+      # door is akkoma-proxy, which refuses the sign-up endpoints unless the caller's
+      # client certificate is a BFF's.
+      registrations_open: true
+    # Sign-up is machine-to-machine here (the BFF brokers, behind the proxy's
+    # client-certificate gate), so the human CAPTCHA that Akkoma enables by default
+    # ("Invalid CAPTCHA (Missing parameter: captcha_solution)") can only ever refuse
+    # the broker. The protection against abuse is the proxy gate, not a CAPTCHA.
+    config :pleroma, Pleroma.Captcha, enabled: false
+    # Uploads base_url. REQUIRED: without it `pleroma start` raises "No base_url
+    # set for uploads" (Pleroma.Config.DeprecationWarnings.check_uploader_base_url_set)
+    # and exits, so the pod crash-loops. images/akkoma/smoke-test.sh boots THIS
+    # ConfigMap, extracted from this file, against Postgres to keep it that way.
+    # SAME host as the endpoint, by decision (2026-11-12): the cluster has no media
+    # host. The be-gateway's mastodon-web route already sends every path on this host
+    # (so /media/**) to Akkoma, route-access gates /media/** to ROLE_MASTODON/MOD/ADMIN,
+    # and cloudflared, DNS and the cert already cover it. A media.<domain> name would
+    # today fall into cloudflared's *.<domain> vanity-profile wildcard.
+    # THE TRADE-OFF: upstream advises a separate media host, because a user upload
+    # served from the instance's own origin is an XSS risk, and logs an error-level
+    # "Your Akkoma Host and your Upload base_url's host are the same!" at boot (it
+    # only logs). Measured on the published image with this ConfigMap: an uploaded
+    # .html is served as application/octet-stream and an uploaded .svg as
+    # image/svg+xml, both with "content-security-policy: sandbox" and
+    # "x-content-type-options: nosniff". The sandbox gives the document an opaque
+    # origin, so a script in it cannot read this origin's cookies or storage. What is
+    # left is a browser or client that ignores the CSP; a separate media host would
+    # stop that too. images/akkoma/README.md, "Media host".
+    config :pleroma, Pleroma.Upload, base_url: "https://#{System.get_env("AKKOMA_HOST", "mastodon.hugmesh.net")}/media/"
     # --- DOMAIN-LOCK MRF (homeserver.domainlock.enabled) — GATED / SHIPS DARK ---
-    # The custom ForceLocalForUsers MRF (manifests/akkoma/mrf/, compiled into the
-    # custom image built from manifests/akkoma/Dockerfile) is the AUTHORITATIVE
-    # Mastodon leg of domain-lock: for any actor in the force-local set it filters
-    # outbound delivery to LOCAL inboxes only (ALL visibilities + boosts/replies/
+    # The custom ForceLocalForUsers MRF (images/akkoma/mrf/, compiled into
+    # hugmesh-akkoma by images/akkoma/Dockerfile) is the AUTHORITATIVE Mastodon leg
+    # of domain-lock: for any actor in the force-local set it filters outbound
+    # delivery to LOCAL inboxes only (ALL visibilities + boosts/replies/
     # profile-Update/Follow), not just rewriting as:Public.
     #
-    # SHIPS DARK: the MRF is NOT enabled below by default. A plain akkoma:stable
-    # (the image pinned in this file until the custom image is built + pinned) does
-    # NOT carry the module, so enabling it on the stock image would crash-loop —
-    # hence it is commented out. To turn domain-lock ON (homeserver.domainlock.enabled):
-    #   1. build + pin the custom image (manifests/akkoma/Dockerfile) in this file
-    #      and in domainlock-sync-job.yaml,
-    #   2. add the policy to the :mrf policies list and the empty default set below,
-    #   3. wire domainlock-sync-job.yaml into the akkoma kustomization so the
+    # SHIPS DARK, AND ENFORCES NOTHING: the module is compiled into the published
+    # image (Code.ensure_loaded? is true) but is not listed under :mrf policies, so
+    # Akkoma never calls it (the running policy list is upstream's defaults only).
+    # It is still a skeleton (see its header), and listing it today would still
+    # enforce nothing: the module reads config key [:mrf_force_local, :forced_actors]
+    # as a MapSet, the commented block below writes another key, and
+    # domainlock-sync-job.yaml's `pleroma_ctl config set` is not a pleroma_ctl task in
+    # 3.20.1 (it exits non-zero). images/akkoma/README.md, "The MRF". To turn
+    # domain-lock ON (homeserver.domainlock.enabled), after that is fixed:
+    #   1. add the policy to the :mrf policies list and the empty default set below,
+    #   2. wire domainlock-sync-job.yaml into the akkoma kustomization so the
     #      force-local set is materialized from ROLE_MASTODON_DOMAINLOCKED.
-    # Even once enabled, an EMPTY forced_actors set is a no-op for every actor.
     #
     # config :pleroma, :mrf,
     #   policies: [Pleroma.Web.ActivityPub.MRF.ForceLocalForUsersPolicy]
@@ -65,11 +102,14 @@ data:
       enabled: System.get_env("AKKOMA_SMTP_RELAY", "") != "",
       adapter: Swoosh.Adapters.SMTP,
       relay: System.get_env("AKKOMA_SMTP_RELAY"),
-      port: String.to_integer(System.get_env("AKKOMA_SMTP_PORT") || "587"),
+      # An EMPTY value counts as unset: the akkoma-smtp Secret exists with every key
+      # blank when no mail provider is configured, and "" is truthy in Elixir, so
+      # `"" || "587"` stayed "" and String.to_integer("") crashed the boot.
+      port: String.to_integer(case System.get_env("AKKOMA_SMTP_PORT") do p when p in [nil, ""] -> "587"; p -> p end),
       username: System.get_env("AKKOMA_SMTP_USER"),
       password: System.get_env("AKKOMA_SMTP_PASSWORD"),
       # tls: "always" => :always (STARTTLS), "if_available" or "never" honored too.
-      tls: String.to_atom(System.get_env("AKKOMA_SMTP_TLS") || "if_available"),
+      tls: String.to_atom(case System.get_env("AKKOMA_SMTP_TLS") do t when t in [nil, ""] -> "if_available"; t -> t end),
       auth: :always,
       retries: 2
     config :pleroma, :instance,
@@ -120,6 +160,22 @@ data:
     events { worker_connections 1024; }
     http {
       access_log off;
+      # Who is calling: 1 when the verified client certificate is a BFF's (a brand
+      # prefix, then user-bff-api or admin-bff-api, in the backend namespace), else 0.
+      # The gateways (fe/be) carry their own certificates and never match.
+      map $ssl_client_s_dn $hs_caller_is_bff {
+        default 0;
+        "~*CN=[a-z0-9]+-(user|admin)-bff-api\.hugmesh-backend\.svc\.cluster\.local" 1;
+      }
+      # Sign-up is the one thing only a BFF may do. The public front door routes
+      # /api/v1/** here through the gateway certificate, so without this anyone on the
+      # internet could create an account (registrations_open is true above).
+      map "$request_method:$uri:$hs_caller_is_bff" $hs_register_denied {
+        default 0;
+        "POST:/api/v1/accounts:0" 1;
+        "POST:/api/account/register:0" 1;
+        "POST:/api/v1/pleroma/accounts/register:0" 1;
+      }
       server {
         listen 4443 ssl;
         # Server identity (Vault-PKI/ESO akkoma-proxy-mtls).
@@ -132,6 +188,7 @@ data:
         ssl_protocols TLSv1.2 TLSv1.3;
         # Forward verified traffic to akkoma in the same pod (localhost:4000).
         location / {
+          if ($hs_register_denied) { return 403; }
           proxy_pass http://127.0.0.1:4000;
           proxy_set_header Host              $host;
           proxy_set_header X-Real-IP         $remote_addr;
@@ -204,15 +261,21 @@ spec:
         seLinuxOptions:
           type: container_t
           level: "s0:c30"
+        # hugmesh-akkoma runs as akkoma (1000:1000, set per container below; the
+        # nginx sidecar keeps its own user). fsGroup gives group 1000 the uploads
+        # PVC and read access to the 0440 config file.
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
       initContainers:
         - name: migrate
-          image: git.akkoma.dev/akkomagang/akkoma:stable   # ⚠️ pin a real tag
+          image: ghcr.io/hugmesh/hugmesh-akkoma:0.4.0-beta.1@sha256:ad4d894e603cac04df6381d7036c587668bd582c37548aace28d89d6392f9bbf
           command: ["/opt/akkoma/bin/pleroma_ctl", "migrate"]
           envFrom: [{ secretRef: { name: akkoma-secrets } }]
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, allowPrivilegeEscalation: false }
           volumeMounts: [{ name: config, mountPath: /etc/akkoma }]
       containers:
         - name: akkoma
-          image: git.akkoma.dev/akkomagang/akkoma:stable   # ⚠️ pin a real tag
+          image: ghcr.io/hugmesh/hugmesh-akkoma:0.4.0-beta.1@sha256:ad4d894e603cac04df6381d7036c587668bd582c37548aace28d89d6392f9bbf
           # akkoma-smtp is OPTIONAL (optional: true): when ESO has not materialized
           # it (no SMTP creds) the env stay unset, AKKOMA_SMTP_RELAY is "" and the
           # Pleroma.Mailer is disabled. When present it injects the AKKOMA_SMTP_*
@@ -220,6 +283,7 @@ spec:
           envFrom:
             - secretRef: { name: akkoma-secrets }
             - secretRef: { name: akkoma-smtp, optional: true }
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, allowPrivilegeEscalation: false }
           ports: [{ name: http, containerPort: 4000 }]
           volumeMounts:
             - { name: config,  mountPath: /etc/akkoma }
@@ -239,18 +303,25 @@ spec:
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
             periodSeconds: 15
       volumes:
+        # 0440: the release refuses a config.exs that is world-readable or
+        # group-writable (Pleroma.Config.ReleaseRuntimeProvider); a ConfigMap's
+        # default 0644 crash-loops it at boot.
         - name: config
-          configMap: { name: akkoma-config }
+          configMap: { name: akkoma-config, defaultMode: 0440 }
         - name: uploads
           persistentVolumeClaim: { claimName: akkoma-uploads }
         - name: proxy-conf
           configMap: { name: akkoma-proxy-nginx }
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
+        - name: proxy-run
+          emptyDir: {}
         - name: proxy-pki
           secret:
             secretName: akkoma-proxy-mtls

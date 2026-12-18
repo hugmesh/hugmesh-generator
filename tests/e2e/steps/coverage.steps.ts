@@ -25,7 +25,7 @@ import { SERVICES, personaSource } from './dimensions';
 import {
   expectedOutcome, serviceFunction, rosterEntry, effectiveRolesOf, roster,
   servicesWithoutFunctions, functionsWithUnknownService, gamesAdminDisagreements,
-  coverageCells, FUNCTIONS, Decision,
+  coverageCells, FUNCTIONS, Decision, OUTCOMES, NO_PATTERN,
 } from './coverage-catalogue';
 
 /** Pinned world key: the decision the previous step computed, so the pattern
@@ -36,9 +36,10 @@ const DECISION_KEY = 'coverage.decision';
 
 Then('persona {string} is {string} at the {string} function',
   async ({ world, dimensions }, handle: string, outcome: string, functionId: string) => {
-    // The emitted table may only carry the two legal outcomes. A typo'd cell
-    // must die here rather than being compared as a string nobody produces.
-    expect(['admitted', 'refused'], `'${outcome}' is not a legal outcome`).toContain(outcome);
+    // The emitted table may only carry the legal outcomes (admitted | refused |
+    // ungoverned). A typo'd cell must die here rather than being compared as a
+    // string nobody produces.
+    expect(OUTCOMES, `'${outcome}' is not a legal outcome`).toContain(outcome);
 
     // Anti-ghost-persona: the handle has to be created by a seeder that runs, or
     // the whole row is describing somebody who does not exist. This is the exact
@@ -68,7 +69,7 @@ Then('persona {string} is {string} at the {string} function',
 
 Then('the seed decides that at pattern {string}', async ({ world }, pattern: string) => {
   const d = world.get<Decision>(DECISION_KEY);
-  const actual = d.pattern ?? '(none — default deny)';
+  const actual = d.pattern ?? NO_PATTERN;
   expect(
     actual,
     `the winning url_pattern moved. ${d.why}\n`

@@ -40,6 +40,7 @@ name: hugmesh-local
 
 services:
   hugmesh-media-poisoner:
+    restart: unless-stopped
     platform: linux/amd64
     profiles: ["media-poisoner"]
     build:

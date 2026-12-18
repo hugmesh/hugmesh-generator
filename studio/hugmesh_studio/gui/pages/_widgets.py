@@ -6,7 +6,11 @@ established ``from ..wizard import _file_picker, _row`` import.
 """
 from __future__ import annotations
 
-from ..qt import Qt, QtWidgets
+import weakref
+
+from ..qt import Qt, QtCore, QtWidgets
+from ...core.device_catalog import STATUS_BADGE_TEXT
+from ..styles import muted
 
 
 class NoWheelComboBox(QtWidgets.QComboBox):
@@ -42,6 +46,13 @@ class NoWheelComboBox(QtWidgets.QComboBox):
             event.ignore()   # propagate: the scroll belongs to the view, not the value
 
 
+#: Every live Collapsible. FoldBar asks THIS, not Qt's child list: enumerating
+#: ``children()``/``findChildren()`` makes Shiboken wrap every child, and a child that is
+#: half destroyed (a finished scan thread being deleted) aborts the interpreter, which is
+#: how the CI qt shards died. Weak, so a collected section simply drops out.
+_LIVE_SECTIONS: "weakref.WeakSet" = weakref.WeakSet()
+
+
 class Collapsible(QtWidgets.QWidget):
     """A titled section whose CONTENT can be collapsed to just its header row.
 
@@ -73,6 +84,7 @@ class Collapsible(QtWidgets.QWidget):
     def __init__(self, title: str, content: QtWidgets.QWidget, expanded: bool = True,
                  parent=None):
         super().__init__(parent)
+        _LIVE_SECTIONS.add(self)
         self.content = content
         self.toggle = QtWidgets.QToolButton()
         self.toggle.setCheckable(True)
@@ -139,6 +151,136 @@ def collapsible(title: str, content: QtWidgets.QWidget, expanded: bool = True):
     return Collapsible(title, content, expanded)
 
 
+class _FollowGate(QtWidgets.QWidget):
+    """Keeps a fold header and the group box it wraps showing or hiding TOGETHER when a
+    page gates the box (``box.setVisible(False)`` for a board the operator did not pick).
+
+    Without this a gated box would vanish and leave its empty header behind. It reads the
+    box's EXPLICIT hidden flag (``isHidden``), which a page's gate sets and the fold does
+    not: folding hides the holder around the box, never the box, so a fold can never be
+    mistaken for a gate."""
+
+    def __init__(self, section, box):
+        super().__init__(section)
+        self.setVisible(False)                 # a bookkeeping object, never drawn
+        self._section, self._box = section, box
+        box.installEventFilter(self)
+        self._sync()
+
+    def _sync(self):
+        self._section.setVisible(not self._box.isHidden())
+
+    def eventFilter(self, obj, event):
+        # Never raise out of an event filter: under PyQt6 an exception in a Qt virtual
+        # aborts the process, and this object can outlive its Python state during
+        # garbage collection while the filter is still installed on the box.
+        try:
+            if obj is self._box and event.type() in (
+                    QtCore.QEvent.Type.Show, QtCore.QEvent.Type.Hide,
+                    QtCore.QEvent.Type.ShowToParent, QtCore.QEvent.Type.HideToParent):
+                self._sync()
+        except (AttributeError, RuntimeError):
+            pass
+        return False
+
+
+def fold_into(layout, box: QtWidgets.QGroupBox, expanded: bool = True) -> Collapsible:
+    """Add the group box ``box`` to ``layout`` as a section the operator can fold.
+
+    The drop-in for ``layout.addWidget(box)`` on a page that stacks many boxes: the box's
+    title becomes the fold header and the box itself, with every control in it, stays
+    exactly as the page built it, so the page keeps its references, its tab order and its
+    gating (see :class:`_FollowGate`). Folding is presentation only: the values of a
+    folded section are still read and emitted (see :class:`Collapsible`)."""
+    title = box.title()
+    holder = QtWidgets.QWidget()
+    hl = QtWidgets.QVBoxLayout(holder)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.addWidget(box)
+    box.setTitle("")
+    section = Collapsible(title, holder, expanded)
+    layout.addWidget(section)
+    section._follow = _FollowGate(section, box)
+    section.box = box
+    box.fold_section = section        # the title now lives on the header: box.fold_section.title()
+    return section
+
+
+class FoldBar(QtWidgets.QWidget):
+    """"Collapse all / Expand all" for a page of foldable sections.
+
+    Placed by ``_scroll.scrollable`` at the top of every scrolling page and shown only
+    while the page has two or more visible sections to fold, so a page with none (or one)
+    is unchanged. Operates on the sections as they are at click time, so sections a page
+    adds or gates later are covered without registering them."""
+
+    def __init__(self, scope: QtWidgets.QWidget, parent=None):
+        super().__init__(parent)
+        self._scope = scope
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addStretch(1)
+        self.collapse_btn = QtWidgets.QToolButton()
+        self.collapse_btn.setText("Collapse all")
+        self.expand_btn = QtWidgets.QToolButton()
+        self.expand_btn.setText("Expand all")
+        for b in (self.collapse_btn, self.expand_btn):
+            b.setAutoRaise(True)
+            b.setToolTip("Fold or unfold every section on this page. Folding hides a "
+                         "section's controls; their values are kept and still used.")
+            lay.addWidget(b)
+        self.collapse_btn.setAccessibleName("Collapse all sections on this page")
+        self.expand_btn.setAccessibleName("Expand all sections on this page")
+        self.collapse_btn.clicked.connect(lambda: self.fold_all(False))
+        self.expand_btn.clicked.connect(lambda: self.fold_all(True))
+        self.setVisible(False)
+        self._scope.installEventFilter(self)
+        self._scope.destroyed.connect(self._scope_gone)
+
+    def _scope_gone(self, *_args) -> None:
+        self._scope = None
+
+    def sections(self) -> list:
+        if self._scope is None:
+            return []
+        out = []
+        scope = self._scope
+        for c in list(_LIVE_SECTIONS):
+            try:
+                if (not c.isHidden() and c.parentWidget() is not None
+                        and scope.isAncestorOf(c)):
+                    out.append(c)
+            except RuntimeError:                 # its C++ object is already gone
+                continue
+        return out
+
+    def fold_all(self, expanded: bool) -> None:
+        for c in self.sections():
+            c.set_expanded(expanded)
+
+    def refresh(self) -> None:
+        want = len(self.sections()) >= 2
+        if want != self.isVisibleTo(self.parentWidget()):
+            self.setVisible(want)
+
+    def eventFilter(self, obj, event):
+        # See _FollowGate.eventFilter: this must never raise (PyQt6 aborts on it).
+        try:
+            if obj is self._scope and event.type() in (QtCore.QEvent.Type.LayoutRequest,
+                                                       QtCore.QEvent.Type.Show,
+                                                       QtCore.QEvent.Type.ChildAdded):
+                QtCore.QTimer.singleShot(0, self._refresh_safely)
+        except (AttributeError, RuntimeError):
+            pass
+        return False
+
+    def _refresh_safely(self) -> None:
+        try:
+            self.refresh()
+        except (AttributeError, RuntimeError):   # the page was destroyed first
+            pass
+
+
 #: What a terminal page's final button is called when pressing it does NOTHING but
 #: close the window. Operator report, 2026-08-21: "if all the finish button does is
 #: exit then just label it exit."
@@ -170,6 +312,20 @@ def label_finish_as_exit(page) -> None:
     page.setButtonText(QtWidgets.QWizard.WizardButton.FinishButton, EXIT_BUTTON_TEXT)
 
 
+def page_intro(text: str) -> QtWidgets.QLabel:
+    """The muted, word-wrapped explanation at the top of a step's body.
+
+    The wizard header shows TWO lines of subtitle and clips the rest mid-sentence, with
+    no ellipsis, scroll bar or tooltip: Qt's ModernStyle header is sized for exactly
+    two (QWizardHeader::setup). So a step's subtitle stays one or two short sentences,
+    and what else it has to say goes here, in the body, which wraps and scrolls
+    (GUI-14 — tests/test_wizard.py measures every subtitle in the real header)."""
+    lab = QtWidgets.QLabel(text)
+    lab.setWordWrap(True)
+    lab.setStyleSheet(muted())
+    return lab
+
+
 def _row(label, widget):
     w = QtWidgets.QWidget()
     h = QtWidgets.QHBoxLayout(w)
@@ -190,12 +346,42 @@ def _row(label, widget):
 # Device-catalog status badges (shared by RolePage's device browser and the mesh
 # WorklistPage group rows): (badge text, color). SUPPORTED carries no badge —
 # buildability is the default claim; the non-default statuses must be explicit (#351).
+# The badge WORDS are core.device_catalog.STATUS_BADGE_TEXT (the TUI and the CLI print
+# the same ones); only the colour is a GUI decision.
 _STATUS_BADGES = {
-    "supported": ("", ""),
-    "experimental": ("EXPERIMENTAL — hardware validation pending; fail-loud preflight",
-                     "#a65d00"),
-    "unsupported": ("NOT BUILDABLE", "#777777"),
+    "supported": (STATUS_BADGE_TEXT["supported"], ""),
+    "experimental": (STATUS_BADGE_TEXT["experimental"], "#a65d00"),
+    "unsupported": (STATUS_BADGE_TEXT["unsupported"], "#777777"),
 }
+
+
+def add_refused_items(combo, refused) -> None:
+    """Append each REFUSED choice to ``combo`` greyed out, with its reason.
+
+    ``refused`` maps a value to the reason it is not offered. The item is listed so
+    the reader learns the option exists and why it is unavailable, but it cannot be
+    picked, because picking it would only buy a build that exits non-zero."""
+    for value, reason in refused.items():
+        combo.addItem(f"{value} (not offered)", value)
+        idx = combo.count() - 1
+        item = combo.model().item(idx)
+        item.setEnabled(False)
+        item.setToolTip(reason)
+
+
+def offered_index(combo, value) -> int:
+    """The index of ``value`` in ``combo`` when it is an ENABLED item, else 0.
+
+    A saved config may name a choice that is no longer offered (one shown greyed by
+    add_refused_items). Restoring it would select the greyed row and emit it, so it
+    falls back to the first entry, the builder default, instead."""
+    i = combo.findData(value)
+    if i < 0:
+        return 0
+    item = combo.model().item(i)
+    if item is not None and not item.isEnabled():
+        return 0
+    return i
 
 
 def status_badge(status):
@@ -322,6 +508,28 @@ def in_flight_probes() -> tuple:
     interpreter exits, since a thread still running when its wrapper is finally
     collected is the same qFatal by another route."""
     return tuple(_IN_FLIGHT)
+
+
+def cancel_in_flight_probes() -> int:
+    """Ask every held probe that CAN be stopped to stop; returns how many were asked.
+
+    A probe opts in by having a ``cancel()`` method (the local-mesh status probes kill
+    their docker calls through ``core.probe_cancel``, #602); every other thread is left
+    to finish, as before. Wired to ``QApplication.aboutToQuit``, so a real exit is not
+    held up by a docker daemon that stopped answering. Never raises: it runs during
+    teardown, where an escaping exception aborts the process under PyQt6.
+    """
+    n = 0
+    for t in tuple(_IN_FLIGHT):
+        cancel = getattr(t, "cancel", None)
+        if not callable(cancel):
+            continue
+        try:
+            cancel()
+            n += 1
+        except Exception:                       # noqa: BLE001 — teardown never raises
+            pass
+    return n
 
 
 def hold_thread(thread):

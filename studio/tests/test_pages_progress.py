@@ -199,7 +199,8 @@ def _run_to_completion(qapp, page, timeout_ms=5000):
 def _mesh_base(tmp_path):
     b = ImageConfig(mode="mesh", role="omnibus", platform="x86", brand="acme",
                     brand_title="Acme", org="Acme-Inc", cluster_domain="acme.example",
-                    superdomain="core.acme.internal", output_dir=str(tmp_path / "out"))
+                    superdomain="core.acme.internal", output_dir=str(tmp_path / "out"),
+                    pki_lan_ip="192.168.1.10", pki_lan_ip_fixed=True)
     b.domains = [Domain(name="acme.example", title="Acme")]
     b.users = [User(username="root-admin", domain="core.acme.internal", role="superadmin")]
     return b
@@ -1272,7 +1273,11 @@ def test_watch_command_matches_the_host_os(qapp, wiz):
     assert page._watch_command("/o/My Builds/b.log") == "tail -F -n +1 '/o/My Builds/b.log'"
     wiz.host = HostInfo(os="windows", is_gentoo=False, has_docker=True, has_bash=False,
                         has_kvm=False, is_root=False, builder_image="b")
-    assert page._watch_command(r"C:\o\b.log") == 'Get-Content -Wait -Tail 50 "C:\\o\\b.log"'
+    # -LiteralPath (a [ ] in the path is no wildcard) inside single quotes (nothing
+    # expands); C:\o\b.log does not exist, so it waits for the file first, as tail -F does
+    assert page._watch_command(r"C:\o\b.log") == (
+        r"while (-not (Test-Path -LiteralPath 'C:\o\b.log')) { Start-Sleep -Seconds 1 }; "
+        r"Get-Content -LiteralPath 'C:\o\b.log' -Wait -Tail 50")
 
 
 def test_ansi_escapes_never_reach_any_operator_visible_surface(

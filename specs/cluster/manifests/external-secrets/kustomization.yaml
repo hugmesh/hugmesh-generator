@@ -30,6 +30,9 @@ resources:
   # Harbor registry server cert (harbor-mtls) — SAME Vault-PKI -> ESO shape as
   # media-poisoner above, consumed by apps/03a-harbor.yaml's expose.tls.
   - harbor-externalsecrets.yaml   # harbor-mtls
+  # ArgoCD API server cert from the cluster CA (argocd-server-tls, ns devops) so the
+  # admin-bff can call ArgoCD over verified TLS.
+  - argocd-externalsecrets.yaml   # argocd-server-tls
   # Headwind MDM (managed phones) — DEFAULT-OFF optional-service (slug
   # headwind, optional-services.yaml). TWO ExternalSecrets (headwind-db-auth /
   # headwind-admin) from ONE Vault path (secret/<brand>/headwind) — OWNER role
@@ -51,6 +54,9 @@ resources:
   # mounts it. The SAME Secret is consumed by both coturn (validates client creds)
   # and tuwunel (mints them) so there is one source of truth and no drift.
   - coturn-externalsecrets.yaml    # coturn-shared-secret
+  # Matrix SSO for a person's own Matrix app: client secret + code-signing key, shared by
+  # tuwunel (identity_provider) and user-bff (the provider). secret/<brand>/matrix-sso.
+  - matrix-sso-externalsecrets.yaml   # matrix-sso
   # Velero object-store credentials (ns velero, key `cloud`) — the Velero server +
   # BSL credential — PLUS the kopia repository ENCRYPTION password
   # (velero-repo-credentials, key `repository-password`; absent = upstream's
@@ -68,13 +74,18 @@ resources:
   # has created the namespace.
   - image-builder-externalsecrets.yaml   # image-builder-registry
   # SUPERADMIN Service Catalog Kaniko builder PUSH credential (ns
-  # hugmesh-service-catalog-builds, dockerconfigjson) — the SAME Harbor push robot as
+  # hugmesh-service-catalog-builds, Opaque config.json - the runtime Job's mount) — the SAME Harbor push robot as
   # the line above, in the OTHER build namespace. Its Job template
   # (manifests/service-catalog-builder/kaniko-build-job.template.yaml) mounts the
   # Secret NON-optionally, so without this the build pod hangs in ContainerCreating
   # until activeDeadlineSeconds rather than failing. Materializes once
   # apps/54-service-catalog-builder.yaml has created the namespace.
-  - service-catalog-builder-externalsecrets.yaml   # service-catalog-builder-registry
+  - service-catalog-builder-externalsecrets.yaml   # service-catalog-registry-credentials
+  # admin-bff APP-STORE effector bearer tokens (ns hugmesh-backend, key
+  # argocd-auth-token + federation-auth-token) - OPERATOR-SEEDED from
+  # secret/<brand>/appstore-effector-tokens; consumed as optional secretKeyRefs, so the
+  # path being unseeded leaves the BFF exactly as it is today (empty Bearer).
+  - appstore-effector-externalsecrets.yaml   # appstore-effector-tokens
   # Azure Intune (Graph) phone-lock credential — DEFAULT-OFF, OPT-IN. Intune is a
   # CO-EQUAL second MDM provider alongside the sovereign self-hosted Headwind DPC;
   # Headwind is the DEFAULT. This leg routes lock traffic through Microsoft
@@ -99,6 +110,11 @@ resources:
   # NOT optional: the cluster Cassandra runs PasswordAuthenticator by image
   # default, so without these nothing can open a CqlSession at all.
   - cassandra-externalsecrets.yaml
+  # Every device's node report client secret in ONE Secret, node-report-clients
+  # (hugmesh-backend), mounted by admin-bff at /var/run/secrets/node-report. A
+  # dataFrom.find over secret/<brand>/device/*/node-report (hugmesh-generator#748);
+  # the device paths are escrowed by the operator, not minted by the seeder.
+  - node-report-clients-externalsecret.yaml
 
 # ── THE VAULT BASE SEGMENT (issue #285, decision 38 = B on #347) ──────────────
 # Every remoteRef key here is `<base>/<doc>`, and <base> must equal the segment the
@@ -112,7 +128,7 @@ resources:
 # no-op — measured, and pinned by tests/scripts/test-eso-remoteref-brand.sh.
 #
 # WHY THE `reject` LIST: kustomize ERRORS ("unable to find field") when a selected
-# resource has no spec.data at all, so the 28 ExternalSecrets that use `dataFrom`
+# resource has no spec.data at all, so the 29 ExternalSecrets that use `dataFrom`
 # must be named out. That is FAIL-CLOSED on purpose — a new dataFrom-only
 # ExternalSecret breaks the render loudly in CI instead of silently keeping the
 # literal `hugmesh/` base while the writer moves. Add it to this list (and, if it
@@ -124,13 +140,14 @@ replacements:
       name: hugmesh-vault
       fieldPath: metadata.annotations.[platform.hugmesh.net/vault-base]
     targets:
-      # (a) every ExternalSecret that carries spec.data[].remoteRef.key — 118 of the
-      #     121 base-bearing fields in the default render.
+      # (a) every ExternalSecret that carries spec.data[].remoteRef.key — 121 of the
+      #     125 base-bearing fields in the default render.
       - select:
           group: external-secrets.io
           kind: ExternalSecret
         reject:
           - name: admin-bff-db-mtls
+          - name: argocd-server-tls
           - name: akkoma-proxy-mtls
           - name: casdoor-app-secrets
           - name: character-forge-bff-db-mtls
@@ -146,6 +163,7 @@ replacements:
           - name: hugmesh-forum-bff-api-mtls
           - name: hugmesh-mesh-bff-api-mtls
           - name: hugmesh-mod-bff-api-mtls
+          - name: hugmesh-remote-fragment-mtls
           - name: hugmesh-pki-gateway-mtls
           - name: hugmesh-superadmin-gateway-mtls
           - name: hugmesh-user-bff-api-mtls
@@ -153,6 +171,7 @@ replacements:
           - name: media-poisoner-mtls
           - name: mesh-bff-db-mtls
           - name: mod-bff-db-mtls
+          - name: node-report-clients
           - name: phpbb-secrets
           - name: route-access-db-mtls
           - name: tuwunel-proxy-mtls
@@ -180,6 +199,17 @@ replacements:
           name: phpbb-secrets
         fieldPaths:
           - spec.dataFrom.*.extract.key
+        options:
+          delimiter: "/"
+          index: 0
+      # (c) the one `dataFrom[].find.path` (node-report-clients): the device
+      #     tree's first segment is the same brand base.
+      - select:
+          group: external-secrets.io
+          kind: ExternalSecret
+          name: node-report-clients
+        fieldPaths:
+          - spec.dataFrom.*.find.path
         options:
           delimiter: "/"
           index: 0

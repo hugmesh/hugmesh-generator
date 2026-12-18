@@ -40,8 +40,9 @@ from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from .. import choice_nav
 from ..qt import QtWidgets
 from ._scroll import scrollable
+from ._widgets import page_intro
 from ...core.config import (
-    MODE_DEFAULT_ROLE, ROLE_CHOICES, UNAFFILIATED_ROLE, enter_mesh_defaults,
+    MODE_DEFAULT_ROLE, ROLE_CHOICES, enter_mesh_defaults,
 )
 
 # option id -> choice_icons registry name (PRESENTATION only — the option ids the
@@ -93,12 +94,11 @@ def commit_image_mode(wiz, mid: str) -> None:
     # uses the WorklistPage, whose default row derives from this reset role)
     if wiz.cfg.role not in {r for r, _, _ in ROLE_CHOICES[mid]}:
         wiz.cfg.role = MODE_DEFAULT_ROLE[mid]
-    # bundle the generator source only for standalone (self-hosting appliance);
-    # cloud/mesh client images keep it off, mirroring the build script's default.
-    # The UNAFFILIATED role must stay clear: bundling the HugMesh source is a
-    # builder hard-conflict there (RolePage clears it again when it's picked).
-    wiz.cfg.bundle_source = (mid == "standalone"
-                             and wiz.cfg.role != UNAFFILIATED_ROLE)
+    # a mode change puts bundle_source back to Default (#521), which resolves ON only
+    # for a standalone image (the self-hosting appliance) and OFF for cloud/mesh images
+    # and the UNAFFILIATED role (a builder hard-conflict there); see
+    # ImageConfig.bundle_source_enabled.
+    wiz.cfg.bundle_source = ""
     if mid == "mesh":
         # entering mesh: clear the desktop-class surfaces (theming/home/tailnet-SSO)
         # and force tailscale=sso on off-UI (materialize re-forces them per image),
@@ -141,17 +141,23 @@ class ModePage(QtWidgets.QWizardPage):
         super().__init__()
         self.wiz = wiz
         self.setTitle("What do you want to build?")
+        # Two lines at most: the wizard header clips the rest mid-sentence (GUI-14 —
+        # the tour of the side-flows below used to be this subtitle and stopped at
+        # "…test lanes), MESH"). The tour is the body's first line instead.
         self.setSubTitle(
-            "Pick one. Three of these build an image; LOCAL DOCKER MESH runs a mesh on "
-            "this machine right now, MDM PHONE flashes + enrolls a USB Pixel, MDM "
-            "QUEST HEADSET enrolls a Meta Quest 3/3S, CLOUD DEPLOY publishes an "
-            "already-packaged image to a cloud provider, RUN E2E TESTS drives the "
-            "end-to-end suite against a mesh that is already running (and is the "
-            "door to the emulated-device test lanes), MESH EMULATION boots a whole "
-            "built mesh locally, and CREATE NODES FOR LOCAL CLOUD "
-            "turns the local mesh into buildable node images.")
+            "Pick one. Three of these build an image; the others are flows of their "
+            "own, summarised below and on each card.")
         # ten cards are taller than the radios were: scroll, never clip
         lay = scrollable(self)
+        lay.addWidget(page_intro(
+            "Besides the three image builds: LOCAL DOCKER MESH runs a mesh on this "
+            "machine right now, MDM PHONE flashes + enrolls a USB Pixel, MDM QUEST "
+            "HEADSET enrolls a Meta Quest 3/3S, CLOUD DEPLOY publishes an "
+            "already-packaged image to a cloud provider, RUN E2E TESTS drives the "
+            "end-to-end suite against a mesh that is already running (and is the door "
+            "to the emulated-device test lanes), MESH EMULATION boots a whole built "
+            "mesh locally, and CREATE NODES FOR LOCAL CLOUD turns the local mesh into "
+            "buildable node images."))
         self.group = ChoiceCardGroup(self)
         # NINE clearly-distinct choices, in the operator's mesh-building JOURNEY
         # order (issue #50): local mesh -> prod mesh build -> QEMU emulation ->

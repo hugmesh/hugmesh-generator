@@ -1,0 +1,20 @@
+# Matrix single sign-on: let the homeserver (tuwunel) reach user-bff's provider endpoints
+# (/bff/user/matrix-sso/{openid-configuration,token,userinfo}) on user-bff's POD port. The
+# egress half is in homeserver-egress.yaml; this is the matching ingress allow. Additive to the
+# tier-ingress policy, never a replacement: only tuwunel pods, only :8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: matrix-sso-tuwunel-to-user-bff
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: user-bff, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector:
+    matchLabels: { app: hugmesh-user-bff-api }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: tuwunel }
+      ports:
+        - { protocol: TCP, port: 8080 }

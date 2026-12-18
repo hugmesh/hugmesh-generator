@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # m2-bootstrap.sh — build the PRIVATE net.hugmesh Maven artifacts FROM
 # SOURCE and serve them to `docker compose build` as a GitLab-shaped static
-# Maven registry container. This is the COLD-BUILD prerequisite for the four
-# Java services whose Dockerfiles resolve org-private artifacts
-# (hugmesh-admin-bff-api, hugmesh-user-bff-api, hugmesh-mod-bff-api,
-# hugmesh-federation-api): their committed settings.xml resolves
+# Maven registry container. This is the COLD-BUILD prerequisite for every
+# Java service whose Dockerfile resolves org-private artifacts (every
+# *-bff-api, hugmesh-federation-api, hugmesh-api and the gateway trio;
+# tests/stack/compose.m2-local.yaml is the list): their settings.xml resolves
 # net.hugmesh:* from
 #   ${env.CI_API_V4_URL}/groups/${env.GITLAB_GROUP_ID}/-/packages/maven
 # which exists only in the org's GitLab. On a dev box with no GitLab access
@@ -130,6 +130,31 @@ PINS=(
   "hugmesh-auth-core|401ca9e38168791e5642125d96dd1f65487b8ff1|hugmesh-auth-core|2.4.2|jar|net/hugmesh"
   "hugmesh-auth-core|1578565de8c54f4358ef3f172ff95767223f3746|hugmesh-auth-core|2.5.0|jar|net/hugmesh"
   "hugmesh-auth-core|68639eba4522b748f59fecff53ec27be7fadf261|hugmesh-auth-core|2.5.1|jar|net/hugmesh"
+  # The 2026-10-21 beta line: every consumer main now asks for these (parent
+  # 2.9.0-beta.1 manages commons 2.2.0-beta.1 + auth-core 2.6.0-beta.1 and pulls
+  # build-config 0.6.0-beta.1 as its plugin dep). Without these rows a cold
+  # stack-up / kind-images dies resolving the parent POM. Same order rule.
+  "hugmesh-build-config|3d21950a2ee87ca8125ef303179d2132ccbd7172|hugmesh-build-config|0.6.0-beta.1|jar|net/hugmesh"
+  "hugmesh-parent|dd9ff5d3174b502a45bee1fbb9225cb281ca73f9|hugmesh-parent|2.9.0-beta.1|pom|net/hugmesh"
+  "hugmesh-commons|126e85b3f8591f2118a2a8de46378f06ecaef994|hugmesh-commons|2.2.0-beta.1|jar+tests|net/hugmesh"
+  "hugmesh-auth-core|0237a8661236e55f72795a834ecbbef5f0d08919|hugmesh-auth-core|2.6.0-beta.1|jar|net/hugmesh"
+  # The 2026-11-12 beta line: the org release merged parent 2.10.0-beta.1 into every
+  # Java consumer main (admin/user/forum/wiki/owncast/tube/mod/character-forge BFFs,
+  # federation-api), and parent 2.10.0-beta.1 manages commons 2.3.0-beta.1 +
+  # auth-core 2.7.0-beta.1 and pulls build-config 0.7.0-beta.1. Without these rows the
+  # operator's cold `make stack-up` died at owncast-bff with "Non-resolvable parent
+  # POM ... hugmesh-parent:pom:2.10.0-beta.1 (absent)". Each SHA is that repo's main
+  # at its "Release: version <v>" commit. Same order rule.
+  "hugmesh-build-config|24e8d6323bb7ca7f7abd03591d910904bb52f92d|hugmesh-build-config|0.7.0-beta.1|jar|net/hugmesh"
+  "hugmesh-parent|d9c299beab9f94604c9861e12a8b2b0db174fafc|hugmesh-parent|2.10.0-beta.1|pom|net/hugmesh"
+  "hugmesh-commons|479e54d5524ec8dec4d253c0921d45b371506084|hugmesh-commons|2.3.0-beta.1|jar+tests|net/hugmesh"
+  "hugmesh-auth-core|c3b456baaf676389d7495b3986dbb462e8e7461a|hugmesh-auth-core|2.7.0-beta.1|jar|net/hugmesh"
+  # 2026-12-17: user-bff (and any consumer on main) now asks for parent 2.10.0-beta.3, which manages
+  # auth-core 2.7.0-beta.4 (commons stays 2.3.0-beta.1, build-config 0.7.0-beta.1: already above).
+  "hugmesh-parent|e54f97ce0661a7e403ad12d746818865d38b24e1|hugmesh-parent|2.10.0-beta.3|pom|net/hugmesh"
+  "hugmesh-auth-core|b2ee442705ad26266945716932bf20571c2ba249|hugmesh-auth-core|2.7.0-beta.4|jar|net/hugmesh"
+  # admin-bff main asks for auth-core 2.7.0-beta.6 (annotated tag: the pin is the peeled commit).
+  "hugmesh-auth-core|88f051d58b2b948896d84c3d80b85094b1802a34|hugmesh-auth-core|2.7.0-beta.6|jar|net/hugmesh"
 )
 
 M2_REPO="${M2_CACHE}/m2/repository"

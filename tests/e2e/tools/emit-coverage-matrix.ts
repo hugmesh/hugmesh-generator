@@ -15,7 +15,7 @@
 // refreshed, so the expansion cannot be forgotten.
 //
 // WHY THE EXPECTED OUTCOME IS WRITTEN INTO THE FILE. Every Examples row carries
-// the literal `admitted` / `refused` the oracle computed AT EMIT TIME, and the
+// the literal `admitted` / `refused` / `ungoverned` the oracle computed AT EMIT TIME, and the
 // step recomputes it AT RUN TIME from the committed route-access seed and the
 // three persona rosters. The committed literal is therefore a PINNED
 // EXPECTATION, not a restatement: change the seed (or a persona's roles) without
@@ -28,7 +28,7 @@ import { SERVICES, ENVIRONMENTS, INTERFACES } from '../steps/dimensions';
 import {
   FUNCTIONS, roster, effectiveRolesOf, expectedOutcome, functionsForService,
   serviceFunction, unreachableFunctions, servicesWithoutFunctions,
-  functionsWithUnknownService, REPO_ROOT,
+  functionsWithUnknownService, REPO_ROOT, NO_PATTERN,
 } from '../steps/coverage-catalogue';
 
 export const FEATURES_DIR = path.join(REPO_ROOT, 'tests', 'e2e', 'features', 'coverage');
@@ -81,7 +81,7 @@ export function renderServiceMatrix(serviceId: string): string {
       const d = expectedOutcome(p.handle, f.id);
       rows.push([
         cell(p.handle), cell(f.id), cell(d.outcome),
-        cell(d.pattern ?? '(none — default deny)'), cell(p.lanes.join('+')),
+        cell(d.pattern ?? NO_PATTERN), cell(p.lanes.join('+')),
       ]);
     }
   }
@@ -100,9 +100,11 @@ export function renderServiceMatrix(serviceId: string): string {
 #   role     the persona handle, from the union of the three seeding rosters
 #   function the catalogued function id (steps/coverage-catalogue.ts FUNCTIONS)
 #   outcome  what the COMMITTED gateway_route_access seed decides for that
-#            persona's effective role-set — admitted | refused
+#            persona's effective role-set — admitted | refused | ungoverned
+#            (ungoverned: no url_pattern matches, so the gateway FORWARDS the
+#            request and the upstream's own security decides; it is not a refusal)
 #   pattern  the url_pattern that won the most-specific match, or
-#            "(none — default deny)" when the seed governs no pattern at all
+#            "${NO_PATTERN}" when the seed governs no pattern at all
 #   source   which seeding lanes create this persona. The three rosters DISAGREE;
 #            the disagreement is shown here rather than resolved behind the scenes.
 @layer:gateway @service:${serviceId} @coverage-matrix
@@ -139,12 +141,12 @@ export function renderFunctionCatalogue(): string {
 # to tell a measurement from a judgement call.
 #
 # WHY THE 'unreachable' LIST IS AN ASSERTION AND NOT A COMMENT. ${unreachable.length} of the
-# ${FUNCTIONS.length} catalogued functions can be reached by NO seeded persona at all. Most of
-# those are a real gap rather than a bug in this file: no seeding lane grants
-# ROLE_WIKI, ROLE_OWNCAST, ROLE_TUBE, ROLE_FORUM_MOD or the ROLE_GAMES_SERVICES_*
-# pair, so three whole services and two consoles are gated behind roles that
-# nothing creates. Pinning the list means CLOSING one of those gaps (seeding the
-# role) turns this scenario red and forces the list to shrink deliberately —
+# ${FUNCTIONS.length} catalogued functions can be reached by NO seeded persona at all. Some of
+# those are gated on a DERIVED role (ROLE_FORUM_MOD, ROLE_GAMES_SERVICES_RUNNER): a
+# seeded persona holds the inputs (e2e-forum-mod, e2e-games-services-runner) and a
+# reconcile Job computes the role, which this static matrix does not model, so no
+# persona is ever granted it directly. Pinning the list means CLOSING a gap (seeding
+# the role) turns this scenario red and forces the list to shrink deliberately —
 # and means a new service arriving unreachable cannot slip in unnoticed.
 @layer:gateway @coverage-matrix
 Feature: The function catalogue the coverage matrix is computed from

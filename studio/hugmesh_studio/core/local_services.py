@@ -58,7 +58,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .config import SERVICE_DESCRIPTIONS, SERVICE_GROUPS
+from .config import OPTIONAL_SERVICES_CHOICES, SERVICE_DESCRIPTIONS, SERVICE_GROUPS
 
 # ── the two mechanisms, as values rather than an is-it-tor special case ──────────
 MECH_COMPOSE_PROFILE = "compose-profile"
@@ -435,6 +435,82 @@ KIND_ADDONS: tuple[KindAddon, ...] = (
         note="Installs the KEDA operator (no ScaledObjects — the repo ships none "
              "that this lane can run). Substrate for latency/queue-driven scaling; "
              "the CPU/memory HPAs above do not need it."),
+    KindAddon(
+        slug="mod", default_on=False,
+        label="Moderation (mod-bff + UI)",
+        note="The moderation tier and its UI. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="wiki", default_on=False,
+        label="Wiki (wiki-bff + UI)",
+        note="The wiki tier and its UI. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="forum", default_on=False,
+        label="Forum (forum-bff + UI)",
+        note="The forum tier and its UI. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="remote-fragment", default_on=False,
+        label="Remote fragments",
+        note="The federated remote-fragment service. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="matrix", default_on=False,
+        label="Matrix homeserver (tuwunel)",
+        note="Chat homeserver behind its mTLS proxy; server name follows KIND_DOMAIN. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="akkoma", default_on=False,
+        label="Mastodon-compatible server (Akkoma)",
+        note="Social homeserver behind its mTLS proxy; host follows KIND_DOMAIN. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="phpbb", default_on=False,
+        label="phpBB forum",
+        note="The phpBB board. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="gateways", default_on=False,
+        label="Gateways and signup gate",
+        note="be/pki/superadmin gateways, signup gate, egress proxy, federation-modules gate. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="mesh-bff", default_on=False,
+        label="Mesh tier",
+        note="mesh-bff DB and API. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="character-forge", default_on=False,
+        label="Character forge + studio",
+        note="Character-forge tiers and the studio/forge UIs. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="games", default_on=False,
+        label="Games",
+        note="Casdoor-games, the games backend and UI, game instances. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="headscale", default_on=False,
+        label="Headscale",
+        note="The mesh VPN control server service. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="media", default_on=False,
+        label="Media (owncast, tube, poisoner)",
+        note="Streaming, video and media-cloak services. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="docs-ui", default_on=False,
+        label="API docs + service-catalog UI",
+        note="The api-docs and superadmin service-catalog UIs. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="catalog", default_on=False,
+        label="Service catalog + optional services",
+        note="Service catalog, optional-services operator, backing endpoints, capability RBAC. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="analytics", default_on=False,
+        label="Analytics + observability",
+        note="ClickHouse, Kafka, discovery and the observability stack. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="edge-ai", default_on=False,
+        label="Edge AI",
+        note="Edge-ai, analysis and TTS services. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="platform", default_on=False,
+        label="Platform services",
+        note="Forgejo, LAN DNS, binhost, image builder, test runner, headwind, attestation, node storage, egress VPN, Velero. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
+        slug="policy", default_on=False,
+        label="Policy and hardening",
+        note="Kyverno policies, network policies, security contexts, cassandra hardening, autoscaling latency. Part of the whole-mesh payload (KIND_ADDONS=all)."),
 )
 
 
@@ -669,3 +745,37 @@ def federation_env(selection: Sequence[str] | None) -> dict[str, str]:
         FEDERATION_ENABLE_ENV: " ".join(federation_modules(chosen)),
         FEDERATION_DISABLE_ENV: " ".join(federation_modules(off)),
     }
+
+
+# ── the per-domain split (2026-10-21: the "Local services" option is retired) ────────
+# The operator: "The local services option doesn't make any sense, we should be using
+# the per domain services configuration so please remove it." This module stays the
+# MECHANISM table (slug -> compose profile / federation row); it is no longer where a
+# docker mesh's services are CHOSEN. Two kinds of selectable slug remain:
+#
+# * DOMAIN slugs — the per-domain catalogue (domain_services.DOMAIN_CATALOGUE ==
+#   OPTIONAL_SERVICES_CHOICES) that the local stack can run. These are chosen PER
+#   DOMAIN (``Domain.optional_services``); the mesh runs the UNION of its domains'
+#   choices (LocalMeshBootstrapConfig.effective_services).
+# * MESH-PLANE slugs — everything else the local stack can run (tor, anubis, wiki,
+#   edge-ai-tts, media-poisoner, egress-vpn): one container or registry row for the
+#   whole mesh, never one domain's. They stay in ``LocalMeshBootstrapConfig.services``
+#   and a screen offers them as the mesh's own infrastructure, not as "services".
+def domain_local_slugs() -> tuple[str, ...]:
+    """The selectable local slugs that are chosen per DOMAIN, in catalogue order."""
+    return tuple(s for s in local_slugs() if s in OPTIONAL_SERVICES_CHOICES)
+
+
+def mesh_plane_slugs() -> tuple[str, ...]:
+    """The selectable local slugs that belong to the whole MESH, in catalogue order."""
+    return tuple(s for s in local_slugs() if s not in OPTIONAL_SERVICES_CHOICES)
+
+
+def split_selection(selection: Sequence[str] | None
+                    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(domain part, the rest)`` of a selection, each in the order given. The rest
+    keeps mesh-plane slugs AND anything this catalogue does not know (validate_selection
+    names those), so a split never drops a slug silently."""
+    dom = set(domain_local_slugs())
+    sel = tuple(selection or ())
+    return (tuple(s for s in sel if s in dom), tuple(s for s in sel if s not in dom))

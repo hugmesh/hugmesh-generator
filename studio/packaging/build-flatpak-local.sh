@@ -10,9 +10,12 @@
 #      manifest names (org.kde.Platform / org.kde.Sdk, branch read from the manifest);
 #   2. runs desktop-file-validate and `appstreamcli validate --no-net` (what the release
 #      workflow runs);
-#   3. builds org.hugmesh.ImageStudio from flatpak/org.hugmesh.ImageStudio.yml;
+#   3. writes the generator seed (make_generator_seed.py: a git archive of this commit,
+#      which the bundle carries) and builds org.hugmesh.ImageStudio from
+#      flatpak/org.hugmesh.ImageStudio.yml;
 #   4. exports hugmesh-studio-<version>-<arch>.flatpak and its .sha256 (same names and
-#      same flatpak build-bundle call as the release workflow);
+#      same flatpak build-bundle call as the release workflow, except that the bundle is
+#      written as <name>.partial and renamed when whole);
 #   5. installs that bundle into the private directory and runs it:
 #        --print-specs must print JSON (the release workflow's smoke test), and Qt must
 #        start on its offscreen platform with the PySide6 bindings and the package's data
@@ -164,7 +167,7 @@ bundle="$out_dir/$bundle_name"
 
 # ---- preflight ----------------------------------------------------------------------------
 step "Checking this machine"
-for tool in python3 sha256sum sed awk df flock id; do
+for tool in python3 git sha256sum sed awk df flock id; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
 done
 # The Builder reaches the host through the flatpak session helper, which is a service on
@@ -250,6 +253,14 @@ run_validator desktop-file-validate "$flatpak_src/$app_id.desktop"
 run_validator appstreamcli validate --no-net "$flatpak_src/$app_id.metainfo.xml"
 
 # ---- 3. build ---------------------------------------------------------------------------------
+# The generator tree the bundle carries: the manifest's two `type: file` sources, written
+# where it reads them (studio/packaging/flatpak/generator-seed/, ignored by git), as the
+# release workflow does. It archives the COMMIT: uncommitted changes are not in it, and
+# the seed tool says so. A seed already written for this commit is reused.
+step "Writing the generator seed the bundle carries (git archive of this commit)"
+python3 "$here/make_generator_seed.py" --out "$flatpak_src/generator-seed" \
+    || die "could not write the generator seed (needs git and a checkout with history for HEAD)"
+
 sh_quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 step "Preparing the Builder"
 mkdir -p "$work/bin"
@@ -283,9 +294,13 @@ step "Building $app_id (downloads the pinned PySide6 wheels, installs the app, r
     2>&1 | tee "$work/build.log"
 
 # ---- 4. the bundle -----------------------------------------------------------------------------
+# --runtime-repo, as in the release workflow: the bundle records where its runtime comes
+# from, so `flatpak install` on a machine without that runtime adds the remote and fetches
+# it instead of stopping at "requires the runtime ... which was not found".
+runtime_repo_url="https://dl.flathub.org/repo/flathub.flatpakrepo"
 step "Exporting $bundle_name (compresses about 650 MB: a few minutes on one CPU)"
 rm -f "$bundle" "$bundle.partial" "$bundle.sha256"
-flatpak build-bundle "$work/repo" "$bundle.partial" "$app_id"
+flatpak build-bundle --runtime-repo="$runtime_repo_url" "$work/repo" "$bundle.partial" "$app_id"
 mv -f "$bundle.partial" "$bundle"
 ( cd "$out_dir" && sha256sum "$bundle_name" | tee "$bundle_name.sha256" && sha256sum -c "$bundle_name.sha256" )
 
@@ -326,7 +341,8 @@ import hugmesh_studio
 from hugmesh_studio.gui.qt import QtCore, QtWidgets, BINDING
 
 package = os.path.dirname(hugmesh_studio.__file__)
-expected = ["core/device-catalog.json", "core/progress-tables.json", "core/_roles-lib.sh"]
+expected = ["core/device-catalog.json", "core/progress-tables.json", "core/_roles-lib.sh",
+            "core/desktop_apps.json"]
 missing = [p for p in expected if not os.path.isfile(os.path.join(package, p))]
 html = [f for f in os.listdir(os.path.join(package, "assets")) if f.endswith(".html")]
 if missing or not html:
@@ -370,6 +386,50 @@ done
 [ -f "$user_dir/exports/share/applications/$app_id.desktop" ] \
     || die "flatpak did not export $app_id.desktop into $user_dir/exports"
 printf 'ok       %s\n' "$user_dir/exports/share/applications/$app_id.desktop"
+
+step "Generator check: $app_command --self-check inside the sandbox (the tree the bundle places)"
+# The release workflow's second smoke step: the app places the bundled generator tree and
+# checks every generator path and make target the Studio names in IT. Its host-bridge
+# line is reported, not counted.
+#
+# It must check the PLACED tree, which is what an installed Studio with no checkout runs.
+# Started from this checkout (as documented) with no --cwd, the app found the checkout as
+# its cwd and checked that instead, so a bundle whose placed tree was broken passed
+# (#936 refute, round 2). So it runs from an empty folder, with $HUGMESH_GENERATOR_DIR
+# emptied and its own state folder (no saved pick), and places the copy under $work, not
+# in your home; the report must then name that copy as both the placed tree and the one
+# checked.
+sc_root="$work/self-check"
+sc_managed="$sc_root/generator"
+rm -rf "$sc_root"
+mkdir -p "$sc_root/cwd" "$sc_root/state"
+self_check="$work/self-check.json"
+if ! flatpak run --user --filesystem="$sc_root" --cwd="$sc_root/cwd" \
+        --env=HUGMESH_GENERATOR_DIR= --env=HUGMESH_STUDIO_STATE_DIR="$sc_root/state" \
+        --env=HUGMESH_STUDIO_MANAGED_GENERATOR_DIR="$sc_managed" \
+        --command="$app_command" "$app_id" --self-check --json > "$self_check"; then
+    cat "$self_check" >&2 || true
+    die "--self-check failed inside the sandbox: the bundle cannot run the generator's scripts"
+fi
+grep -q '"ok": true' "$self_check" \
+    || die "--self-check exited 0 without reporting \"ok\": true (see $self_check)"
+python3 - "$self_check" "$sc_managed" <<'PY' || die "--self-check did not check the tree the bundle placed (see $self_check)"
+import json, os, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        report = json.load(fh)
+except ValueError as exc:
+    sys.exit(f"the --self-check report is not JSON: {exc}")
+want = os.path.realpath(sys.argv[2])
+placed = ((report.get("placed") or {}).get("path") or "") if isinstance(report, dict) else ""
+checked = (report.get("generator_dir") or "") if isinstance(report, dict) else ""
+if not placed or os.path.realpath(placed) != want:
+    sys.exit(f"the bundled tree was not placed in {want} (placed: {placed or 'nothing'})")
+if not checked or os.path.realpath(checked) != want:
+    sys.exit(f"--self-check checked {checked or 'nothing'}, not the placed tree {want}")
+print(f"checked the placed tree: {placed}")
+PY
+printf 'self-check ok (%s)\n' "$self_check"
 
 # ---- done ---------------------------------------------------------------------------------------------
 step "Done in ${SECONDS}s"

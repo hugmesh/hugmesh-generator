@@ -88,6 +88,11 @@ EXEMPT: dict[str, str] = {
         "character-forge UI (apps/49c) not in the profile; /character-forge/** 503s on kind.",
     "hugmesh-character-studio-ui.hugmesh-frontend":
         "character-studio UI (apps/49b) not in the profile; /character-studio/** 503s on kind.",
+    "hugmesh-games-ui.hugmesh-frontend":
+        "games `games` remote (apps/50a-games-ui.yaml, games slug) not in the profile; "
+        "/games/** 503s on kind.",
+    "hugmesh-games.hugmesh-games":
+        "games BFF (apps/50-games.yaml, games slug) not in the profile; /games/api/** 503s on kind.",
     "hugmesh-api-docs.hugmesh-frontend":
         "api-docs (apps/48-api-docs.yaml) not in the profile; /api-docs/** 503s on kind.",
     "hugmesh-remote-fragment.hugmesh-frontend":

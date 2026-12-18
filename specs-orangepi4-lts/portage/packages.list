@@ -47,10 +47,20 @@ sys-apps/util-linux
 sys-fs/e2fsprogs
 sys-fs/dosfstools
 sys-apps/pciutils
+# flashcp for install-orangepi4-lts.sh --write-uboot-spi (#868): the
+# installer gates the SPI NOR u-boot write on `command -v flashcp`, which
+# only this package provides, so without it that branch always skipped.
+# The u-boot blob and /dev/mtd0 gates stay by design.
+sys-fs/mtd-utils
 
 # ── Networking ─────────────────────────────────────────────────────
 net-misc/networkmanager
 net-misc/openssh
+# curl: keys-provision asks the mesh's baked control URL whether it answers as a
+# control server before a worker picks its login server (resolve_control_endpoint
+# in specs/etc/keys-provision/provision.sh). The stage3 seed already carries it;
+# naming it here puts it behind the requested-atom completeness gate.
+net-misc/curl
 net-firewall/iptables
 net-misc/socat
 # Egress VPN (split-tunnel, fail-closed) — wg-quick (WireGuard, first-class) +
@@ -101,3 +111,4 @@ net-fs/cifs-utils
 # NOTE: headscale + tailscale are NOT emerged here. They are installed as
 # upstream static arm64 binaries by build-orangepi4-lts-stage4.sh (the "mesh"
 # phase), identical to the Frite/RPi5 images. See --skip-mesh / --skip-tailscale.
+net-misc/chrony

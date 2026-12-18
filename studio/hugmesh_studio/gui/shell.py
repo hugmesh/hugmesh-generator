@@ -171,6 +171,15 @@ class StudioShell(QtCore.QObject):
             wiz.finished.connect(lambda _code=0, w=wiz: self._on_window_closed(w))
         except Exception:                        # pragma: no cover - defence in depth
             _log_swallowed("StudioShell.open_window(connect)")
+        # the Studio panel along the bottom of every page (the local assistant, the
+        # local-mesh actions, the running mesh and the running builds); never allowed to
+        # stop a window opening. Its "Show this build" goes through open_build_window,
+        # the same door the tray's Running builds submenu uses.
+        try:
+            from ._local_ai_dock import mount_dock
+            mount_dock(wiz, self.generator_dir, open_build=self.open_build_window)
+        except Exception:
+            _log_swallowed("StudioShell.open_window(local-ai dock)")
         wiz.show()
         wiz.raise_()
         return wiz
@@ -463,6 +472,9 @@ class StudioShell(QtCore.QObject):
         try:
             app.aboutToQuit.connect(
                 lambda: build_supervisor.supervisor().cancel_all())
+            # Status probes stuck on a hung docker daemon stop at once (#602).
+            from .pages import _widgets
+            app.aboutToQuit.connect(_widgets.cancel_in_flight_probes)
             if self.server is not None:
                 app.aboutToQuit.connect(self.server.close)
         except Exception:                        # pragma: no cover - defence in depth

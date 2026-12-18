@@ -195,3 +195,19 @@ def test_validate_stamps_a_multi_role_person_onto_the_entry_and_manifest(page):
     page._desktop_people.clear()
     page.initializePage()
     assert page._desktop_people["laptop.x86"] == ("alice", ["admin", "games"])
+
+
+def test_tree_and_people_table_share_a_draggable_splitter(page):
+    """The desktop-users table is no longer a fixed 120 px strip: it sits under the device
+    tree in a vertical splitter the person can drag; the pane shows only with a desktop."""
+    sp = page.split
+    assert sp.orientation() == Qt.Orientation.Vertical
+    assert sp.widget(0) is page.tree and sp.widget(1) is page.people_pane
+    assert not sp.childrenCollapsible()
+    assert not page.people_pane.isVisibleTo(page)          # no desktop checked yet
+    _check(page, "laptop.x86")
+    assert page.people_pane.isVisibleTo(page)
+    assert page.people_table.isVisibleTo(page) and page.people_label.isVisibleTo(page)
+    assert page.people_table.maximumHeight() > 120          # the old cap is gone
+    _check(page, "laptop.x86", on=False)
+    assert not page.people_pane.isVisibleTo(page)

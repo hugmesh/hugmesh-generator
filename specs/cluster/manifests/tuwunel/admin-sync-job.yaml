@@ -48,11 +48,11 @@ data:
     ORG     = os.environ.get("CASDOOR_ORG", "hugmesh")
     MATRIX  = os.environ.get("MATRIX_URL", "http://tuwunel.hugmesh-backend.svc.cluster.local:8008")
     SERVER  = os.environ.get("MATRIX_SERVER_NAME", "hugmesh.net")
-    ADMIN_ROOM = os.environ.get("MATRIX_ADMIN_ROOM", "#admins:hugmesh.net")
+    ADMIN_ROOM = os.environ.get("MATRIX_ADMIN_ROOM") or "#admins:" + SERVER
     # Managed community/public rooms where ROLE_MOD gets room-level moderator (PL50).
     # Comma-separated room aliases; placeholder list — set to the real managed rooms.
     MANAGED_ROOMS = [r.strip() for r in os.environ.get(
-        "MATRIX_MANAGED_ROOMS", "#general:hugmesh.net,#lounge:hugmesh.net"
+        "MATRIX_MANAGED_ROOMS", f"#general:{SERVER},#lounge:{SERVER}"
     ).split(",") if r.strip()]
     # ROLE_ADMIN -> Matrix SERVER admin (admin-room membership). Network-wide.
     ADMIN_ROLES = ["ROLE_ADMIN"]
@@ -212,12 +212,13 @@ spec:
             - { name: CASDOOR_URL, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000" }
             - { name: CASDOOR_ORG, value: "hugmesh" }
             - { name: MATRIX_URL,  value: "http://tuwunel.hugmesh-backend.svc.cluster.local:8008" }
-            - { name: MATRIX_SERVER_NAME, value: "hugmesh.net" }
-            # ROLE_ADMIN -> server admin via membership of this room.
-            - { name: MATRIX_ADMIN_ROOM,  value: "#admins:hugmesh.net" }
+            # The homeserver's name: ConfigMap matrix-server-name (scripts/kind-matrix-name.sh), else hugmesh.net.
+            - name: MATRIX_SERVER_NAME
+              valueFrom: { configMapKeyRef: { name: matrix-server-name, key: name, optional: true } }
+            # ROLE_ADMIN -> server admin via membership of #admins:<server name> (derived in the script).
             # ROLE_MOD -> room-level moderator (PL50) in these managed community/
             # public rooms (placeholder list — set to the real managed rooms).
-            - { name: MATRIX_MANAGED_ROOMS, value: "#general:hugmesh.net,#lounge:hugmesh.net" }
+            # (default: #general and #lounge on <server name>, derived in the script)
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -233,6 +234,6 @@ spec:
         # casdoor-app-secrets holds the OAuth2 client used to read role membership;
         # tuwunel-admin holds a privileged Matrix access token (key "token").
         - name: casdoor
-          secret: { secretName: casdoor-app-secrets }
+          secret: { secretName: role-sync-casdoor }
         - name: matrix
           secret: { secretName: tuwunel-admin }

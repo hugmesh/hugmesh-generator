@@ -167,11 +167,9 @@ Places 4–8 are the platform integration a real optional service completes.
    per-brand `domain` scope keeps a brand-Y grant from ever reaching a brand-X caller.
 
 8. **k8s + ArgoCD.** The remote's `deploy/` (Deployment/Service/nginx) and its catalog
-   descriptor (`hugmesh-deploy.yaml`, or the legacy `snapdragon-deploy.yaml` an adopter
-   has not renamed yet; the generators filter on both). The brand-repo ApplicationSet
-   (`13d`) discovers it. For optional services, the optional-services operator
-   (`13a`/`13d`) gates it and prunes the whole `manifests/<slug>/` dir when the slug is
-   deselected.
+   descriptor (`hugmesh-deploy.yaml`). The brand-repo ApplicationSet (`13d`) discovers
+   it. For optional services, the optional-services operator (`13a`/`13d`) gates it
+   and prunes the whole `manifests/<slug>/` dir when the slug is deselected.
 
 ---
 

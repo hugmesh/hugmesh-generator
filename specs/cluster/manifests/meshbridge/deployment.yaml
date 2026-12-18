@@ -88,6 +88,12 @@ spec:
             - { name: MESHBRIDGE_HS_TOKEN_FILE, value: "/run/secrets/meshbridge/hs_token" }
             # ── Device attachments (operator surface) ─────────────────────────
             - { name: MESHBRIDGE_DEVICES_FILE, value: "/etc/meshbridge/devices.json" }
+            # ── Older-brand room flags (docs/MESHTASTIC-BRIDGE.md "Per-room opt-in")
+            # Comma-separated event types a mesh that ran under an older brand
+            # still carries its per-room flag under (for example
+            # systems.exampleorg.mesh.bridge). Honored on read only, never written.
+            # Empty: only the built-in spellings are read.
+            - { name: MESHBRIDGE_LEGACY_STATE_TYPES, value: "" }
             # ── user-bff node-id registration poll ────────────────────────────
             # The node-id -> platform-user mapping lives in user-bff; the bridge
             # polls its INTERNAL surface every MESHBRIDGE_REG_POLL_SECONDS and

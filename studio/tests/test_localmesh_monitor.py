@@ -816,8 +816,8 @@ def test_the_default_monitor_widget_is_still_the_six_column_table(qapp):
     w = mw.MeshMonitorWidget()
     try:
         assert w.scaling is False
-        assert w.table.columnCount() == 6
-        got = tuple(w.table.horizontalHeaderItem(c).text() for c in range(6))
+        assert w.table.columnCount() == len(mw._MON_HEADERS) == 7
+        got = tuple(w.table.horizontalHeaderItem(c).text() for c in range(7))
         assert got == mw._MON_HEADERS
         assert "Replicas" not in got
         w.render(_snap(_scalable("hugmesh", "gw-1")))
@@ -830,13 +830,16 @@ def test_the_default_monitor_widget_is_still_the_six_column_table(qapp):
 
 
 def test_the_replicas_column_is_appended_so_no_existing_index_moved(qapp):
-    """M1's other half: the seventh column may only ever be seventh."""
-    assert (mw._MON_COL_NAME, mw._MON_COL_LANE, mw._MON_COL_STATE, mw._MON_COL_K8S,
-            mw._MON_COL_EXT, mw._MON_COL_OPEN, mw._MON_COL_SCALE) == (0, 1, 2, 3, 4, 5, 6)
+    """M1's other half: the Replicas column may only ever be LAST. (The Domain
+    column, 2026-10-21, was inserted at 1 deliberately: every caller reads the
+    indices through these names.)"""
+    assert (mw._MON_COL_NAME, mw._MON_COL_DOMAIN, mw._MON_COL_LANE, mw._MON_COL_STATE,
+            mw._MON_COL_K8S, mw._MON_COL_EXT, mw._MON_COL_OPEN,
+            mw._MON_COL_SCALE) == (0, 1, 2, 3, 4, 5, 6, 7)
     assert mw._MON_HEADERS_SCALING == mw._MON_HEADERS + ("Replicas",)
     w = mw.MeshMonitorWidget(scaling=True)
     try:
-        assert w.table.columnCount() == 7
+        assert w.table.columnCount() == 8
         assert w.table.horizontalHeaderItem(mw._MON_COL_OPEN).text() == "Open"
         assert w.table.horizontalHeaderItem(mw._MON_COL_SCALE).text() == "Replicas"
         assert "kubectl" in w.table.horizontalHeaderItem(mw._MON_COL_SCALE).toolTip()
@@ -867,6 +870,29 @@ def test_a_scaling_table_with_nothing_connected_refuses_instead_of_doing_nothing
         w.scale_requested.connect(lambda k, n: seen.append((k, n)))
         cell.apply.click()
         assert seen == [("kind/hugmesh/gw-1", 2)]
+    finally:
+        w.deleteLater()
+        qapp.processEvents()
+
+
+def test_has_receiver_answers_under_the_binding_in_use(qapp):
+    """The probe behind the refusal above must ANSWER, not fall into its fail-open
+    branch. PySide6's ``QObject.receivers`` refuses a SignalInstance (TypeError), and
+    PySide6 is the binding every Studio package ships, so a probe that only tried
+    ``receivers`` said "wired" for every mount and the refusal was dead there."""
+    w = mw.MeshMonitorWidget(scaling=True)
+    try:
+        assert mw.has_receiver(w, w.scale_requested) is False
+        assert mw.has_receiver(w, w.domain_action_requested) is False
+
+        def sink(key, n):
+            pass
+        w.scale_requested.connect(sink)
+        assert mw.has_receiver(w, w.scale_requested) is True
+        # one signal's receiver is not another's
+        assert mw.has_receiver(w, w.domain_action_requested) is False
+        w.scale_requested.disconnect(sink)
+        assert mw.has_receiver(w, w.scale_requested) is False
     finally:
         w.deleteLater()
         qapp.processEvents()
@@ -1356,7 +1382,7 @@ def test_a_declined_door_is_said_out_loud_even_on_a_non_scaling_mount(qapp, host
     sec = mw.MeshMonitorSection(host, GENERATOR_DIR, lambda: _ScaleNode(), scaling=False)
     try:
         assert sec.monitor.scaling is False
-        assert sec.monitor.table.columnCount() == 6
+        assert sec.monitor.table.columnCount() == len(mw._MON_HEADERS)
         sec._open_door("https://localhost:8443/")        # the HSTS ban
         assert opened == []
         assert "Not opened:" in sec.monitor.scale_status_text()
@@ -1489,8 +1515,8 @@ def test_the_pages_own_monitor_mounts_the_replicas_column_and_wires_it(qapp, pag
     _settle(qapp, page)
     cell = page.monitor.scale_cell("kind/hugmesh/gw-1")
     assert cell is not None, "the page did not paint a Replicas strip for a scalable row"
-    # a receiver exists (the same protected-method probe the widget's _apply uses)
-    assert page.monitor.receivers(page.monitor.scale_requested) >= 1
+    # a receiver exists (the same probe the widget's _apply uses, under either binding)
+    assert mw.has_receiver(page.monitor, page.monitor.scale_requested)
     # …and pressing Apply with a target that differs never lands on the NO_SINK line
     cell.plus.click()
     cell.apply.click()

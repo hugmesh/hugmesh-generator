@@ -6,13 +6,17 @@ fixture on a tmpdir; the one impure function (``spawn``) is exercised against a
 plain /bin/echo-style child, which is a subprocess, not an emulator.
 """
 import os
+import shutil
+import socket
+import ssl
+import subprocess
 import sys
 import threading
 
 import pytest
 
 from hugmesh_studio.core import mesh_emulation as me
-from hugmesh_studio.core import qemu_devices, qemu_tests
+from hugmesh_studio.core import proc_group, qemu_devices, qemu_tests
 
 
 # ---- the 3-device session fixture ---------------------------------------------------
@@ -287,6 +291,76 @@ def test_spawn_cancel_terminates_the_process_group(tmp_path):
     assert done["rc"] != 0
 
 
+def test_spawn_cancel_reaches_a_grandchild_holding_the_pipe(tmp_path):
+    """The real lanes are trees (a script that runs docker), and spawn() reads until
+    the pipe closes: a cancel that stops only the direct child leaves the grandchild
+    holding stdout and spawn() never returns."""
+    cancel = threading.Event()
+    lines = []
+    done = {}
+    child = ("import subprocess, sys, time\n"
+             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+             "print('up', flush=True)\n"
+             "time.sleep(60)\n")
+
+    def _run():
+        done["rc"] = me.spawn([sys.executable, "-u", "-c", child], str(tmp_path),
+                              on_line=lines.append, cancel=cancel)
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    deadline = 15
+    while "up" not in lines and deadline > 0:
+        t.join(0.1)
+        deadline -= 0.1
+    assert "up" in lines, "the child never started"
+    cancel.set()
+    t.join(20)
+    assert not t.is_alive(), "spawn() did not return: the grandchild outlived the cancel"
+    assert done["rc"] != 0
+
+
+class _LiveProc:
+    pid = 4242
+
+    def poll(self):
+        return None
+
+
+def _taskkill_spy(monkeypatch, rcs):
+    """Drive proc_group's Windows branch on any host: no killpg, and taskkill
+    answering with ``rcs`` in turn."""
+    calls = []
+
+    def _run(args, **_kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, rcs[len(calls) - 1])
+    monkeypatch.setattr(proc_group, "_HAS_KILLPG", False)
+    monkeypatch.setattr(proc_group.subprocess, "run", _run)
+    return calls
+
+
+def test_windows_terminate_forces_a_tree_the_polite_taskkill_could_not_stop(monkeypatch):
+    # 128 is what taskkill /T says for a windowless console process: "can only be
+    # terminated forcefully". Reporting that as stopped was a Cancel that did nothing.
+    calls = _taskkill_spy(monkeypatch, [128, 0])
+    assert proc_group.terminate_group(_LiveProc())
+    assert calls == [["taskkill", "/PID", "4242", "/T"],
+                     ["taskkill", "/PID", "4242", "/T", "/F"]]
+
+
+def test_windows_terminate_stays_polite_when_polite_worked(monkeypatch):
+    calls = _taskkill_spy(monkeypatch, [0])
+    assert proc_group.terminate_group(_LiveProc())
+    assert calls == [["taskkill", "/PID", "4242", "/T"]]
+
+
+def test_windows_kill_goes_straight_to_force(monkeypatch):
+    calls = _taskkill_spy(monkeypatch, [0])
+    assert proc_group.kill_group(_LiveProc())
+    assert calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+
+
 # ══════════════════════════════════════════════════════════════════════════════════
 # WHY THE EMULATION PAGE'S REPLICAS COLUMN HAS A CEILING OF 1 (#336)
 #
@@ -327,3 +401,119 @@ def test_the_planner_takes_no_replica_count(plan):
     dev_fields = {f.name for f in _dc.fields(me.PlannedDevice)}
     assert dev_fields, "PlannedDevice stopped being a dataclass"
     assert not (dev_fields & {"replicas", "instance", "replica_index", "count"})
+
+
+# ── #1180: what the front door answers through the web tunnel ────────────────────
+
+
+def _serve_once(handler):
+    """A one-connection server on 127.0.0.1; returns its port. ``handler`` gets the
+    accepted socket."""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def run():
+        try:
+            conn, _ = srv.accept()
+            try:
+                handler(conn)
+            finally:
+                conn.close()
+        except OSError:
+            pass
+        finally:
+            srv.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return port
+
+
+@pytest.fixture
+def tls_ctx(tmp_path):
+    """A server TLS context with a throwaway self-signed certificate."""
+    if not shutil.which("openssl"):
+        pytest.skip("openssl is not on PATH, so no test certificate can be made")
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                     "-keyout", str(key), "-out", str(crt), "-days", "1",
+                     "-subj", "/CN=gateway.test"],
+                    check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(crt), str(key))
+    return ctx
+
+
+def _tls_http(ctx, status_line):
+    def handler(conn):
+        with ctx.wrap_socket(conn, server_side=True) as tls:
+            tls.recv(1024)
+            tls.sendall(status_line + b"\r\nContent-Length: 0\r\n\r\n")
+    return handler
+
+
+def test_the_probe_says_no_listener_when_the_tunnel_port_is_closed():
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+    srv.close()
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "no-listener", got
+    assert "tunnel did not come up" in me.describe_front_door_probe(got, port)
+
+
+def test_the_probe_says_nothing_is_behind_a_tunnel_that_accepts_and_closes():
+    """ssh -L accepts on its local port and closes the connection when the guest
+    refuses its own :443: that is "nothing listens on the gateway's :443 yet"."""
+    port = _serve_once(lambda conn: None)
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "nothing-behind", got
+    words = me.describe_front_door_probe(got, port)
+    assert "nothing listens on the gateway's own :443 yet" in words
+    assert "not Ready" in words
+
+
+def test_the_probe_reads_the_gateways_http_status(tls_ctx):
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 200 OK"))
+    got = me.probe_front_door(port, wait=0)
+    assert got == me.FrontDoorProbe("http", status=200), got
+    assert "its web UI is serving" in me.describe_front_door_probe(got, port)
+
+
+def test_a_404_names_the_domain_route_and_the_port_to_use(tls_ctx):
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 404 Not Found"))
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "http" and got.status == 404, got
+    words = me.describe_front_door_probe(got, port)
+    assert "domain-routed" in words and "hosts file" in words
+    assert f"https://<domain>:{port}/" in words
+
+
+def test_a_listener_that_does_not_speak_tls_is_a_tls_failure():
+    def handler(conn):
+        conn.recv(1024)
+        conn.sendall(b"SSH-2.0-OpenSSH_9.9\r\n" * 8)
+    port = _serve_once(handler)
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "tls-failed", got
+    assert "TLS failed" in me.describe_front_door_probe(got, port)
+
+
+def test_the_probe_never_offers_tls_older_than_1_2(tls_ctx, monkeypatch):
+    """The probe skips certificate checks (the gateway's cert names the mesh domain,
+    not 127.0.0.1), so the protocol floor is the one guard left: TLS 1.0/1.1 stay off."""
+    made = []
+    real_wrap = ssl.SSLContext.wrap_socket
+
+    def recording_wrap(self, sock, *a, **kw):
+        if not kw.get("server_side"):
+            made.append(self.minimum_version)
+        return real_wrap(self, sock, *a, **kw)
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", recording_wrap)
+    port = _serve_once(_tls_http(tls_ctx, b"HTTP/1.1 200 OK"))
+    got = me.probe_front_door(port, wait=0)
+    assert got.kind == "http", got
+    assert made, "the probe made no TLS context"
+    assert all(v >= ssl.TLSVersion.TLSv1_2 for v in made), made

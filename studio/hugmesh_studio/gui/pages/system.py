@@ -32,7 +32,10 @@ Three families, in the order an operator meets them:
    let the builder warn-and-ignore it".
 3. **Node fallback login** (``--user-password``/``--root-password``; G27) — ASK 10: an
    explicit OPT-IN, unchecked by default, whose password fields do not exist on screen
-   until it is ticked and are wiped the moment it is un-ticked.
+   until it is ticked and are wiped the moment it is un-ticked. The builders now IGNORE
+   both flags (no password is baked; a keyless node's fallback login gets a random
+   one-time password and is not an administrator without --local-admin), and the notes
+   on screen say so.
 
 Kept separate from NetworkPage (mesh/brand plane) and HomePage (local login /
 encryption). Registration: StudioWizard/WIZARD_PAGE_SLUGS register this page under the
@@ -55,12 +58,13 @@ from ...core.config import (
     PERSON_ROLE_CHOICES, derive_default_user, derive_hostname, image_class,
     person_role_applies,
 )
-from ...core.validate import validate_domain_name
+from ...core.validate import username_problem, validate_domain_name
 from ...core.worklist import derived_hostname, duplicate_hostnames, resolve_hostname
 from ._gating import (
     capability_allows_flow, clear_unsupported, gate_widgets, gate_widgets_role_class,
     platform_supports,
 )
+from ._scroll import scrollable
 from ._widgets import _row
 
 # Node fallback creds are only MEANINGFUL when an x86 node-class image is being built
@@ -82,7 +86,7 @@ _NODE_CREDS_REASON = (
 # build-rpi5-stage4.sh:1329, build-jetson-stage4.sh:597, build-frite-stage4.sh:594,
 # build-orangepi5-stage4.sh:625 and the four orangepi-zero/lts builders). On those
 # images the operator typed one account twice and the argv carried both
-# "--local-user magus" and "--user magus" — and an operator who never opened this page
+# "--local-user alex" and "--user alex" — and an operator who never opened this page
 # emitted no -u at all, i.e. merely WALKING the wizard added a redundant flag.
 #
 # WHERE --local-user IS ACTUALLY EMITTED — the half the first cut of this rule assumed
@@ -291,7 +295,11 @@ class SystemPage(QtWidgets.QWizardPage):
         self.setTitle("System identity")
         self.setSubTitle("The host identity baked into this node/desktop image — "
                          "hostname, timezone, default account and who the image is for.")
-        lay = QtWidgets.QVBoxLayout(self)
+        # Scrolls (pages/_scroll.py): a mesh worklist gives one hostname row per image,
+        # and with seven images the page's minimum (410 px) passed the 405 px page of
+        # the 942x552 netbook window. Qt then squeezed every editor below its own height
+        # and cut the placeholder names in half (GUI-13).
+        lay = scrollable(self)
         lay.addWidget(_muted(_IDENTITY_HINT))
         self.hostname = QtWidgets.QLineEdit()
         self.hostname.setPlaceholderText("Leave blank to use the role-derived hostname")
@@ -346,6 +354,17 @@ class SystemPage(QtWidgets.QWizardPage):
         # module goes stale on that module's next edit.
         self.user_row = _row("Default user", self.user)
         lay.addWidget(self.user_row)
+        # The default account's inline refusal, right under its row — the hostname
+        # refusal's twin (a label, never a modal: validatePage runs headless). Its own
+        # label rather than hostname_error, which sits two rows up under a different
+        # field. Text names the CAPTION ("Default user"), never the config field: the
+        # Review page used to say "invalid local_user", which is the Home step's field.
+        self.user_error = QtWidgets.QLabel("")
+        self.user_error.setObjectName("user_error")
+        self.user_error.setWordWrap(True)
+        self.user_error.setStyleSheet("color: #c62828;")
+        self.user_error.setVisible(False)
+        lay.addWidget(self.user_error)
         # The default-account twin of hostname_note: shown only where the worklist's
         # boards derive DIFFERENT accounts, which is exactly where a single prefilled
         # value would override each ARM builder's own DEFAULT_USER (see _seed_user).
@@ -392,26 +411,54 @@ class SystemPage(QtWidgets.QWizardPage):
             "Set console/rescue passwords for these node images")
         cl.addWidget(self.creds_optin)
         cl.addWidget(_muted(
-            "Off by default: the mesh signs in through SSO, so a node normally needs no "
-            "local login at all. Tick this only if you want a fallback console/rescue "
-            "login on the node images you are building."))
+            "Off by default, and it changes nothing on the image: the builders ignore "
+            "these two passwords. A node booted without a KEYS stick gets a fallback "
+            "login with a random one-time password on the console, and that account "
+            "is NOT an administrator. To administer a node, provision it with a KEYS "
+            "stick, or build it with --local-admin on the builder command line."))
         self.creds_fields = QtWidgets.QWidget()
         fl = QtWidgets.QVBoxLayout(self.creds_fields)
         fl.setContentsMargins(0, 0, 0, 0)
         self.creds_note = QtWidgets.QLabel(
-            "Sets the baked USER and ROOT account passwords for the mesh node images "
-            "you are building. x86 nodes only; hashed at build time; never written to a "
-            "saved config, and cleared if you un-tick the box above.")
+            "Passed as --user-password / --root-password, which the builders ignore: "
+            "no password is baked into the image and root stays locked. Never written "
+            "to a saved config, and cleared if you un-tick the box above.")
         self.creds_note.setWordWrap(True)
         fl.addWidget(self.creds_note)
         self.user_password = QtWidgets.QLineEdit()
         self.user_password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.user_password.setPlaceholderText("hashed at build time; NOT saved to configs")
         fl.addWidget(_row("User password", self.user_password))
+        # Typed twice, like the root password below: a mistyped user password is hashed
+        # into the image and only found when the console login fails.
+        self.user_password_confirm = QtWidgets.QLineEdit()
+        self.user_password_confirm.setObjectName("user_password_confirm")
+        self.user_password_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.user_password_confirm.setPlaceholderText("type the same user password again")
+        fl.addWidget(_row("Confirm user password", self.user_password_confirm))
+        self.user_password_error = QtWidgets.QLabel("")
+        self.user_password_error.setObjectName("user_password_error")
+        self.user_password_error.setWordWrap(True)
+        self.user_password_error.setStyleSheet("color: #c62828;")
+        self.user_password_error.setVisible(False)
+        fl.addWidget(self.user_password_error)
         self.root_password = QtWidgets.QLineEdit()
         self.root_password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.root_password.setPlaceholderText("hashed at build time; NOT saved to configs")
         fl.addWidget(_row("Root password", self.root_password))
+        # Typed twice, like the Home step's Login Password: a mistyped root password is
+        # baked into the image (hashed) and only found when the console login fails.
+        self.root_password_confirm = QtWidgets.QLineEdit()
+        self.root_password_confirm.setObjectName("root_password_confirm")
+        self.root_password_confirm.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.root_password_confirm.setPlaceholderText("type the same root password again")
+        fl.addWidget(_row("Confirm root password", self.root_password_confirm))
+        self.root_password_error = QtWidgets.QLabel("")
+        self.root_password_error.setObjectName("root_password_error")
+        self.root_password_error.setWordWrap(True)
+        self.root_password_error.setStyleSheet("color: #c62828;")
+        self.root_password_error.setVisible(False)
+        fl.addWidget(self.root_password_error)
         self.creds_fields.setVisible(False)          # ask 10: hidden until opted in
         cl.addWidget(self.creds_fields)
         self.creds_optin.toggled.connect(self._optin_toggled)
@@ -431,7 +478,11 @@ class SystemPage(QtWidgets.QWizardPage):
             self.creds_fields.setVisible(on)
             if not on:
                 self.user_password.clear()
+                self.user_password_confirm.clear()
+                self.user_password_error.setVisible(False)
                 self.root_password.clear()
+                self.root_password_confirm.clear()
+                self.root_password_error.setVisible(False)
         except Exception:                    # noqa: BLE001 — see the module docstring
             _log_swallowed("_optin_toggled")
 
@@ -603,7 +654,7 @@ class SystemPage(QtWidgets.QWizardPage):
 
         This is the hostname field's guard, applied to the field that was missing it.
         Seeding off the BASE config (which the WorklistPage pins to x86) resolved to
-        cfg.local_user and then rode `-u magus` onto every row — a be.rpi5 row that
+        cfg.local_user and then rode `-u alex` onto every row — a be.rpi5 row that
         emitted nothing before, and whose builder defaults to 'pi', silently changed
         account. derive_default_user's own docstring says the ARM builders "keep the
         platform account otherwise"; that is only true while nothing bakes -u."""
@@ -657,6 +708,7 @@ class SystemPage(QtWidgets.QWizardPage):
         self._seed_hostname(c)
         self._seed_timezone(c)
         self._seed_user(c)
+        self.user_error.setVisible(False)    # a refusal from an earlier visit is stale
         # ask 7: the tier round-trips; an out-of-range value falls back to 'derive'
         self.person_role.setCurrentText(c.person_role if c.person_role in PERSON_ROLE_CHOICES
                                         else "derive")
@@ -667,13 +719,17 @@ class SystemPage(QtWidgets.QWizardPage):
         self.creds_optin.setChecked(bool(c.user_password or c.root_password))
         self._optin_toggled(self.creds_optin.isChecked())
         self.user_password.setText(c.user_password)
+        self.user_password_confirm.setText(c.user_password)
+        self.user_password_error.setVisible(False)
         self.root_password.setText(c.root_password)
+        self.root_password_confirm.setText(c.root_password)
+        self.root_password_error.setVisible(False)
         # hostname/timezone/user are all-platform (-H/-T/-u, every builder); only
         # the fallback credentials are x86-only — greyed per the capability table
         # (G10 pattern) instead of silently dropping the values from an ARM argv.
         gate_widgets(c.platform, {
-            "user_password": self.user_password,
-            "root_password": self.root_password,
+            "user_password": [self.user_password, self.user_password_confirm],
+            "root_password": [self.root_password, self.root_password_confirm],
         })
         # person-role: HIDE (not grey) wherever the builder would discard it — a cluster
         # node, an unaffiliated/standalone desktop, or a platform with no --person-role
@@ -708,6 +764,7 @@ class SystemPage(QtWidgets.QWizardPage):
 
     def validatePage(self):
         c = self.wiz.cfg
+        prior_user = c.user        # put back if -u is refused below (never written through)
         # hostname: per IMAGE on a mesh worklist (issue #229) — the entries carry it
         # and the base is blanked; the single field only writes the config outside
         # mesh. Refusals are inline (hostname_error), never modal.
@@ -746,9 +803,21 @@ class SystemPage(QtWidgets.QWizardPage):
         # ask 10: nothing about the credentials is collected unless the operator opted
         # in. Belt & braces with the wipe in _optin_toggled — the collect itself carries
         # the gate, so even a widget left populated by some other path emits nothing.
+        prior_root = c.root_password
+        prior_user_pw = c.user_password
+        root_mismatch = False
+        user_pw_mismatch = False
         if self.creds_optin.isChecked():
             c.user_password = self.user_password.text()
+            if c.user_password and c.user_password != self.user_password_confirm.text():
+                user_pw_mismatch = True
+                c.user_password = prior_user_pw
             c.root_password = self.root_password.text()
+            # the root password must be typed the same twice; a mismatch is refused
+            # below (after every other field is collected) and never written through
+            if c.root_password and c.root_password != self.root_password_confirm.text():
+                root_mismatch = True
+                c.root_password = prior_root
         else:
             c.user_password = ""
             c.root_password = ""
@@ -777,4 +846,28 @@ class SystemPage(QtWidgets.QWizardPage):
         if not self._node_creds_apply(c):
             c.user_password = ""
             c.root_password = ""
-        return True
+        # The allowlist validate_identity applies to -u, applied HERE on the GATED value:
+        # c.user is "" wherever the row is hidden (the duplicate-account clear above), so
+        # a value the operator cannot see is never refused, and a typed one is refused
+        # under the field it was typed into instead of as "Cannot assemble this build:
+        # invalid local_user" at Review. LAST, after every other field is collected:
+        # collect_all() re-runs validatePage and ignores its answer, so an early return
+        # here would silently drop the person role and the credentials from the config.
+        # A refused value is put back rather than left in the config (the hostname
+        # refusal's "never written through" rule), so a Back-and-switch-flow cannot
+        # carry it to Review on a flow that hides this row.
+        problem = username_problem("Default user", c.user) if c.user else ""
+        self.user_error.setText(problem)
+        self.user_error.setVisible(bool(problem))
+        self.root_password_error.setText(
+            "The two root passwords do not match. Type the same password in both boxes."
+            if root_mismatch else "")
+        self.root_password_error.setVisible(root_mismatch)
+        self.user_password_error.setText(
+            "The two user passwords do not match. Type the same password in both boxes."
+            if user_pw_mismatch else "")
+        self.user_password_error.setVisible(user_pw_mismatch)
+        if problem:
+            c.user = prior_user
+            return False
+        return not (root_mismatch or user_pw_mismatch)

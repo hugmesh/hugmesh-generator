@@ -376,6 +376,14 @@ async function hsJson(page: Page, url: string, what: string): Promise<any> {
   }
 }
 
+/** Matrix sends are PUT (the txn id is the idempotency key); a POST gets a 405 from the homeserver. */
+async function hsPut(page: Page, url: string, data: unknown, what: string): Promise<any> {
+  const r = await page.request.put(url, data === undefined ? {} : { data });
+  const text = await r.text();
+  expect(r.ok(), `${what}: HTTP ${r.status()} from ${url}\n  body: ${text.slice(0, 400)}`).toBe(true);
+  return text.length ? JSON.parse(text) : {};
+}
+
 async function hsPost(page: Page, url: string, data: unknown, what: string): Promise<any> {
   const r = await page.request.post(url, data === undefined ? {} : { data });
   const text = await r.text();
@@ -472,8 +480,15 @@ Then('the local public Mastodon timeline carries my latest status', async ({ pag
 
 When('my peer unfollows me on Mastodon', async ({ page, world }) => {
   const me = await mastodonAccountId(page);
-  await hsPost(peer(world, 0).page, `${MASTODON_HS}/api/v1/accounts/${encodeURIComponent(me)}/unfollow`,
-    undefined, 'peer unfollows me');
+  const peerPage = peer(world, 0).page;
+  const url = `${MASTODON_HS}/api/v1/accounts/${encodeURIComponent(me)}/unfollow`;
+  // Akkoma throttles follow operations per account ({"error":"Throttled"}, 429); wait the window out.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await peerPage.request.post(url);
+    if (r.status() !== 429) break;
+    await peerPage.waitForTimeout(11_000);
+  }
+  await hsPost(peerPage, url, undefined, 'peer unfollows me');
 });
 
 Then('my peer no longer follows me on Mastodon', async ({ page, world }) => {
@@ -514,7 +529,7 @@ When('I send the Matrix message {string} through the client API', async ({ page,
   const room = roomOf(world);
   const stamped = `${body} ${txn()}`;
   world.set('social-fn-my-body', stamped);
-  const sent = await hsPost(
+  const sent = await hsPut(
     page,
     `${MATRIX_HS}/_matrix/client/v3/rooms/${encodeURIComponent(room)}/send/m.room.message/${txn()}`,
     { msgtype: 'm.text', body: stamped },
@@ -544,7 +559,7 @@ Then('my peer sees that Matrix message in the room timeline', async ({ world }) 
 When('I redact that Matrix message', async ({ page, world }) => {
   const room = roomOf(world);
   const evt = world.get<string>(MY_EVENT);
-  await hsPost(
+  await hsPut(
     page,
     `${MATRIX_HS}/_matrix/client/v3/rooms/${encodeURIComponent(room)}`
     + `/redact/${encodeURIComponent(evt)}/${txn()}`,

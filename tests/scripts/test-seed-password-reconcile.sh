@@ -34,8 +34,11 @@
 #      old fixed string pointed every zero-mint at the grant config.
 #   3. LEG-1C HONESTY: tests/stack/seed-e2e.sh run for real against the stubs;
 #      when EVERY attempted onboard fails the seed must exit non-zero and name
-#      the credential-mismatch cause; a PARTIAL failure stays non-fatal but
-#      must never print under an "OK" label.
+#      the credential-mismatch cause (and must NOT also label the run PARTIAL);
+#      a PARTIAL failure is labelled PARTIAL, never OK, and since #473 (box 4)
+#      it ALSO stops the seed non-zero — an e2e run must not start against a
+#      half-seeded stack (tests/stack/test-seed-e2e-lockout.sh pins the exit
+#      code and the lockout classification in detail).
 #   4. THE HINT: `make -n stack-seed` (behaviour: make's real expansion, no
 #      execution) must show the "Re-run with SEED_COMPLETE_REGISTRATION=1"
 #      hint ONLY when the flag is absent — in BOTH spellings (command line and
@@ -334,6 +337,38 @@ if stub_up adduser-droppw ok "${WORK}/seed-roles-drop.json"; then
         || bad "(3b) the add path did not report repairing the dropped credential: $(grep 'add-user' "${WORK}/out" | head -3)"
 fi
 
+# ═════ 3c. THE SEED KEEPS MEMBERS IT DOES NOT RENDER ═══════════════════════════
+# A person the Studio added through Casdoor's admin API (studio core/mesh_accounts.py)
+# is in no render. The hook used to set every role to EXACTLY its rendered members,
+# which stripped such a person's roles at the next `make stack-seed`. Now only the
+# rendered accounts are managed: an outside member stays, and a RENDERED persona
+# still loses a role the render no longer gives it (e2e-user is not an admin).
+jq '."role:hugmesh/ROLE_ADMIN".users = ["hugmesh/studio-person", "hugmesh/e2e-user"]' \
+    "${WORK}/seed-roles-drop.json" > "${WORK}/seed-roles-outside.json"
+role_members() { # <role> -> its members, one per line, read as an admin
+    local jar="${WORK}/rm.jar"
+    curl -s -c "${jar}" -b "${jar}" "${CASDOOR}/api/login" -H 'content-type: application/json' \
+        -d '{"application":"app-built-in","organization":"built-in","username":"admin","password":"123","type":"login"}' >/dev/null
+    curl -s -b "${jar}" "${CASDOOR}/api/get-role?id=hugmesh/$1" | jq -r '.data.users[]?'
+    rm -f "${jar}"
+}
+if stub_up ok ok "${WORK}/seed-roles-outside.json"; then
+    run_hook
+    [ "${RC}" -eq 0 ] \
+        && ok "(3c) apply hook exits 0 with an outside member in a role" \
+        || bad "(3c) apply hook failed (rc=${RC}): $(tail -3 "${WORK}/out")"
+    members="$(role_members ROLE_ADMIN)"
+    printf '%s\n' "${members}" | grep -x "hugmesh/studio-person" >/dev/null \
+        && ok "(3c) a member the render does not manage KEEPS its role" \
+        || bad "(3c) the seed stripped an outside member's role (ROLE_ADMIN now: $(echo ${members}))"
+    printf '%s\n' "${members}" | grep -x "hugmesh/e2e-admin" >/dev/null \
+        && ok "(3c) the rendered admin persona is in the role" \
+        || bad "(3c) the rendered admin is missing from ROLE_ADMIN: $(echo ${members})"
+    printf '%s\n' "${members}" | grep -x "hugmesh/e2e-user" >/dev/null \
+        && bad "(3c) a rendered persona KEPT a role the render no longer gives it" \
+        || ok "(3c) a rendered persona loses a role the render no longer gives it"
+fi
+
 # ═════ 4. ZERO-MINT ATTRIBUTION: grant config vs wrong credentials ═══════════
 seed_roles_only "${WORK}/seed-roles.json"
 if stub_up ok unsupported "${WORK}/seed-roles.json"; then
@@ -372,8 +407,12 @@ run_seed_e2e_fresh() { # <fd-expected-password> [fail-user] — out -> ${WORK}/s
     # SKIP_OVERRIDE (optional, callers set it as a prefix assignment) feeds
     # SEED_REGISTRATION_SKIP; empty falls through to the seed's own default
     # (its `:-` expansion treats empty as unset), so only 5d ever changes it.
+    # CASDOOR_ADMIN_ENV_FILE: the seed mints its Casdoor admin password into a
+    # SCRATCH file (never the checkout's tests/stack/.env) and moves the stub's
+    # factory-default admin onto it, exactly as on a fresh compose volume (NEW-15).
     PATH="${WORK}/bin:${PATH}" \
     E2E_PASSWORD="${NEW_PW}" E2E_CREDENTIALS_FILE="${NO_CREDS}" \
+    CASDOOR_ADMIN_ENV_FILE="${WORK}/casdoor-admin.env" \
     CASDOOR_URL="${CASDOOR}" FRONT_DOOR="${FRONT}" \
     SEED_CASDOOR_ONLY=1 SEED_COMPLETE_REGISTRATION=1 SEED_WAIT_S=10 \
     SEED_REGISTRATION_SKIP="${SKIP_OVERRIDE:-}" \
@@ -411,14 +450,23 @@ if run_seed_e2e_fresh "${OLD_PW}"; then
     grep -q "leg 1c OK" "${WORK}/seedout" \
         && bad "(5a) 'leg 1c OK' still printed on a total failure" \
         || ok "(5a) no 'OK' label anywhere near the failure"
+    # A total failure must stop at its OWN exit: falling through to the PARTIAL
+    # branch would still exit non-zero (that branch stops the seed too, since
+    # #473) but would mislabel "nothing signs in" as "these N did not".
+    grep -q "leg 1c PARTIAL" "${WORK}/seedout" \
+        && bad "(5a) a TOTAL failure also printed 'leg 1c PARTIAL' — the exit 3 was swallowed" \
+        || ok "(5a) ...and no PARTIAL label either: the total-failure exit fired"
 fi
 
-# (5b) PARTIAL: one persona 401s, the rest onboard → non-fatal, but labelled
-# PARTIAL, never OK.
+# (5b) PARTIAL: one persona 401s, the rest onboard → labelled PARTIAL, never
+# OK, and the seed STOPS non-zero (#473 box 4: the identities are seeded and
+# stamped either way, so a re-run costs nothing, while continuing would start
+# an e2e run against a half-seeded stack). Distinct from 5a's exit 3 so a
+# caller can tell "nothing signs in" from "these N did not".
 if run_seed_e2e_fresh "${NEW_PW}" "e2e-admin"; then
-    [ "${RC}" -eq 0 ] \
-        && ok "(5b) a partial onboard failure stays non-fatal (identities are seeded; the operator can finish in the UI)" \
-        || bad "(5b) a single failed persona now kills the whole seed (rc=${RC}) — over-correction: $(tail -3 "${WORK}/seedout")"
+    [ "${RC}" -ne 0 ] && [ "${RC}" -ne 3 ] \
+        && ok "(5b) a partial onboard failure stops the seed non-zero (rc=${RC}, not the total-failure 3)" \
+        || bad "(5b) a PARTIAL onboard failure exited rc=${RC} — the e2e run would continue against a half-seeded stack: $(tail -3 "${WORK}/seedout")"
     grep -q "leg 1c PARTIAL" "${WORK}/seedout" && ! grep -q "leg 1c OK" "${WORK}/seedout" \
         && ok "(5b) ...and is labelled PARTIAL, not OK" \
         || bad "(5b) partial failure mislabelled: $(grep -E 'leg 1c (OK|PARTIAL)' "${WORK}/seedout" | tail -1 || echo '(no label)')"

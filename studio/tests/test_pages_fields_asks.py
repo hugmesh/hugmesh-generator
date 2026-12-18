@@ -113,6 +113,14 @@ def mesh_flow(wiz, *ids):
     return wl
 
 
+def _set_pki_lan(wiz):
+    """Type the pki node's fixed LAN address on the Network step, as an operator would:
+    a mesh build that makes KEYS sticks refuses without it (core/pki_lan.py)."""
+    net = advance_to(wiz, wizard_mod.NetworkPage)
+    net.pki_lan_ip.setText("192.168.1.10")
+    net.pki_lan_fixed.setChecked(True)
+
+
 def visited_slugs(wiz):
     """The slugs of the pages this flow has actually VISITED, in wizard order."""
     return [slug for slug, pid in wiz._page_ids.items() if wiz.hasVisitedPage(pid)]
@@ -300,6 +308,11 @@ def test_ask19_default_domains_choice_lands_on_the_users_choice(wiz):
     assert own.current_domain() == wiz.cfg.cluster_domain
     assert "1 of 1" in own.subTitle()                       # no other domain: no table
     wiz.next()
+    # the Domain CA keys step (2026-11-09 ask: "another section step of the domain
+    # config") closes the domain configuration, then the users choice
+    assert isinstance(wiz.currentPage(), wizard_mod.DomainCAKeysPage), (
+        f"landed on {type(wiz.currentPage()).__name__}, not the Domain CA keys step")
+    wiz.next()
     assert isinstance(wiz.currentPage(), wizard_mod.UsersChoicePage), (
         f"landed on {type(wiz.currentPage()).__name__}, not the users choice screen")
 
@@ -391,6 +404,8 @@ def test_ask8_deselecting_clears_what_was_entered(wiz):
     own = wiz.currentPage()                                   # …the own domain's page stays (#494)
     assert isinstance(own, wizard_mod.DomainServicesPage)
     assert own.current_domain() == wiz.cfg.cluster_domain and "1 of 1" in own.subTitle()
+    wiz.next()
+    assert isinstance(wiz.currentPage(), wizard_mod.DomainCAKeysPage)   # domain CA step
     wiz.next()
     uc = wiz.currentPage()
     assert isinstance(uc, wizard_mod.UsersChoicePage)
@@ -704,14 +719,17 @@ def test_ask9_derived_hostname_matches_the_shell_vocabulary():
     assert checked >= 20, checked
 
 
-def test_ask9_hostname_exceptions_are_the_three_declared_ones():
+def test_ask9_hostname_exceptions_are_the_declared_ones():
     """POSITIVE control on the exceptions. The derived rule is `{brand}-{role}`; the
-    three literals that survive it are DELIBERATE back-compat, not leftovers, and a
+    literals that survive it are DELIBERATE back-compat, not leftovers, and a
     rename must not quietly re-point them."""
     def hn(plat, role, board=""):
         return derive_hostname(ImageConfig(mode="mesh", role=role, platform=plat,
                                            brand="acme", board=board))
-    assert hn("x86", "backend-gpu") == "acme-host"          # flashers/launchers
+    # backend-gpu's legacy "host" default was RETIRED 2026-10-30: it now derives the
+    # role name like every other node (a GPU node booting as "acme-host" said nothing
+    # about what it was). Pinned so the exception cannot quietly come back.
+    assert hn("x86", "backend-gpu") == "acme-backend-gpu"
     assert hn("x86", "standalone-thick") == "acme-standalone"
     assert hn("rpi5", "generic", "rpi4") == "gentoo-rpi4"   # drops the brand entirely
     # the UNAFFILIATED desktop: assigned by the later brand-neutralising fold, not by
@@ -1058,7 +1076,9 @@ def test_ask10_opting_in_reveals_the_fields_and_emits(wiz):
     sysp.creds_optin.setChecked(True)
     assert sysp.creds_fields.isVisible()
     sysp.user_password.setText("fallback-user-pw")
+    sysp.user_password_confirm.setText("fallback-user-pw")
     sysp.root_password.setText("fallback-root-pw")
+    sysp.root_password_confirm.setText("fallback-root-pw")
     advance_to(wiz, wizard_mod.HomePage)
     got = pairs(wiz.cfg.to_cli_args())
     assert ("--user-password", "fallback-user-pw") in got
@@ -1072,6 +1092,7 @@ def test_ask10_deselecting_wipes_the_typed_credentials(wiz):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("typed-then-abandoned")
+    sysp.user_password_confirm.setText("typed-then-abandoned")
     sysp.root_password.setText("typed-then-abandoned-root")
     sysp.creds_optin.setChecked(False)
     assert sysp.user_password.text() == "" and sysp.root_password.text() == ""
@@ -1128,6 +1149,7 @@ def test_ask10_the_collect_gate_holds_when_the_wipe_slot_swallowed(wiz, capsys):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("typed-then-abandoned")
+    sysp.user_password_confirm.setText("typed-then-abandoned")
     sysp.root_password.setText("typed-then-abandoned-root")
     sysp.creds_fields = None                      # the wipe will now raise + swallow
     sysp.creds_optin.setChecked(False)
@@ -1148,6 +1170,7 @@ def test_ask10_a_populated_field_that_was_never_opted_into_emits_nothing(wiz):
     sysp = advance_to(wiz, wizard_mod.SystemPage)
     assert not sysp.creds_optin.isChecked()       # never opted in
     sysp.user_password.setText("never-opted-in")  # setText fires no toggled signal
+    sysp.user_password_confirm.setText("never-opted-in")
     sysp.root_password.setText("never-opted-in-root")
     assert sysp.validatePage()
     assert wiz.cfg.user_password == "" and wiz.cfg.root_password == ""
@@ -1156,10 +1179,99 @@ def test_ask10_a_populated_field_that_was_never_opted_into_emits_nothing(wiz):
     # doing its job, not the platform/role clears masking it.
     sysp.creds_optin.setChecked(True)
     sysp.user_password.setText("now-opted-in")
+    sysp.user_password_confirm.setText("now-opted-in")
     sysp.root_password.setText("now-opted-in-root")
+    sysp.root_password_confirm.setText("now-opted-in-root")
     assert sysp.validatePage()
     assert wiz.cfg.user_password == "now-opted-in"
     assert ("--user-password", "now-opted-in") in pairs(wiz.cfg.to_cli_args())
+
+
+def test_ask10_the_root_password_is_typed_twice_and_a_mismatch_is_refused(wiz):
+    """The root password gets the Login Password's guard (operator, 2026-11-19): a
+    second box, a mismatch refused inline under the field, and the mistyped value never
+    written through to the config (collect_all re-runs validatePage and ignores its
+    answer, so the refusal alone would not keep it out of the argv)."""
+    mesh_flow(wiz, "pki.x86")
+    sysp = advance_to(wiz, wizard_mod.SystemPage)
+    sysp.creds_optin.setChecked(True)
+    assert sysp.root_password_confirm.isVisibleTo(sysp)
+    assert sysp.root_password_confirm.echoMode() == QtWidgets.QLineEdit.EchoMode.Password
+    sysp.root_password.setText("r00t-one")
+    sysp.root_password_confirm.setText("r00t-two")
+    assert not sysp.validatePage()
+    assert sysp.root_password_error.isVisibleTo(sysp)
+    assert "do not match" in sysp.root_password_error.text()
+    assert wiz.cfg.root_password == ""                         # not written through
+    assert "--root-password" not in wiz.cfg.to_cli_args()
+    sysp.root_password_confirm.setText("r00t-one")
+    assert sysp.validatePage()
+    assert not sysp.root_password_error.isVisibleTo(sysp)
+    assert ("--root-password", "r00t-one") in pairs(wiz.cfg.to_cli_args())
+
+
+def test_ask10_unticking_wipes_the_root_confirmation_too(wiz):
+    mesh_flow(wiz, "pki.x86")
+    sysp = advance_to(wiz, wizard_mod.SystemPage)
+    sysp.creds_optin.setChecked(True)
+    sysp.root_password.setText("abandoned")
+    sysp.root_password_confirm.setText("abandoned")
+    sysp.creds_optin.setChecked(False)
+    assert sysp.root_password_confirm.text() == ""
+
+
+def test_ask10_the_user_password_is_typed_twice_and_a_mismatch_is_refused(wiz):
+    """Same guard as the root password: a mistyped user password is hashed into the
+    image and found only when the console login fails."""
+    mesh_flow(wiz, "pki.x86")
+    sysp = advance_to(wiz, wizard_mod.SystemPage)
+    sysp.creds_optin.setChecked(True)
+    assert sysp.user_password_confirm.isVisibleTo(sysp)
+    assert sysp.user_password_confirm.echoMode() == QtWidgets.QLineEdit.EchoMode.Password
+    sysp.user_password.setText("u-one")
+    sysp.user_password_confirm.setText("u-two")
+    assert not sysp.validatePage()
+    assert sysp.user_password_error.isVisibleTo(sysp)
+    assert "do not match" in sysp.user_password_error.text()
+    assert wiz.cfg.user_password == ""                         # not written through
+    assert "--user-password" not in wiz.cfg.to_cli_args()
+    sysp.user_password_confirm.setText("u-one")
+    assert sysp.validatePage()
+    assert not sysp.user_password_error.isVisibleTo(sysp)
+    assert ("--user-password", "u-one") in pairs(wiz.cfg.to_cli_args())
+
+
+def test_ask10_unticking_wipes_the_user_confirmation_too(wiz):
+    mesh_flow(wiz, "pki.x86")
+    sysp = advance_to(wiz, wizard_mod.SystemPage)
+    sysp.creds_optin.setChecked(True)
+    sysp.user_password.setText("abandoned")
+    sysp.user_password_confirm.setText("abandoned")
+    sysp.creds_optin.setChecked(False)
+    assert sysp.user_password_confirm.text() == ""
+
+
+def test_the_luks_passphrase_is_typed_twice_and_a_mismatch_is_refused(wiz):
+    """The optional unattended LUKS passphrase is seeded into the installer: a typo
+    locks the operator out of the encrypted disk, so it gets the same typed-twice guard
+    (an empty passphrase, i.e. type-at-install, needs no confirmation)."""
+    mesh_flow(wiz, "pki.x86")
+    home = advance_to(wiz, wizard_mod.HomePage)
+    assert home.luks_pass_confirm.echoMode() == QtWidgets.QLineEdit.EchoMode.Password
+    home.luks_pass.setText("disk-one")
+    home.luks_pass_confirm.setText("disk-two")
+    assert not home.validatePage()
+    assert home.luks_err.isVisibleTo(home)
+    assert "do not match" in home.luks_err.text()
+    assert wiz.cfg.luks_pass == ""                             # not written through
+    assert "--luks-pass" not in wiz.cfg.to_cli_args()
+    home.luks_pass_confirm.setText("disk-one")
+    assert home.validatePage()
+    assert not home.luks_err.isVisibleTo(home)
+    assert ("--luks-pass", "disk-one") in pairs(wiz.cfg.to_cli_args())
+    home.luks_pass.setText("")
+    home.luks_pass_confirm.setText("")
+    assert home.validatePage() and wiz.cfg.luks_pass == ""
 
 
 # ══════════════════════════════════════════════════════════════════════════════════
@@ -1679,6 +1791,7 @@ def test_ask22_continue_advances_to_the_run(wiz, qapp, monkeypatch, tmp_path):
     `sudo -A bash ./build-x86-host-stage4.sh` every run."""
     runs = _install_inert_build_driver(monkeypatch)
     mesh_flow(wiz, "pki.x86")
+    _set_pki_lan(wiz)
     _point_output_dir(wiz, tmp_path)
     launch = advance_to(wiz, wizard_mod.LaunchPage)
     assert wiz.worklist.base.output_dir == str(tmp_path / "out")
@@ -1703,6 +1816,7 @@ def test_ask22_an_unstubbed_arrival_is_refused_not_elevated(wiz, qapp, monkeypat
                         lambda name, *a, **k: (f"/usr/bin/{name}" if name in ("sudo", "pkexec")
                                                else real_which(name, *a, **k)))
     mesh_flow(wiz, "pki.x86")
+    _set_pki_lan(wiz)
     _point_output_dir(wiz, tmp_path)
     launch = advance_to(wiz, wizard_mod.LaunchPage)
     launch._continue()

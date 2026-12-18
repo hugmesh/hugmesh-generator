@@ -18,6 +18,7 @@ import zipfile
 
 from ..qt import QtCore, QtWidgets, Signal
 from ...core import keyzip
+from ...core import local_login_agent
 from ._widgets import _file_picker, _row, own_probe
 
 # Schemes the "Fetch from link" button will follow. file:// is included ON PURPOSE so
@@ -72,6 +73,35 @@ def _fetch_to_zip(url: str, dest_path: str) -> str:
     return dest_path
 
 
+# The pre-existing wording, kept byte-for-byte for the default Linux location.
+_LINUX_DEFAULT_MANIFEST_SHOWN = "~/.config/hugmesh-studio/local-login/roles.json"
+
+
+def remember_roles_help(manifest_path: str | None = None,
+                        osname: str | None = None) -> str:
+    """The remember-roles help, naming the file the import will REALLY write.
+
+    The text used to be a constant naming ~/.config/... whatever --login-manifest,
+    $HUGMESH_LOCAL_LOGIN_MANIFEST or $XDG_CONFIG_HOME said, and promising "mode 0600"
+    on Windows too, where os.chmod only toggles the read-only attribute: the file gets
+    whatever access its folder's ACL grants. ``osname`` is ``os.name`` unless a test
+    passes another."""
+    path = manifest_path or local_login_agent.default_manifest_path()
+    if (osname or os.name) == "nt":
+        where = (f"{path}; it is not encrypted, and Windows gives it the same access as "
+                 "the folder it is in")
+    else:
+        # Any of default_manifest_path's inputs moves the file; with none of them set
+        # it is the ~/.config default, so the help keeps its original wording.
+        moved = manifest_path or any(os.environ.get(v) for v in (
+            "HUGMESH_LOCAL_LOGIN_MANIFEST", "XDG_CONFIG_HOME"))
+        shown = path if moved else _LINUX_DEFAULT_MANIFEST_SHOWN
+        where = f"{shown}, mode 0600"
+    return ("Remembers human-loginable roles (e.g. platform superadmin) from this "
+            f"key-zip and writes real login credentials to local disk ({where}). "
+            "Never DB passwords or other machine secrets.")
+
+
 class _FetchWorker(QtCore.QThread):
     """Fetch ONE remote-config link off the GUI thread.
 
@@ -118,7 +148,10 @@ class KeyZipPage(QtWidgets.QWizardPage):
         w = QtWidgets.QWidget(); h = QtWidgets.QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
         h.addWidget(self.path, 1); h.addWidget(btn)
         lay.addWidget(_row("Key-zip file", w))
-        imp = QtWidgets.QPushButton("Import & apply")
+        # '&&', not '&': a button reads a bare ampersand as a mnemonic on the next
+        # character, so "Import & apply" rendered as "Import _apply" (the space
+        # underlined, Alt+Space bound). See tests/test_gui_button_mnemonics.py.
+        imp = QtWidgets.QPushButton("Import && apply")
         imp.clicked.connect(self._import)
         lay.addWidget(imp)
 
@@ -156,14 +189,24 @@ class KeyZipPage(QtWidgets.QWizardPage):
         self.remember_roles.setChecked(
             bool(getattr(wiz, "remember_roles_for_passwordless_login", False)))
         lay.addWidget(self.remember_roles)
-        remember_help = QtWidgets.QLabel(
-            "Remembers human-loginable roles (e.g. platform superadmin) from this "
-            "key-zip and writes real login credentials to local disk "
-            "(~/.config/hugmesh-studio/local-login/roles.json, mode 0600). "
-            "Never DB passwords or other machine secrets.")
+        self.remember_help = remember_help = QtWidgets.QLabel(
+            remember_roles_help(getattr(wiz, "login_manifest_path", None)))
         remember_help.setWordWrap(True)
         remember_help.setStyleSheet("color: gray;")
         lay.addWidget(remember_help)
+        # A host with no peer-uid check (BSD, Solaris, a Mac switched to refuse) never
+        # runs the login agent, so remembering roles would only write plaintext secrets
+        # nothing serves: grey the box (even when seeded ON) and say why, inline. The
+        # same line is what the text UI and the command line show.
+        policy = local_login_agent.peer_check_policy()
+        reason = policy.reason if policy.refused else ""
+        self.local_login_reason = QtWidgets.QLabel(reason)
+        self.local_login_reason.setWordWrap(True)
+        lay.addWidget(self.local_login_reason)      # parent it BEFORE showing it
+        self.local_login_reason.setVisible(bool(reason))
+        if policy.refused:
+            self.remember_roles.setChecked(False)
+            self.remember_roles.setEnabled(False)
 
         self.out = QtWidgets.QLabel("")
         self.out.setWordWrap(True)
@@ -171,20 +214,21 @@ class KeyZipPage(QtWidgets.QWizardPage):
         lay.addStretch(1)
 
     def initializePage(self):
+        # re-read on each visit: the env-derived default can change after construction
+        self.remember_help.setText(
+            remember_roles_help(getattr(self.wiz, "login_manifest_path", None)))
         # Path-aware clarity — the page is only visited for cloud (mesh desktop client)
         # and mesh (superadmin node); standalone skips it (MODE_SKIPPED_PAGES).
         if self.wiz.cfg.mode == "cloud":
             self.setSubTitle(
-                "This builds a client desktop that JOINS an existing mesh (tailnet + "
-                "SSO). Bring in the keys, certs, egress-VPN and branding your domain "
-                "admin generated for you — browse to the .zip, or paste their "
-                "remote-config link and fetch it.")
+                "This client desktop JOINS an existing mesh (tailnet + SSO). Bring in the "
+                "keys, certs, egress-VPN and branding your domain admin generated: browse "
+                "to the .zip, or fetch their link.")
         else:  # mesh node
             self.setSubTitle(
-                "Bring in fleet key material an admin prepared — including the "
-                "Secure-Boot signing key so the node signs with the key already "
-                "enrolled in the fleet firmware. Browse to the .zip, or paste a "
-                "remote-config link and fetch it.")
+                "Bring in the fleet key material an admin prepared, including the "
+                "Secure-Boot key the fleet firmware already trusts. Browse to the .zip, "
+                "or paste a remote-config link and fetch it.")
 
     def _apply(self, zip_path: str):
         """Extract + wire a key-zip into the ImageConfig. Shared by Import (browse to a

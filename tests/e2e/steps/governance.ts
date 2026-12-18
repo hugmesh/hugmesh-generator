@@ -184,7 +184,7 @@ export const TS_MIRROR_ROWS: RouteRow[] = ROUTE_ACCESS.map((r) => ({
  * equivalence scenario below, at 7473 of 14760 triples.
  *
  * The four shapes, from the oracle's own `antMatch`:
- *   '/**'          matches EVERY path (the pki-gateway floor row is one)
+ *   '/**'          matches EVERY path (no seed ships one since decision 79)
  *   '<prefix>/**'  the prefix itself, '<prefix>/', or any '/'-delimited subpath;
  *                  it must NOT swallow a textual sibling ('/admin/**' rejects
  *                  '/administrator')
@@ -543,7 +543,7 @@ export const GOVERNANCE_FUNCTIONS: GovernanceFunction[] = [
   },
   {
     id: 'games-admin-api', name: 'call the games-namespace admin API',
-    console: 'games-admin', gateway: 'hugmesh-be-gateway',
+    console: 'games-admin', gateway: 'hugmesh-fe-gateway',
     probePath: '/games/api/admin/role-grants', governingPattern: '/games/api/admin/**',
     keyedOn: ['ROLE_GAMES_ADMIN'],
     note: 'The API half of the same gate.',

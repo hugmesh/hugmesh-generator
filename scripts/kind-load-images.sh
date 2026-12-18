@@ -28,7 +28,7 @@ done
 [ -d "${STACK_SRC}" ] || { echo "STACK_SRC ${STACK_SRC} missing — run 'make stack-clone' first" >&2; exit 1; }
 
 # The Java images (gateway, user-bff, admin-bff, federation-api) resolve org-private
-# systems.hugmesh artifacts through
+# net.hugmesh artifacts through
 # their committed settings.xml (${env.CI_API_V4_URL} group registry) — locally
 # that is the m2-bootstrap static-registry container (tests/stack/
 # m2-bootstrap.sh writes its bridge address into .m2-registry.env, the same
@@ -80,7 +80,7 @@ if [ -f "${M2_ENV}" ]; then
   . "${M2_ENV}"
   M2_ARGS=(--build-arg "CI_API_V4_URL=${CI_API_V4_URL}" --build-arg "GITLAB_GROUP_ID=${GITLAB_GROUP_ID}")
 else
-  echo "WARN: ${M2_ENV} missing — Java builds will fail to resolve systems.hugmesh:*; run 'make stack-m2-bootstrap' first" >&2
+  echo "WARN: ${M2_ENV} missing — Java builds will fail to resolve net.hugmesh:*; run 'make stack-m2-bootstrap' first" >&2
 fi
 
 # ── assert every Java checkout can actually SEE the private registry ──────────
@@ -116,9 +116,11 @@ assert_maven_wired() { # <ctx> <repo>
   # referencing an earlier one dies with "unbound variable" under `set -u`.
   local ctx="$1" repo="$2" settings=""
   local df="${ctx}/Dockerfile"
-  if grep -q 'hugmesh-local-settings.xml' "${df}"; then
+  # Comment lines are ignored: a header that merely MENTIONS the patcher's file name
+  # (hugmesh-actions' does) must not be read as the Dockerfile threading it.
+  if grep -v '^[[:space:]]*#' "${df}" | grep 'hugmesh-local-settings.xml' >/dev/null; then
     settings="${ctx}/hugmesh-local-settings.xml"      # patcher-injected (gateway)
-  elif grep -qE -- '-s[[:space:]]+settings\.xml' "${df}"; then
+  elif grep -v '^[[:space:]]*#' "${df}" | grep -E -- '-s[[:space:]]+settings\.xml|settings=settings\.xml' >/dev/null; then
     settings="${ctx}/settings.xml"                    # committed (BFF siblings)
   else
     echo "${repo}: Dockerfile threads NO maven settings file, so the private" >&2
@@ -174,6 +176,32 @@ IMAGES=(
   # when Public is turned on (apps/29-federation-api.yaml, with its DB at
   # apps/28-federation-db.yaml).
   "hugmesh-federation-api=${REGISTRY}/hugmesh-federation-api:main=java"
+  # ── The services the KIND_ADDONS rows put on a cluster (bootstrap-kind.sh) ─────
+  # Each row there (mod, wiki, forum, remote-fragment, mesh, ...) deploys an
+  # Application whose image has to exist on the node. Before these were listed here
+  # the only way to get them was to retag the Docker lane's images by hand, which a
+  # clean `make kind-images` could never reproduce.
+  "hugmesh-mod-bff-api=${REGISTRY}/hugmesh-mod-bff-api:main=java"
+  "hugmesh-mod-ui=${REGISTRY}/hugmesh-mod-ui:main="
+  "hugmesh-wiki-bff-api=${REGISTRY}/hugmesh-wiki-bff-api:main=java"
+  "hugmesh-wiki-ui=${REGISTRY}/hugmesh-wiki-ui:main="
+  "hugmesh-forum-bff-api=${REGISTRY}/hugmesh-forum-bff-api:main=java"
+  "hugmesh-forum-ui=${REGISTRY}/hugmesh-forum-ui:main="
+  "hugmesh-remote-fragment=${REGISTRY}/hugmesh-remote-fragment:main=java"
+  "hugmesh-mesh-bff-api=${REGISTRY}/hugmesh-mesh-bff-api:main=java"
+  "hugmesh-character-forge-bff-api=${REGISTRY}/hugmesh-character-forge-bff-api:main=java"
+  "hugmesh-character-studio-ui=${REGISTRY}/hugmesh-character-studio-ui:main="
+  # ── The rest of KIND_ADDONS=all that builds straight from a repo's own Dockerfile ──
+  # (before these were listed, hugmesh-api/tube/owncast/phpbb/the service-catalog UI sat in
+  # ImagePullBackOff on a whole-mesh lane: the node has no registry to pull them from).
+  "hugmesh-actions=${REGISTRY}/hugmesh-actions:main=java"
+  "hugmesh-tube-bff-api=${REGISTRY}/hugmesh-tube-bff-api:main=java"
+  "hugmesh-tube-ui=${REGISTRY}/hugmesh-tube-ui:main="
+  "hugmesh-owncast-bff-api=${REGISTRY}/hugmesh-owncast-bff-api:main=java"
+  "hugmesh-owncast-ui=${REGISTRY}/hugmesh-owncast-ui:main="
+  "hugmesh-superadmin-service-catalog-ui=${REGISTRY}/hugmesh-superadmin-service-catalog-ui:main="
+  # phpBB with the headless hugmesh/forumapi extension is the forum-api repo's Dockerfile.
+  "hugmesh-forum-api=${REGISTRY}/hugmesh-phpbb:main="
 )
 
 # ONLY=<repo>[,<repo>...] — rebuild a SUBSET instead of all of them.
@@ -237,5 +265,69 @@ for triple in "${IMAGES[@]}"; do
   echo "==> kind load ${ref} -> ${CLUSTER_NAME}"
   kind load docker-image "${ref}" --name "${CLUSTER_NAME}"
 done
+
+# ── The games + api-docs add-ons (KIND_ADDONS=games, docs-ui) ─────────────────────────
+# Their manifests pin PUBLISHED images (the games backend by digest), which a source
+# build cannot reproduce, so those are pulled and retagged to the ref the manifest
+# renders. games-ui is not published anywhere, so it is built from the games checkout
+# (its Dockerfile and build context are the games-ui/ directory of the games repo).
+# Skipped under ONLY=, which selects from IMAGES above.
+if [ -z "${ONLY:-}" ]; then
+  PULLED=(
+    "ghcr.io/hugmesh/hugmesh-games/backend@sha256:f2142f61a782c1801de91d986182cb7eddd4b8d1a9ce1c6359ca0dd7dea3bcc9=${REGISTRY}/hugmesh-games/backend:sha-3ae21def10e8"
+    "ghcr.io/hugmesh/hugmesh-games/frontend:main=${REGISTRY}/hugmesh-games/frontend:main"
+    "ghcr.io/hugmesh/hugmesh-api-docs:main=${REGISTRY}/hugmesh-api-docs:main"
+  )
+  for pair in "${PULLED[@]}"; do
+    src="${pair%%=*}"; dst="${pair#*=}"
+    echo "==> pull ${src} -> ${dst}"
+    docker pull -q "${src}" >/dev/null
+    docker tag "${src}" "${dst}"
+    kind load docker-image "${dst}" --name "${CLUSTER_NAME}"
+  done
+  # character-forge's UI is the frontend/ subdirectory of the BFF repo (one multi-surface repo).
+  if [ -d "${STACK_SRC}/hugmesh-character-forge-bff-api/frontend" ]; then
+    echo "==> Building ${REGISTRY}/hugmesh-character-forge-ui:main from the forge repo's frontend/"
+    docker build "${BUILD_NET_ARGS[@]}" -t "${REGISTRY}/hugmesh-character-forge-ui:main" \
+      "${STACK_SRC}/hugmesh-character-forge-bff-api/frontend"
+    kind load docker-image "${REGISTRY}/hugmesh-character-forge-ui:main" --name "${CLUSTER_NAME}"
+  fi
+  if [ -d "${STACK_SRC}/hugmesh-games/games-ui" ]; then
+    echo "==> Building ${REGISTRY}/hugmesh-games/games-ui:main from ${STACK_SRC}/hugmesh-games/games-ui"
+    docker build "${BUILD_NET_ARGS[@]}" -t "${REGISTRY}/hugmesh-games/games-ui:main" \
+      "${STACK_SRC}/hugmesh-games/games-ui"
+    kind load docker-image "${REGISTRY}/hugmesh-games/games-ui:main" --name "${CLUSTER_NAME}"
+  fi
+fi
+
+# ── Images whose Dockerfile lives in THIS repo (specs/cluster/manifests/*) ───────────────
+# edge-ai-analysis / edge-ai-tts / attestation-server build from their manifest dir;
+# headwind needs the upstream hmdm-server tree staged next to its Dockerfile (see the
+# header of that Dockerfile). Skipped under ONLY= like the pulled set above, unless
+# GENERATOR_IMAGES=1 asks for just this block on top of an ONLY= selection.
+if [ -z "${ONLY:-}" ] || [ -n "${GENERATOR_IMAGES:-}" ]; then
+  REPO_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  MF="${REPO_ROOT_DIR}/specs/cluster/manifests"
+  build_load() {  # ref context [docker build args...]
+    local ref="$1" ctx="$2"; shift 2
+    echo "==> Building ${ref} from ${ctx}"
+    docker build "${BUILD_NET_ARGS[@]}" "$@" -t "${ref}" "${ctx}"
+    kind load docker-image "${ref}" --name "${CLUSTER_NAME}"
+  }
+  build_load "${REGISTRY}/edge-ai-analysis:main" "${MF}/edge-ai-analysis/image"
+  build_load "${REGISTRY}/edge-ai-tts:main" "${MF}/edge-ai-tts/image"
+  build_load "${REGISTRY}/hugmesh-attestation-server:main" "${MF}/attestation-server" \
+    -f "${MF}/attestation-server/Dockerfile"
+  # headwind: stage hmdm-server at the Dockerfile's pinned commit + the Dockerfile and docker/.
+  HW_STAGE="${TMPDIR:-${REPO_ROOT_DIR}}/kind-headwind-ctx"
+  HW_COMMIT="$(sed -n 's/^#.*hmdm-server@\([0-9a-f]\{7,\}\).*/\1/p' "${MF}/headwind/Dockerfile" | head -1)"
+  rm -rf "${HW_STAGE}"
+  git clone -q https://github.com/h-mdm/hmdm-server.git "${HW_STAGE}"
+  [ -z "${HW_COMMIT}" ] || git -C "${HW_STAGE}" checkout -q "${HW_COMMIT}"
+  cp "${MF}/headwind/Dockerfile" "${HW_STAGE}/Dockerfile"
+  cp -r "${MF}/headwind/docker" "${HW_STAGE}/docker"
+  build_load "${REGISTRY}/hugmesh-headwind:main" "${HW_STAGE}"
+  rm -rf "${HW_STAGE}"
+fi
 
 echo "==> All SSO-slice images loaded into kind cluster '${CLUSTER_NAME}'"

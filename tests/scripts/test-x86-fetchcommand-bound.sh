@@ -42,11 +42,17 @@
 #                    falls back to a fresh fetch, file complete and identical
 #            d6      Range-CAPABLE server + partial: RESUMECOMMAND resumes (one
 #                    request, Range header sent, only the tail transferred)
+#   fleet    f1      every other specs-*/portage/make.conf.tmpl (the ARM cross
+#                    builds, issue #322 box 4) carries the SAME two lines as x86,
+#                    byte for byte, and passes the static checks — so what the
+#                    executed legs prove for x86 holds for the whole fleet
 #   parity   p1      real portage varexpand+shlex argv == the bash emulation (host
 #                    only; a NAMED skip elsewhere, never a silent pass)
-#   controls n1-n5   mutate a rendered copy (drop the rate floor / wget / -P instead
+#   controls n1-n7   mutate a rendered copy (drop the rate floor / wget / -P instead
 #                    of -o / break the exit-33 fallback / a 6000 s window) and
-#                    require the static checks to go red on each
+#                    require the static checks to go red on each; then drop the
+#                    block from / drift the knobs in an ARM copy and require f1
+#                    to go red
 #   info     wget    the premise, re-measured on hosts that have GNU wget: the
 #                    default fetcher does not abort the same trickle (informational)
 set -uo pipefail
@@ -73,7 +79,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "== x86 distfile fetch bound: ${TMPL#"${GEN}/"} =="
+echo "== distfile fetch bound: ${TMPL#"${GEN}/"} (+ fleet parity) =="
 
 # ── layer 0: render exactly as build-x86-host-stage4.sh's render_template does ──
 # (sed over @@TOKENS@@; the fetch lines carry none, so the value is irrelevant)
@@ -143,6 +149,48 @@ else
     while IFS= read -r line; do bad "static: ${line}"; done <<< "${findings}"
 fi
 
+# ── fleet: the ARM cross specs must carry the x86 lines verbatim (#322 box 4) ──
+# The ARM builders emerge on the BUILD HOST with PORTAGE_CONFIGROOT=<sysroot>, so
+# the sysroot make.conf's fetcher runs with the host's curl, which every ARM
+# builder already requires. Identity with x86 is the contract: the executed legs
+# below run x86's lines, so they prove the fleet's only while the lines match.
+fleet_findings() { # <rendered x86 make.conf> <rendered spec copy>...
+    local ref="$1" f line name
+    shift
+    for f in "$@"; do
+        name="${f##*/}"
+        for line in FETCHCOMMAND RESUMECOMMAND; do
+            if ! grep "^${line}=" "$f" >/dev/null; then
+                echo "${name}: no ${line}= line — this spec still fetches with portage's unbounded default wget"
+            elif [ "$(grep "^${line}=" "$f")" != "$(grep "^${line}=" "${ref}")" ]; then
+                echo "${name}: ${line} differs from specs-x86's — the executed legs no longer prove it"
+            fi
+        done
+        while IFS= read -r line; do
+            [ -n "${line}" ] && echo "${name}: ${line}"
+        done <<< "$(static_findings "$f")"
+    done
+}
+mkdir -p "${TMP}/fleet"
+FLEET=()
+for spec in "${GEN}"/specs-*/portage/make.conf.tmpl; do
+    case "${spec}" in "${TMPL}") continue;; esac
+    d="${spec%/portage/make.conf.tmpl}"; d="${d##*/}"
+    render "${spec}" > "${TMP}/fleet/${d}"
+    FLEET+=("${TMP}/fleet/${d}")
+done
+echo "-- fleet --"
+if [ "${#FLEET[@]}" -lt 9 ]; then
+    bad "f1: found ${#FLEET[@]} non-x86 spec templates, expected at least 9 (frite, jetson, 5 orangepi, rpi5...) — the glob is broken and the leg would pass vacuously"
+else
+    findings="$(fleet_findings "${TMP}/make.conf" "${FLEET[@]}")"
+    if [ -z "${findings}" ]; then
+        ok "f1: all ${#FLEET[@]} non-x86 spec templates carry specs-x86's FETCHCOMMAND + RESUMECOMMAND byte for byte and pass s1-s7"
+    else
+        while IFS= read -r line; do bad "f1: ${line}"; done <<< "${findings}"
+    fi
+fi
+
 FETCH="$(get_var "${TMP}/make.conf" FETCHCOMMAND)"
 RESUME="$(get_var "${TMP}/make.conf" RESUMECOMMAND)"
 
@@ -197,6 +245,9 @@ import http.server, socketserver, sys, time, re
 MODE, LOG = sys.argv[1], sys.argv[2]
 BODY = bytes(range(256)) * 64            # 16 KiB, every byte value, incompressible-ish
 def log(line):
+    # Called BEFORE the response bytes are written: curl exits the moment it has the last byte,
+    # and a line appended after the write could land after the test had already counted the log
+    # (d5 read "1 request(s)" on CI while the log printed a moment later held both).
     with open(LOG, "a") as fh: fh.write(line + "\n")
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -205,17 +256,17 @@ class H(http.server.BaseHTTPRequestHandler):
         rng = self.headers.get("Range", "-")
         if MODE == "ok" or MODE == "norange":       # norange: a Range request gets 200 + the whole body (GitHub archives)
             self.send_response(200); self.send_header("Content-Length", str(len(BODY))); self.end_headers()
-            self.wfile.write(BODY); log(f"GET {self.path} RANGE={rng} SENT={len(BODY)} STATUS=200")
+            log(f"GET {self.path} RANGE={rng} SENT={len(BODY)} STATUS=200"); self.wfile.write(BODY)
         elif MODE == "range":
             m = re.match(r"bytes=(\d+)-$", rng)
             if m:
                 start = int(m.group(1)); tail = BODY[start:]
                 self.send_response(206); self.send_header("Content-Range", f"bytes {start}-{len(BODY)-1}/{len(BODY)}")
-                self.send_header("Content-Length", str(len(tail))); self.end_headers(); self.wfile.write(tail)
-                log(f"GET {self.path} RANGE={rng} SENT={len(tail)} STATUS=206")
+                self.send_header("Content-Length", str(len(tail))); self.end_headers()
+                log(f"GET {self.path} RANGE={rng} SENT={len(tail)} STATUS=206"); self.wfile.write(tail)
             else:
                 self.send_response(200); self.send_header("Content-Length", str(len(BODY))); self.end_headers()
-                self.wfile.write(BODY); log(f"GET {self.path} RANGE={rng} SENT={len(BODY)} STATUS=200")
+                log(f"GET {self.path} RANGE={rng} SENT={len(BODY)} STATUS=200"); self.wfile.write(BODY)
         elif MODE == "trickle":                     # data IS arriving, so a read timeout never fires
             log(f"GET {self.path} RANGE={rng} TRICKLE")
             self.send_response(200); self.send_header("Content-Length", "1000000"); self.end_headers()
@@ -231,7 +282,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif MODE == "notfound":
             body = b"<html><title>404 Not Found</title></html>"
             self.send_response(404); self.send_header("Content-Length", str(len(body))); self.end_headers()
-            self.wfile.write(body); log(f"GET {self.path} RANGE={rng} STATUS=404")
+            log(f"GET {self.path} RANGE={rng} STATUS=404"); self.wfile.write(body)
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True; allow_reuse_address = True
 srv = S(("127.0.0.1", 0), H)
@@ -419,6 +470,29 @@ control "n4: exit-33 fallback broken in RESUMECOMMAND" \
     "$(mutate n4 -e '/^RESUMECOMMAND=/s/-eq 33/-eq 99/')" "exit-33 fallback"
 control "n5: a 6000 s window is not a bound" \
     "$(mutate n5 -e 's/--speed-time 60/--speed-time 6000/g')" "exceeds 300 s"
+
+fleet_control() { # <label> <sed-expr> <expected-substring>: mutate the first ARM copy only
+    local label="$1" expr="$2" want="$3" out
+    local victim="${FLEET[0]}" mut="${TMP}/fleet-mut"
+    mkdir -p "${mut}"
+    sed -e "${expr}" "${victim}" > "${mut}/${victim##*/}"
+    if cmp -s "${victim}" "${mut}/${victim##*/}"; then bad "${label}: the mutation did not change the file — the control proves nothing"; rm -rf "${mut}"; return; fi
+    out="$(fleet_findings "${TMP}/make.conf" "${mut}/${victim##*/}")"
+    if printf '%s\n' "${out}" | grep -F -- "${want}" >/dev/null; then
+        ok "${label}: caught — '$(printf '%s\n' "${out}" | grep -F -- "${want}" | head -1 | cut -c1-90)'"
+    else
+        bad "${label}: NOT caught (expected a finding containing '${want}'): $(printf '%s' "${out}" | tr '\n' '|' | cut -c1-200)"
+    fi
+    rm -rf "${mut}"
+}
+if [ "${#FLEET[@]}" -gt 0 ]; then
+    fleet_control "n6: an ARM spec loses the fetch block (back to default wget)" \
+        '/^\(FETCH\|RESUME\)COMMAND=/d' "no FETCHCOMMAND= line"
+    fleet_control "n7: an ARM spec's rate window drifts from x86's" \
+        '/^FETCHCOMMAND=/s/--speed-time 60/--speed-time 90/' "FETCHCOMMAND differs from specs-x86's"
+else
+    bad "n6/n7: no ARM copies to mutate"
+fi
 
 # ── the premise, re-measured where GNU wget exists (informational) ───────────
 if wget --version 2>/dev/null | head -1 | grep GNU >/dev/null; then

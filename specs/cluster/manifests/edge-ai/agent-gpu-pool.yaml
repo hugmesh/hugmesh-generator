@@ -1,0 +1,105 @@
+# The agents' GPU pool: the edge devices and desktops an admin has added to it
+# (docs/MESH-EXTENSION.md, section 3).
+#
+# A mesh-extension node runs Ollama in its own container, held to the GPU share its token
+# grants (NVIDIA MPS) and listening on the node address only, which no tailnet peer can
+# reach (the mesh ACL allows only the pod and service networks). This DaemonSet puts one
+# mTLS proxy on each node in the pool: it presents the node's mesh-CA certificate (which
+# names this Service), requires a mesh-CA client certificate from the caller, and
+# forwards to the node's local Ollama. The Service below is the pool: agents call
+# https://hugmesh-agent-gpu-pool.hugmesh-inference.svc and are spread over every pooled GPU.
+#
+# Membership is the node label node-restriction.kubernetes.io/hugmesh-pool-agent-gpu=true.
+# The NodeRestriction admission plugin forbids a kubelet to set labels under that prefix,
+# so a node can never add itself; only an admin can (ClusterRole hugmesh-extension-pools,
+# scripts/extension-pool.sh, the admin console). Removing the label removes the proxy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-gpu-proxy-nginx
+  namespace: hugmesh-inference
+  labels: { app: hugmesh-agent-gpu-proxy }
+data:
+  # rendered by the image's envsubst step at start: ${HOST_IP} is the node address
+  ollama-mtls.conf.template: |
+    server {
+        listen 8443 ssl;
+        ssl_protocols TLSv1.3;
+        ssl_certificate         /tls/node.crt;
+        ssl_certificate_key     /tls/node.key;
+        ssl_client_certificate  /tls/cluster-ca.crt;
+        ssl_verify_client       on;
+        ssl_verify_depth        3;
+        client_max_body_size    64m;
+        location / {
+            proxy_pass         http://${HOST_IP}:11434;
+            proxy_http_version 1.1;
+            proxy_buffering    off;
+            proxy_read_timeout 600s;
+        }
+    }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hugmesh-agent-gpu-proxy
+  namespace: hugmesh-inference
+  labels: { app: hugmesh-agent-gpu-proxy }
+spec:
+  selector: { matchLabels: { app: hugmesh-agent-gpu-proxy } }
+  template:
+    metadata:
+      labels: { app: hugmesh-agent-gpu-proxy, hugmesh.net/pool: agent-gpu }
+    spec:
+      nodeSelector:
+        hugmesh.net/extension: "true"
+        hugmesh.net/edge-ai: "true"
+        node-restriction.kubernetes.io/hugmesh-pool-agent-gpu: "true"
+      tolerations:
+        - { key: hugmesh.net/extension, operator: Equal, value: "true", effect: NoSchedule }
+      automountServiceAccountToken: false
+      securityContext:
+        # unique MCS category (docs/SECURITY.md section 3): agent-gpu-proxy -> c93
+        seLinuxOptions: { type: container_t, level: "s0:c93" }
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: proxy
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          env:
+            - name: HOST_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+          ports:
+            - { name: https, containerPort: 8443 }
+          readinessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: templates, mountPath: /etc/nginx/templates, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+      volumes:
+        - name: templates
+          configMap: { name: agent-gpu-proxy-nginx }
+        # written by the extension node's join phase on tmpfs: the node certificate, its key
+        # and the mesh CA, readable by uid 101 only
+        - name: tls
+          hostPath: { path: /run/hugmesh/pool-tls, type: Directory }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hugmesh-agent-gpu-pool
+  namespace: hugmesh-inference
+  labels: { app: hugmesh-agent-gpu-proxy }
+spec:
+  selector: { app: hugmesh-agent-gpu-proxy }
+  ports:
+    - { name: https, port: 443, targetPort: https }

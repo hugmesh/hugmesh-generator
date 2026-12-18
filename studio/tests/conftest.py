@@ -23,6 +23,41 @@ if _STUDIO_ROOT not in sys.path:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_casdoor(monkeypatch):
+    """Point EVERY test's mesh sign-in at a closed loopback port.
+
+    The Brand settings screen's Users tab lists the running mesh's accounts when it
+    is opened (core/mesh_accounts.py), and the default central Casdoor is
+    127.0.0.1:8000 — the operator's live one when a mesh is up. A test that clicks
+    through the tabs would sign in there as admin with a throwaway checkout's
+    password, and every refused admin sign-in counts toward Casdoor's throttle on
+    the operator's real mesh (seen while this was written). A test that wants a
+    Casdoor starts the stub and sets ``CASDOOR_URL`` itself; theirs runs later and
+    wins. ``CASDOOR_ADMIN_PASS`` is dropped so an exported operator value is never
+    sent anywhere by a test."""
+    monkeypatch.setenv("CASDOOR_URL", "http://127.0.0.1:9")
+    monkeypatch.delenv("CASDOOR_ADMIN_PASS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_headscale_key(monkeypatch):
+    """Answer "no headscale here" when a test reaches the prod overlay step's key
+    minting without a fake runner (2026-12-14). Next on that step with an empty key
+    asks the headscale in Docker on this computer for a single-use key; left live, a
+    walk through the steps on an operator's machine with a mesh up would mint a real
+    key there. A test that passes its own runner reaches the real code."""
+    from hugmesh_studio.core import mesh_token, overlay_key
+    real = overlay_key.mint
+
+    def _mint(runner=None):
+        if runner is None:
+            raise mesh_token.TokenError(
+                "tool", "No running headscale container was found (test host).")
+        return real(runner)
+    monkeypatch.setattr(overlay_key, "mint", _mint)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_studio_state_dir(monkeypatch, tmp_path):
     """Point EVERY test at a throwaway Studio state dir.
 
@@ -56,8 +91,14 @@ def _host_independent_build_defaults(monkeypatch):
     dispatch-time read (_meminfo_fresh: low-memory warnings) — to a canonical
     healthy 32 GiB reading (cap auto-derives, warnings stay quiet). Tests that
     exercise the formulas pass explicit env/meminfo (which win) or re-monkeypatch
-    the relevant override point themselves."""
-    from hugmesh_studio.core import host_resources
+    the relevant override point themselves.
+
+    And the Docker ENGINE's CPU count (core/resource_limits: a Mac's Docker VM, which
+    caps a build's --cpus) is pinned to 0, "no ceiling": on a developer's Mac the first
+    resource_limits.effective() would otherwise ask the real ``docker info`` and clamp
+    every expected ``--cpus`` to whatever that VM has. Tests of the clamp set it."""
+    from hugmesh_studio.core import host_resources, resource_limits
+    monkeypatch.setattr(resource_limits, "_ENGINE_CPUS", 0)
     monkeypatch.setenv(host_resources.JOBS_ENV, "8")
     monkeypatch.delenv(host_resources.MEMORY_ENV, raising=False)
     healthy = {"MemTotal": 32 * host_resources.GIB,
@@ -66,6 +107,89 @@ def _host_independent_build_defaults(monkeypatch):
                "SwapFree": 4 * host_resources.GIB}
     monkeypatch.setattr(host_resources, "_meminfo_cached", lambda: dict(healthy))
     monkeypatch.setattr(host_resources, "_meminfo_fresh", lambda: dict(healthy))
+
+
+@pytest.fixture(autouse=True)
+def _roomy_build_disk(monkeypatch):
+    """Answer "4 TiB free" from the free-space probe on ANY test host, and clear any
+    ambient per-image override. WorklistDriver.preflight() BLOCKS when the output
+    filesystem cannot hold the first image (55 GiB + margin for x86), so without this
+    every test that expects a clean x86 preflight would pass or fail by the host's real
+    free space: a CI runner has far less than that, and so did this workstation's /home
+    the day the check landed. The probe is ``emulation_save._disk_usage``, the seam
+    ``emulation_save.free_bytes_for`` reads. Tests of the check
+    (test_build_disk_space_guard.py) and of mesh saves re-pin it in their own body or
+    pass ``disk_usage=`` explicitly, and theirs wins."""
+    import collections
+    from hugmesh_studio.core import build_driver, emulation_save
+    usage = collections.namedtuple("usage", "total used free")
+    roomy = usage(total=8 << 40, used=4 << 40, free=4 << 40)
+    monkeypatch.delenv(build_driver.SPACE_ENV, raising=False)
+    monkeypatch.setattr(emulation_save, "_disk_usage", lambda _path: roomy)
+
+
+@pytest.fixture(autouse=True)
+def _no_node_image_meshes_up(monkeypatch):
+    """Answer "no hugmesh-img-* mesh is up" for the checkout's own `stack-clean` on
+    ANY test host (PR #937 round 4). LocalStackNode.clean of hugmesh-local asks
+    docker whether a mesh started beside a node-image build is running and, when one
+    is — or when docker cannot say — keeps the shared private-maven registry and says
+    so; left live, a test of the clean argv would depend on this host's docker. Tests
+    of that behaviour re-monkeypatch ``running_img_projects`` themselves; the real
+    probe is ``probe_running_img_projects``."""
+    from hugmesh_studio.core import local_stack_node
+    monkeypatch.setattr(local_stack_node, "running_img_projects", lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def _host_ports_free(monkeypatch):
+    """Answer "free, nobody holds it" from the host-port probes on ANY test host
+    (hugmesh-generator#1160). Every bootstrap start asks
+    ``images_mesh.fixed_port_refusals`` whether a FIXED host port it publishes (8000
+    for Casdoor; 8008, 3000, 4000 with the social tier) is taken. The real probes bind
+    the port and ask the host's docker, so on a workstation where a compose stack
+    holds 127.0.0.1:8000, 21 tests that stub the start but not the preflight were
+    refused ("host port 8000 is already in use by ...") and failed; CI never saw it
+    because nothing holds those ports there. Tests of the refusal itself
+    (test_images_mesh.py's round 3 tests) re-pin ``port_free`` / ``port_holder`` in
+    their own body, and theirs wins."""
+    from hugmesh_studio.core import images_mesh
+    monkeypatch.setattr(images_mesh, "port_free", lambda _port: True)
+    monkeypatch.setattr(images_mesh, "port_holder", lambda _port: "")
+
+
+@pytest.fixture(autouse=True)
+def _no_save_posture_ssh(monkeypatch):
+    """A mesh save reads each device's go-live posture over ssh before pausing it
+    (core.emulation_save._read_device_posture). Tests fabricate device records on the
+    harness's REAL loopback port range (223xx), where this workstation may be running
+    real devices, so no test may ask one by accident: the default reader records
+    "not read" here. Tests of the reader keep a reference to the real function (taken
+    at import, before this runs) or inject ``read_posture=`` themselves."""
+    from hugmesh_studio.core import emulation_save, golive_target
+    unread = golive_target.Posture(asked=False, error="tests ask no device over ssh")
+    monkeypatch.setattr(emulation_save, "_read_device_posture",
+                        lambda dev: unread.as_record())
+
+
+def _qt_module(name: str):
+    """``QtWidgets`` / ``QtCore`` of the binding the Studio loaded, or None when this
+    run has not imported one. Never imports anything.
+
+    The binding is the one ``hugmesh_studio.gui.qt`` chose (PySide6 first, as the MSI,
+    the tarball and CI ship it). This used to look up ``PyQt6.*`` only, so under
+    PySide6 every hook below was silently a no-op: the end-of-session drain waited on
+    nothing, and a probe still running at exit aborted the interpreter with
+    ``QThread: Destroyed while thread is still running`` after the tests had passed
+    (found 2026-11-13 on Windows 11: tests/test_domains_row_checks_saved_door.py, 10
+    of 18 runs under load, exit 0xC0000409)."""
+    shim = sys.modules.get("hugmesh_studio.gui.qt")
+    order = [getattr(shim, "BINDING", "")] if shim is not None else []
+    for binding in [*order, "PySide6", "PyQt6"]:
+        mod = sys.modules.get(f"{binding}.{name}") if binding else None
+        if mod is not None:
+            return mod
+    return None
 
 
 def _live_qapplication():
@@ -82,7 +206,7 @@ def _live_qapplication():
     ``pytest_sessionfinish``. Measured 2026-09-04 on tests/test_pages_build.py, which
     is green on origin/main.
     """
-    qtw = sys.modules.get("PyQt6.QtWidgets")
+    qtw = _qt_module("QtWidgets")
     if qtw is None:                              # no toolkit in this run
         return None
     try:
@@ -133,8 +257,8 @@ def _drain_probe_threads(deadline_s: float = 60.0) -> None:
     Qt is touched ONLY if the run already imported it — the core-only CI lane must
     stay free of a PyQt import.
     """
-    qtw = sys.modules.get("PyQt6.QtWidgets")
-    qtc = sys.modules.get("PyQt6.QtCore")
+    qtw = _qt_module("QtWidgets")
+    qtc = _qt_module("QtCore")
     if qtw is None or qtc is None:
         return
     app = _live_qapplication()
@@ -364,6 +488,49 @@ def _inert_mesh_monitor(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _start_dialog_presses_start(request, monkeypatch):
+    """Answer the local-mesh page's "Start a mesh" dialog for the tests that start.
+
+    Start opens a modal that lists the meshes, their names and services and asks
+    for a press of its own Start button (gui/pages/_start_mesh_dialog.py). Dozens of
+    test files drive ``_bootstrap_up`` to test what a start DOES (the services gate,
+    the egress refusal, the stage tree, the saved-mesh routes); a real modal there
+    would block the run. This stand-in still gets the page's real choices (so
+    ``_start_choices`` and ``start_plan.plan_for`` run on every one of those
+    starts), and presses Start on the choice the page preselected, without going
+    live. The dialog's own suite opts out with
+    ``pytestmark = pytest.mark.real_start_dialog`` and drives the real one.
+    """
+    if request.node.get_closest_marker("real_start_dialog"):
+        return
+    try:
+        from hugmesh_studio.gui.pages import localmesh
+    except Exception:                                   # noqa: BLE001 - no Qt
+        return
+
+    class _PressesStart:
+        last = None
+
+        def __init__(self, choices, *, running_text, selected="", parent=None):
+            self.choices = list(choices)
+            self.running_text = running_text
+            self.selected = selected or (choices[0].key if choices else "")
+            _PressesStart.last = self
+
+        def exec(self):
+            from hugmesh_studio.gui.qt import QtWidgets
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+        def chosen_key(self):
+            return self.selected
+
+        def go_live_domains(self):
+            return ()
+
+    monkeypatch.setattr(localmesh.LocalMeshPage, "start_dialog_cls", _PressesStart)
+
+
+@pytest.fixture(autouse=True)
 def _inert_entry_probes(request, monkeypatch):
     """Make the local-mesh page's PAGE-ENTRY probes non-shelling by default.
 
@@ -406,6 +573,68 @@ def _inert_entry_probes(request, monkeypatch):
                         lambda self, environment="docker": [why], raising=True)
     monkeypatch.setattr(mesh_node.MeshNode, "status",
                         lambda self: mesh_node.MeshStatus(False, why), raising=True)
+
+
+#: The door of the Ollama that runs on a developer's own machine. No test may knock on it.
+_HOST_OLLAMA = "127.0.0.1:11434"
+
+
+@pytest.fixture(autouse=True)
+def _inert_local_ai(request, monkeypatch, tmp_path):
+    """Keep every test away from the host's own local AI: its Ollama and its state folder.
+
+    Every ``StudioShell.open_window`` mounts the Local AI dock, which polls
+    ``core.local_ai_status.read_snapshot`` from the moment the window shows: one HTTP
+    request to the Ollama on 127.0.0.1:11434 and a read of the operator's real
+    ``~/.local/state/hugmesh/local-ai`` (queue, drafts, the worker's heartbeat). Twenty-odd
+    files open a window for reasons that have nothing to do with the dock, and the dock's
+    own suite is the only one that stubs it. On a box where Ollama is up the summary says
+    "ready, qwen3:8b loaded" and on a box where it is down it says "not answering"; a test
+    that read either would pass on one machine and fail on the next, and every poll was a
+    real request to a real server the operator may be using.
+
+    Three things, all default and all overridable per test:
+
+    * ``$HUGMESH_LOCAL_AI_DIR`` points at an empty folder under ``tmp_path``, so no test
+      reads or writes the operator's queue (a test's own ``monkeypatch.setenv`` runs
+      later and wins).
+    * ``$OLLAMA_HOST`` is ``127.0.0.1:1``: loopback, so the loopback rule still passes,
+      and nothing listens there, so a probe answers "down" at once instead of asking the
+      host's server. A test that wants a server starts a fake on a free loopback port
+      and sets the variable itself.
+    * ``core.local_ai_status._opener`` — the one place every request leaves the module —
+      is wrapped: a request to 127.0.0.1:11434 is refused on the spot and recorded, and
+      the test in whose window it fell FAILS at teardown, even when the code under test
+      swallowed the refusal on a worker thread (the dock's poll does, by design). A test
+      that must talk to the real server opts out with ``pytest.mark.real_local_ai``.
+    """
+    if request.node.get_closest_marker("real_local_ai"):
+        yield []
+        return
+    from hugmesh_studio.core import local_ai_status as lai
+    monkeypatch.setenv(lai.STATE_ENV, str(tmp_path / "local-ai-state"))
+    monkeypatch.setenv(lai.HOST_ENV, "127.0.0.1:1")
+    real_opener = lai._opener
+    reached = []
+
+    def guarded_opener():
+        opener = real_opener()
+        real_open = opener.open
+
+        def open_(url, *a, **kw):
+            full = getattr(url, "full_url", None) or str(url)
+            if _HOST_OLLAMA in full:
+                reached.append(full)
+                raise AssertionError(
+                    f"a test reached the host's own Ollama at {full} "
+                    "(tests/conftest.py: _inert_local_ai; mark it real_local_ai if that is meant)")
+            return real_open(url, *a, **kw)
+        opener.open = open_
+        return opener
+    monkeypatch.setattr(lai, "_opener", guarded_opener)
+    yield reached                       # a test that proves the refusal clears its own record
+    assert not reached, (f"{request.node.nodeid} reached the host's own Ollama: {reached[:3]} "
+                         "(tests/conftest.py: _inert_local_ai)")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -704,9 +933,40 @@ def _guard_enabled() -> bool:
     return os.environ.get(LEAK_GUARD_ENV, "1").strip().lower() not in ("0", "off", "false", "no")
 
 
+#: The Windows UI font family (and the symbol face its fallback glyphs come from).
+_WINDOWS_UI_FONTS = ("segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf",
+                     "seguisym.ttf")
+
+
+def _windows_offscreen_fonts() -> None:
+    """Give Qt's ``offscreen`` platform real fonts on native Windows.
+
+    On Linux the offscreen plugin finds the system fonts through fontconfig. On Windows
+    it reads ``$QT_QPA_FONTDIR`` (default: a ``fonts`` folder beside Qt) and finds
+    nothing, so every glyph is a box about 12 px wide: "Start local assistant" measured
+    266 px there against 117 px under the real ``windows`` platform the MSI uses, and the
+    layout tests failed on metrics no Windows user sees. Pointing it at the whole of
+    C:\\Windows\\Fonts makes "Sans Serif" resolve to the alphabetically first face
+    (Agency FB, a narrow display font), so a copy of the Segoe UI family alone, the
+    Windows UI font, is used instead. A value already set wins."""
+    if os.name != "nt" or os.environ.get("QT_QPA_FONTDIR"):
+        return
+    system = os.path.join(os.environ.get("WINDIR") or r"C:\Windows", "Fonts")
+    here = os.path.join(tempfile.gettempdir(), "hugmesh-studio-test-fonts")
+    try:
+        os.makedirs(here, exist_ok=True)
+        for name in _WINDOWS_UI_FONTS:
+            if not os.path.isfile(os.path.join(here, name)):
+                shutil.copyfile(os.path.join(system, name), os.path.join(here, name))
+    except OSError:
+        here = system                    # real (if not the UI) metrics beat boxes
+    os.environ["QT_QPA_FONTDIR"] = here
+
+
 def pytest_configure(config):
     """Install the never-elevate spy, redirect HOME (and the XDG dirs derived from it)
     to a throwaway tree, and take the before-picture the leak guard compares against."""
+    _windows_offscreen_fonts()
     _install_never_elevate_popen()
     if _guard_enabled():
         _BASELINE.update(_inventory(_REAL_HUGMESH))

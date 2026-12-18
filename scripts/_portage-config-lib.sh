@@ -129,6 +129,159 @@ pcs_unquiet_sendfile_noise() {
     return 0
 }
 
+# pcs_seed_host_nullmail_acct — give the BUILD HOST the nullmail user/group so
+# mail-mta/nullmailer's pkg_postinst `chown nullmail:nullmail` can resolve it.
+#   WHY: under the cross builders' ROOT=<sysroot> merges (--with-bdeps=n) the
+#   ebuild's BDEPEND acct-user/nullmail never merges to /, so the postinst chowns
+#   BY NAME against the HOST passwd, prints "chown: invalid user", and dies. That
+#   fails the whole payload batch (so the per-package retry re-runs every atom) and
+#   leaves the spool root-owned (first boot repairs it, specs/etc/local.d).
+#   88:88 is Gentoo's fixed id for acct-user/nullmail, so the by-name chown lands the
+#   SAME numeric ids the sysroot passwd already carries. Only ever called inside the
+#   disposable builder container (callers gate on hostguard_mutation_allowed + root).
+#   Never fatal: a taken id or any failure warns and returns 0; the first-boot
+#   re-fix then stays the safety net.
+pcs_seed_host_nullmail_acct() {
+    if getent passwd nullmail >/dev/null 2>&1; then
+        return 0
+    fi
+    if getent group 88 >/dev/null 2>&1 || getent passwd 88 >/dev/null 2>&1; then
+        echo "[portage-config] WARN: uid/gid 88 already taken on the build host — not seeding nullmail; nullmailer's postinst chown will fail and first boot repairs the spool" >&2
+        return 0
+    fi
+    if groupadd -g 88 nullmail >/dev/null 2>&1 \
+       && useradd -u 88 -g 88 -d /var/spool/nullmailer -s /sbin/nologin -M nullmail >/dev/null 2>&1; then
+        echo "[portage-config] seeded host nullmail user (88:88) for nullmailer's cross postinst chown" >&2
+    else
+        echo "[portage-config] WARN: could not seed host nullmail user — nullmailer's postinst chown will fail and first boot repairs the spool" >&2
+    fi
+    return 0
+}
+
+# pcs_seed_host_selinux_base — put sec-policy/selinux-base on the BUILD HOST too.
+#   WHY: every sec-policy/selinux-<module> compiles its .te against the refpolicy
+#   headers at the HOST's /usr/share/selinux/<type>/include (the ebuild runs
+#   `emake SHAREDIR=/usr/share/selinux`, no ROOT prefix). Under a ROOT=<sysroot>
+#   cross merge selinux-base only lands in the sysroot, so the first module that
+#   selinux-base-policy pulls in (selinux-unconfined, new in 2.20260922) dies with
+#   "No rule to make target '/usr/share/selinux/targeted/include/Makefile'", and
+#   selinux-base-policy never installs. The host copy must be the SAME refpolicy
+#   release as the sysroot's (mixed releases break: a newer module calls interfaces
+#   the older headers lack), so the host takes the whole category ~amd64, matching
+#   the sysroot's newest. Verified in a throwaway builder container: base 2.20260922_p1
+#   then selinux-unconfined compiles and installs. Only ever called inside the
+#   disposable builder container. Never fatal: failure warns; the cross merge then
+#   reports the module failure as before.
+pcs_seed_host_selinux_base() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    if [ -e /usr/share/selinux/targeted/include/Makefile ]; then
+        return 0
+    fi
+    mkdir -p /etc/portage/package.accept_keywords
+    printf '%s\n' 'sec-policy/* ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-sec-policy
+    if emerge --noreplace --quiet --oneshot sec-policy/selinux-base >/dev/null 2>&1; then
+        echo "[portage-config] seeded host sec-policy/selinux-base (refpolicy headers for cross module compiles)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host sec-policy/selinux-base — sec-policy module compiles under ROOT=<sysroot> will fail" >&2
+    fi
+    return 0
+}
+
+# pcs_seed_host_samba_bdeps — net-fs/samba's waf configure runs HOST perl and dies with
+#   'perl module "Parse::Yapp::Driver" not found' (measured, orangepi5). It is a BDEPEND, which
+#   --with-bdeps=n never merges to /. Install dev-perl/Parse-Yapp on the build host.
+#   Only called inside the disposable builder container. Never fatal.
+pcs_seed_host_samba_bdeps() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    perl -MParse::Yapp::Driver -e1 >/dev/null 2>&1 && return 0
+    if emerge --noreplace --quiet --oneshot dev-perl/Parse-Yapp >/dev/null 2>&1; then
+        echo "[portage-config] seeded host dev-perl/Parse-Yapp (samba configure)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host dev-perl/Parse-Yapp — samba's configure will fail" >&2
+    fi
+    return 0
+}
+
+# pcs_seed_host_mesa_clc — media-libs/mesa (panfrost/asahi) needs dev-util/mesa_clc, which is
+#   ~amd64 only here: the cross resolver then masks mesa -> xorg-server -> lightdm and the desktop
+#   image ships without Xorg ("stage4 payload incomplete", measured orangepi5). It is a build-host
+#   tool (BDEPEND), so unmask and install it on the host. Disposable builder container only. Never fatal.
+pcs_seed_host_mesa_clc() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    mkdir -p /etc/portage/package.accept_keywords
+    printf '%s\n' 'dev-util/mesa_clc ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-mesa-clc
+    # The sysroot mesa asks for mesa_clc[video_cards_panfrost?,video_cards_asahi?]; the host copy must carry
+    # the same flags or the resolver reports "no ebuilds built with USE flags" (measured orangepi5/4-lts).
+    mkdir -p /etc/portage/package.use
+    printf '%s\n' 'dev-util/mesa_clc video_cards_panfrost video_cards_asahi' > /etc/portage/package.use/hugmesh-host-mesa-clc
+    [ -x /usr/bin/mesa_clc ] && return 0
+    if emerge --noreplace --quiet --oneshot dev-util/mesa_clc >/dev/null 2>&1; then
+        echo "[portage-config] seeded host dev-util/mesa_clc (mesa cross build)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host dev-util/mesa_clc — mesa/xorg-server may be masked" >&2
+    fi
+    return 0
+}
+
+# pcs_seed_host_intltool — lxde-base/lxde-common's configure runs HOST intltool-update and dies with
+#   "intltool-update: command not found / Your intltool is too old" (measured, rpi-desktop 2026-12-17).
+#   dev-util/intltool is a BDEPEND, which --with-bdeps=n never merges to /. Install it on the build
+#   host. Disposable builder container only. Never fatal.
+pcs_seed_host_intltool() {
+    command -v emerge >/dev/null 2>&1 || return 0
+    command -v intltool-update >/dev/null 2>&1 && return 0
+    if emerge --noreplace --quiet --oneshot dev-util/intltool >/dev/null 2>&1; then
+        echo "[portage-config] seeded host dev-util/intltool (lxde-common configure)" >&2
+    else
+        echo "[portage-config] WARN: could not seed host dev-util/intltool — lxde-common's configure will fail" >&2
+    fi
+    return 0
+}
+
+# pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
+# image logs. The container is --rm, so without this a failed package's compile output
+# (the only record of WHY) is lost with it. Never fatal.
+pcs_keep_portage_logs() {
+    local dest="${1:-}"
+    [ -n "${dest}" ] && [ -d /var/log/portage/build ] || return 0
+    mkdir -p "${dest}" 2>/dev/null && cp -a /var/log/portage/build/. "${dest}/" 2>/dev/null || true
+    return 0
+}
+
+# pcs_sync_portage_tree [SYSROOT] — refresh the Gentoo tree BEFORE any package of this image is
+# emerged, so every newly generated image resolves the newest kernel/toolchain/packages (the tree
+# is otherwise frozen at builder-image build time). With SYSROOT it runs INSIDE that chroot (the
+# x86 lane: the sysroot has the container's tree bind-mounted, so it updates the shared tree for
+# the next image too); without it, on the container itself (the ARM cross lanes, which emerge
+# against the container's tree). Once per builder process. Gated on hostguard_mutation_allowed:
+# a developer's real host is never synced. NEVER fatal (scripts/sync-portage-tree.sh warns).
+pcs_sync_portage_tree() {
+    local sysroot="${1:-}" script="${_PCS_LIB_DIR}/sync-portage-tree.sh" rc=0
+    [ -z "${_PCS_TREE_SYNCED:-}" ] || return 0
+    _PCS_TREE_SYNCED=1
+    if [ ! -f "${script}" ]; then
+        echo "[portage-config] WARN: ${script} missing — the portage tree is NOT refreshed for this image" >&2
+        return 0
+    fi
+    if [ -z "${sysroot}" ]; then
+        bash "${script}" || rc=$?
+    else
+        if ! declare -F hostguard_mutation_allowed >/dev/null 2>&1 || ! hostguard_mutation_allowed; then
+            echo "[portage-config] not a disposable builder root — leaving the portage tree alone" >&2
+            return 0
+        fi
+        mkdir -p "${sysroot}/tmp" \
+            && install -m 0755 "${script}" "${sysroot}/tmp/hugmesh-sync-portage-tree.sh" \
+            && chroot "${sysroot}" env HUGMESH_SYNC_IN_CHROOT=1 \
+                 HUGMESH_PORTAGE_SYNC="${HUGMESH_PORTAGE_SYNC:-1}" \
+                 HUGMESH_PORTAGE_MAX_AGE_H="${HUGMESH_PORTAGE_MAX_AGE_H:-0}" \
+                 /bin/bash /tmp/hugmesh-sync-portage-tree.sh || rc=$?
+        rm -f "${sysroot}/tmp/hugmesh-sync-portage-tree.sh"
+    fi
+    [ "${rc}" -eq 0 ] || echo "[portage-config] WARN: portage tree sync step exited ${rc} — continuing on the existing tree" >&2
+    return 0
+}
+
 pcs_sync_dir() {
     local src="${1:?pcs_sync_dir: src required}" dest="${2:?pcs_sync_dir: dest required}" f base
     [ -d "${src}" ] || { echo "[portage-config] ERROR: spec dir missing: ${src}" >&2; return 1; }

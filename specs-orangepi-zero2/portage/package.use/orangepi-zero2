@@ -30,3 +30,7 @@ net-misc/networkmanager -modemmanager
 # curses pinentry backend is sufficient for the rare interactive passphrase
 # prompt (--encrypt-root install time).
 app-crypt/pinentry -gtk
+
+# ngtcp2 needs gnutls to satisfy net-fs/samba pulled in by net-fs/cifs-utils[acl]
+# (the build otherwise skips cifs-utils: "no ebuilds built with USE flags ... ngtcp2[gnutls]").
+net-libs/ngtcp2 gnutls

@@ -165,6 +165,7 @@ data:
                  hugmesh-superadmin-gateway:hugmesh-superadmin-gateway.hugmesh-pki \
                  hugmesh-be-gateway:hugmesh-be-gateway.hugmesh-backend \
                  hugmesh-fe-gateway:hugmesh-fe-gateway.hugmesh-frontend \
+                 hugmesh-remote-fragment:hugmesh-remote-fragment.hugmesh-frontend \
                  hugmesh-api:hugmesh-api.hugmesh-backend \
                  hugmesh-admin-bff-api:hugmesh-admin-bff-api.hugmesh-backend \
                  hugmesh-mod-bff-api:hugmesh-mod-bff-api.hugmesh-backend \
@@ -237,6 +238,23 @@ data:
       allow_any_name=false allow_localhost=false allow_ip_sans=false \
       allow_wildcard_certificates=false enforce_hostnames=true \
       server_flag=true client_flag=true \
+      key_type="${PKI_KEY_TYPE}" key_bits="${PKI_KEY_BITS}" signature_bits="${PKI_SIG_BITS}" \
+      max_ttl=2160h ttl=720h
+
+    # argocd-server = the ArgoCD API server's serving cert (kubernetes.io/tls Secret
+    # argocd-server-tls in ns devops, manifests/external-secrets/argocd-externalsecrets.yaml).
+    # Without it argocd-server presents its own self-signed "Argo CD" leaf, which the
+    # admin-bff's cluster-CA truststore rejects at the TLS handshake — the second wall
+    # (after the missing API token) behind the admin console's ArgoCD page. ArgoCD lives
+    # in `devops`, not in a hugmesh-* namespace, so it cannot fold into the entry loop's
+    # <service>.<namespace> shape; listed explicitly and exactly, like coturn above.
+    echo "==> role ${PKI}/roles/argocd-server"
+    vault write "${PKI}/roles/argocd-server" \
+      allowed_domains="argocd-server,argocd-server.devops,argocd-server.devops.svc.cluster.local" \
+      allow_bare_domains=true allow_subdomains=false allow_glob_domains=false \
+      allow_any_name=false allow_localhost=false allow_ip_sans=false \
+      allow_wildcard_certificates=false enforce_hostnames=true \
+      server_flag=true client_flag=false \
       key_type="${PKI_KEY_TYPE}" key_bits="${PKI_KEY_BITS}" signature_bits="${PKI_SIG_BITS}" \
       max_ttl=2160h ttl=720h
 

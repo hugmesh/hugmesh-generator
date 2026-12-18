@@ -331,10 +331,19 @@ ssh_allowed() {
         | length > 0' >/dev/null 2>&1
 }
 
-echo "-- Case 13: ADMIN -> own licensed node-a (ALLOW) [REAL-LAYER-A] --"
+echo "-- Case 13: ADMIN -> own licensed node-a: an edge exists, but NOT from a member source [REAL-LAYER-A] --"
+# The export still yields the per-node edge to tag:dev_<fpA>, but its src is
+# tag:superadmin. There is no per-operator tailnet identity yet (FIX-OIDC-USERS), and
+# the only other source an admin's node has is tag:hugmesh, which EVERY node holding a
+# pre-auth key self-applies. Tailscale SSH answers :22 itself (the sshd of Case 1 is
+# not on that path), so a tag:hugmesh source would be a privileged session for every
+# member. An admin's licensed SSH is Layer B's (Cases 1-12) until operator identities land.
+strip "${LA_RENDERED}" | jq -e --arg d "${TAG_A}" 'any(.ssh[]; .dst == [$d] and .src == ["tag:superadmin"])' >/dev/null 2>&1 \
+    && ok "rendered ssh edge to ${TAG_A} present, sourced from tag:superadmin" \
+    || bad "the export's edge to ${TAG_A} is missing or not sourced from tag:superadmin"
 if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_A} tag:hugmesh ${MESH_TAG}"; then
-    ok "rendered ssh edge to ${TAG_A} present -> admin reaches node-a:22"
-else bad "admin should reach node-a:22"; fi
+    bad "a member source (tag:hugmesh) reaches node-a:22 — every member would get a privileged Tailscale SSH session"
+else ok "no member source (tag:hugmesh) reaches node-a:22 over Tailscale SSH"; fi
 
 echo "-- Case 14: ADMIN -> SUPERADMIN/core node (DENY: export omits it) [REAL-LAYER-A] --"
 if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_CORE} tag:hugmesh ${MESH_TAG}"; then
@@ -361,18 +370,18 @@ if ssh_allowed "tag:superadmin" "superadmin" "tag:mesh_west-02 tag:hugmesh"; the
     bad "superadmin must NOT reach a node outside its mesh"
 else ok "node lacks tag:mesh_east-01 -> superadmin DENIED (mesh-membership is the precondition)"; fi
 
-echo "-- Case 18: FORGED TAG — server-assigned dst tags are control-owned, not self-applyable [REAL-LAYER-A] --"
-# A node self-advertising tag:dev_<otherfp> cannot win: the dst tags live in
-# tagOwners under the control 'hugmesh' user only; the LIVE override (forced tag
-# beats --advertise-tags) is a NEEDS-HEADSCALE assertion, but the policy ENCODES
-# the non-self-applyability here.
+echo "-- Case 18: FORGED TAG — security tags are owned by NO user, so not self-applyable [REAL-LAYER-A] --"
+# A node self-advertising tag:dev_<otherfp> or tag:superadmin cannot win ONLY because
+# no user owns those tags: headscale 0.23 grants a node its forced tags PLUS every
+# advertised tag its own user owns, so a forced tag does not cancel a different
+# advertised one. Every pre-auth key is minted for "hugmesh"; had "hugmesh" owned
+# these, any key holder could claim them. The live rejection is proven by
+# tests/device-registry/test-headscale-security-tag-live.sh.
 ownerok=1
-strip "${LA_RENDERED}" | jq -e --arg t "${TAG_A}" '.tagOwners[$t] == ["hugmesh"]' >/dev/null 2>&1 || ownerok=0
-strip "${LA_RENDERED}" | jq -e '.tagOwners["tag:superadmin"] == ["hugmesh"]' >/dev/null 2>&1 || ownerok=0
-[ "${ownerok}" = 1 ] && ok "tag:dev_<fpA> + tag:superadmin owned by control 'hugmesh' only -> a node cannot self-advertise a forged dst" \
-                     || bad "server-forced dst tags must be control-owned in tagOwners"
-echo "   ([MODEL] that a LIVE headscale REJECTS a forged --advertise-tags and the"
-echo "    forced tag WINS is NEEDS-HEADSCALE; the non-self-applyable ownership is asserted here.)"
+strip "${LA_RENDERED}" | jq -e --arg t "${TAG_A}" '.tagOwners[$t] == []' >/dev/null 2>&1 || ownerok=0
+strip "${LA_RENDERED}" | jq -e '.tagOwners["tag:superadmin"] == []' >/dev/null 2>&1 || ownerok=0
+[ "${ownerok}" = 1 ] && ok "tag:dev_<fpA> + tag:superadmin have an EMPTY owner list -> no node can self-advertise them" \
+                     || bad "security tags must have an EMPTY owner list in tagOwners (an owner is a user whose key holders can claim the tag)"
 
 # ───────────────────────────────────────────────────────────────────────────────
 echo

@@ -58,6 +58,8 @@ def test_a_step_with_no_domains_is_skipped_by_the_walk():
     j = _at_mesh_domains()
     j.cfg.cluster_domain = ""
     j.feed("")                               # Enter with an empty table
+    assert j.slug == "domain_ca_keys"        # the Domain CA keys step
+    j.feed("")
     assert j.slug == "users_choice"
 
 
@@ -68,6 +70,8 @@ def test_an_empty_table_still_walks_the_own_domains_page():
     assert j.slug == "domain_services"
     assert j.screen().current(j).name == j.cfg.cluster_domain
     j.feed("")
+    assert j.slug == "domain_ca_keys"        # the Domain CA keys step
+    j.feed("")
     assert j.slug == "users_choice"
 
 
@@ -75,6 +79,8 @@ def test_walking_the_only_domain_clears_the_gate():
     j = _at_services("chat.example.org")
     j.feed("n")                              # past the own domain onto the added one
     assert ds.gate_reason(j.cfg) == ""
+    j.feed("")
+    assert j.slug == "domain_ca_keys"        # the Domain CA keys step
     j.feed("")
     assert j.slug == "users_choice"
 
@@ -165,7 +171,7 @@ def test_a_carried_over_slug_is_listed_and_kept():
     headers, rows = domain_services_step.service_table(j.cfg.domains[0])
     slugs = [r[headers.index("service")] for r in rows]
     assert slugs[-1] == "tor"
-    assert rows[-1][headers.index("on")] == "on"
+    assert rows[-1][headers.index("selection")] == "on"
     note = rows[-1][headers.index("what it does for this domain")]
     assert ds.CARRIED_OVER_NOTE in note
     # ...and the slug's OWN description survives beside it. Every infra slug HAS a
@@ -206,6 +212,8 @@ def test_the_default_mesh_path_walks_the_own_domains_page():
     assert j.cfg.domains == []                       # never a domains row
     assert j.cfg.domain_services_reviewed == [j.cfg.cluster_domain]
     j.feed("")
+    assert j.slug == "domain_ca_keys"        # the Domain CA keys step
+    j.feed("")
     assert j.slug == "users_choice"
 
 
@@ -218,6 +226,8 @@ def test_the_own_domains_page_is_emission_neutral_when_untouched():
     argv_before = j.cfg.to_cli_args()
     manifest_before = j.cfg.mesh_manifest()
     j.feed("n")
+    j.feed("")
+    assert j.slug == "domain_ca_keys"        # the Domain CA keys step
     j.feed("")
     assert j.slug == "users_choice"
     assert j.cfg.to_cli_args() == argv_before
@@ -271,7 +281,10 @@ def test_the_build_screen_names_an_unwalked_own_domain():
 
 
 def test_the_build_screen_is_quiet_once_every_domain_is_walked():
-    cfg = ImageConfig(mode="mesh", domains=[Domain(name="acme.example")])
+    # the pki node's fixed LAN address is the other thing a mesh build refuses without
+    # (core/pki_lan.py) — set, so only the domain gate is under test here
+    cfg = ImageConfig(mode="mesh", domains=[Domain(name="acme.example")],
+                      pki_lan_ip="192.168.1.10", pki_lan_ip_fixed=True)
     ds.record_reviewed(cfg, [cfg.cluster_domain, "acme.example"])
     assert "will refuse" not in _build_lines(cfg)
 
@@ -289,4 +302,8 @@ def test_a_walked_default_mesh_reaches_a_quiet_build_screen():
         j.feed("")
     assert j.slug == "build"
     assert j.cfg.cluster_domain in ds.reviewed_names(j.cfg)
+    # the pki LAN address (core/pki_lan.py) is refused by name until it is set; set it
+    # the way the Network step does, so only the domain gate is under test here
+    assert "PKI LAN Address is required" in "\n".join(j.lines())
+    j.cfg.pki_lan_ip, j.cfg.pki_lan_ip_fixed = "192.168.1.10", True
     assert "will refuse" not in "\n".join(j.lines())

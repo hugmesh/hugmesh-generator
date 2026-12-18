@@ -18,11 +18,11 @@ builders have none). Each is the builder saying, in its own source, what the rig
 when studio stays quiet. config.BUILDER_DEFAULTS transcribes all four; this guard parses
 the real scripts and asserts the transcription matches — variable set, fork condition, and
 BOTH arms — and, crucially, that each declared `policy` is the emission studio actually
-produces. That last assertion is what makes the table honest rather than aspirational: the
-remaining `override` entry (bundle_source) pins a KNOWN GAP (studio emits a flat constant,
-so the builder's role-aware line is dead code), so the moment someone fixes it the guard
-fails and forces the declaration to be updated with it. This is not hypothetical: the
-mechanism already fired once for real. installer_ui was declared `override` while its fix
+produces. That last assertion is what makes the table honest rather than aspirational: an
+`override` entry pins a KNOWN GAP (studio emits a flat constant, so the builder's role-aware
+line is dead code), so the moment someone fixes it the guard fails and forces the
+declaration to be updated with it. This is not hypothetical: the mechanism fired twice for
+real (bundle_source became `resolve` with #521). installer_ui was declared `override` while its fix
 sat in a sibling PR; #384 landed underneath this branch, the marker went RED, and the
 declaration was re-earned as `resolve` — which is now itself defended by
 test_guard_a_policy_resolve_produces_the_builders_own_arm (a `resolve` must reproduce the
@@ -65,7 +65,7 @@ import pytest
 
 from hugmesh_studio.core.config import (
     BUILDER_DEFAULT_POLICIES, BUILDER_DEFAULTS, BUILDER_SCRIPTS, ImageConfig,
-    effective_installer_ui, image_class, roles_for_platform,
+    effective_bundle_source, effective_installer_ui, image_class, roles_for_platform,
 )
 
 STUDIO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -450,6 +450,7 @@ def test_guard_a_policy_override_pins_the_known_gap():
 # and command pane consult, which itself runs resolve_installer_ui_default on a probe copy.
 _RESOLVE_PROBES = {
     "installer_ui": effective_installer_ui,
+    "bundle_source": effective_bundle_source,
 }
 
 
@@ -488,6 +489,20 @@ def test_guard_a_policy_resolve_produces_the_builders_own_arm():
             f"{bd.when_false!r} for a node-class image. A 'resolve' that does not reproduce "
             "the builder's arm is an 'override' wearing a friendlier label — either fix the "
             "resolver or re-declare the policy honestly.")
+
+
+def test_bundle_source_default_on_a_node_leaves_the_builder_sentinel_live():
+    """#521: a node-class image that never set bundle_source emits NEITHER flag, so
+    build-x86's `[ -z "${BUNDLE_SOURCE}" ]` fires and picks the false arm. An explicit
+    choice is still honoured on any image."""
+    node = ImageConfig(platform="x86", mode="mesh", role="pki")
+    assert not any("bundle-source" in t for t in node.to_cli_args())
+    for value, flag in ((True, "--bundle-source"), (False, "--no-bundle-source")):
+        explicit = ImageConfig(platform="x86", mode="mesh", role="pki", bundle_source=value)
+        assert flag in explicit.to_cli_args()
+    standalone = ImageConfig(platform="x86", mode="standalone", role="laptop")
+    assert "--bundle-source" in standalone.to_cli_args()
+    assert effective_bundle_source(standalone) == "true"
 
 
 # ---- mutation proofs: every assertion above must BITE ---------------------------------

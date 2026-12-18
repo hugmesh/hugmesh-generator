@@ -154,8 +154,10 @@ def test_manifest_v2_omits_default_and_carries_own(tmp_path):
     doms = WorklistDriver(str(tmp_path), wl, host=_host()).manifest_v2()["domains"]
     assert "idp" not in doms[0]
     assert doms[1]["idp"] == DOMAIN_IDP_OWN
-    # v2 keeps its own historical key order for the pre-existing keys
-    assert list(doms[0]) == ["name", "title", "optional_services", "images"]
+    # #654: v2 writes the SAME row shape as the v1 shim (config.manifest_domain_rows),
+    # so the two emitters agree key for key — v2's own historical order is gone.
+    assert list(doms[0]) == ["name", "title", "images", "optional_services"]
+    assert doms == base.mesh_manifest()["domains"]
 
 
 # ── 3. the compose lane: renderer + LocalStackNode threading ────────────────────
@@ -182,7 +184,8 @@ def test_overlay_renders_a_casdoor_per_own_domain_behind_the_profile():
               "casdoor-team-acme-example:", "postgres:16-alpine",
               "casbin/casdoor:latest",
               'origin: "http://casdoor-acme-example.localtest.me:8001"',
-              '- "8001:8000"', '- "8002:8000"',
+              '- "${STACK_BIND_ADDR:-127.0.0.1}:8001:8000"',
+              '- "${STACK_BIND_ADDR:-127.0.0.1}:8002:8000"',
               "aliases: [casdoor-acme-example.localtest.me]",
               "casdoor-acme-example-pg:", "casdoor-team-acme-example-pg:",
               "name: hugmesh-local"):

@@ -22,7 +22,15 @@ data:
     port = 8008
     database_path = "/var/lib/tuwunel"
     database_backend = "rocksdb"
-    allow_registration = false
+    # Registration is ON at the homeserver because the BFFs create each user's Matrix
+    # account through the public register endpoint (user-bff and admin-bff brokers:
+    # register, else password login). With it OFF every first-use mint fails with
+    # "Registration has been disabled" (a 502 at the BFF). It is NOT open to the world:
+    # the only door is tuwunel-proxy below, which refuses the register endpoints unless
+    # the caller's client certificate is a BFF's. tuwunel demands the explicit
+    # acknowledgement for a tokenless registration server.
+    allow_registration = true
+    yes_i_am_very_very_sure_i_want_an_open_registration_server_prone_to_abuse = true
     allow_federation = true
     # The client/server .well-known settings MOVED to the [global.well_known]
     # table at the BOTTOM of this block — see the comment there for why the flat
@@ -74,6 +82,20 @@ data:
     turn_uris = ["turn:coturn.hugmesh-backend.svc.cluster.local:3478?transport=udp", "turn:coturn.hugmesh-backend.svc.cluster.local:3478?transport=tcp"]
     turn_secret = ""    # DARK: filled at runtime by TUWUNEL_TURN_SECRET only when coturn is up
     turn_ttl = 86400
+    # --- New-account displayname: NO suffix ---------------------------------------
+    # tuwunel appends `new_user_displayname_suffix` (default "💕", Conduit's was a
+    # lightning bolt) to the displayname it auto-creates at registration, with a
+    # space before it. Every account the BFF brokers mint therefore read
+    # "<localpart> 💕" in every Matrix client, and an account whose localpart is a
+    # Casdoor UUID showed "c18f905c-... 💕". "" disables it (the documented spelling
+    # in the v1.7.0 tuwunel-example.toml). The real displayname, the Casdoor
+    # username, is set by the brokers after registration; this only stops the
+    # homeserver decorating the placeholder. It applies to NEW registrations only:
+    # accounts minted before this change keep the suffix until the admin-bff
+    # displayname reconcile rewrites them. Compose lane: the
+    # TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX env in tests/stack/compose.real.yaml.
+    # Pinned by section (D) of tests/stack/test-front-door-client-surface.sh.
+    new_user_displayname_suffix = ""
 
     # ── Client/server AUTODISCOVERY (.well-known/matrix/client|server) ──────────
     # MUST BE THE LAST THING IN THIS FILE. TOML sub-tables swallow every bare key
@@ -128,6 +150,21 @@ data:
     http {
       access_log off;
       map $http_upgrade $http_connection { default upgrade; "" close; }
+      # Who is calling: 1 when the verified client certificate is a BFF's (a brand
+      # prefix, then user-bff-api or admin-bff-api, in the backend namespace), else 0.
+      # The gateways (fe/be) carry their own certificates and never match.
+      map $ssl_client_s_dn $hs_caller_is_bff {
+        default 0;
+        "~*CN=[a-z0-9]+-(user|admin)-bff-api\.hugmesh-backend\.svc\.cluster\.local" 1;
+      }
+      # Account creation is the one thing only a BFF may do. The public front door
+      # routes /_matrix/** here through the gateway certificate, so without this
+      # anyone on the internet could register an account.
+      map "$request_uri:$hs_caller_is_bff" $hs_register_denied {
+        default 0;
+        "~^/_matrix/client/[^/?]+/register(\?.*)?:0$" 1;
+        "~^/_synapse/admin/.*:0$" 1;
+      }
       server {
         listen 4443 ssl;
         # Server identity (Vault-PKI/ESO tuwunel-proxy-mtls).
@@ -140,6 +177,7 @@ data:
         ssl_protocols TLSv1.2 TLSv1.3;
         # Forward verified traffic to tuwunel in the same pod (localhost:8008).
         location / {
+          if ($hs_register_denied) { return 403; }
           proxy_pass http://127.0.0.1:8008;
           proxy_set_header Host              $host;
           proxy_set_header X-Real-IP         $remote_addr;
@@ -151,6 +189,28 @@ data:
           proxy_set_header Connection $http_connection;
           proxy_read_timeout 300s;   # Matrix /sync long-poll
         }
+      }
+      # ── Matrix single sign-on: the homeserver -> user-bff hop ───────────────────────
+      # user-bff serves mutual TLS only (SSL_CLIENT_AUTH=need) and tuwunel cannot present a client
+      # certificate, so its discovery/token/userinfo calls go through this loopback listener, which
+      # does: plaintext in from tuwunel (same pod), the pod's own Vault-PKI cert (it was issued
+      # with client_flag) out to user-bff. Only the three provider paths are exposed; anything
+      # else answers 404, so this is not a general door to the BFF.
+      server {
+        listen 127.0.0.1:8090;
+        location /bff/user/matrix-sso/ {
+          proxy_pass https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080;
+          proxy_ssl_certificate         /pki/tls.crt;
+          proxy_ssl_certificate_key     /pki/tls.key;
+          proxy_ssl_trusted_certificate /pki/ca.crt;
+          proxy_ssl_verify              on;
+          proxy_ssl_verify_depth        2;
+          proxy_ssl_server_name         on;
+          proxy_ssl_name                hugmesh-user-bff-api.hugmesh-backend;
+          proxy_ssl_protocols           TLSv1.2 TLSv1.3;
+          proxy_set_header Host         hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local;
+        }
+        location / { return 404; }
       }
     }
 ---
@@ -170,6 +230,12 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: tuwunel }
     spec:
+      # tuwunel reads EVERY TUWUNEL_* environment variable as configuration. With
+      # service links on, the Service named "tuwunel" injects TUWUNEL_PORT=tcp://<ip>:8008
+      # (and TUWUNEL_SERVICE_*), which is not a valid port, so the server dies at
+      # start with: data did not match any variant of untagged enum Either for
+      # key "PORT". The pod never needs the injected variables.
+      enableServiceLinks: false
       nodeSelector:
         hugmesh.net/backend: "true"
       securityContext:
@@ -181,6 +247,13 @@ spec:
           image: ghcr.io/matrix-construct/tuwunel:v1.7.0
           ports:
             - { name: http, containerPort: 8008 }
+          # Equal requests and limits (with the proxy below) make the pod QoS Guaranteed. A pod with
+          # no resources is BestEffort (oom_score_adj 1000), the FIRST process earlyoom or the kernel
+          # kills when the host runs short of RAM: the homeserver was SIGTERMed every ~20 s on a busy
+          # host and the whole Matrix door went down. 1536Mi is ~5x the observed use.
+          resources:
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { cpu: "2", memory: 1536Mi }
           env:
             - { name: TUWUNEL_CONFIG, value: /etc/tuwunel/tuwunel.toml }
             # DARK/GATED TURN secret (optional service: coturn). Conduit-family
@@ -212,6 +285,31 @@ spec:
                   name: coturn-public-config
                   key: turn-uris
                   optional: true
+            # ── Matrix single sign-on (a person's own Matrix app) ─────────────────────────
+            # The provider is user-bff's /bff/user/matrix-sso/*. clientSecret is shared with
+            # user-bff through ONE Secret (ESO, secret/<brand>/matrix-sso); the public URL is the
+            # domain people type into their app (ConfigMap matrix-sso-public, written by
+            # scripts/kind-local-domains.sh). Kubernetes expands $(VAR) from EARLIER env entries,
+            # so the secret never appears in this file. With either source absent the entries
+            # stay unset/literal and the sign-in button simply fails, never a bypass.
+            # New members join the default room as they arrive (app attribute tuwunel.default_room).
+            # The ConfigMap matrix-default-room is written by scripts/kind-default-room.sh; absent or
+            # key unset => env unset => tuwunel's own default (no auto-join), byte-identical to before.
+            - name: TUWUNEL_AUTO_JOIN_ROOMS
+              valueFrom: { configMapKeyRef: { name: matrix-default-room, key: auto-join, optional: true } }
+            # The homeserver's identity (ConfigMap matrix-server-name, written by scripts/kind-matrix-name.sh).
+            # Absent => the TOML's hugmesh.net, unchanged. Changing it re-identifies every account and room,
+            # so the script wipes the homeserver data with it; never flip this on a populated homeserver.
+            - name: TUWUNEL_SERVER_NAME
+              valueFrom: { configMapKeyRef: { name: matrix-server-name, key: name, optional: true } }
+            - name: TUWUNEL_WELL_KNOWN__SERVER
+              valueFrom: { configMapKeyRef: { name: matrix-server-name, key: well-known-server, optional: true } }
+            - name: MATRIX_SSO_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: matrix-sso, key: clientSecret, optional: true } }
+            - name: MATRIX_SSO_PUBLIC_URL
+              valueFrom: { configMapKeyRef: { name: matrix-sso-public, key: url, optional: true } }
+            - name: TUWUNEL_IDENTITY_PROVIDER
+              value: '[{brand="Sign in",client_id="app-tuwunel",client_secret="$(MATRIX_SSO_CLIENT_SECRET)",issuer_url="$(MATRIX_SSO_PUBLIC_URL)",callback_url="$(MATRIX_SSO_PUBLIC_URL)/_matrix/client/unstable/login/sso/callback/app-tuwunel",default=true,discovery_url="http://127.0.0.1:8090/bff/user/matrix-sso/openid-configuration",scope=["openid","profile"],userid_claims=["preferred_username"],trusted=true,registration=true}]'
           volumeMounts:
             - { name: config, mountPath: /etc/tuwunel }
             - { name: data,   mountPath: /var/lib/tuwunel }
@@ -227,9 +325,14 @@ spec:
         - name: proxy
           image: nginxinc/nginx-unprivileged:1.27-alpine
           ports: [{ name: mtls, containerPort: 4443 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 64Mi }
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }
+            # nginx writes its pid file to /run; the unprivileged user cannot.
+            - { name: proxy-run,  mountPath: /run }
           readinessProbe:
             tcpSocket: { port: mtls }
             initialDelaySeconds: 10
@@ -241,6 +344,8 @@ spec:
           persistentVolumeClaim: { claimName: tuwunel-data }
         - name: proxy-conf
           configMap: { name: tuwunel-proxy-nginx }
+        - name: proxy-run
+          emptyDir: {}
         # Vault-PKI-issued server cert + cluster CA, synced by ESO (kubernetes.io/tls).
         - name: proxy-pki
           secret:

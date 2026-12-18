@@ -50,10 +50,13 @@
 # against the refpolicy version the image will actually load them into.
 #
 # MANDATORY vs CONDITIONAL MODULES (the honest split).
-# The 7 hugmesh_* modules call only BASE refpolicy interfaces (auth_/corecmd_/
-# corenet_/dev_/files_/fs_/init_/kernel_/logging_/modutils_/storage_/sysnet_ plus
-# the *_pattern macros), all shipped by sec-policy/selinux-base — so wherever the
-# header tree exists they MUST compile, and a failure is a real defect: hard fail.
+# The hugmesh_* modules (all but hugmesh_tor, below) call only BASE refpolicy
+# interfaces (auth_/corecmd_/corenet_/dev_/files_/fs_/init_/kernel_/logging_/
+# modutils_/storage_/sysnet_ plus the *_pattern macros), all shipped by
+# sec-policy/selinux-base — so wherever the header tree exists they MUST compile,
+# and a failure is a real defect: hard fail. hugmesh_bootpath also names snort,
+# kubelet, dockerd, cron, tmpfiles, hwclock and entropyd domains, but only inside
+# optional_policy blocks, which are dropped at link time on an image without them.
 # localpath_provisioner and otel_collector call container_domain_template /
 # kubernetes_container / container_list_log_dirs / container_search_logs, which
 # come from the CONTAINER policy headers (sec-policy/selinux-container) that only
@@ -76,8 +79,11 @@
 # broken state. Permissive + loaded modules + logged AVCs is the safe increment.
 # Opt in explicitly with HUGMESH_SELINUX_ENFORCE_GATE=1 at build time.
 #
-# Pure host-side shell. No emerge, no chroot, no network, no root required beyond
-# whatever the caller already has for writing into ${SYSROOT}.
+# The COMPILE half (slx_stage_node_policy) is pure host-side shell: no emerge, no
+# chroot, no network. The BUILD-TIME LABELS half at the bottom of this file
+# (#503: store install, config, setfiles, gates) chroots into an x86 sysroot to run
+# the image's own semodule/setfiles/matchpathcon, and writes security.* xattrs, so
+# it needs root with CAP_SYS_ADMIN (the --privileged builder container).
 
 # ── knobs (env only — deliberately NOT builder CLI flags) ────────────────────
 # HUGMESH_SELINUX_MODULES=0        skip the whole step (deliberate operator
@@ -366,6 +372,63 @@ slx_mark_selinux_built() {
     chmod 0644 "${sysroot}/usr/share/hugmesh/selinux-built"
 }
 
+# ── A MODULE WHOSE ENTRYPOINTS THE IMAGE DOES NOT SHIP CONFINES NOTHING ───────
+# A hugmesh_* domain is entered by exec'ing its entrypoint, a /usr/bin|/usr/sbin
+# binary labelled hugmesh_*_exec_t in the module's .fc. Not every role ships
+# them: --unaffiliated (standalone-unaffiliated) skips the whole mesh-platform
+# bake in build-x86-host-stage4.sh, and no x86 role ships hugmesh-vpn-runner or
+# hugmesh-vpn-reconcile. Listing such a module in the manifest put a domain on
+# the image that nothing can enter, and slx_write_probe_table then refused to
+# pack: "the manifest lists hugmesh modules but no hugmesh entrypoint is
+# labellable" (a standalone-unaffiliated x86 build, 2026-11-10, after ~13.5 h).
+# slx_stage_node_policy therefore skips a module when its .fc declares at least
+# one entrypoint and the sysroot ships none of them (either spelling: builders
+# copy into /usr/sbin, which is a real directory where usr is not merged). The
+# skip is recorded in the manifest with its reason, like the dependency skips.
+# A module that declares NO entrypoint (hugmesh_bootpath: boot-path grants and
+# the /run/hugmesh label) is installed on every role, as before.
+
+# slx_module_entrypoints <fc> -> the literal /usr/bin and /usr/sbin paths the .fc
+# types hugmesh_*_exec_t, one per line. bin_t helpers (hugmesh-vpn-mark,
+# hugmesh-tor-ingress-admit) are not entrypoints: no domain is entered through them.
+slx_module_entrypoints() {
+    local fc="${1:?slx_module_entrypoints: fc required}"
+    [ -r "${fc}" ] || return 0
+    awk '$1 ~ /^\/usr\/s?bin\/[A-Za-z0-9._-]+$/ && $2 == "--" &&
+         $3 ~ /^gen_context\(system_u:object_r:hugmesh_[a-z0-9_]+_exec_t,/ { print $1 }' "${fc}"
+}
+
+# slx_ships_entrypoint <sysroot> <fc> -> 0 iff the sysroot carries at least one of
+# the .fc's entrypoints (a file, or a link: usrmerge makes /usr/sbin one).
+slx_ships_entrypoint() {
+    local sysroot="${1:?}" fc="${2:?}" p
+    while read -r p; do
+        [ -n "${p}" ] || continue
+        if [ -e "${sysroot}${p}" ] || [ -L "${sysroot}${p}" ]; then return 0; fi
+    done < <(slx_module_entrypoints "${fc}")
+    return 1
+}
+
+# slx_required_by <dir> <module> <kept module...> -> the first kept module whose
+# .te names a type <module>.te declares ("" when none). hugmesh_domain_reconcile,
+# hugmesh_node_storage, hugmesh_policy_sync and hugmesh_device_registry_sync all
+# `require` hugmesh_authkeys_cache_t, so hugmesh_authkeys must stay installed
+# wherever one of them does, entrypoint or not, or that module cannot load.
+# Declarations are the column-0 `type <name>;` lines; requires are indented.
+slx_required_by() {
+    local dir="${1:?}" mod="${2:?}" types k
+    shift 2
+    types="$(awk '/^type[[:space:]]+[A-Za-z0-9_]+/ { t = $2; sub(/[;,].*/, "", t); print t }' "${dir}/${mod}.te")"
+    [ -n "${types}" ] || return 0
+    for k in "$@"; do
+        [ "${k}" = "${mod}" ] && continue
+        # grep without -q reads to EOF: no SIGPIPE under the builders' pipefail.
+        if sed 's/#.*//' "${dir}/${k}.te" | grep -wF -- "${types}" >/dev/null; then
+            printf '%s' "${k}"; return 0
+        fi
+    done
+}
+
 # ── slx_stage_node_policy <sysroot> <shared_specs> ───────────────────────────
 # THE ONE CALL SITE. Compiles every specs/selinux module the sysroot can support,
 # installs the .pp into the policy store provision_selinux() already loads,
@@ -455,9 +518,44 @@ slx_stage_node_policy() {
 
     _slx_say "refpolicy headers: ${hdr}   policy store: ${store}"
 
+    # Decide the entrypoint skips BEFORE compiling: whether a module stays can
+    # depend on another module staying (slx_required_by), so the whole set is
+    # settled first. Dependency skips are left to the compile loop below.
     local te built=() skipped=() rc=0 log="${work}/compile.log"
+    local noep=() kept=() cand=() m by changed
     for te in "${work}"/*.te; do
         name="$(basename "${te}" .te)"
+        [ -n "$(slx_missing_deps "${name}" "${store}")" ] && continue
+        if [ -n "$(slx_module_entrypoints "${work}/${name}.fc")" ] \
+            && ! slx_ships_entrypoint "${sysroot}" "${work}/${name}.fc"; then
+            cand+=("${name}")
+        else
+            kept+=("${name}")
+        fi
+    done
+    changed=1
+    while [ "${changed}" = 1 ] && [ "${#cand[@]}" -gt 0 ]; do
+        changed=0
+        for m in "${cand[@]}"; do
+            [ -n "${m}" ] || continue
+            by="$(slx_required_by "${work}" "${m}" ${kept[@]+"${kept[@]}"})"
+            [ -n "${by}" ] || continue
+            _slx_say "KEEP ${m}: this image ships none of its entrypoints, but ${by} requires its types"
+            kept+=("${m}"); changed=1
+            local i; for i in "${!cand[@]}"; do [ "${cand[i]}" = "${m}" ] && cand[i]=""; done
+        done
+    done
+    for m in ${cand[@]+"${cand[@]}"}; do
+        [ -n "${m}" ] || continue
+        noep+=("${m}")
+        _slx_say "SKIP ${m}: this image ships none of its entrypoints ($(slx_module_entrypoints "${work}/${m}.fc" | tr '\n' ' '))"
+        _slx_say "     a domain nothing can enter confines nothing, and the probe table would"
+        _slx_say "     refuse an image whose policy labels entrypoints it does not carry."
+    done
+
+    for te in "${work}"/*.te; do
+        name="$(basename "${te}" .te)"
+        for m in ${noep[@]+"${noep[@]}"}; do [ "${m}" = "${name}" ] && continue 2; done
         local miss; miss="$(slx_missing_deps "${name}" "${store}")"
         if [ -n "${miss}" ]; then
             skipped+=("${name}")
@@ -524,16 +622,100 @@ slx_stage_node_policy() {
         for name in ${skipped[*]-}; do
             echo "# skipped: ${name} (container policy headers absent — not a k8s node image)"
         done
+        for name in ${noep[*]-}; do
+            echo "# skipped: ${name} (no entrypoint shipped in this image)"
+        done
     } > "${sysroot}/usr/share/hugmesh/selinux-modules.list"
     chmod 0644 "${sysroot}/usr/share/hugmesh/selinux-modules.list"
 
     _slx_say "installed ${#built[@]} module(s) into ${store}: ${built[*]}"
     [ "${#skipped[@]}" -eq 0 ] || _slx_say "not applicable to this image: ${skipped[*]-}"
-    _slx_say "first boot loads them via provision_selinux()'s 'hugmesh node-policy load' block -> semodule -s ${type} -i <each module from the manifest> (PERMISSIVE)"
+    [ "${#noep[@]}" -eq 0 ] || _slx_say "no entrypoint shipped in this image: ${noep[*]-}"
+    _slx_say "the builder now installs them into the ${type} store at build time (slx_store_install_modules); a KEYS first boot re-installs them via provision_selinux()'s 'hugmesh node-policy load' block (PERMISSIVE)"
 
     rm -rf "${work}"
     slx_mark_selinux_built "${sysroot}" "node_modules=${#built[@]}" || return 1
     slx_ship_enforce_gate "${sysroot}" "${shared_specs}"
+}
+
+# ── slx_ship_bootpath_files <sysroot> <shared_specs> ─────────────────────────
+# What systemd-tmpfiles-setup would otherwise create in "/" at EVERY boot, measured
+# under enforcing on the x86 live ISO (2026-11-04): `q /srv` (systemd home.conf)
+# mkdir'd /srv in root_t, and portage-tmpdir.conf created /var/tmp/portage as
+# portage_tmp_t. Both were denied to systemd_tmpfiles_t, and the denials made the
+# service exit non-zero. Ship /srv so the entry is a no-op, and mask portage's
+# entry (specs/etc/tmpfiles.d/portage-tmpdir.conf is an empty mask; same name in
+# /etc wins): a node never runs portage from a tmpfiles-made directory.
+# EVERY builder calls this, before its label pass (x86, Frite) or before packing
+# (the first-boot-labelled ARM images, whose relabel then covers the shipped
+# paths). It used to be inline in build-x86-host-stage4.sh only, so every ARM
+# image kept both denials (#863 refute, blocker 3).
+slx_ship_bootpath_files() {
+    local sysroot="${1:?slx_ship_bootpath_files: sysroot required}" shared_specs="${2:?shared_specs required}"
+    local mask="${shared_specs}/etc/tmpfiles.d/portage-tmpdir.conf"
+    [ -f "${mask}" ] || { _slx_fail "boot-path files: ${mask} missing"; return 1; }
+    install -d -m 0755 "${sysroot}/srv" || { _slx_fail "boot-path files: cannot create ${sysroot}/srv"; return 1; }
+    install -D -m 0644 "${mask}" "${sysroot}/etc/tmpfiles.d/portage-tmpdir.conf" \
+        || { _slx_fail "boot-path files: cannot install the portage-tmpdir.conf mask"; return 1; }
+    _slx_say "boot-path files: /srv shipped, /etc/tmpfiles.d/portage-tmpdir.conf masks portage's tmpfiles entry"
+}
+
+# ── slx_fix_cross_python_ext <sysroot> <target-arch> ─────────────────────────
+# A cross-built python extension can carry the BUILD host's suffix: measured in the
+# #944 rpi5 image (2026-11-11), /usr/lib/python3.14/site-packages held
+# _semanage.cpython-314-x86_64-linux-gnu.so — an aarch64 ELF — and in a Frite
+# sysroot _selinux.cpython-314-x86_64-linux-gnu.so (a symlink into selinux/, same
+# suffix). The target's python only imports .cpython-3NN-aarch64-linux-gnu.so,
+# .abi3.so and .so, so `semanage` died with "No module named '_semanage'": the
+# root login mapping failed (provision_selinux at first boot on the ARM images,
+# slx_map_root_login in Frite's qemu chroot at build time) and no operator could
+# run semanage on the node at all. Which package comes out wrong varies by binpkg,
+# so this checks every one: for each <name>.cpython-3NN-x86_64-linux-gnu.so (file or
+# symlink) under the sysroot's python trees whose ELF is the TARGET machine, it
+# adds <name>.cpython-3NN-<target>-linux-gnu.so -> <the original>, in the same
+# directory. Nothing is renamed (a symlink chain into the original keeps working);
+# an existing target-suffixed twin is left alone; a real host-machine ELF is only
+# reported. Every ARM builder calls this after its last cross-emerge.
+slx_fix_cross_python_ext() {
+    local sysroot="${1:?slx_fix_cross_python_ext: sysroot required}" arch="${2:?target arch required}"
+    local host_sfx=x86_64-linux-gnu want_em tgt_sfx
+    case "${arch}" in
+        aarch64|arm64) want_em=183; tgt_sfx=aarch64-linux-gnu ;;   # EM_AARCH64
+        *) _slx_fail "python extension suffixes: unsupported target arch '${arch}'"; return 1 ;;
+    esac
+    local f base twin res lnk hops magic em fixed=0 kept=0 roots=() r
+    for r in "${sysroot}/usr/lib" "${sysroot}/usr/lib64"; do [ -d "${r}" ] && roots+=("${r}"); done
+    [ "${#roots[@]}" -gt 0 ] || { _slx_say "python extension suffixes: no /usr/lib in ${sysroot} — nothing to check"; return 0; }
+    while IFS= read -r -d '' f; do
+        base="${f##*/}"
+        twin="${f%/*}/${base%-"${host_sfx}".so}-${tgt_sfx}.so"
+        if [ -e "${twin}" ] || [ -L "${twin}" ]; then kept=$((kept + 1)); continue; fi
+        # Resolve inside the sysroot (an absolute link target is sysroot-relative).
+        res="${f}"; hops=0
+        while [ -L "${res}" ]; do
+            hops=$((hops + 1))
+            [ "${hops}" -le 8 ] || { _slx_fail "python extension suffixes: ${f#"${sysroot}"}: symlink loop"; return 1; }
+            lnk="$(readlink "${res}")" || { _slx_fail "python extension suffixes: cannot read link ${res}"; return 1; }
+            case "${lnk}" in /*) res="${sysroot}${lnk}" ;; *) res="${res%/*}/${lnk}" ;; esac
+        done
+        if [ ! -f "${res}" ]; then
+            _slx_say "python extension suffixes: ${f#"${sysroot}"} dangles — left alone"; continue
+        fi
+        magic="$(od -An -tx1 -N6 "${res}" 2>/dev/null | tr -d ' \n')"
+        # \177ELF, ELFCLASS64 (02), ELFDATA2LSB (01): e_machine is a little-endian u16 at 18.
+        if [ "${magic}" != 7f454c460201 ]; then
+            _slx_say "python extension suffixes: ${f#"${sysroot}"} is not a 64-bit little-endian ELF — left alone"; continue
+        fi
+        em="$(od -An -tu1 -j18 -N2 "${res}" 2>/dev/null | awk '{ print $1 + 256 * $2 }')"
+        if [ "${em}" != "${want_em}" ]; then
+            _slx_say "python extension suffixes: ${f#"${sysroot}"} is ELF machine ${em:-?}, not the target's ${want_em} — left alone"; continue
+        fi
+        ln -s "${base}" "${twin}" \
+            || { _slx_fail "python extension suffixes: cannot link ${twin#"${sysroot}"} -> ${base}"; return 1; }
+        _slx_say "python extension suffixes: ${twin#"${sysroot}"} -> ${base} (a ${arch} ELF under the build host's suffix)"
+        fixed=$((fixed + 1))
+    done < <(find "${roots[@]}" -path '*/python3*' -name "*.cpython-3*-${host_sfx}.so" \( -type f -o -type l \) -print0 2>/dev/null)
+    _slx_say "python extension suffixes: ${fixed} linked to the ${tgt_sfx} suffix, ${kept} already had one"
 }
 
 # ── slx_ship_enforce_gate <sysroot> <shared_specs> ───────────────────────────
@@ -585,4 +767,449 @@ CONFD
         _slx_say "enforce-gate shipped but INERT (not in any runlevel, conf.d SELINUX_ENFORCE_GATE=no) — node stays PERMISSIVE"
     fi
     return 0
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# BUILD-TIME LABELS (#503). Labels and modules are BUILD ARTIFACTS.
+# ══════════════════════════════════════════════════════════════════════════════
+# WHY. Until this block, nothing labelled the sysroot at pack time, so every
+# artifact (stage4, .img, fs.tar, live squashfs) shipped without security.selinux.
+# The 2026-10-30 x86 backend live ISO, booted: the policy loaded at pid 1, yet
+# security.selinux sat on 1,124 of 159,376 squashfs entries (only policy-store
+# files), all 101 processes were kernel_t, `restorecon -RFn` wanted to change
+# 158,282 paths, and file_contexts held 0 hugmesh lines. The only relabeler,
+# provision_selinux(), is gated on a KEYS partition (provision.sh returns
+# "No KEYS media" first), so a live ISO, a disk installed without a KEYS USB, and
+# every UNAFFILIATED client stayed unlabelled forever.
+#
+# THE ORDER IS MANDATORY: store install -> config -> setfiles -> gate.
+# file_contexts only gains the hugmesh .fc rules once the .pp are IN the policy
+# store, so a label pass run before slx_store_install_modules labels every hugmesh
+# entrypoint bin_t and the gate's hugmesh probes fail.
+#
+# HOW, AND WHAT STEP 0 MEASURED (2026-10-30, hugmesh-builder:latest, --privileged,
+# on a full unsquashfs of the 10-30 backend squashfs, build host with NO SELinux
+# LSM so security.selinux is a plain stored string):
+#   * `chroot <root> semodule -n -s mcs -i <8 .pp>`  rc=0, store 66 -> +8 modules,
+#     still exactly one policy.35, 19 hugmesh_ strings in it, file_contexts
+#     0 -> 24 hugmesh/localpath/otel lines.
+#   * `chroot <root> setfiles -m -F -c /etc/selinux/mcs/policy/policy.35
+#      -e /proc -e /sys -e /dev -e /run <file_contexts> /`  rc=0 in ~1 s; the
+#     dry run (-n -v) went 158,244 -> 0; /usr/bin/init init_exec_t, bash
+#     shell_exec_t, sshd sshd_exec_t, openrc rc_exec_t, /etc/shadow shadow_t,
+#     /usr/bin/hugmesh-authorized-keys-lookup hugmesh_authkeys_exec_t; no value
+#     was 'kernel' or unlabeled_t.
+#   * NEITHER needed a /dev/null bind nor a tmpfs /tmp: the sysroot's /dev was
+#     empty and both exited 0. So these functions mount NOTHING and arm NO trap —
+#     which also matters because the live pack runs them while the builder's own
+#     `trap live_fstab_restore EXIT` is armed, and a trap here would replace it.
+#   * `chroot <root> matchpathcon <path>` works without selinuxfs, so expected
+#     types are DERIVED FROM THE POLICY (slx_write_probe_table), with the core
+#     types (plus /var/log/wtmp) also pinned in _SLX_CORE_PROBES so a policy that silently stops
+#     mapping /usr/bin/init to init_exec_t fails the build instead of the boot.
+#   * the -e excludes are spelled root-relative in-chroot (/proc, not
+#     <root>/proc): proc/sys/dev/run came out with no label.
+# Never restorecon on the build host: it keys on is_selinux_enabled(), which is
+# false there, and can silently no-op.
+#
+# The default stays PERMISSIVE (slx_write_selinux_config). Enforcing is proven
+# through the opt-in "SELinux enforcing (test)" GRUB entry (enforcing=1 on the
+# cmdline, valid because CONFIG_SECURITY_SELINUX_DEVELOP=y).
+
+# Core probes: <path as written>:<expected type>. Paths are canonicalised inside
+# the sysroot (usrmerge: /usr/sbin -> bin, /sbin -> usr/bin) when the probe table
+# is written, so the table names the real archive member.
+_SLX_CORE_PROBES=(
+    "/usr/bin/init:init_exec_t"
+    "/usr/bin/bash:shell_exec_t"
+    "/usr/sbin/sshd:sshd_exec_t"
+    "/usr/bin/openrc:rc_exec_t"
+    "/etc/shadow:shadow_t"
+    "/etc/fstab:etc_t"
+    "/var/log/wtmp:wtmp_t"   # pre-created by the x86 builder so bootmisc never makes it var_log_t
+    "/root:user_home_dir_t"  # slx_map_root_login: without the root login mapping this is default_t
+    "/srv:var_t"             # slx_ship_bootpath_files ships it so systemd-tmpfiles' `q /srv` never mkdirs in "/"
+)
+SLX_CENSUS_MIN_PCT="${SLX_CENSUS_MIN_PCT:-99}"
+SLX_DRYRUN_MAX="${SLX_DRYRUN_MAX:-50}"
+
+# _slx_count <cmd...> — run a pipeline-producing command and print a NUMBER.
+# Never `| grep -q` (SIGPIPE under pipefail) and never let an empty count abort
+# the caller under set -e: a zero is a value the caller tests, not an exit.
+_slx_count() { local n; n="$("$@" 2>/dev/null)" || true; n="${n//[!0-9]/}"; printf '%s' "${n:-0}"; }
+
+# _slx_policy_file <root> <type> -> the single policy.N, path relative to root.
+_slx_policy_file() {
+    local root="${1:?}" type="${2:?}" p=() f
+    for f in "${root}/etc/selinux/${type}/policy/policy."*; do [ -f "${f}" ] && p+=("${f}"); done
+    if [ "${#p[@]}" -ne 1 ]; then
+        _slx_fail "expected exactly one ${root}/etc/selinux/${type}/policy/policy.* — found ${#p[@]}: ${p[*]-none}"
+        return 1
+    fi
+    printf '%s' "${p[0]#"${root}"}"
+}
+
+# _slx_assert_no_mounts <root> [allowed rel path...] — setfiles -m does NOT skip
+# mounts, so a stale bind under the root (the builder already guards two such
+# leftovers after umount_chroot) would have HOST files relabelled. Refuse.
+_slx_assert_no_mounts() {
+    local root="${1:?}"; shift
+    local r m a bad=()
+    r="$(cd "${root}" && pwd -P)" || { _slx_fail "label: ${root} does not exist"; return 1; }
+    while read -r m; do
+        case "${m}" in "${r}"/*) ;; *) continue ;; esac
+        for a in "$@"; do [ "${m}" = "${r}/${a#/}" ] && continue 2; done
+        bad+=("${m}")
+    done < <(awk '{print $5}' /proc/self/mountinfo 2>/dev/null)
+    if [ "${#bad[@]}" -ne 0 ]; then
+        _slx_fail "refusing to label ${root}: still mounted under it: ${bad[*]}"
+        return 1
+    fi
+}
+
+# ── slx_store_install_modules <sysroot> <type> [chroot|host] ─────────────────
+# Install every module named in usr/share/hugmesh/selinux-modules.list into the
+# sysroot's policy STORE at build time (the same manifest and the same
+# batch-then-per-module contract as provision_selinux()'s node-policy block).
+# Postconditions are read back from the STORE, never from an exit code.
+# Writes usr/share/hugmesh/selinux-modules.build-status ('<module> loaded|failed').
+# The host runner (`semodule -n -p <sysroot>`) exists for the ARM builders and is
+# not wired anywhere yet: x86 runs the image's own semodule in a chroot.
+slx_store_install_modules() {
+    local sysroot="${1:?slx_store_install_modules: sysroot required}" type="${2:?type required}" runner="${3:-chroot}"
+    local list="${sysroot}/usr/share/hugmesh/selinux-modules.list"
+    local status="${sysroot}/usr/share/hugmesh/selinux-modules.build-status"
+    local m mods=() pps=() err
+    if [ ! -r "${list}" ] && [ "${HUGMESH_SELINUX_MODULES:-1}" = "0" ]; then
+        _slx_say "store install SKIPPED (HUGMESH_SELINUX_MODULES=0): no hugmesh modules; the tree is still labelled with the distro policy"
+        return 0
+    fi
+    if [ ! -r "${list}" ]; then
+        _slx_fail "no ${list} — slx_stage_node_policy must run first (or HUGMESH_SELINUX_MODULES=0 left no manifest)"
+        return 1
+    fi
+    while read -r m; do
+        case "${m}" in ''|'#'*) continue ;; esac
+        [ -f "${sysroot}/usr/share/selinux/${type}/${m}.pp" ] || {
+            _slx_fail "manifest names ${m} but ${sysroot}/usr/share/selinux/${type}/${m}.pp is missing"; return 1; }
+        mods+=("${m}"); pps+=("/usr/share/selinux/${type}/${m}.pp")
+    done < "${list}"
+    _semod() {
+        case "${runner}" in
+            chroot) chroot "${sysroot}" semodule -n -s "${type}" "$@" ;;
+            host)   semodule -n -p "${sysroot}" -s "${type}" "$@" ;;
+            *) _slx_fail "unknown semodule runner '${runner}' (chroot|host)"; return 2 ;;
+        esac
+    }
+    _slx_policy_file "${sysroot}" "${type}" >/dev/null || return 1
+    if [ "${#mods[@]}" -eq 0 ]; then
+        _slx_say "store install: manifest lists no modules — nothing to install (distro policy only)"
+        : > "${status}"
+        return 0
+    fi
+    err="$(mktemp)" || return 1
+    local pp_args=() p
+    for p in "${pps[@]}"; do
+        if [ "${runner}" = host ]; then pp_args+=("${sysroot}${p}"); else pp_args+=("${p}"); fi
+    done
+    _slx_say "store install (${runner}): semodule -n -s ${type} -i ${mods[*]}"
+    if ! _semod -i "${pp_args[@]}" 2>"${err}"; then
+        _slx_say "batched install failed: $(tr '\n' ' ' < "${err}")"
+        _slx_say "retrying per module to isolate the offender(s)"
+        for p in "${pp_args[@]}"; do
+            _semod -i "${p}" 2>"${err}" || _slx_say "  ${p##*/}: FAILED: $(tr '\n' ' ' < "${err}")"
+        done
+    fi
+    rm -f "${err}"
+    # ── postconditions, all FATAL, all read from the store ──
+    local listed rc=0 failed=() pol n
+    listed="$(_semod -l 2>/dev/null || true)"
+    {
+        echo "# hugmesh SELinux node-policy modules installed into the ${type} store AT BUILD TIME"
+        echo "# by scripts/_selinux-policy-lib.sh slx_store_install_modules (read back with semodule -l)."
+        echo "# Same '<module> loaded|failed' format as /var/lib/keys-provision/selinux-modules.status."
+        for m in "${mods[@]}"; do
+            if printf '%s\n' "${listed}" | awk -v m="${m}" '$1==m {f=1} END {exit !f}'; then
+                echo "${m} loaded"
+            else
+                echo "${m} failed"; failed+=("${m}")
+            fi
+        done
+    } > "${status}"
+    chmod 0644 "${status}"
+    [ "${#failed[@]}" -eq 0 ] || { _slx_fail "store install: not in the ${type} store after semodule -i: ${failed[*]}"; rc=1; }
+    pol="$(_slx_policy_file "${sysroot}" "${type}")" || return 1
+    # grep -a, not strings(1): binutils is not on every host that runs the gate, and
+    # a missing tool must not read as "zero symbols". -a also keeps a NUL-laden
+    # binary from being skipped as "binary file matches" (grep fails OPEN on NULs).
+    n="$(_slx_count env LC_ALL=C grep -a -c hugmesh_ "${sysroot}${pol}")"
+    if [ "${n}" -gt 0 ]; then _slx_say "store install: ${pol} carries ${n} hugmesh_ symbol(s)"
+    else _slx_fail "store install: ${pol} carries NO hugmesh_ symbol — the modules did not reach the compiled policy"; rc=1; fi
+    n="$(_slx_count grep -cE 'hugmesh|localpath|otel' "${sysroot}/etc/selinux/${type}/contexts/files/file_contexts")"
+    if [ "${n}" -gt 0 ]; then _slx_say "store install: file_contexts has ${n} hugmesh/localpath/otel line(s)"
+    else _slx_fail "store install: file_contexts has NO hugmesh/localpath/otel line — labelling now would leave every hugmesh entrypoint bin_t"; rc=1; fi
+    [ "${rc}" -eq 0 ] && _slx_say "store install: ${#mods[@]}/${#mods[@]} manifest modules in the ${type} store"
+    return "${rc}"
+}
+
+# ── slx_map_root_login <sysroot> <type> [chroot] ─────────────────────────────
+# THE /root LABEL IS A STORE DECISION, NOT A FILE-CONTEXT LINE. refpolicy labels
+# every home directory through genhomedircon: the store's seusers names a login,
+# libsemanage expands the HOME_DIR template for that login's passwd home into
+# file_contexts.homedirs. The image's seusers carried ONLY `__default__` (the
+# selinux-base default with USE=unconfined), so no /root line was ever written,
+# /root fell through to default_t, and local_login_t was denied { search } on it
+# three times per login under enforcing (measured 2026-11-04). Mapping root to
+# the same SELinux user and range `__default__` already maps everyone to adds
+# the /root lines and changes nothing about who root is. Must run AFTER
+# slx_store_install_modules (the store exists) and BEFORE slx_label_tree (so
+# setfiles reads the regenerated .homedirs). Postconditions are read from the
+# store's outputs (seusers, .homedirs, matchpathcon), never from an exit code.
+slx_map_root_login() {
+    local sysroot="${1:?slx_map_root_login: sysroot required}" type="${2:?type required}" runner="${3:-chroot}"
+    local seusers="${sysroot}/etc/selinux/${type}/seusers"
+    local homedirs="${sysroot}/etc/selinux/${type}/contexts/files/file_contexts.homedirs"
+    local def seuser range out got
+    [ "${runner}" = chroot ] || { _slx_fail "root login mapping: only the chroot runner is supported (got '${runner}')"; return 1; }
+    [ -r "${seusers}" ] || { _slx_fail "root login mapping: ${seusers} missing — is the ${type} store built?"; return 1; }
+    def="$(grep -E '^__default__:' "${seusers}" | head -1)"
+    [ -n "${def}" ] || { _slx_fail "root login mapping: ${seusers} has no __default__ line — cannot tell which SELinux user to map root to"; return 1; }
+    seuser="$(printf '%s' "${def}" | cut -d: -f2)"; range="$(printf '%s' "${def}" | cut -d: -f3-)"
+    [ -n "${seuser}" ] || { _slx_fail "root login mapping: malformed __default__ line '${def}'"; return 1; }
+    if grep -E '^root:' "${seusers}" >/dev/null; then
+        _slx_say "root login mapping: already present ($(grep -E '^root:' "${seusers}" | head -1))"
+    else
+        [ -x "${sysroot}/usr/sbin/semanage" ] || [ -x "${sysroot}/usr/bin/semanage" ] \
+            || { _slx_fail "root login mapping: no semanage inside ${sysroot} (policycoreutils[python] not merged?)"; return 1; }
+        _slx_say "root login mapping: chroot semanage login -S ${type} -N -a -s ${seuser} -r ${range:-s0} root"
+        out="$(chroot "${sysroot}" semanage login -S "${type}" -N -a -s "${seuser}" -r "${range:-s0}" root 2>&1)" || {
+            _slx_fail "root login mapping: semanage failed:"; printf '%s\n' "${out}" | tail -n 10 >&2; return 1; }
+    fi
+    grep -E "^root:${seuser}:" "${seusers}" >/dev/null \
+        || { _slx_fail "root login mapping: ${seusers} still has no 'root:${seuser}:' line after semanage"; return 1; }
+    [ -r "${homedirs}" ] || { _slx_fail "root login mapping: ${homedirs} missing — genhomedircon did not run"; return 1; }
+    grep -E '^/root[[:space:]]' "${homedirs}" >/dev/null \
+        || { _slx_fail "root login mapping: ${homedirs} carries no /root line — genhomedircon ignored the mapping"; return 1; }
+    got="$(chroot "${sysroot}" matchpathcon -n /root 2>/dev/null | cut -d: -f3)" || got=""
+    [ "${got}" = user_home_dir_t ] \
+        || { _slx_fail "root login mapping: matchpathcon /root -> '${got:-<nothing>}', expected user_home_dir_t"; return 1; }
+    _slx_say "root login mapping: /root -> user_home_dir_t ($(grep -cE '^/root' "${homedirs}") .homedirs line(s))"
+}
+
+# ── slx_write_selinux_config <sysroot> <type> ────────────────────────────────
+# The image's /etc/selinux/config is OURS, not the stock selinux-base file.
+# SELINUX=${HUGMESH_SELINUX_MODE:-permissive}; only enforcing|permissive accepted
+# (disabled would turn the whole stack off silently). Call BEFORE labelling, so
+# the file it writes is labelled too. provision_selinux() still rewrites it from
+# a KEYS manifest's .selinux.mode on a provisioned node.
+slx_write_selinux_config() {
+    local sysroot="${1:?}" type="${2:?}" mode="${HUGMESH_SELINUX_MODE:-permissive}"
+    case "${mode}" in
+        enforcing|permissive) ;;
+        *) _slx_fail "HUGMESH_SELINUX_MODE='${mode}' — only enforcing|permissive are accepted"; return 1 ;;
+    esac
+    case "${type}" in *[!a-z0-9_-]*|'') _slx_fail "bad SELINUXTYPE '${type}'"; return 1 ;; esac
+    install -d -m 0755 "${sysroot}/etc/selinux" || return 1
+    cat > "${sysroot}/etc/selinux/config" <<CFG || return 1
+# written at build time by _selinux-policy-lib.sh (slx_write_selinux_config).
+# SELINUX= permissive is the shipped default: every denial is logged, nothing is
+# blocked. Boot the "SELinux enforcing (test)" GRUB entry (enforcing=1) to try
+# enforcing without changing this file; a KEYS manifest's .selinux.mode rewrites it
+# at first provision.
+SELINUX=${mode}
+SELINUXTYPE=${type}
+CFG
+    chmod 0644 "${sysroot}/etc/selinux/config"
+    _slx_say "wrote /etc/selinux/config: SELINUX=${mode} SELINUXTYPE=${type}"
+}
+
+# ── slx_label_tree <root> <type> [extra exclude rel path...] ─────────────────
+# In-chroot setfiles, exactly as Step 0 validated. Then label the four
+# kernel-filesystem mount-point DIRECTORIES themselves (the -e pass skips them;
+# an unlabelled mount point is a mounton hazard under enforcing). Postcondition:
+# the same setfiles as a dry run (-n -v) reports fewer than SLX_DRYRUN_MAX changes.
+slx_label_tree() {
+    local root="${1:?slx_label_tree: root required}" type="${2:?type required}"; shift 2
+    local pol fc ex=() a out n
+    fc="/etc/selinux/${type}/contexts/files/file_contexts"
+    pol="$(_slx_policy_file "${root}" "${type}")" || return 1
+    [ -s "${root}${fc}" ] || { _slx_fail "label: ${root}${fc} missing or empty"; return 1; }
+    [ -x "${root}/usr/sbin/setfiles" ] || [ -x "${root}/sbin/setfiles" ] || [ -x "${root}/usr/bin/setfiles" ] \
+        || { _slx_fail "label: no setfiles inside ${root} (sys-apps/policycoreutils not merged?)"; return 1; }
+    _slx_assert_no_mounts "${root}" "$@" || return 1
+    ex=(-e /proc -e /sys -e /dev -e /run)
+    for a in "$@"; do ex+=(-e "/${a#/}"); done
+    _slx_say "label ${root}: chroot setfiles -m -F -c ${pol} ${ex[*]} ${fc} /"
+    out="$(chroot "${root}" setfiles -m -F -c "${pol}" "${ex[@]}" "${fc}" / 2>&1)" || {
+        _slx_fail "label: setfiles failed on ${root}:"; printf '%s\n' "${out}" | tail -n 20 >&2; return 1; }
+    [ -z "${out}" ] || printf '%s\n' "${out}" | tail -n 5 | sed 's/^/    | /'
+    for a in proc sys dev run; do
+        [ -d "${root}/${a}" ] || continue
+        chroot "${root}" setfiles -m -F -c "${pol}" "${fc}" "/${a}" >/dev/null 2>&1 || true
+    done
+    # In THIS shell (not bash -c) so the same chroot/setfiles the pass used answer.
+    # The dry run's OWN exit status is checked: a dry run that errors out prints no
+    # "Relabeled" line, and counting its output would read as "0 remaining" — the
+    # postcondition would pass precisely when it could not look.
+    out="$(chroot "${root}" setfiles -n -v -m -F -c "${pol}" "${ex[@]}" "${fc}" / 2>&1)" || {
+        _slx_fail "label: the dry-run postcondition (setfiles -n -v) itself failed on ${root} — cannot count what is left, refusing to pass:"
+        printf '%s\n' "${out}" | tail -n 20 >&2; return 1; }
+    n="$(printf '%s\n' "${out}" | { grep -ci relabel || true; })"
+    n="${n//[!0-9]/}"; n="${n:-0}"
+    if [ "${n}" -ge "${SLX_DRYRUN_MAX}" ]; then
+        _slx_fail "label: after setfiles, a dry run still wants to relabel ${n} path(s) in ${root} (limit ${SLX_DRYRUN_MAX})"
+        return 1
+    fi
+    _slx_say "label ${root}: done; dry run reports ${n} remaining change(s)"
+}
+
+# ── slx_write_probe_table <sysroot> <type> <out> ─────────────────────────────
+# Computed ONCE from the full, labelled-or-not sysroot (it needs the policy and
+# matchpathcon, which an extracted probe directory does not have) and read by
+# every later gate. One '<rel path><TAB><type>' line per probe. Core probes come
+# from _SLX_CORE_PROBES and must AGREE with matchpathcon; hugmesh probes are every
+# literal /usr/bin entrypoint whose file_contexts type is hugmesh_*_exec_t and
+# whose file is present in the sysroot (localpath_provisioner/otel_collector have
+# no host entrypoint; an absent binary is logged, not failed).
+slx_write_probe_table() {
+    local root="${1:?}" type="${2:?}" out="${3:?}" e p want canon got rc=0 nh=0 nd=0
+    local fc="${root}/etc/selinux/${type}/contexts/files/file_contexts"
+    [ -s "${fc}" ] || { _slx_fail "probe table: ${fc} missing"; return 1; }
+    : > "${out}" || return 1
+    _canon() { # resolve directory symlinks INSIDE the root; never the final component
+        local d b r; d="${1%/*}"; b="${1##*/}"
+        r="$(chroot "${root}" readlink -f "${d:-/}" 2>/dev/null)" || r="${d}"
+        printf '%s/%s' "${r%/}" "${b}"
+    }
+    for e in "${_SLX_CORE_PROBES[@]}"; do
+        p="${e%%:*}"; want="${e##*:}"
+        canon="$(_canon "${p}")"
+        got="$(chroot "${root}" matchpathcon -n "${canon}" 2>/dev/null | cut -d: -f3)" || got=""
+        if [ "${got}" != "${want}" ]; then
+            _slx_fail "probe table: policy maps ${canon} to '${got:-<nothing>}', the gate pins ${want}"; rc=1
+        fi
+        printf '%s\t%s\n' "${canon#/}" "${want}" >> "${out}"
+    done
+    while read -r p want; do
+        if [ -e "${root}${p}" ] || [ -L "${root}${p}" ]; then
+            printf '%s\t%s\n' "${p#/}" "${want}" >> "${out}"; nh=$((nh+1))
+        else
+            _slx_say "probe table: ${p} (${want}) not shipped in this image — not probed"
+        fi
+    done < <(awk '$1 ~ /^\/usr\/bin\/[A-Za-z0-9._-]+$/ && $2 == "--" {
+                 split($3, c, ":"); if (c[3] ~ /^hugmesh_[a-z0-9_]+_exec_t$/) print $1, c[3] }' "${fc}" | sort -u)
+    # Two refusals, each keyed on what the POLICY says rather than on module names:
+    # a manifest module may legitimately declare no entrypoint (hugmesh_bootpath is
+    # installed on every role, standalone-unaffiliated included).
+    #  1. the manifest lists hugmesh modules and file_contexts carries no hugmesh_
+    #     type at all: the store install never reached file_contexts;
+    #  2. file_contexts labels hugmesh entrypoints (either spelling) and none of them
+    #     is a probe: the image ships none, so a manifest module confines nothing
+    #     (slx_stage_node_policy skips those), or the binaries are only reachable at
+    #     a /usr/sbin spelling the gates never see (no usrmerge).
+    if [ "$(_slx_count grep -c '^hugmesh_' "${root}/usr/share/hugmesh/selinux-modules.list")" -gt 0 ] \
+        && [ "$(_slx_count grep -c 'hugmesh_' "${fc}")" -eq 0 ]; then
+        _slx_fail "probe table: the manifest lists hugmesh modules but ${fc#"${root}"} carries no hugmesh_ type — store install missing?"; rc=1
+    fi
+    nd="$(_slx_count awk '$1 ~ /^\/usr\/s?bin\/[A-Za-z0-9._-]+$/ && $2 == "--" {
+             split($3, c, ":"); if (c[3] ~ /^hugmesh_[a-z0-9_]+_exec_t$/) n++ } END { print n+0 }' "${fc}")"
+    if [ "${nd}" -gt 0 ] && [ "${nh}" -eq 0 ]; then
+        _slx_fail "probe table: the policy labels ${nd} hugmesh entrypoint rule(s) but no hugmesh entrypoint is labellable — a manifest module whose entrypoints this image does not ship?"; rc=1
+    fi
+    _slx_say "probe table ${out}: $(wc -l < "${out}") probe(s), ${nh} hugmesh entrypoint(s)"
+    return "${rc}"
+}
+
+# _slx_label_of <path> -> the raw security.selinux value (NULs stripped), or "".
+_slx_label_of() {
+    { getfattr -h --absolute-names --only-values -n security.selinux -- "$1" 2>/dev/null || true; } | tr -d '\0'
+}
+
+# ── slx_label_gate <dir> <tag> <probe-table> [--census] [--exclude rel]... ───
+# Fail-closed check of one carrier (sysroot, stage4 extract, .img root, squashfs
+# extract). Every probe must carry EXACTLY its table type; empty, the literal
+# 'kernel' (what setfiles wrote on a node whose policy was not loaded, #153) and
+# unlabeled_t all FAIL. --census: labelled / (regular files + dirs) outside
+# proc/sys/dev/run (+ --exclude) must be >= SLX_CENSUS_MIN_PCT.
+slx_label_gate() {
+    local dir="${1:?slx_label_gate: dir required}" tag="${2:?tag required}" table="${3:?probe table required}"; shift 3
+    local census=0 excl=(proc sys dev run) rel want lab typ rc=0 np=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --census) census=1 ;;
+            --exclude) shift; excl+=("${1#/}") ;;
+            *) _slx_fail "label gate: unknown arg $1"; return 1 ;;
+        esac
+        shift
+    done
+    [ -d "${dir}" ] || { _slx_fail "label gate [${tag}]: ${dir} is not a directory"; return 1; }
+    [ -s "${table}" ] || { _slx_fail "label gate [${tag}]: probe table ${table} missing or empty"; return 1; }
+    command -v getfattr >/dev/null || { _slx_fail "label gate [${tag}]: getfattr not on this host — cannot read a single label, refusing to pass"; return 1; }
+    while IFS=$'\t' read -r rel want; do
+        [ -n "${rel}" ] || continue
+        np=$((np+1))
+        if [ ! -e "${dir}/${rel}" ] && [ ! -L "${dir}/${rel}" ]; then
+            _slx_fail "label gate [${tag}]: probe /${rel} is missing from the carrier"; rc=1; continue
+        fi
+        lab="$(_slx_label_of "${dir}/${rel}")"
+        typ="$(printf '%s' "${lab}" | cut -d: -f3)"
+        case "${lab}" in
+            '')      _slx_fail "label gate [${tag}]: /${rel} has NO security.selinux"; rc=1 ;;
+            kernel)  _slx_fail "label gate [${tag}]: /${rel} carries the literal 'kernel' (setfiles without a usable policy)"; rc=1 ;;
+            *unlabeled_t*) _slx_fail "label gate [${tag}]: /${rel} is unlabeled_t"; rc=1 ;;
+            *) if [ "${typ}" = "${want}" ]; then echo "[selinux-policy]   [${tag}] /${rel} ${lab}"
+               else _slx_fail "label gate [${tag}]: /${rel} is '${lab}', want type ${want}"; rc=1; fi ;;
+        esac
+    done < "${table}"
+    [ "${np}" -gt 0 ] || { _slx_fail "label gate [${tag}]: probe table has no probes"; return 1; }
+    if [ "${census}" = 1 ]; then
+        local prune=() e tot lab_n
+        for e in "${excl[@]}"; do prune+=(-path "${dir}/${e}" -prune -o); done
+        tot="$(_slx_count bash -c 'd="$1"; shift; find "$d" -xdev "$@" \( -type f -o -type d \) -print | wc -l' _ "${dir}" "${prune[@]}")"
+        lab_n="$(_slx_count bash -c 'd="$1"; shift; find "$d" -xdev "$@" \( -type f -o -type d \) -print0 | xargs -0 -r getfattr -h --absolute-names -n security.selinux 2>/dev/null | grep -c "^security.selinux="' _ "${dir}" "${prune[@]}")"
+        if [ "${tot}" -eq 0 ]; then _slx_fail "label gate [${tag}]: census found no files"; rc=1
+        elif [ $(( lab_n * 100 )) -lt $(( tot * SLX_CENSUS_MIN_PCT )) ]; then
+            _slx_fail "label gate [${tag}]: census ${lab_n}/${tot} labelled — below ${SLX_CENSUS_MIN_PCT}%"; rc=1
+        else
+            _slx_say "label gate [${tag}]: census ${lab_n}/${tot} files+dirs labelled (>= ${SLX_CENSUS_MIN_PCT}%)"
+        fi
+    fi
+    [ "${rc}" -eq 0 ] && _slx_say "label gate [${tag}]: PASS (${np} probe(s))"
+    return "${rc}"
+}
+
+# ── slx_tar_label_gate <tarball> <tag> <probe-table> ─────────────────────────
+# Extract the probe paths from an xattr tarball (stage4) into a scratch dir and
+# gate them, plus a census of the archive listing. The census counts entries that
+# carry security.selinux BY NAME: `tar --xattrs -tvv` prints one '  x: <len> <name>'
+# line under every entry per stored xattr. (The '*' after the mode in plain -tv
+# only says "has SOME xattr" — a stage4 whose files carry user.* or
+# security.capability and no label would pass a '*' census.) Labelled regular
+# files + dirs / all regular files + dirs must be >= SLX_CENSUS_MIN_PCT.
+# SLX_TAR_CENSUS_XATTR names the attribute; only the offline test overrides it
+# (CI containers cannot write security.*). The exact types come from the probes.
+SLX_TAR_CENSUS_XATTR="${SLX_TAR_CENSUS_XATTR:-security.selinux}"
+slx_tar_label_gate() {
+    local tb="${1:?}" tag="${2:?}" table="${3:?}" scratch rel members=() rc=0 tot lab_n
+    [ -s "${tb}" ] || { _slx_fail "label gate [${tag}]: ${tb} missing"; return 1; }
+    scratch="$(mktemp -d)" || return 1
+    while IFS=$'\t' read -r rel _; do [ -n "${rel}" ] && members+=("./${rel}"); done < "${table}"
+    if ! tar -C "${scratch}" --xattrs --xattrs-include='*' -xpf "${tb}" "${members[@]}"; then
+        _slx_fail "label gate [${tag}]: could not extract the probe paths from ${tb}"; rm -rf "${scratch}"; return 1
+    fi
+    slx_label_gate "${scratch}" "${tag}" "${table}" || rc=1
+    rm -rf "${scratch}"
+    # Entry lines start in column 1; xattr lines are indented '  x: <len> <name>'.
+    # cur=1 while inside a regular-file/dir entry not yet counted as labelled.
+    read -r tot lab_n < <(tar --xattrs --xattrs-include='*' -tvvf "${tb}" 2>/dev/null \
+        | awk -v want="${SLX_TAR_CENSUS_XATTR}" '
+            /^[^ ]/ { cur = ($1 ~ /^[-d]/); if (cur) t++; next }
+            cur && $1 == "x:" && $3 == want { l++; cur = 0 }
+            END { print t+0, l+0 }')
+    if [ "${tot:-0}" -eq 0 ] || [ $(( ${lab_n:-0} * 100 )) -lt $(( tot * SLX_CENSUS_MIN_PCT )) ]; then
+        _slx_fail "label gate [${tag}]: archive census ${lab_n:-0}/${tot:-0} files+dirs carry ${SLX_TAR_CENSUS_XATTR} — below ${SLX_CENSUS_MIN_PCT}%"; rc=1
+    else
+        _slx_say "label gate [${tag}]: archive census ${lab_n}/${tot} files+dirs carry ${SLX_TAR_CENSUS_XATTR}"
+    fi
+    return "${rc}"
 }

@@ -53,6 +53,12 @@ OUT_DIR="${REPO_DIR}/keys-out/vault"
 # ── brand.conf (built-in defaults < brand.conf < env) ───────────────
 BRAND="${BRAND:-hugmesh}"
 CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"
+# VAULT_ADDR NEVER REACHES THE ClusterSecretStore, ON PURPOSE (issue #531, decision
+# 88 = B): VAULT_ADDR only steers the WRITE side (this script). The reader's
+# spec.provider.vault.server in secretstore.yaml is pinned to the in-cluster
+# https://vault.vault.svc.cluster.local:8200 and an external Vault is not a supported
+# topology, so pointing VAULT_ADDR elsewhere writes secrets the cluster will not read.
+# tests/scripts/test-eso-provider-refs.sh pins that literal and this paragraph.
 # THE MOUNT IS STILL WRITER-SIDE ONLY; THE BASE PATH IS NOT ANY MORE.
 # (issue #285; decision 22 on #347, operator 2026-09-16 "A: drop both controls";
 #  decision 38 = B on #347, operator 2026-09-17 "the reader follows the writer"):
@@ -226,6 +232,13 @@ CASDOOR_DISCORD_CLIENT_ID="${CASDOOR_DISCORD_CLIENT_ID:-REPLACE_WITH_DISCORD_OAU
 # (tube-media-key / tube-token-dek) could never materialize on slug enable.
 TUBE_MEDIA_KEY="$(openssl rand -base64 32)"
 TUBE_TOKEN_DEK="$(openssl rand -base64 32)"
+# HMAC key for the Google OAuth `state` parameter (tube-bff-api requires it at startup,
+# base64, >= 16 bytes). Minted, never operator-issued.
+TUBE_GOOGLE_STATE_HMAC_KEY="$(openssl rand -base64 32)"
+# Matrix SSO (a person's own Matrix app): the provider client secret and the HMAC key user-bff
+# signs its stateless authorization codes with (>= 32 chars). Shared by tuwunel and user-bff.
+MATRIX_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
+MATRIX_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-$(keyfile_get tube.google_client_id)}"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-REPLACE_WITH_GOOGLE_OAUTH_CLIENT_ID}"
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET:-$(keyfile_get tube.google_client_secret)}"
@@ -392,6 +405,8 @@ CASDOOR_CLIENT_SECRET="$(openssl rand -hex 32)"
 CASDOOR_GAMES_ADMIN_PLAIN="$(openssl rand -base64 18)"
 CASDOOR_GAMES_DB_PASSWORD="$(openssl rand -base64 24)"
 CASDOOR_GAMES_CLIENT_SECRET="$(openssl rand -hex 32)"
+# The games BFF's own Postgres (games-bff-db), under its own Vault path.
+GAMES_BFF_DB_PASSWORD="$(openssl rand -hex 32)"
 # GitHub OAuth client (issued by GitHub) — placeholders the operator replaces.
 CASDOOR_GAMES_GITHUB_CLIENT_ID="REPLACE_WITH_GITHUB_OAUTH_CLIENT_ID"
 CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
@@ -403,7 +418,7 @@ CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
 # the apps/users/roles structure; these secrets are injected by casdoor-init).
 # The init Job needs the admin PLAINTEXT to call the Casdoor API, so we keep it
 # alongside the -6 hash. Secrets live only in Vault / the USB bundle, never git.
-CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate harbor headscale"
+CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest mod-delegate role-sync harbor headscale"
 CASDOOR_APP_KV_ARGS=()
 CASDOOR_APP_JSON_ENV=()
 for _app in ${CASDOOR_APPS}; do
@@ -501,7 +516,9 @@ BFF_INTERNAL_TOKEN="$(openssl rand -hex 32)"
 # phpbb-db-app-auth ExternalSecrets resolve them.
 PHPBB_DB_PASSWORD="$(openssl rand -base64 24)"
 PHPBB_DB_APP_PASSWORD="$(openssl rand -base64 24)"
-PHPBB_ADMIN_PASSWORD="$(openssl rand -base64 24)"
+# phpBB rejects an admin password over 30 characters (headless install: "The password
+# you entered is too long. The maximum length is 30"); base64 of 24 bytes is 32.
+PHPBB_ADMIN_PASSWORD="$(rand_urlsafe 18)"
 
 # Headwind MDM (self-hosted Android device-management server, DEFAULT-OFF
 # optional-service, ns hugmesh-pki). headwind-db OWNER role `headwind` —
@@ -600,6 +617,8 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
             db_password_plain="${CASDOOR_GAMES_DB_PASSWORD}" \
             github_client_id="${CASDOOR_GAMES_GITHUB_CLIENT_ID}" \
             github_client_secret="${CASDOOR_GAMES_GITHUB_CLIENT_SECRET}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/games-bff" \
+            db_password_plain="${GAMES_BFF_DB_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/clickhouse" \
             password="${CLICKHOUSE_PASSWORD}"
         # Dedicated per-app Postgres passwords (federation-db / admin-bff-db /
@@ -646,7 +665,11 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
             media_key="${TUBE_MEDIA_KEY}" \
             token_dek="${TUBE_TOKEN_DEK}" \
             google_client_id="${TUBE_GOOGLE_CLIENT_ID}" \
-            google_client_secret="${TUBE_GOOGLE_CLIENT_SECRET}"
+            google_client_secret="${TUBE_GOOGLE_CLIENT_SECRET}" \
+            google_state_hmac_key="${TUBE_GOOGLE_STATE_HMAC_KEY}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/matrix-sso" \
+            client_secret="${MATRIX_SSO_CLIENT_SECRET}" \
+            signing_key="${MATRIX_SSO_SIGNING_KEY}"
         # phpBB forum (backend-only, isolated hugmesh-forum ns). phpbb-secrets
         # multi-key (DB_PASSWORD owner + ADMIN_PASSWORD first-install admin) at
         # /forum; the phpbb_app runtime role password at /forum-db (app_password).
@@ -800,7 +823,7 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         fi
         # NB: harbor-robots is deliberately NOT in this list — see the block
         # above; it belongs to the harbor-provision Job.
-        echo "    wrote ${VAULT_KV_MOUNT}/${BASE}/{casdoor,casdoor-apps,casdoor-superadmin,casdoor-games,clickhouse,federation-db,admin-bff-db,admin-bff-mfa,user-bff-custody-key,user-bff-hs-token,bff-internal-token,mod-bff-db,user-bff-db,forum-bff-db,wiki-bff-db,mesh-bff-db,character-forge-bff-db,forum,forum-db,akkoma,tube,route-access-db,cassandra-admin,cassandra-app-creds,uptrace,mail,harbor,headwind}"
+        echo "    wrote ${VAULT_KV_MOUNT}/${BASE}/{casdoor,casdoor-apps,casdoor-superadmin,casdoor-games,games-bff,clickhouse,federation-db,admin-bff-db,admin-bff-mfa,user-bff-custody-key,user-bff-hs-token,bff-internal-token,mod-bff-db,user-bff-db,forum-bff-db,wiki-bff-db,mesh-bff-db,character-forge-bff-db,forum,forum-db,akkoma,tube,route-access-db,cassandra-admin,cassandra-app-creds,uptrace,mail,harbor,headwind}"
     else
         echo "WARNING: VAULT_ADDR is set but the 'vault' CLI is not installed;" >&2
         echo "         skipping the online write. Writing the offline bundle only." >&2
@@ -852,6 +875,7 @@ CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID}" \
 CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET}" \
 CASDOOR_GAMES_ADMIN_PLAIN="${CASDOOR_GAMES_ADMIN_PLAIN}" \
 CASDOOR_GAMES_DB_PASSWORD="${CASDOOR_GAMES_DB_PASSWORD}" \
+GAMES_BFF_DB_PASSWORD="${GAMES_BFF_DB_PASSWORD}" \
 CASDOOR_GAMES_CLIENT_SECRET="${CASDOOR_GAMES_CLIENT_SECRET}" \
 CASDOOR_GAMES_GITHUB_CLIENT_ID="${CASDOOR_GAMES_GITHUB_CLIENT_ID}" \
 CASDOOR_GAMES_GITHUB_CLIENT_SECRET="${CASDOOR_GAMES_GITHUB_CLIENT_SECRET}" \
@@ -869,6 +893,9 @@ CHARACTER_FORGE_BFF_DB_PASSWORD="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}" \
 TUBE_MEDIA_KEY="${TUBE_MEDIA_KEY}" \
 TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
+TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
+MATRIX_SSO_CLIENT_SECRET="${MATRIX_SSO_CLIENT_SECRET}" \
+MATRIX_SSO_SIGNING_KEY="${MATRIX_SSO_SIGNING_KEY}" \
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID}" \
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET}" \
 FEDERATION_DB_APP_PASSWORD="${FEDERATION_DB_APP_PASSWORD}" \
@@ -1053,6 +1080,10 @@ data = {
         },
     },
     f"{brand}-backend": {
+        "matrix-sso": {
+            "clientSecret": os.environ["MATRIX_SSO_CLIENT_SECRET"],
+            "signingKey": os.environ["MATRIX_SSO_SIGNING_KEY"],
+        },
         "clickhouse-auth": {
             "password": os.environ["CLICKHOUSE_PASSWORD"],
         },
@@ -1089,6 +1120,20 @@ data = {
         "admin-bff-mfa": {
             "factor-key": os.environ["ADMIN_BFF_MFA_FACTOR_KEY"],
         },
+        # test-runner Job's NARROW ingest-only Casdoor client-credentials machine account
+        # (app-test-ingest -> ROLE_TEST_INGEST; hugmesh-generator#507, finding 25). Carved out of
+        # casdoor-apps exactly like fragment-sync-casdoor, in the namespace the Jobs run in.
+        "test-ingest-casdoor": {
+            "clientId": "app-test-ingest",
+            "clientSecret": app_secrets["test-ingest"],
+        },
+        # mod-bff's NARROW moderation-delegate Casdoor client-credentials machine account
+        # (app-mod-delegate -> ROLE_MOD_DELEGATE; hugmesh-admin-bff-api#110). Carved out of
+        # casdoor-apps exactly like test-ingest-casdoor, in the namespace mod-bff runs in.
+        "mod-delegate-casdoor": {
+            "clientId": "app-mod-delegate",
+            "clientSecret": app_secrets["mod-delegate"],
+        },
         # SSO back-channel secrets. Three independent Vault paths so each
         # ExternalSecret materializes a focused single-key k8s Secret.
         # user-bff-custody-key: AES-256-GCM key for BffCustodyCipher (APP_BFF_CUSTODY_KEY).
@@ -1107,6 +1152,21 @@ data = {
         # in sso-externalsecrets.yaml — k8s key `client-secret`.
         "user-bff-oidc": {
             "client-secret": app_secrets["user-bff"],
+        },
+        # admin-bff's OWN Casdoor client-credentials pair (app-admin-bff), carved out
+        # of the casdoor-apps doc exactly like harbor-casdoor above. Mirrors the
+        # admin-bff-casdoor-client ExternalSecret in secretstore.yaml (APP_CASDOOR_
+        # PLATFORM_CLIENT_ID / _CLIENT_SECRET on the admin-bff Deployment).
+        "admin-bff-casdoor-client": {
+            "clientId": "app-admin-bff",
+            "clientSecret": app_secrets["admin-bff"],
+        },
+        # role-sync-casdoor: the dedicated Casdoor client (app-role-sync) the akkoma/tuwunel
+        # admin-sync and domainlock Jobs use to READ role membership. One client for the role
+        # reads instead of mounting every app's secret (casdoor-app-secrets) into those Jobs.
+        "role-sync-casdoor": {
+            "clientId": "app-role-sync",
+            "clientSecret": app_secrets["role-sync"],
         },
         # bff-internal-token: shared back-channel auth token (INTERNAL_TOKEN).
         # Mounted in BOTH hugmesh-backend (user-bff) and hugmesh-frontend
@@ -1183,6 +1243,10 @@ data = {
             "username": "threewizards",
             "password": os.environ["CASDOOR_GAMES_DB_PASSWORD"],
         },
+        "games-bff-db": {
+            "username": "threewizards",
+            "password": os.environ["GAMES_BFF_DB_PASSWORD"],
+        },
         "casdoor-games-admin": {
             "username": "admin",
             "password": os.environ["CASDOOR_GAMES_ADMIN_PLAIN"],
@@ -1230,6 +1294,10 @@ data = {
             "password": os.environ["PHPBB_DB_APP_PASSWORD"],
         },
         "casdoor-app-secrets": app_secrets,
+        "role-sync-casdoor": {
+            "clientId": "app-role-sync",
+            "clientSecret": app_secrets["role-sync"],
+        },
     },
     # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the three
     # tube ExternalSecret shapes (tube-externalsecrets.yaml): mediaKey / dek /
@@ -1245,6 +1313,7 @@ data = {
         "google-oauth": {
             "clientId": os.environ["TUBE_GOOGLE_CLIENT_ID"],
             "clientSecret": os.environ["TUBE_GOOGLE_CLIENT_SECRET"],
+            "stateHmacKey": os.environ["TUBE_GOOGLE_STATE_HMAC_KEY"],
         },
     },
     "observability": {

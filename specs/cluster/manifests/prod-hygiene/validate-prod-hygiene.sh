@@ -30,8 +30,10 @@
 #
 # Exit 0 = clean for prod; non-zero = a dev-only server or un-flipped stub is
 # present (prints exactly which). Wired:
-#   * build-x86-host-stage4.sh runs `--static` over the BAKED tree for ENV=prod
-#     (belt to the gate_env_apps prune + image-tag rewrite).
+#   * every builder that bakes the cluster tree (x86 host, Raspberry Pi 5, and the
+#     Orange Pi node builders through the Pi's gate_env_apps) runs `--static` over
+#     the BAKED tree for ENV=prod via scripts/_prod-gate-lib.sh (belt to the
+#     gate_env_apps prune + image-tag rewrite), and fails the build on a finding.
 #   * apps/00-prod-hygiene.yaml deploys the Kyverno ClusterPolicy + the PreSync
 #     hook Job (manifests/prod-hygiene/) that runs `--runtime` and BLOCKS the
 #     dependent app wave on a violation. See docs/TEST-ARCHITECTURE.md.
@@ -225,7 +227,7 @@ runtime_mode() {
       [ -n "${target}" ] || continue
       key="${target##*#}"; target="${target%#*}"
       body="$(kubectl -n "${PROBE_NS}" run "prod-hygiene-seam-$$-${RANDOM}" --rm -i --restart=Never \
-          --image=curlimages/curl:8.10.1 --quiet -- \
+          --image=curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b --quiet -- \
           -sk --max-time 5 "${target}" 2>/dev/null || true)"
       if printf '%s' "${body}" | grep -qiE "\"${key}\"[[:space:]]*:[[:space:]]*\"(stub|disabled|noop|dev|placeholder)\""; then
         red   "  ✗ seam not flipped: ${target} reports ${key}=stub/disabled"

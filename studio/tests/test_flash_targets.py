@@ -164,7 +164,7 @@ def test_label_and_mountpoints_collected_from_children(monkeypatch):
          "children": [
              {"name": "sdb1", "path": "/dev/sdb1", "type": "part", "rm": True,
               "size": 15 * GIB, "hotplug": True, "label": "KEYS",
-              "mountpoint": "/run/media/magus/KEYS"}]},
+              "mountpoint": "/run/media/user/KEYS"}]},
         {"name": "mmcblk0", "path": "/dev/mmcblk0", "tran": None, "rm": False,
          "type": "disk", "size": 16 * GIB, "hotplug": False, "model": "SD16G",
          "vendor": None, "label": None, "mountpoint": None},
@@ -174,7 +174,7 @@ def test_label_and_mountpoints_collected_from_children(monkeypatch):
     by_path = {t.path: t for t in ft.list_targets()}
     sdb = by_path["/dev/sdb"]
     assert sdb.fs_label == "KEYS"
-    assert sdb.mountpoints == ("/run/media/magus/KEYS",)
+    assert sdb.mountpoints == ("/run/media/user/KEYS",)
     assert sdb.mounted is True
     mmc = by_path["/dev/mmcblk0"]
     assert mmc.fs_label == "" and mmc.mountpoints == () and mmc.mounted is False
@@ -329,6 +329,64 @@ def test_auto_pick_prefers_the_compressed_img_over_an_iso(tmp_path):
     assert ft.pick_artifact(arts, "live") == str(tmp_path / f"{_REAL}.live.iso")
 
 
+# ── frite media are raw .img (#881): u-boot distro-boot has no ISO9660 driver ─────────
+_FRITE = "hugmesh-frite-aml-s905x-cc-arm64-desktop-prod-20261105T010203Z"
+
+
+@pytest.mark.parametrize("suffix,flavor", [
+    (".live.img", "live"), (".live.img.xz", "live"),
+    (".installer.img", "installer"), (".installer.img.xz", "installer"),
+    # the --medium-iso twin and the other FLAVOR_MEDIA builders keep their ISO names
+    (".live.iso", "live"), (".installer.iso.xz", "installer"),
+    # a plain OS image is still an "img" — the new arms must not swallow it
+    (".img", "img"), (".img.xz", "img"),
+])
+def test_frite_raw_media_keep_their_live_and_installer_flavour(suffix, flavor):
+    """<prefix>.live.img ends in ".img": with live/installer arms that only knew .iso,
+    it fell through to the plain "img" arm, and a live/installer pick for a frite
+    device (the ONLY flavours frite offers) found nothing to write."""
+    assert ft.classify_artifact_flavor(f"{_FRITE}{suffix}") == flavor
+
+
+def test_frite_flavour_pick_finds_the_raw_installer_medium(tmp_path):
+    """The default (--compress) frite build: two .img.xz media, nothing else."""
+    _touch(tmp_path / f"{_FRITE}.installer.img.xz", 1000)
+    _touch(tmp_path / f"{_FRITE}.live.img.xz", 2000)
+    arts = ft.new_artifacts(str(tmp_path), {})
+    assert len(arts) == 2, arts                     # both are flashable artifacts
+    assert ft.pick_artifact(arts, "installer") == str(tmp_path / f"{_FRITE}.installer.img.xz")
+    assert ft.pick_artifact(arts, "live") == str(tmp_path / f"{_FRITE}.live.img.xz")
+    # and every flavour frite's menu offers resolves to SOMETHING
+    for fl in ft.flavors_for_platform("frite"):
+        assert ft.pick_artifact(arts, fl), fl
+    # the uncompressed pair resolves the same way
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    _touch(raw / f"{_FRITE}.installer.img", 1000)
+    _touch(raw / f"{_FRITE}.live.img", 2000)
+    rarts = ft.new_artifacts(str(raw), {})
+    assert ft.pick_artifact(rarts, "installer") == str(raw / f"{_FRITE}.installer.img")
+    assert ft.pick_artifact(rarts, "live") == str(raw / f"{_FRITE}.live.img")
+
+
+def test_flavour_labels_name_the_raw_media_too():
+    assert ".live.img" in ft.FLAVOR_LABELS["live"]
+    assert ".installer.img" in ft.FLAVOR_LABELS["installer"]
+
+
+def test_validator_accepts_a_raw_mbr_frite_medium(tmp_path):
+    """A frite medium is MBR + FAT32, no CD001 and no GPT. The validator's .img
+    branch must call that a partition table, not refuse it as a non-ISO."""
+    from hugmesh_studio.core import flash_validate as fv
+    p = tmp_path / f"{_FRITE}.live.img"
+    with open(p, "wb") as fh:
+        fh.truncate(32 << 20)
+        fh.seek(510)
+        fh.write(b"\x55\xaa")
+    c = fv._format_check(str(p), fv._head(str(p)))
+    assert c.state == fv.OK and "MBR" in c.detail, c
+
+
 # ── the NODE image shape (never exercised by the operator — #337 predicted it) ────────
 @pytest.mark.parametrize("platform,arch,role,stem", [
     # arm64 node roles: rpi5 builds pki/backend/frontend, jetson omnibus/edge-ai.
@@ -463,12 +521,18 @@ def test_flash_disk_sh_no_longer_refuses_an_explicit_compressed_artifact(tmp_pat
 
 
 # ── the ProgressPage flash hook: session workdir + the ONE OK/Cancel warning ──────────
-pytest.importorskip("hugmesh_studio.gui.qt",
-                    reason="no Qt binding (PySide6/PyQt6) installed")
-
-from types import SimpleNamespace                                       # noqa: E402
-from hugmesh_studio.gui.pages import progress as pg                     # noqa: E402
-from hugmesh_studio.gui.qt import QtWidgets                             # noqa: E402
+# GUI half: the studio-tests job installs NO Qt binding on purpose, so these imports fail there.
+# They must not skip the whole module (a module-level pytest.importorskip skipped the Qt-free tests
+# above it too, hugmesh-generator#537): only the tests below that need Qt are marked.
+from types import SimpleNamespace
+try:
+    from hugmesh_studio.gui.pages import progress as pg
+    from hugmesh_studio.gui.qt import QtWidgets
+    _HAVE_QT = True
+except ImportError:
+    pg = QtWidgets = None
+    _HAVE_QT = False
+needs_qt = pytest.mark.skipif(not _HAVE_QT, reason="no Qt binding (PySide6/PyQt6) installed")
 
 
 @pytest.fixture
@@ -534,6 +598,7 @@ def _page(monkeypatch, *, session_workdir="", output_dir="", sets=None, queue=()
     return page
 
 
+@needs_qt
 def test_work_dir_is_the_session_dir_the_build_actually_writes_into(monkeypatch,
                                                                     tmp_path):
     """THE #337 root cause. The page hands the driver workdir=<out>/sessions/<id>/ at
@@ -551,6 +616,7 @@ def test_work_dir_is_the_session_dir_the_build_actually_writes_into(monkeypatch,
     assert pg.ProgressPage._work_dir(page) == str(tmp_path / "out")
 
 
+@needs_qt
 def test_the_snapshot_diff_sees_the_build_output_once_work_dir_is_right(monkeypatch,
                                                                         tmp_path):
     """Non-vacuous pin of the same fix: with the session dir in play, the entry-start
@@ -567,6 +633,7 @@ def test_the_snapshot_diff_sees_the_build_output_once_work_dir_is_right(monkeypa
         (str(session / f"{_REAL}.img.xz"),)
 
 
+@needs_qt
 def test_the_flash_warning_is_a_module_level_seam(qapp):
     """The gate must be monkeypatchable by name, or the suite can only test it by
     stubbing _start_flash — which tests nothing. It is also the ONE call site: the
@@ -584,6 +651,7 @@ def test_the_flash_warning_is_a_module_level_seam(qapp):
             assert "confirm_flash" not in seg and "QMessageBox" not in seg
 
 
+@needs_qt
 def test_ok_flashes_and_the_warning_names_the_device_and_the_image(monkeypatch, qapp,
                                                                    tmp_path):
     session = tmp_path / "sessions" / "s1"
@@ -613,6 +681,7 @@ def test_ok_flashes_and_the_warning_names_the_device_and_the_image(monkeypatch, 
     assert seen["buttons"] == pg.FLASH_OK | pg.FLASH_CANCEL    # exactly OK / Cancel
 
 
+@needs_qt
 def test_cancel_writes_nothing(monkeypatch, qapp, tmp_path):
     session = tmp_path / "sessions" / "s1"
     session.mkdir(parents=True)
@@ -630,6 +699,7 @@ def test_cancel_writes_nothing(monkeypatch, qapp, tmp_path):
     assert FAKE.path in page.log.toPlainText()
 
 
+@needs_qt
 def test_cancelling_one_device_still_offers_the_next(monkeypatch, qapp, tmp_path):
     """Cancel means "not THIS device", not "abandon the plan": a two-device plan whose
     first row is declined must still reach the second."""
@@ -656,6 +726,7 @@ def test_cancelling_one_device_still_offers_the_next(monkeypatch, qapp, tmp_path
     assert other.path in launched[0]
 
 
+@needs_qt
 def test_nothing_recorded_falls_back_to_the_work_dir_and_says_so(monkeypatch, qapp,
                                                                  tmp_path):
     """The #337 dead end, replaced. A run that recorded no artifact for the entry used
@@ -685,6 +756,7 @@ def test_nothing_recorded_falls_back_to_the_work_dir_and_says_so(monkeypatch, qa
     assert "arch (x86)" in seen["text"] and "role (standalone-thick)" in seen["text"]
 
 
+@needs_qt
 def test_the_fallback_never_overrides_a_recorded_set_missing_the_flavour(monkeypatch,
                                                                          qapp,
                                                                          tmp_path):
@@ -719,6 +791,7 @@ def test_the_fallback_never_overrides_a_recorded_set_missing_the_flavour(monkeyp
     assert os.path.basename(str(live)) in page.log.toPlainText()   # says what it DID build
 
 
+@needs_qt
 def test_the_fallback_is_skipped_when_the_recorded_set_lacks_an_installer(monkeypatch,
                                                                           qapp,
                                                                           tmp_path):
@@ -738,6 +811,7 @@ def test_the_fallback_is_skipped_when_the_recorded_set_lacks_an_installer(monkey
     assert "no 'installer' artifact" in page.log.toPlainText()
 
 
+@needs_qt
 def test_a_truly_empty_work_dir_still_skips_with_the_reason(monkeypatch, qapp,
                                                             tmp_path):
     """Fail-safe kept: nothing recorded AND nothing findable is still a skip, never a
@@ -773,6 +847,7 @@ def _uncompressed_size_expr():
     return snippet
 
 
+@needs_qt
 @pytest.mark.skipif(not os.path.exists(_FLASH_SH), reason="flash-disk.sh not present")
 def test_the_fit_check_measures_the_UNCOMPRESSED_size_of_an_xz_artifact(tmp_path):
     """The size that must fit on the stick is the size that gets WRITTEN.
@@ -802,6 +877,7 @@ def test_the_fit_check_measures_the_UNCOMPRESSED_size_of_an_xz_artifact(tmp_path
         f"actually get written")
 
 
+@needs_qt
 @pytest.mark.skipif(not os.path.exists(_FLASH_SH), reason="flash-disk.sh not present")
 def test_an_unreadable_xz_skips_the_fit_check_instead_of_dying(tmp_path):
     """Fail-OPEN is the pre-existing contract for the fit check (a stat failure has
@@ -819,6 +895,7 @@ def test_an_unreadable_xz_skips_the_fit_check_instead_of_dying(tmp_path):
     assert r.stdout == "0"
 
 
+@needs_qt
 def test_the_post_build_auto_flash_is_gated_by_the_same_one_warning(monkeypatch, qapp,
                                                                     tmp_path):
     """MAJOR from the refutation: _maybe_auto_flash reaches a modal from a NON-click
@@ -845,6 +922,7 @@ def test_the_post_build_auto_flash_is_gated_by_the_same_one_warning(monkeypatch,
     assert "cancelled" in page.log.toPlainText().lower()
 
 
+@needs_qt
 def test_a_declined_flash_leaves_no_caveat_on_the_next_devices_warning(monkeypatch,
                                                                       qapp, tmp_path):
     """A caveat ("matched by arch+role only") belongs to ONE assignment. _start_flash
@@ -880,6 +958,7 @@ def _run_flash_worker(monkeypatch, argv, tmp_path):
     return lines, done, popen_calls
 
 
+@needs_qt
 def test_flash_worker_refuses_to_spawn_sudo_under_the_no_elevation_knob(monkeypatch, tmp_path):
     """The operator's production knob: `flash_argv` is `sudo -A .../flash-disk.sh ...`;
     the worker must refuse BEFORE the Popen, say why, and end non-zero through `done`
@@ -893,6 +972,7 @@ def test_flash_worker_refuses_to_spawn_sudo_under_the_no_elevation_knob(monkeypa
                for ln in lines), lines
 
 
+@needs_qt
 def test_flash_worker_refuses_under_pytest_even_without_the_knob(monkeypatch, tmp_path):
     monkeypatch.delenv("HUGMESH_STUDIO_NO_ELEVATION", raising=False)
     lines, done, popen_calls = _run_flash_worker(
@@ -901,6 +981,7 @@ def test_flash_worker_refuses_under_pytest_even_without_the_knob(monkeypatch, tm
     assert any("pytest is running this process" in ln for ln in lines), lines
 
 
+@needs_qt
 def test_flash_worker_still_launches_a_non_elevating_argv(monkeypatch, tmp_path):
     """The guard must not break the root-host path (argv without sudo)."""
     monkeypatch.setenv("HUGMESH_STUDIO_NO_ELEVATION", "1")

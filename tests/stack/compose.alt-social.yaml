@@ -41,12 +41,13 @@ name: hugmesh-local
 services:
   # ── phpBB (profile: phpbb) ────────────────────────────────────────────────
   phpbb-db:
+    restart: unless-stopped
     image: postgres:16-alpine
     profiles: ["phpbb"]
     environment:
       POSTGRES_DB: phpbb
       POSTGRES_USER: phpbb
-      POSTGRES_PASSWORD: phpbb
+      POSTGRES_PASSWORD: ${PHPBB_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
     networks:
       default:
         # The extension repo's shipped install YAML hardcodes `dbhost: db`, and it
@@ -61,6 +62,7 @@ services:
       retries: 20
 
   phpbb:
+    restart: unless-stopped
     # The REAL phpBB image: official phpBB 3.3 with the `hugmesh/forumapi` headless
     # extension baked in — the same image the cluster deployment references as
     # `<org>/phpbb:dev` (specs/cluster/manifests/forum/phpbb.yaml).
@@ -80,16 +82,19 @@ services:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-forum-api
     profiles: ["phpbb"]
     environment:
+      # App attribute phpbb.default_categories (Studio GUI/TUI/CLI + admin console). The compose lane does not
+      # seed categories itself yet; the cluster lane does (forum/default-categories-job.yaml).
+      HUGMESH_FORUM_DEFAULT_CATEGORIES: "${HUG_ATTR_PHPBB_DEFAULT_CATEGORIES:-General Discussion,Announcements,Help & Support,Off-Topic}"
       PHPBB_DB_HOST: phpbb-db
       PHPBB_DB_PORT: "5432"
       PHPBB_DB_NAME: phpbb
       PHPBB_DB_USER: phpbb
-      PHPBB_APP_PASSWORD: phpbb
+      PHPBB_APP_PASSWORD: ${PHPBB_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
       PHPBB_TABLE_PREFIX: phpbb_
       # Shipped BY the extension repo for exactly this lane; the entrypoint runs it
       # once against an empty DB, then removes install/. Dev-only literals
       # (sysadmin/adminadmin) live in that file, not here.
-      PHPBB_INSTALL_CONFIG: /var/www/html/ext/hugmesh/forumapi/docker/install-config.compose.yml
+      PHPBB_INSTALL_CONFIG: /run/hugmesh/phpbb-install.yml
       # The extension validates the Casdoor JWT server-side and fails CLOSED, so
       # both must be right or every API call 401s. JWKS is fetched in-network from
       # the casdoor container; the issuer must match the `iss` claim the browser's
@@ -105,19 +110,27 @@ services:
       # including /health, answers HTML 500. Never set this in a cluster.
       HUGMESH_JWKS_ALLOW_INSECURE_HTTP: "1"
       HUGMESH_JWT_ISSUER: ${CASDOOR_ISSUER_URI:-http://localhost:8000}
+    volumes:
+      # Rendered by tests/stack/phpbb-install-config.sh (`make stack-phpbb-config`, a stack-up
+      # step): the image's shipped YAML with the GENERATED DB password and a random admin
+      # password. The shipped file's dev literals do not match the generated phpbb-db role.
+      - ./.phpbb-install.yml:/run/hugmesh/phpbb-install.yml:ro
     depends_on:
       phpbb-db: { condition: service_healthy }
     # Published for direct access; the gateway also serves it at /social/phpbb/.
-    ports: ["8081:8080"]
+    # Loopback by default (NEW-15, see compose.real.yaml casdoor): STACK_BIND_ADDR
+    # opts into LAN exposure.
+    ports: ["${STACK_BIND_ADDR:-127.0.0.1}:8081:8080"]
 
   # ── Akkoma (profile: akkoma) ──────────────────────────────────────────────
   akkoma-db:
+    restart: unless-stopped
     image: postgres:16-alpine
     profiles: ["akkoma"]
     environment:
       POSTGRES_DB: akkoma
       POSTGRES_USER: akkoma
-      POSTGRES_PASSWORD: akkoma
+      POSTGRES_PASSWORD: ${AKKOMA_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
     volumes: [akkoma-pg:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U akkoma"]
@@ -125,6 +138,7 @@ services:
       retries: 20
 
   akkoma:
+    restart: unless-stopped
     # UNOFFICIAL community mirror of AkkomaGang/akkoma (upstream publishes no
     # image — see the header). Pinned by DIGEST, not just tag, so the content is
     # immutable even if the tag is force-pushed. v3.20.0.
@@ -135,13 +149,15 @@ services:
       DB_PORT: "5432"
       DB_NAME: akkoma
       DB_USER: akkoma
-      DB_PASS: akkoma
+      DB_PASS: ${AKKOMA_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
       # Akkoma derives every federated URL from these; they must match the host
       # the instance is reached on or ActivityPub ids are generated wrong.
-      INSTANCE_NAME: "HugMesh Test (Akkoma)"
+      # INSTANCE_NAME / ADMIN_EMAIL / NOTIFY_EMAIL are app ATTRIBUTES the Studio can set per
+      # domain (studio core/app_attributes.py); the defaults are the values this file always had.
+      INSTANCE_NAME: "${HUG_ATTR_AKKOMA_INSTANCE_NAME:-HugMesh Test (Akkoma)}"
       DOMAIN: "localhost"
-      ADMIN_EMAIL: admin@hugmesh.local
-      NOTIFY_EMAIL: admin@hugmesh.local
+      ADMIN_EMAIL: "${HUG_ATTR_AKKOMA_ADMIN_EMAIL:-admin@hugmesh.local}"
+      NOTIFY_EMAIL: "${HUG_ATTR_AKKOMA_NOTIFY_EMAIL:-admin@hugmesh.local}"
     depends_on:
       akkoma-db: { condition: service_healthy }
     volumes:
@@ -158,7 +174,9 @@ services:
       - ./akkoma/config.exs:/var/lib/pleroma/config.exs:ro
     # The image entrypoint waits for postgres and runs `pleroma_ctl migrate`
     # itself, so no init sidecar is needed (unlike mastodon-init).
-    ports: ["4001:4000"]
+    # Loopback by default (NEW-15, see compose.real.yaml casdoor): STACK_BIND_ADDR
+    # opts into LAN exposure.
+    ports: ["${STACK_BIND_ADDR:-127.0.0.1}:4001:4000"]
 
 volumes:
   phpbb-pg:

@@ -31,14 +31,23 @@ spec:
         - name: tube-bff-api
           image: hugmesh/tube-bff-api
           ports:
-            - { name: bff-http, containerPort: 8080, protocol: TCP }
+            # tube-ui keeps 8080 and tube-media 8081 in the same pod: the BFF cannot share them.
+            - { name: bff-http, containerPort: 8082, protocol: TCP }
           env:
-            # Systems-realm Casdoor: JWKS auto-discovered via CASDOOR_ISSUER_URI.
+            # Systems-realm Casdoor: the signing keys come from CASDOOR_JWKS_URI
+            # below; this value is the `iss` claim only.
             # WAS http://casdoor.hugmesh-casdoor.svc.cluster.local:8000 — a namespace
             # that has never existed (casdoor runs in hugmesh-pki) AND the wrong iss:
             # Spring Security validates each JWT's iss claim against this exact value,
             # and casdoor's app.conf sets origin = "https://id.hugmesh.net".
+            - { name: SERVER_PORT, value: "8082" }
             - { name: CASDOOR_ISSUER_URI, value: "https://id.hugmesh.net" }
+            # Key fetch stays IN-CLUSTER: the public issuer host need not resolve
+            # here (on kind it does not: hugmesh-generator#693). Same value as the
+            # gateway chart's casdoor.jwksUri. This pod lives OUTSIDE hugmesh-backend,
+            # so networkpolicy/casdoor-jwks-ingress.yaml admits it to casdoor:8000;
+            # pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
+            - { name: CASDOOR_JWKS_URI, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
             - { name: SPRING_R2DBC_URL,
                 value: "r2dbc:postgresql://hugmesh-tube-db.hugmesh-tube.svc.cluster.local:5432/tube_bff" }
             # Liquibase's JDBC handle, used once at startup. Its packaged default is
@@ -50,13 +59,18 @@ spec:
             - { name: TUBE_MEDIA_KEY,
                 valueFrom: { secretKeyRef: { name: tube-media-key, key: mediaKey } } }
             # DEK for tube access-token encryption (ESO -> tube-token-dek Secret).
-            - { name: TUBE_TOKEN_DEK,
+            # The image binds tube.google.dek <- TUBE_GOOGLE_DEK; the old name TUBE_TOKEN_DEK is
+            # read by nothing, so TokenCipher saw a blank DEK and the BFF crash-looped.
+            - { name: TUBE_GOOGLE_DEK,
                 valueFrom: { secretKeyRef: { name: tube-token-dek, key: dek } } }
             # Google OAuth2 client for YouTube subscription sync.
-            - { name: GOOGLE_OAUTH_CLIENT_ID,
+            - { name: TUBE_GOOGLE_CLIENT_ID,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientId } } }
-            - { name: GOOGLE_OAUTH_CLIENT_SECRET,
+            - { name: TUBE_GOOGLE_CLIENT_SECRET,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientSecret } } }
+            # base64 HMAC key for the OAuth state parameter; the BFF refuses to start without it.
+            - { name: TUBE_GOOGLE_STATE_HMAC_KEY,
+                valueFrom: { secretKeyRef: { name: google-oauth, key: stateHmacKey } } }
           resources:
             requests: { cpu: 300m, memory: 384Mi }
             limits:   { cpu: "2",  memory: 1Gi }

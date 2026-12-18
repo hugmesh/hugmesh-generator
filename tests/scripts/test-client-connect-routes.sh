@@ -124,7 +124,7 @@ def load_compose_routes(path):
     routes = []
     for r in raw:
         entry = {"id": r["id"], "uri": r["uri"], "paths": [], "host": None,
-                 "header": None}
+                 "header": None, "filters": [str(f) for f in r.get("filters", [])]}
         for p in r.get("predicates", []):
             if p.startswith("Path="):
                 entry["paths"] = p[len("Path="):].split(",")
@@ -230,6 +230,38 @@ check_table("cluster", cluster_routes)
 
 # The deep-link route must keep owning HTML NAVIGATIONS to the shell prefixes —
 # proof the new routes did not disturb the ordering contract above them.
+print()
+print("== browser-based OAuth for a native Mastodon app (compose lane: real Mastodon) ==")
+for path, want, why in (
+        ("/oauth/authorize",   "mastodon-web",       "Mastodon's authorize + consent page"),
+        ("/auth/sign_in",      "hugmesh-user-bff-api", "Mastodon's sign-in page is answered by the single sign-on bridge, not the SPA"),
+        ("/packs/js/common.js", "mastodon-web",       "the consent page's scripts"),
+        ("/custom.css",        "mastodon-web",       "the consent page's stylesheet"),
+):
+    r = first_match(compose_routes, path, "hugmesh.net", "text/html")
+    if r is None or want not in r["uri"]:
+        bad(f"[compose] {path} ({why}) -> {None if r is None else r['uri']}, expected {want}")
+    else:
+        ok(f"[compose] {path} -> '{r['id']}' ({r['uri']}) - {why}")
+
+print()
+print("== single sign-on for a person's OWN Matrix app (compose lane) ==")
+for path, want, why in (
+        ("/oauth/matrix/authorize", "hugmesh-user-bff-api", "the homeserver's authorize hop is user-bff, where the right is checked"),
+        ("/_matrix/client/v3/login/sso/redirect", "tuwunel", "the app's browser start (v3)"),
+        ("/_matrix/client/r0/login/sso/redirect/app-tuwunel", "tuwunel", "the app's browser start (r0, with the provider id)"),
+        ("/_matrix/client/unstable/login/sso/callback/app-tuwunel", "tuwunel", "the homeserver's own callback"),
+        ("/_matrix/client/unstable/org.matrix.msc2858/login/sso/redirect/app-tuwunel", "tuwunel", "the app's browser start (MSC2858)"),
+):
+    r = first_match(compose_routes, path, "hugmesh.net", "text/html")
+    if r is None or want not in r["uri"]:
+        bad(f"[compose] {path} ({why}) -> {None if r is None else r['uri']}, expected {want}")
+    elif r["id"] != "matrix-sso-authorize" and "RemoveRequestHeader=Authorization" not in " ".join(map(str, r.get("filters", []))):
+        bad(f"[compose] {path} ({why}) reaches {want} but does not drop the platform Authorization header (the homeserver "
+            f"would read the session as a Matrix token: M_UNKNOWN_TOKEN)")
+    else:
+        ok(f"[compose] {path} -> '{r['id']}' ({r['uri']}) - {why}")
+
 print()
 print("== the shell deep-link route is undisturbed ==")
 for table, routes in (("compose", compose_routes), ("cluster", cluster_routes)):

@@ -114,7 +114,9 @@ def test_list_specs_runs_playwright_in_tests_e2e_with_the_json_reporter(tmp_path
     root = _e2e_tree(tmp_path)
     list_specs(root, runner=runner)
     argv, kwargs = runner.calls[0]
-    assert argv == ec.LIST_ARGV
+    # on Windows argv[0] is npx resolved to its full npx.cmd path (#827 group 6)
+    assert tuple(argv[1:]) == tuple(ec.LIST_ARGV[1:])
+    assert os.path.splitext(os.path.basename(argv[0]))[0].lower() == ec.LIST_ARGV[0]
     assert "--list" in argv and "--reporter=json" in argv
     assert kwargs["cwd"] == os.path.join(root, "tests", "e2e")
 
@@ -1047,9 +1049,22 @@ def test_safe_spec_args_refuses_anything_a_shell_could_read_as_more_than_a_path(
                         "specs/../../etc/passwd"}
 
 
-def test_spec_path_does_not_prefix_specs_twice():
-    assert ec.spec_path("/g", "01-x.spec.ts") == "/g/tests/e2e/specs/01-x.spec.ts"
-    assert ec.spec_path("/g", "specs/01-x.spec.ts") == "/g/tests/e2e/specs/01-x.spec.ts"
+def test_spec_path_does_not_prefix_specs_twice(tmp_path):
+    # spec_path is a FILESYSTEM path, so on Windows it carries native separators (what
+    # Playwright gets is spec_run_arg's, pinned to '/' above). Folding os.sep back to
+    # '/' is a no-op on POSIX, so there this is the same literal check it always was.
+    def _posix(p):
+        return p.replace(os.sep, "/")
+    assert _posix(ec.spec_path("/g", "01-x.spec.ts")) == "/g/tests/e2e/specs/01-x.spec.ts"
+    assert _posix(ec.spec_path("/g", "specs/01-x.spec.ts")) == "/g/tests/e2e/specs/01-x.spec.ts"
+    # Playwright on Windows reports the file with a backslash; still one specs/
+    assert _posix(ec.spec_path("/g", "specs\\01-x.spec.ts")) == "/g/tests/e2e/specs/01-x.spec.ts"
+    # and the path is one this host can actually open, whichever spelling came in
+    spec = tmp_path / "tests" / "e2e" / "specs" / "01-x.spec.ts"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("// x\n")
+    for name in ("01-x.spec.ts", "specs/01-x.spec.ts", "specs\\01-x.spec.ts"):
+        assert os.path.isfile(ec.spec_path(str(tmp_path), name)), name
 
 
 def test_stack_src_is_never_writable():
@@ -1064,7 +1079,7 @@ def test_stack_src_is_never_writable():
 
 def test_orphan_screenshots_are_not_lost(tmp_path):
     """A shot whose NN- prefix matches no spec belongs to nobody. Dropping it is how a
-    flat tracked directory of 38 PNGs stops being looked at."""
+    flat tracked directory of 37 PNGs stops being looked at."""
     shots = tmp_path / "tests" / "e2e" / "screenshots"
     shots.mkdir(parents=True)
     for n in ("01-a.png", "97-nobody.png", "unnumbered.png"):

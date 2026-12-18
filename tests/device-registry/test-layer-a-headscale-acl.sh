@@ -15,10 +15,14 @@
 # and asUser in users[].
 #
 # HONESTY: this models headscale's policy semantics; it does NOT prove a live
-# control node enforces them. That + forged-tag REJECTION + real :22 default-deny
-# are NEEDS-HEADSCALE (see the PR body matrix). The SOURCE side is ADVISORY until
-# OIDC (every edge src is tag:hugmesh); these assertions are the DESTINATION
-# cut + default-deny that ship now.
+# control node enforces them. Real :22 default-deny is NEEDS-HEADSCALE (see the PR
+# body matrix); forged-tag REJECTION by the pinned headscale is proven by
+# test-headscale-security-tag-live.sh, and so is who actually gets a Tailscale
+# SSH session. The SOURCE side: until per-operator tailnet identities land
+# (FIX-OIDC-USERS) every rule's src is tag:superadmin, never the member tag
+# tag:hugmesh (Tailscale SSH answers :22 itself, so a member src would be a
+# privileged session for every member). So a licensed admin who is only a member
+# gets no Tailscale SSH edge; the per-node edges keep the export-driven shape.
 #
 # ── PART 2 (2026-07-30): THE COMPILE-SIDE RECONCILIATION ──────────────────────
 # Layer-A has TWO would-be writers of one headscale policy: the node-side
@@ -39,6 +43,14 @@
 # silently-skipped assertion is exactly how a live drift sat on a green main
 # before. Point it at a checkout with LAYERA_BFF_ROOT (or LAYERA_SIBLING_ROOT,
 # which holds a <root>/hugmesh-admin-bff-api clone).
+#
+# IN CI THE ABSENT SIBLING IS A FAILURE, NOT INCOMPLETE. Under GITHUB_ACTIONS=true,
+# CI=true or LAYERA_REQUIRE_BFF=1 a missing checkout (or a missing file in it) is a
+# counted FAIL with a ::error:: line and exit 1. Exit 3 stays for a local run, where
+# `make e2e-ungated` reports it in its INCOMPLETE bucket. The cross-repo fixture
+# identity (2b below) also gates every pull request on its own, in
+# test-layer-a-bff-fixture-identity.sh: this suite cannot, because its policy-mode
+# pair in (a) is red against the BFF's `database` declaration until the #634 cut-over.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -123,26 +135,32 @@ echo "-- rendered policy shape --"
 strip "${RENDERED}" | jq -e . >/dev/null 2>&1 && ok "rendered policy is valid JSON" || bad "rendered policy not JSON"
 grep -q '@@' "${RENDERED}" && bad "rendered policy has leftover @@ markers" || ok "no leftover @@ markers"
 
-echo "-- Scenario: licensed admin -> licensed own-domain node:22 (ALLOW) --"
-# node-a carries its server-forced tag:dev_<fpA>; src is the advisory tag:hugmesh.
-if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_A} tag:hugmesh ${MESH_TAG}"; then
-    ok "admin reaches own-domain node-a:22 (edge to ${TAG_A} present)"
-else bad "admin should reach node-a:22"; fi
-if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_B} tag:hugmesh ${MESH_TAG}"; then
-    ok "admin reaches own-domain node-b:22 (DOMAIN-LICENSE edge present)"
-else bad "admin should reach node-b:22"; fi
+echo "-- Scenario: the export still yields one edge per licensed node, sourced from tag:superadmin --"
+# node-a carries its server-forced tag:dev_<fpA>. The edge to it exists, but its src is
+# tag:superadmin: there is no per-operator tailnet identity to name instead.
+for t in "${TAG_A}" "${TAG_B}"; do
+    strip "${RENDERED}" | jq -e --arg d "${t}" '[.ssh[] | select(.dst == [$d])] == [{action:"accept",src:["tag:superadmin"],dst:[$d],users:["superadmin"]}]' >/dev/null 2>&1 \
+        && ok "exactly one edge to ${t}, src tag:superadmin, users [superadmin]" \
+        || bad "the edge to ${t} is missing or not exactly {src:[tag:superadmin], users:[superadmin]}"
+done
 
-echo "-- Scenario: admin -> superadmin/core node:22 (DENY, node absent from export) --"
-# core-1 is NOT in the export, so no tag:dev_<fpCORE> edge exists. It carries only
-# tag:hugmesh + tag:mesh (+ would carry tag:superadmin-reachability via mesh).
-if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_CORE} tag:hugmesh ${MESH_TAG}"; then
-    bad "admin must NOT reach core node:22"
-else ok "admin denied to core node:22 (no export edge -> default-deny)"; fi
-
-echo "-- Scenario: admin -> other-domain node:22 (DENY, no license) --"
-if ssh_allowed "tag:hugmesh" "superadmin" "${TAG_Z} tag:hugmesh ${MESH_TAG}"; then
-    bad "admin must NOT reach other-domain node:22"
-else ok "admin denied to other-domain node-z:22 (no export edge -> default-deny)"; fi
+echo "-- Scenario: a member (tag:hugmesh, every pre-auth key holder) reaches NO node:22 --"
+# A licensed admin who is only a member included: Tailscale SSH answers :22 itself, so a
+# member source would be a privileged session for EVERY member, licensed or not.
+for n in "node-a=${TAG_A}" "node-b=${TAG_B}" "core-1=${TAG_CORE}" "node-z=${TAG_Z}"; do
+    nm="${n%%=*}"; nt="${n#*=}"
+    if ssh_allowed "tag:hugmesh" "superadmin" "${nt} tag:hugmesh ${MESH_TAG}"; then
+        bad "a member (tag:hugmesh) is an ssh source for ${nm}:22 — every member would get a privileged session there"
+    else ok "a member (tag:hugmesh) is denied ${nm}:22"; fi
+done
+for role in tag:pki tag:be tag:fe tag:host; do
+    if ssh_allowed "${role}" "superadmin" "${TAG_A} tag:hugmesh ${MESH_TAG}"; then
+        bad "the self-applied role tag ${role} is an ssh source"
+    else ok "the self-applied role tag ${role} is not an ssh source"; fi
+done
+strip "${RENDERED}" | jq -e '[.ssh[] | .src[]] | length > 0 and all(. == "tag:superadmin")' >/dev/null 2>&1 \
+    && ok "every rendered ssh rule's src is tag:superadmin and nothing else" \
+    || bad "a rendered ssh rule names a source other than tag:superadmin: $(strip "${RENDERED}" | jq -c '[.ssh[] | .src[]] | unique')"
 
 echo "-- Scenario: SUPERADMIN -> ALL mesh nodes:22 (ALLOW via tag:mesh) --"
 # tag:superadmin is force-assigned to the superadmin operator; every node carries
@@ -165,16 +183,26 @@ strip "${RENDERED}" | jq -e '[.acls[] | select(.dst[]? == "10.244.0.0/16:*")] | 
     && ok "CIDR pod/service data-plane rule kept (k8s, not SSH)" || bad "CIDR data-plane rule missing"
 strip "${RENDERED}" | jq -e '[.acls[] | select(.dst[]? == "tag:hugmesh:*")] | length == 0' >/dev/null \
     && ok "NO any-to-any tag:hugmesh -> tag:hugmesh:* rule (the :22 hole is gone)" || bad "any-to-any rule present"
+strip "${RENDERED}" | jq -e '[.acls[] | select(any(.dst[]?; endswith(":22") or endswith(":*")) and .dst != ["10.244.0.0/16:*", "10.96.0.0/12:*"])]
+        == [{action:"accept",src:["tag:superadmin"],dst:["tag:hugmesh:22"]}]' >/dev/null \
+    && ok "the one :22 accept is from tag:superadmin (the superadmin rule is reachable, by nobody else)" \
+    || bad "the :22 accept is missing, or opens :22 to a source other than tag:superadmin"
 
 echo "-- Scenario: tag:hugmesh is no longer an SSH dst --"
 strip "${RENDERED}" | jq -e '[.ssh[] | select(.dst[0]? == "tag:hugmesh")] | length == 0' >/dev/null \
     && ok "tag:hugmesh removed as an ssh dst (only tag:dev_/tag:mesh_ remain)" || bad "tag:hugmesh still an ssh dst"
 
-echo "-- Scenario: server-forced dst tags are control-owned (FIX-SERVERTAG) --"
-strip "${RENDERED}" | jq -e '.tagOwners["tag:superadmin"] == ["hugmesh"]' >/dev/null \
-    && ok "tag:superadmin owned by control 'hugmesh' user only" || bad "tag:superadmin owner wrong"
-strip "${RENDERED}" | jq -e --arg t "${TAG_A}" '.tagOwners[$t] == ["hugmesh"]' >/dev/null \
-    && ok "tag:dev_<fpA> owned by control 'hugmesh' user only (not self-applyable)" || bad "tag:dev owner wrong"
+echo "-- Scenario: server-forced security tags are owned by NO user (FIX-SERVERTAG) --"
+# headscale 0.23 grants forced tags PLUS every advertised tag the node's user owns, so
+# an owner here is a user whose pre-auth key holders can claim the tag. The full
+# no-key-minting-user-owns-a-security-tag sweep is test-headscale-security-tag-owners.sh.
+strip "${RENDERED}" | jq -e '.tagOwners["tag:superadmin"] == []' >/dev/null \
+    && ok "tag:superadmin has an EMPTY owner list" || bad "tag:superadmin has an owner — any pre-auth key holder of that user could claim it"
+strip "${RENDERED}" | jq -e --arg t "${TAG_A}" '.tagOwners[$t] == []' >/dev/null \
+    && ok "tag:dev_<fpA> has an EMPTY owner list (not self-applyable)" || bad "tag:dev has an owner"
+strip "${RENDERED}" | jq -e --arg t "${MESH_TAG}" '.tagOwners[$t] == []' >/dev/null \
+    && ok "${MESH_TAG} is declared with an EMPTY owner list (maps still build before any node is forced)" \
+    || bad "${MESH_TAG} is not declared ownerless — headscale 0.23 fails EVERY node's map update until a node is force-tagged with it"
 
 echo "-- Scenario: EMPTY export still emits the SUPERADMIN mesh rule (never all-deny-superadmin) --"
 EEMPTY="$(mktemp)"; printf '%s' '{"signed":true,"signature":"x","body":{"meshId":"east-01","generation":12,"operators":[]}}' > "${EEMPTY}"
@@ -193,6 +221,396 @@ strip "${BOOTSTRAP}" | jq -e '[.acls[] | select(.dst[]? == "10.244.0.0/16:*")] |
     && ok "bootstrap policy keeps the CIDR data-plane rule" || bad "bootstrap CIDR rule missing"
 grep -q '@@TS_SSH_USER@@' "${BOOTSTRAP}" \
     && ok "bootstrap policy carries the conservative @@TS_SSH_USER@@ ssh accept" || bad "bootstrap ssh accept missing"
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PART 1b — THE APPLY LEG: policy set -> restart -> ready -> force tags
+# ══════════════════════════════════════════════════════════════════════════════
+# The fleet ships headscale policy.mode:file, where `headscale policy set` is
+# REFUSED and the file is read at STARTUP only. The recurring writer used to throw
+# that error away and never reload, so the pki node rewrote policy.hujson every
+# minute while the running headscale kept serving the old one. These cases drive the
+# REAL apply_policy / retry_pending against stub `headscale` + `rc-service` binaries.
+echo
+echo "== Layer-A apply leg — a refused 'policy set' must restart headscale, and a failed apply must be retried =="
+
+APPLY_ROOT="$(mktemp -d)"
+trap 'rm -rf "${APPLY_ROOT}" 2>/dev/null; rm -f "${EXPORT}" "${RENDERED}" 2>/dev/null' EXIT
+
+# One case = one fresh state dir with stub binaries. Behaviour is switched by files
+# in ${STUB}: mode_db (policy set succeeds), restart_fail (rc-service exits 1),
+# reject (headscale does not come back up when its policy file contains REJECTME),
+# slow_restarts (holds N: the first N restarts do not come up in time, restart N+1 does).
+REAL_MV="$(command -v mv)"
+apply_new_case() {
+    CASE="${APPLY_ROOT}/$1"; STUB="${CASE}/bin"; mkdir -p "${STUB}" "${CASE}/cache" "${CASE}/etc"
+    : > "${CASE}/calls"
+    cat > "${STUB}/headscale" <<STUBEOF
+#!/bin/bash
+case "\$1 \$2" in
+  "policy set")
+      echo "policy-set" >> "${CASE}/calls"
+      [ -e "${STUB}/mode_db" ] && exit 0
+      echo "Failed to set ACL Policy: rpc error: code = Unknown desc = update is disabled for modes other than 'database'" >&2
+      exit 1 ;;
+  "nodes list") [ -e "${STUB}/up" ] ;;
+esac
+STUBEOF
+    cat > "${STUB}/rc-service" <<STUBEOF
+#!/bin/bash
+echo "restart \$*" >> "${CASE}/calls"
+[ -e "${STUB}/restart_fail" ] && exit 1
+# slow_restarts holds N: the first N restarts leave headscale down (a LATE start, not a
+# rejected policy); restart N+1 brings it up.
+if [ -s "${STUB}/slow_restarts" ] && [ "\$(grep -c '^restart' "${CASE}/calls")" -le "\$(cat "${STUB}/slow_restarts")" ]; then
+    rm -f "${STUB}/up"; exit 0
+fi
+if [ -e "${STUB}/reject" ] && grep -F REJECTME "${CASE}/etc/policy.hujson" >/dev/null 2>&1; then
+    rm -f "${STUB}/up"
+else
+    : > "${STUB}/up"
+fi
+exit 0
+STUBEOF
+    # install_fail: the final mv of a policy into place fails (disk full / read-only
+    # /etc/headscale), whoever runs the test (a chmod would not stop root).
+    cat > "${STUB}/mv" <<STUBEOF
+#!/bin/bash
+if [ -e "${STUB}/install_fail" ]; then for a in "\$@"; do last="\$a"; done; [ "\$last" = "${CASE}/etc/policy.hujson" ] && exit 1; fi
+exec ${REAL_MV} "\$@"
+STUBEOF
+    printf '#!/bin/bash\necho forcetags >> "%s/calls"\n' "${CASE}" > "${STUB}/forcetags"
+    printf '#!/bin/bash\nexit 0\n' > "${STUB}/logger"
+    chmod +x "${STUB}"/*
+    : > "${STUB}/up"
+    printf '%s\n' '{"acls":[],"note":"OLD"}' > "${CASE}/etc/policy.hujson"
+    printf '%s\n' '{"acls":[],"note":"NEW"}' > "${CASE}/new.hujson"
+}
+# Run one command (an apply_policy / retry_pending call) against the case, in a
+# subshell so the overridden globals never leak. Output lands in ${CASE}/out.
+apply_run() {
+    ( PATH="${STUB}:${PATH}"
+      POLICY_OUT="${CASE}/etc/policy.hujson"; CACHE_DIR="${CASE}/cache"
+      APPLIED_MARK="${CASE}/cache/applied-policy-hash"; FORCETAGS="${STUB}/forcetags"
+      ALARM_MARK="${CASE}/cache/apply-failed"; PENDING_POLICY="${CASE}/cache/pending-policy.hujson"
+      PENDING_TRIES="${CASE}/cache/pending-tries"
+      EXPORT_JSON="${CASE}/cache/export.json"; LAST_GOOD="${CASE}/cache/last-good-generation"
+      HS_READY_TRIES=3; HS_READY_SLEEP=0
+      "$@" ) >> "${CASE}/out" 2>&1
+}
+n_calls() { grep -c -F -- "$1" "${CASE}/calls" 2>/dev/null; }
+hash_of() { sha256sum "$1" | awk '{print $1}'; }
+
+echo "-- Scenario: mode:file refuses 'policy set' -> error is logged, headscale restarted, tags forced, applied marker written --"
+apply_new_case file_mode
+apply_run apply_policy "${CASE}/new.hujson"
+grep -F "update is disabled for modes other than 'database'" "${CASE}/out" >/dev/null \
+    && ok "the real 'policy set' refusal text reaches the log (stderr is captured, not discarded)" \
+    || bad "the 'policy set' refusal text is NOT in the log — stderr is still being thrown away"
+[ "$(n_calls 'restart headscale restart')" = 1 ] \
+    && ok "headscale is restarted exactly once so the rewritten policy.hujson is loaded" \
+    || bad "headscale was not restarted after the refused 'policy set' (restarts: $(n_calls 'restart headscale restart')) — the running server keeps the old policy"
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" \
+    && ok "the new policy is the one installed on disk" || bad "policy.hujson does not hold the rendered policy"
+[ "$(n_calls forcetags)" = 1 ] \
+    && ok "force-tags runs once, after headscale answers" || bad "force-tags did not run exactly once (ran $(n_calls forcetags))"
+[ "$(cat "${CASE}/cache/applied-policy-hash" 2>/dev/null)" = "$(hash_of "${CASE}/new.hujson")" ] \
+    && ok "applied marker records the hash of the policy now loaded" || bad "applied marker missing or wrong after a successful restart"
+
+echo "-- Scenario: the same policy on the next tick is a no-op (no restart storm every 60s) --"
+apply_run apply_policy "${CASE}/new.hujson"
+[ "$(n_calls 'restart headscale restart')" = 1 ] && [ "$(n_calls policy-set)" = 1 ] && [ "$(n_calls forcetags)" = 1 ] \
+    && ok "an unchanged, already-applied policy triggers no policy set, no restart, no force-tags" \
+    || bad "an unchanged policy re-applied (set=$(n_calls policy-set) restart=$(n_calls 'restart headscale restart') tags=$(n_calls forcetags))"
+
+echo "-- Scenario: database mode accepts 'policy set' -> no restart --"
+apply_new_case db_mode; : > "${STUB}/mode_db"
+apply_run apply_policy "${CASE}/new.hujson"
+[ "$(n_calls policy-set)" = 1 ] && [ "$(n_calls 'restart headscale restart')" = 0 ] \
+    && ok "when 'policy set' succeeds headscale is NOT restarted" \
+    || bad "database mode restarted headscale anyway (set=$(n_calls policy-set) restart=$(n_calls 'restart headscale restart'))"
+[ "$(n_calls forcetags)" = 1 ] && [ -s "${CASE}/cache/applied-policy-hash" ] \
+    && ok "database mode still force-tags and records the applied marker" || bad "database mode skipped force-tags or the marker"
+
+echo "-- Scenario: the restart FAILS on tick 1 -> not marked applied, retried on tick 2 --"
+apply_new_case restart_fails; : > "${STUB}/restart_fail"
+apply_run apply_policy "${CASE}/new.hujson"
+grep -F "restart FAILED" "${CASE}/out" >/dev/null \
+    && ok "a failed restart is reported loudly" || bad "a failed restart was not reported"
+[ ! -e "${CASE}/cache/applied-policy-hash" ] && [ "$(n_calls forcetags)" = 0 ] \
+    && ok "a failed restart leaves NO applied marker and does not force tags" \
+    || bad "a failed restart was recorded as applied"
+rm -f "${STUB}/restart_fail"
+apply_run retry_pending
+[ "$(n_calls 'restart headscale restart')" = 2 ] && [ "$(cat "${CASE}/cache/applied-policy-hash" 2>/dev/null)" = "$(hash_of "${CASE}/new.hujson")" ] \
+    && ok "tick 2 retries the activation WITHOUT a fresh export (the cursor already advanced) and succeeds" \
+    || bad "the failed apply was never retried (restarts: $(n_calls 'restart headscale restart'))"
+[ "$(n_calls forcetags)" = 1 ] \
+    && ok "force-tags runs once the retry lands" || bad "force-tags did not run after the retry"
+apply_run retry_pending
+[ "$(n_calls 'restart headscale restart')" = 2 ] \
+    && ok "once applied, retry_pending is a no-op" || bad "retry_pending restarted headscale again after a successful apply"
+
+echo "-- Scenario: apply_policy itself also retries an on-disk-but-unapplied policy --"
+apply_new_case retry_via_apply; : > "${STUB}/restart_fail"
+apply_run apply_policy "${CASE}/new.hujson"
+rm -f "${STUB}/restart_fail"
+apply_run apply_policy "${CASE}/new.hujson"
+[ "$(n_calls 'restart headscale restart')" = 2 ] && [ -s "${CASE}/cache/applied-policy-hash" ] \
+    && ok "an identical re-render is NOT skipped just because the file is already on disk" \
+    || bad "an identical re-render was skipped although the policy was never applied"
+
+echo "-- Scenario: the entrypoint runs the pending-retry before it fetches --"
+awk '/^main\(\)/{m=1} m' "${RENDERER}" | grep -F 'retry_pending' >/dev/null \
+    && ok "main() calls retry_pending (the fetch path alone cannot retry: its cursor already advanced)" \
+    || bad "main() never calls retry_pending — a failed apply would wait for the next export generation"
+
+echo "-- Scenario: headscale rejects the new policy at startup -> rolled back to the previous policy --"
+apply_new_case rejected; : > "${STUB}/reject"
+printf '%s\n' '{"acls":[],"note":"REJECTME"}' > "${CASE}/new.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+grep -F OLD "${CASE}/etc/policy.hujson" >/dev/null && ! grep -F REJECTME "${CASE}/etc/policy.hujson" >/dev/null \
+    && ok "the previous policy.hujson is restored" || bad "the rejected policy was left on disk"
+[ -e "${STUB}/up" ] && [ "$(n_calls 'restart headscale restart')" = 3 ] \
+    && ok "headscale is restarted twice on the rejected policy (a late start gets a second try), then once more on the restored policy, and is up" \
+    || bad "headscale was left down after rejecting the policy"
+[ "$(n_calls forcetags)" = 0 ] \
+    && ok "tags are not forced on a policy headscale rejected" || bad "force-tags ran for a rejected policy"
+[ "$(cat "${CASE}/cache/applied-policy-hash" 2>/dev/null)" = "$(hash_of "${CASE}/etc/policy.hujson")" ] \
+    && ok "applied marker names the restored policy, so retry_pending does not flap" || bad "applied marker does not match the restored policy"
+
+# ── The REVOCATION must survive a failed or late apply ─────────────────────────
+# Finding headscale-acl-relocation-revocation-lag. The rollback above used to restore
+# the previous policy VERBATIM. When the new generation REVOKED an operator, that put
+# the revoked operator's ssh edge back, marked it applied, and (the export cursor
+# having advanced) nothing ever fetched that generation again: the revocation stayed
+# un-applied until some LATER generation, silently. Same outcome when headscale was
+# only slow to start. The cases below pin the fail-CLOSED behaviour.
+echo "-- Scenario: a REVOKED edge is never served again after headscale refuses the new policy --"
+EDGE() { jq -cn --arg d "$1" --arg s "$2" '{action:"accept",src:[$s],dst:[$d],users:["admin"]}'; }
+E_SUP="$(EDGE tag:mesh_east-01 tag:superadmin)"; E_ALICE="$(EDGE tag:dev_alice tag:hugmesh)"; E_BOB="$(EDGE tag:dev_bob tag:hugmesh)"
+E_CAROL="$(EDGE tag:dev_carol tag:hugmesh)"
+# policy <note> <edge>... -> a policy whose ssh[] holds exactly those edges
+mkpol() { local note="$1"; shift; printf '%s\n' "$@" | jq -s --arg n "${note}" '{acls:[],note:$n,ssh:.}'; }
+# does the policy file grant ssh to <dst tag>?
+serves() { jq -e --arg d "$2" 'any(.ssh[]?; .dst == [$d])' "$1" >/dev/null 2>&1; }
+revocation_case() {     # <name> <new-note> <new edges...>: OLD = sup+alice+bob, running; NEW = the arguments
+    apply_new_case "$1"; local note="$2"; shift 2
+    mkpol OLD "${E_SUP}" "${E_ALICE}" "${E_BOB}" > "${CASE}/etc/policy.hujson"
+    mkpol "${note}" "$@" > "${CASE}/new.hujson"
+}
+revocation_case revoke_rejected REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && bad "EXPLOIT: bob's edge was revoked by the export but headscale was left serving it after the apply failed" \
+    || ok "bob's revoked edge is NOT served after headscale refused the new policy"
+serves "${CASE}/etc/policy.hujson" tag:dev_alice && serves "${CASE}/etc/policy.hujson" tag:mesh_east-01 \
+    && ok "edges the new policy keeps (alice, the superadmin mesh edge) are still served" \
+    || bad "the fallback dropped an edge the new policy still carries"
+[ -e "${STUB}/up" ] && ok "headscale is up on the narrowed fallback" || bad "headscale was left down"
+grep -F REJECTME "${CASE}/etc/policy.hujson" >/dev/null \
+    && bad "the refused policy was left on disk" || ok "the refused policy is not the one on disk"
+[ -s "${CASE}/cache/apply-failed" ] && grep -q '^since=' "${CASE}/cache/apply-failed" \
+    && ok "an ALARM file is raised (a revocation is not in force)" || bad "no alarm was raised for the failed apply"
+cmp -s "${CASE}/cache/pending-policy.hujson" "${CASE}/new.hujson" \
+    && ok "the refused policy is kept as pending, to be retried" || bad "the refused policy was dropped (only a later export generation could bring it back)"
+[ "$(cat "${CASE}/cache/applied-policy-hash" 2>/dev/null)" = "$(hash_of "${CASE}/etc/policy.hujson")" ] \
+    && ok "applied marker names the fallback now running" || bad "applied marker does not match the running fallback"
+
+echo "-- Scenario: the refusal persists -> bounded retries, the alarm stays, bob stays revoked --"
+for _t in 1 2 3; do apply_run retry_pending; done
+restarts_after_cap="$(n_calls 'restart headscale restart')"
+apply_run retry_pending; apply_run retry_pending
+[ "$(n_calls 'restart headscale restart')" = "${restarts_after_cap}" ] \
+    && ok "after ${HS_PENDING_RETRIES:-3} retries a refused policy stops restarting headscale every tick" \
+    || bad "a refused policy keeps restarting headscale every tick (restarts $(n_calls 'restart headscale restart'), was ${restarts_after_cap})"
+[ "${restarts_after_cap}" -gt 3 ] && ok "the refused policy WAS retried on later ticks (restarts: ${restarts_after_cap})" || bad "the refused policy was never retried"
+[ -s "${CASE}/cache/apply-failed" ] && ok "the alarm survives every tick while the policy is still refused" || bad "the alarm was cleared though the policy is still refused"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob && bad "bob's revoked edge came back during the retries" || ok "bob stays revoked through the retries"
+[ -e "${STUB}/up" ] && ok "headscale is still up after the retries" || bad "a retry left headscale down"
+
+echo "-- Scenario: the refusal was transient -> a later tick applies the policy and clears the alarm --"
+revocation_case revoke_transient REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+apply_run apply_policy "${CASE}/new.hujson"
+rm -f "${STUB}/reject"
+apply_run retry_pending
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" && [ "$(cat "${CASE}/cache/applied-policy-hash")" = "$(hash_of "${CASE}/new.hujson")" ] \
+    && ok "the retry loads the exported policy (no new export generation needed)" || bad "the retry did not load the exported policy"
+[ ! -e "${CASE}/cache/apply-failed" ] && [ ! -e "${CASE}/cache/pending-policy.hujson" ] \
+    && ok "alarm and pending policy are cleared once the policy is loaded" || bad "alarm or pending policy left behind after a successful retry"
+[ "$(n_calls forcetags)" = 1 ] && ok "force-tags runs once, for the policy that actually loaded" || bad "force-tags ran $(n_calls forcetags) time(s)"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob && bad "bob served after the retry" || ok "bob is revoked after the retry"
+
+echo "-- Scenario: a newer export generation supersedes the pending policy and clears the alarm --"
+revocation_case revoke_superseded REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+apply_run apply_policy "${CASE}/new.hujson"
+mkpol GEN3 "${E_SUP}" "${E_ALICE}" "${E_CAROL}" > "${CASE}/gen3.hujson"
+apply_run apply_policy "${CASE}/gen3.hujson"
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/gen3.hujson" && [ ! -e "${CASE}/cache/apply-failed" ] && [ ! -e "${CASE}/cache/pending-policy.hujson" ] \
+    && ok "a later generation that loads replaces the fallback, drops the pending policy and clears the alarm" \
+    || bad "the alarm or the stale pending policy outlived a generation that loaded"
+
+echo "-- Scenario: headscale is only LATE (first restart not up in time) -> the policy is loaded, not rolled back --"
+revocation_case revoke_late GOOD "${E_SUP}" "${E_ALICE}"; echo 1 > "${STUB}/slow_restarts"
+apply_run apply_policy "${CASE}/new.hujson"
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" \
+    && ok "a slow first start does not roll the new policy back" || bad "a late start rolled the revocation back to the previous policy"
+[ "$(n_calls 'restart headscale restart')" = 2 ] && [ -e "${STUB}/up" ] \
+    && ok "headscale was restarted a second time and came up on the new policy" || bad "no second restart for a late start (restarts $(n_calls 'restart headscale restart'))"
+[ ! -e "${CASE}/cache/apply-failed" ] && [ "$(n_calls forcetags)" = 1 ] \
+    && ok "a late-but-successful apply raises no alarm and forces tags" || bad "alarm raised, or tags not forced, for a late-but-successful apply"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob && bad "bob served after a late apply" || ok "bob is revoked after a late apply"
+
+echo "-- Scenario: a start later than every attempt is a rejection: fail closed, not rolled back --"
+revocation_case revoke_very_late GOOD "${E_SUP}" "${E_ALICE}"; echo 2 > "${STUB}/slow_restarts"
+apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && bad "bob served after headscale missed every start window" || ok "bob is not served after headscale missed every start window"
+[ -s "${CASE}/cache/apply-failed" ] && ok "the missed start window raises the alarm" || bad "no alarm for a missed start window"
+
+echo "-- Scenario: nothing was revoked -> the fallback is the previous policy, byte for byte --"
+apply_new_case rejected_no_revocation; : > "${STUB}/reject"
+mkpol OLD "${E_SUP}" "${E_ALICE}" > "${CASE}/etc/policy.hujson"; cp "${CASE}/etc/policy.hujson" "${CASE}/old.copy"
+mkpol REJECTME "${E_SUP}" "${E_ALICE}" "${E_BOB}" > "${CASE}/new.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/old.copy" && ok "an addition-only refused policy falls back to the previous file unchanged" || bad "the fallback rewrote a policy nothing was revoked from"
+[ -s "${CASE}/cache/apply-failed" ] && ok "a refused policy raises the alarm even when nothing was revoked" || bad "no alarm for a refused policy"
+
+echo "-- Scenario: the superadmin break-glass edge is kept even when the refused policy lacks it --"
+revocation_case revoke_nosup REJECTME "${E_ALICE}"; : > "${STUB}/reject"
+apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:mesh_east-01 && serves "${CASE}/etc/policy.hujson" tag:dev_alice && ! serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && ok "fallback = previous minus revoked edges, superadmin mesh edge retained" || bad "fallback lost the superadmin edge or kept a revoked one"
+
+echo "-- Scenario: per-node edges sourced from tag:superadmin (the rendered shape) are still revocable --"
+# The renderer sources every per-node edge from tag:superadmin, the same src as the
+# break-glass edge. Break-glass is that src AND a tag:mesh_* dst, so a revoked
+# per-node edge must still be dropped by the fallback.
+S_ALICE="$(EDGE tag:dev_alice tag:superadmin)"; S_BOB="$(EDGE tag:dev_bob tag:superadmin)"
+apply_new_case revoke_sup_sourced; : > "${STUB}/reject"
+mkpol OLD "${E_SUP}" "${S_ALICE}" "${S_BOB}" > "${CASE}/etc/policy.hujson"
+mkpol REJECTME "${E_SUP}" "${S_ALICE}" > "${CASE}/new.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && bad "a revoked per-node edge with src tag:superadmin was kept as if it were break-glass" \
+    || ok "a revoked per-node edge with src tag:superadmin is dropped by the fallback"
+serves "${CASE}/etc/policy.hujson" tag:mesh_east-01 && serves "${CASE}/etc/policy.hujson" tag:dev_alice \
+    && ok "the break-glass mesh edge and the still-licensed per-node edge are kept" \
+    || bad "the fallback lost the break-glass edge or a still-licensed per-node edge"
+
+echo "-- Scenario: the previous policy cannot be narrowed -> it is NOT restored (fail closed) --"
+revocation_case unnarrowable REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+printf 'this is not json\n' >> "${CASE}/etc/policy.hujson"     # OLD (sup+alice+bob) plus trailing garbage
+apply_run apply_policy "${CASE}/new.hujson"
+grep -F dev_bob "${CASE}/etc/policy.hujson" >/dev/null \
+    && bad "EXPLOIT: a previous policy that could not be narrowed was restored with bob's revoked edge" \
+    || ok "a previous policy that cannot be narrowed is not restored, so bob's revoked edge is not put back"
+grep -F REJECTME "${CASE}/etc/policy.hujson" >/dev/null && grep -F 'NOT restored' "${CASE}/cache/apply-failed" >/dev/null \
+    && ok "the refused policy stays on disk and the alarm says the previous policy was not restored" \
+    || bad "no fail-closed alarm for an unnarrowable previous policy"
+cmp -s "${CASE}/cache/pending-policy.hujson" "${CASE}/new.hujson" \
+    && ok "the refused policy is kept as pending" || bad "the refused policy was not kept as pending"
+for _t in 1 2 3 4 5 6; do apply_run retry_pending; done
+r_now="$(n_calls 'restart headscale restart')"; apply_run retry_pending; apply_run retry_pending
+[ "$(n_calls 'restart headscale restart')" = "${r_now}" ] \
+    && ok "the refused policy left on disk is retried a bounded number of ticks, not restarted every tick (restarts: ${r_now})" \
+    || bad "a refused policy left on disk restarts headscale every tick (restarts $(n_calls 'restart headscale restart'), was ${r_now})"
+[ -s "${CASE}/cache/apply-failed" ] && ! grep -F dev_bob "${CASE}/etc/policy.hujson" >/dev/null \
+    && ok "the alarm stays raised and bob stays off through the retries" || bad "alarm cleared, or bob back, during the retries"
+
+echo "-- Scenario: the narrowing needs no temp file (TMPDIR unusable) --"
+revocation_case revoke_no_tmpdir REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+TMPDIR=/nonexistent apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && bad "EXPLOIT: with TMPDIR unusable the previous policy ran UNNARROWED and bob was served" \
+    || ok "with TMPDIR unusable bob's revoked edge is still removed"
+serves "${CASE}/etc/policy.hujson" tag:dev_alice && [ -e "${STUB}/up" ] && [ -s "${CASE}/cache/apply-failed" ] \
+    && ok "alice is still served, headscale is up, and the alarm is raised" || bad "the TMPDIR-unusable fallback lost alice, left headscale down, or raised no alarm"
+rm -f "${STUB}/reject"; TMPDIR=/nonexistent apply_run retry_pending
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" && [ ! -e "${CASE}/cache/apply-failed" ] \
+    && ok "with TMPDIR unusable the pending policy is still retried and loads" \
+    || bad "with TMPDIR unusable retry_pending never retried the pending policy"
+
+echo "-- Scenario: the refused policy does not parse -> the fallback keeps only break-glass --"
+revocation_case rejected_garbage REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"
+printf '%s\n' '{"acls":[],"note":"REJECTME", not json' > "${CASE}/new.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+serves "${CASE}/etc/policy.hujson" tag:mesh_east-01 && ! serves "${CASE}/etc/policy.hujson" tag:dev_alice && ! serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && ok "an unparseable refused policy leaves only the superadmin edge running" \
+    || bad "an unparseable refused policy kept a non-break-glass edge, or lost the superadmin edge"
+
+echo "-- Scenario: the fallback comes up only on a LATER tick -> the alarm is NOT cleared --"
+revocation_case revoke_fallback_late REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"; echo 4 > "${STUB}/slow_restarts"
+apply_run apply_policy "${CASE}/new.hujson"
+[ ! -e "${STUB}/up" ] && [ -s "${CASE}/cache/apply-failed" ] && ok "tick 1: the fallback did not start in time, alarm raised" || bad "tick 1 did not reproduce a down fallback"
+apply_run retry_pending
+[ -e "${STUB}/up" ] && ! serves "${CASE}/etc/policy.hujson" tag:dev_bob \
+    && ok "tick 2: the fallback is up and bob is not served" || bad "tick 2: the fallback did not come up, or serves bob"
+[ -s "${CASE}/cache/apply-failed" ] && cmp -s "${CASE}/cache/pending-policy.hujson" "${CASE}/new.hujson" \
+    && ok "loading the FALLBACK keeps the alarm and the pending policy (the exported policy was never loaded)" \
+    || bad "EXPLOIT: the alarm was cleared and the pending policy dropped when only the fallback loaded"
+grep -F 'alarm cleared' "${CASE}/out" >/dev/null \
+    && bad "the log claims the exported policy was applied when only the fallback loaded" \
+    || ok "the log does not claim the exported policy was applied"
+rm -f "${STUB}/reject"; apply_run retry_pending
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" && [ ! -e "${CASE}/cache/apply-failed" ] && [ ! -e "${CASE}/cache/pending-policy.hujson" ] \
+    && ok "tick 3: the pending policy loads and only then is the alarm cleared" || bad "tick 3: the pending policy did not load or the alarm was not cleared"
+
+echo "-- Scenario: a newer refused generation supersedes a pending one -> neither revoked edge comes back --"
+revocation_case revoke_twice REJECTME "${E_SUP}" "${E_ALICE}"; : > "${STUB}/reject"; echo 4 > "${STUB}/slow_restarts"
+apply_run apply_policy "${CASE}/new.hujson"; apply_run retry_pending
+mkpol REJECTME2 "${E_SUP}" > "${CASE}/gen3.hujson"     # REJECTME2 also contains REJECTME: refused too
+apply_run apply_policy "${CASE}/gen3.hujson"
+for _t in 1 2 3 4; do apply_run retry_pending; done
+! serves "${CASE}/etc/policy.hujson" tag:dev_bob && ! serves "${CASE}/etc/policy.hujson" tag:dev_alice && serves "${CASE}/etc/policy.hujson" tag:mesh_east-01 \
+    && ok "after a superseding refused generation neither bob nor alice is served (the stale pending policy is never re-installed)" \
+    || bad "EXPLOIT: a stale pending policy came back over a newer generation"
+cmp -s "${CASE}/cache/pending-policy.hujson" "${CASE}/gen3.hujson" && [ -s "${CASE}/cache/apply-failed" ] \
+    && ok "the pending policy is the newer generation and the alarm stays" || bad "the pending policy is not the newer generation, or the alarm was cleared"
+
+echo "-- Scenario: the policy cannot be installed into /etc/headscale -> alarm, pending, cursor held --"
+revocation_case install_fails GOOD "${E_SUP}" "${E_ALICE}"; : > "${STUB}/install_fail"
+hash_of "${CASE}/etc/policy.hujson" > "${CASE}/cache/applied-policy-hash"   # OLD is what runs
+printf '5\n' > "${CASE}/cache/last-good-generation"; printf '{}\n' > "${CASE}/export6.json"
+apply_run install_generation "${CASE}/export6.json" "${CASE}/new.hujson" 6
+[ -s "${CASE}/cache/apply-failed" ] \
+    && ok "a failed install raises the alarm (the running policy still has bob)" \
+    || bad "EXPLOIT: a failed install of a revoking policy raised no alarm"
+cmp -s "${CASE}/cache/pending-policy.hujson" "${CASE}/new.hujson" \
+    && ok "the policy that could not be installed is kept as pending" || bad "the policy that could not be installed was dropped"
+[ "$(cat "${CASE}/cache/last-good-generation")" = 5 ] \
+    && ok "the export cursor is NOT advanced past a generation whose policy was not installed" \
+    || bad "EXPLOIT: the cursor advanced past a generation whose policy was never installed"
+for _t in 1 2 3 4 5; do apply_run retry_pending; done
+[ -s "${CASE}/cache/apply-failed" ] && [ -f "${CASE}/cache/pending-policy.hujson" ] \
+    && ok "a lasting install failure keeps the alarm and the pending policy through 5 ticks" || bad "a lasting install failure dropped the alarm or pending policy"
+rm -f "${STUB}/install_fail"; apply_run retry_pending
+cmp -s "${CASE}/etc/policy.hujson" "${CASE}/new.hujson" && ! serves "${CASE}/etc/policy.hujson" tag:dev_bob && [ ! -e "${CASE}/cache/apply-failed" ] \
+    && ok "once /etc/headscale is writable again the pending policy is installed, bob is revoked, the alarm clears" \
+    || bad "the pending policy was not installed after the install failure ended (install failures must not burn the retry cap)"
+apply_run install_generation "${CASE}/export6.json" "${CASE}/new.hujson" 6
+[ "$(cat "${CASE}/cache/last-good-generation")" = 6 ] \
+    && ok "the cursor advances once the generation's policy is installed" || bad "the cursor did not advance after a successful install"
+
+echo "-- Scenario: the restart command itself fails on a revocation -> alarm, then cleared when the retry lands --"
+revocation_case revoke_restart_fails GOOD "${E_SUP}" "${E_ALICE}"; : > "${STUB}/restart_fail"
+apply_run apply_policy "${CASE}/new.hujson"
+[ -s "${CASE}/cache/apply-failed" ] && ok "a failed restart raises the alarm (the running policy still has bob)" || bad "a failed restart raised no alarm"
+rm -f "${STUB}/restart_fail"; apply_run retry_pending
+[ ! -e "${CASE}/cache/apply-failed" ] && ok "the alarm is cleared when the retry applies the policy" || bad "alarm left raised after the retry applied the policy"
+
+echo "-- Scenario: the export now matches what runs -> a stale alarm is cleared --"
+revocation_case stale_alarm GOOD "${E_SUP}" "${E_ALICE}"
+apply_run apply_policy "${CASE}/new.hujson"
+printf 'since=x\n' > "${CASE}/cache/apply-failed"; cp "${CASE}/new.hujson" "${CASE}/cache/pending-policy.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+[ ! -e "${CASE}/cache/apply-failed" ] && [ ! -e "${CASE}/cache/pending-policy.hujson" ] \
+    && ok "an unchanged, applied policy clears a stale alarm and pending policy" || bad "stale alarm survived an unchanged, applied policy"
+
+echo "-- Scenario: no previous policy and headscale never answers -> alarm, no crash --"
+apply_new_case first_ever; : > "${STUB}/reject"; rm -f "${CASE}/etc/policy.hujson"
+printf '%s\n' '{"acls":[],"note":"REJECTME"}' > "${CASE}/new.hujson"
+apply_run apply_policy "${CASE}/new.hujson"
+[ -s "${CASE}/cache/apply-failed" ] && ok "a first-ever refused policy raises the alarm" || bad "no alarm for a first-ever refused policy"
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PART 2 — COMPILE-SIDE RECONCILIATION (node renderer vs the DARK BFF compiler)
@@ -345,7 +763,7 @@ if [ -r "${PARITY_PARAMS}" ] && [ -r "${PARITY_EXPORT}" ] && [ -r "${PARITY_GOLD
     # Because the BFF's HeadscaleAclParityTest holds its compiler to this SAME golden and 2b
     # asserts the two copies are byte-identical, this pins the Java emission too — without a
     # JVM here, and without trusting any grep over Java source.
-    GOLDEN_NODE_DSTS="$(jq -r '[.ssh[] | select(.src[0]=="tag:hugmesh") | .dst[]] | sort | .[]' "${PARITY_GOLDEN}" 2>/dev/null)"
+    GOLDEN_NODE_DSTS="$(jq -r '[.ssh[] | select(.dst[0] | startswith("tag:dev_")) | .dst[]] | sort | .[]' "${PARITY_GOLDEN}" 2>/dev/null)"
     EXPECT_NODE_DSTS="$(jq -r '[.body.operators[]?.machineKeyFp] | unique | .[]' "${PARITY_EXPORT}" 2>/dev/null \
         | while read -r _fp; do [ -n "${_fp}" ] && echo "tag:$(dev_tag_for_fp "${_fp}")"; done | sort)"
     if [ -n "${EXPECT_NODE_DSTS}" ] && [ "${GOLDEN_NODE_DSTS}" = "${EXPECT_NODE_DSTS}" ]; then
@@ -372,7 +790,19 @@ BFF_CONFIG="${BFF_DEV}/HeadscaleAclConfig.java"
 BFF_YML="${BFF_ROOT}/src/main/resources/application.yml"
 BFF_COMPILER_TEST="${BFF_ROOT}/src/test/java/net/hugmesh/adminbff/device/HeadscaleAclCompilerTest.java"
 
+# CI (or LAYERA_REQUIRE_BFF=1): an absent sibling is a counted failure, exit 1.
+layera_bff_required() {
+    [ -n "${LAYERA_REQUIRE_BFF:-}" ] || [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${CI:-}" = "true" ]
+}
+layera_bff_missing_fail() {
+    bad "$1"
+    echo "::error::test-layer-a-headscale-acl: $1. The compile-side half compared NOTHING, so in CI this is a failure, not INCOMPLETE. Supply the checkout with LAYERA_BFF_ROOT=<checkout> or clone it into ${SIBLING_ROOT}."
+    echo "== RESULT: ${P} passed, ${F} failed, COMPILE SIDE NOT CHECKED =="
+    exit 1
+}
 if [ ! -r "${BFF_COMPILER}" ]; then
+    layera_bff_required \
+        && layera_bff_missing_fail "the hugmesh-admin-bff-api checkout is absent (no ${BFF_COMPILER})"
     echo
     echo "  INCOMPLETE: the hugmesh-admin-bff-api checkout carrying the Layer-A compiler is"
     echo "  absent (looked for ${BFF_COMPILER})."
@@ -386,7 +816,9 @@ if [ ! -r "${BFF_COMPILER}" ]; then
     exit 3
 fi
 for f in "${BFF_PROPS}" "${BFF_CONFIG}" "${BFF_YML}" "${BFF_COMPILER_TEST}"; do
-    [ -r "${f}" ] || { echo "  INCOMPLETE: ${f} missing from the sibling checkout"; exit 3; }
+    [ -r "${f}" ] && continue
+    layera_bff_required && layera_bff_missing_fail "${f} is missing from the sibling checkout"
+    echo "  INCOMPLETE: ${f} missing from the sibling checkout"; exit 3
 done
 ok "sibling hugmesh-admin-bff-api checkout present (${BFF_ROOT})"
 

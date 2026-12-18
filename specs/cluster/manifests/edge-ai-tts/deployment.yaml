@@ -42,6 +42,18 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: { type: RuntimeDefault }
+      # Mesh-extension nodes (desktops) join tainted. This task may run on one only when an
+      # admin added the node to its pool: the node-restriction label below, which a kubelet
+      # cannot set on itself (docs/MESH-EXTENSION.md, scripts/extension-pool.sh).
+      tolerations:
+        - { key: hugmesh.net/extension, operator: Equal, value: "true", effect: NoSchedule }
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{ key: hugmesh.net/extension, operator: DoesNotExist }]
+              - matchExpressions:
+                  - { key: node-restriction.kubernetes.io/hugmesh-ai-task-edge-ai-tts, operator: In, values: ["true"] }
       containers:
         - name: tts
           # Built from image/ (FastAPI + piper-tts + onnxruntime, CPU-only). Remapped

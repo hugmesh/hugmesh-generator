@@ -120,6 +120,38 @@ export async function apiContext(baseUrl: string | undefined): Promise<APIReques
   });
 }
 
+/** slug -> installed, from the mesh's own public capability list (the service gate in
+ *  steps/world.ts). Fetched once per worker process; null = could not be read, or a
+ *  --via onion run (the gate then does nothing). */
+const capabilityCache = new Map<string, Promise<Map<string, boolean> | null>>();
+
+export function installedServices(baseURL: string | undefined): Promise<Map<string, boolean> | null> {
+  // Under --via onion (SNAP_PROXY) this unproxied read would reach the mesh around
+  // Tor, so it reads nothing and the service gate does nothing (as for apiContext).
+  if (process.env.SNAP_PROXY) return Promise.resolve(null);
+  const base = (baseURL ?? process.env.SNAP_BASE_URL ?? '').replace(/\/$/, '');
+  if (!base) return Promise.resolve(null);
+  let pending = capabilityCache.get(base);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const res = await fetch(`${base}/api/federation/capabilities`, {
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) return null;
+        const rows = (await res.json()) as Array<{ slug?: string; installed?: boolean }>;
+        if (!Array.isArray(rows)) return null;
+        return new Map(rows.filter((r) => typeof r.slug === 'string')
+          .map((r) => [r.slug as string, r.installed === true] as [string, boolean]));
+      } catch {
+        return null;
+      }
+    })();
+    capabilityCache.set(base, pending);
+  }
+  return pending;
+}
+
 // ── the Tor front door (make stack-up TOR=1; run.sh --via onion) ─────────────
 /**
  * Where `tests/e2e/run.sh --via onion` pointed this run: the docker stack's v3
@@ -164,6 +196,43 @@ export function onionFrontDoor(env: NodeJS.ProcessEnv = process.env): OnionFront
     throw new Error(`SNAP_PROXY='${proxy}' is not socks5://host:port`);
   }
   return { baseUrl: raw, host: u.hostname, proxy };
+}
+
+/**
+ * The stack's PER-DOMAIN onion doors (hugmesh-generator#582): `{ slug: door }` from
+ * SNAP_ONION_DOMAIN_URLS ("<slug>=https://<onion> ..."), which tests/e2e/run.sh
+ * --via onion-domains sets from the `<slug>.hostname` readouts hugmesh-tor publishes
+ * beside the primary's. Each door carries the SAME proxy as the mesh's own onion —
+ * one tor-client, one SOCKS port — and is held to the same https://<v3>.onion rule.
+ * `{}` when the variable is unset (not that lane); a malformed entry throws, never
+ * silently drops: a door that is not there must read as absent, not as passed.
+ */
+export function domainOnionDoors(env: NodeJS.ProcessEnv = process.env): Record<string, OnionFrontDoor> {
+  const raw = (env.SNAP_ONION_DOMAIN_URLS || '').trim();
+  if (!raw) return {};
+  const proxy = env.SNAP_PROXY || '';
+  if (!/^socks5:\/\/[^/\s]+:\d+$/.test(proxy)) {
+    throw new Error(
+      `SNAP_ONION_DOMAIN_URLS is set but SNAP_PROXY='${proxy}' is not socks5://host:port — `
+      + 'tests/e2e/run.sh --via onion-domains sets both.',
+    );
+  }
+  const doors: Record<string, OnionFrontDoor> = {};
+  for (const entry of raw.split(/\s+/)) {
+    const eq = entry.indexOf('=');
+    const slug = eq > 0 ? entry.slice(0, eq) : '';
+    const url = eq > 0 ? entry.slice(eq + 1).replace(/\/+$/, '') : '';
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) {
+      throw new Error(`SNAP_ONION_DOMAIN_URLS entry '${entry}' has no <slug>=<url> shape`);
+    }
+    let u: URL;
+    try { u = new URL(url); } catch { throw new Error(`SNAP_ONION_DOMAIN_URLS entry '${entry}' is not a URL`); }
+    if (u.protocol !== 'https:' || !V3_ONION_HOST.test(u.hostname) || u.port !== '') {
+      throw new Error(`SNAP_ONION_DOMAIN_URLS entry '${entry}' is not <slug>=https://<v3>.onion (no port)`);
+    }
+    doors[slug] = { baseUrl: url, host: u.hostname, proxy };
+  }
+  return doors;
 }
 
 /**
@@ -370,7 +439,71 @@ export async function registerOnly(page: Page, username: string, password = logi
   await page.goto('/login');
   await page.getByTestId('login-username').fill(username);
   await page.getByTestId('login-password').fill(password);
+  // Recorded, never awaited here and never thrown on: callers that EXPECT the
+  // sign-in to fail (a wrong password, a banned account) use registerOnly too.
+  // onboard() reads it only when its own wait fails, to say WHY.
+  LOGIN_RESPONSE.set(page, page.waitForResponse(
+    (r) => r.url().includes('/bff/login') && r.request().method() === 'POST',
+    { timeout: 30_000 },
+  ).then(async (r) => ({ status: r.status(), body: await r.text().catch(() => '') }))
+    .catch(() => null));
   await page.getByTestId('login-submit').click();
+}
+
+// ── why did a native sign-in fail? (hugmesh-generator#473, #306 box 2) ───────
+//
+// Family A of #306: e2e-user's POST /bff/login answered 401 for ~15 minutes of a
+// full compose run, WITH the correct password, and every failing test reported
+// only "invalid_credentials" / "Received: false". The leading hypothesis is
+// Casdoor's own sign-in throttle (an account freeze after a handful of WRONG
+// passwords — the kind lane already guards it: specs/cluster/manifests/casdoor/
+// init-job.yaml LOCKOUT_MARKER). user-bff answers that freeze as
+//   401 {"error":"invalid_credentials","message":"<Casdoor's own text>"}
+// (SsoAuthController.LoginError), and Casdoor's text for it says the wrong
+// password or code was entered "too many times, please wait for N minutes".
+// The login form shows only the error code, so the one string that tells a
+// lockout from a wrong password never reached a test report. These helpers put
+// it there. Classifying is all they do: they never retry and never wait the
+// lockout out — a throttled account is a finding, not a flake to absorb.
+
+/** The substring the kind lane's casdoor init Jobs already key on. */
+export const CASDOOR_LOCKOUT_MARKER = 'too many times';
+
+/** One line naming why a POST /bff/login was refused. A Casdoor lockout is
+ *  called out by name; anything else reports status, error code and message. */
+export function describeLoginFailure(status: number, body: string): string {
+  let error = '';
+  let message = '';
+  try {
+    const j = JSON.parse(body) as { error?: unknown; message?: unknown };
+    error = typeof j.error === 'string' ? j.error : '';
+    message = typeof j.message === 'string' ? j.message : '';
+  } catch {
+    message = body.slice(0, 200);
+  }
+  const text = `HTTP ${status}${error ? ` ${error}` : ''}${message ? `: ${message}` : ''}`;
+  if (`${error} ${message}`.toLowerCase().includes(CASDOOR_LOCKOUT_MARKER)) {
+    return `CASDOOR SIGN-IN LOCKOUT (the account is throttled after repeated wrong passwords; `
+      + `this is not a wrong password in THIS request — see hugmesh-generator#473) — ${text}`;
+  }
+  return text;
+}
+
+const LOGIN_RESPONSE = new WeakMap<Page, Promise<{ status: number; body: string } | null>>();
+
+/** onboard()'s failure path: if the form's POST /bff/login was refused, put the
+ *  classified reason on the FIRST line (spec 33's signInFailure() and the Gherkin
+ *  skip reasons keep only that line), and keep the original error below it. */
+async function withLoginReason(page: Page, username: string, err: unknown): Promise<unknown> {
+  const pending = LOGIN_RESPONSE.get(page);
+  if (!pending) return err;
+  const got = await Promise.race([
+    pending,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000)),
+  ]);
+  if (!got || got.status < 400) return err;
+  const original = err instanceof Error ? err.message : String(err);
+  return new Error(`native sign-in of ${username} was refused: ${describeLoginFailure(got.status, got.body)}\n${original}`);
 }
 
 /**
@@ -436,10 +569,14 @@ export async function onboard(page: Page, username: string, password = loginPass
   // in flight — which is exactly the "nav-user timeout" these specs hit.
   const displayName = page.getByTestId('register-display-name');
   const navUser = page.getByTestId('nav-user');
-  await Promise.race([
-    displayName.waitFor({ state: 'visible', timeout: SHELL_AFTER_PROVISION_MS }),
-    navUser.waitFor({ state: 'attached', timeout: SHELL_AFTER_PROVISION_MS }),
-  ]);
+  try {
+    await Promise.race([
+      displayName.waitFor({ state: 'visible', timeout: SHELL_AFTER_PROVISION_MS }),
+      navUser.waitFor({ state: 'attached', timeout: SHELL_AFTER_PROVISION_MS }),
+    ]);
+  } catch (e) {
+    throw await withLoginReason(page, username, e);
+  }
   if (await displayName.isVisible()) {
     // Stage 2: the login-ui requires a display name before "Complete registration"
     // enables (completeBlocked()); an ASCII handle also skips the conditional
@@ -776,6 +913,13 @@ export async function mastodonAccountId(page: Page): Promise<string> {
  * feeds at post time, so that ordering needs no backfill and no polling for it.
  */
 export async function mastodonFollow(page: Page, accountId: string): Promise<void> {
-  const r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
+  // Akkoma rate-limits follow operations per account ({"error":"Throttled"}, HTTP 429; the
+  // upstream default is a handful per 10 s). The abuse limit is product behaviour, so the test
+  // waits the window out instead of the server being loosened to make a fast test pass.
+  let r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
+  for (let attempt = 0; attempt < 4 && r.status() === 429; attempt++) {
+    await page.waitForTimeout(11_000);
+    r = await page.request.post(`${MASTODON_HSPROXY}/api/v1/accounts/${pathParam(accountId)}/follow`);
+  }
   await hsproxyOk(page, r, `follow mastodon account ${accountId}`);
 }

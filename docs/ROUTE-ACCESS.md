@@ -65,7 +65,7 @@ Two consequences, both of which have bitten:
   authority left. Do not read "not in the seed" as "denied".
 * **A test oracle that collapses `NO_RULE` into `DENY` manufactures confidence.**
   `tests/e2e/specs/rbac-route-access.ts` did exactly that. Its hand-copied table had
-  drifted to 11 of the seed's 77 fe rows (the seed now has 82), so it answered `DENY`
+  drifted to 11 of the seed's 77 fe rows (91 on `main` today, per the generated oracle's header), so it answered `DENY`
   for every `/bff/user/**` profile and password path the real gateway `ALLOW`s, and
   six RBAC spec files asserted against it and stayed green. That table is now
   generated from `20-schema.sql` by `scripts/gen-route-access-oracle.py`, gated by

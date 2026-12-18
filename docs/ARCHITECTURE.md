@@ -91,10 +91,10 @@ flowchart TD
     end
 
     subgraph ROADMAP["Roadmap — genuinely NOT done"]
-        KINDE2E["kind SSO e2e: login path green 2026-08-06 (specs 01, 27); harness gaps still open"]
+        KINDE2E["kind SSO e2e: harness shipped, blockers 1-16 and the JWKS fix (#693) merged, live proof not run"]
         MFAFLIP["MFA: the live-cluster operator flip (MFA-ROLLOUT.md)"]
         ENFORCE["SELinux enforcing (nodes boot permissive)"]
-        SFU["Group-call SFU — does not exist"]
+        SFU["Group-call SFU: client half dark, server half not built"]
         NOTIFY["Notifications: external channels"]
     end
 
@@ -302,10 +302,12 @@ named code, not the number.
   `01-frontpage` and `27-native-login` passed against a live kind cluster on merged
   `main`, and so did the stack-free TOTP vectors of spec 29. That says nothing about
   the rest of the suite, which drives services the profile does not deploy. Spec 27
-  checks the session cookie only: issue #693 (open) reports that on a kind cluster the
-  BFFs cannot validate a Casdoor JWT and `GET /bff/session` answers 500. Items 5-15,
-  17, 20 and 24-26 of [`KIND-SSO-E2E-FINDINGS.md`](KIND-SSO-E2E-FINDINGS.md) are still
-  open.
+  checks the session cookie only. On a kind cluster the BFFs could not validate a
+  Casdoor JWT and `GET /bff/session` answered 500 (#693); that is fixed on `main` by
+  pull requests #709 and #736 (merged 2026-10-14) but has not been run on a cluster.
+  Blockers 1-16 are fixed on `main`, re-measured against the tree on 2026-10-14.
+  Items 17, 20, 25 and 26 of [`KIND-SSO-E2E-FINDINGS.md`](KIND-SSO-E2E-FINDINGS.md) are
+  still open; the Roadmap below has the detail.
 
 **🚧 in-flight:** none known.
 
@@ -329,11 +331,10 @@ ArgoCD grouping) and hugmesh.games. See
 > (`catalog/hugmesh-deploy.example.yaml`) all exist. The source flip itself is
 > **live-gated**: it needs a booted Forgejo, an admin, OIDC, the org mirror and
 > `forgejo-scm-token`. **9 service repos have adopted the descriptor and a `deploy/`
-> kustomize tree**, and all ship dark until the flip. On origin/main all nine carry
-> `hugmesh-deploy.yaml`, but `adopters.yaml` still records one of them
-> (`hugmesh-forum-bff-api`) under the pre-rebrand `snapdragon-deploy.yaml`. The
-> generators filter on **both** names (the older one as LEGACY_COMPAT). The adoption
-> state is registered in [`catalog/adopters.yaml`](../specs/cluster/catalog/adopters.yaml)
+> kustomize tree**, and all ship dark until the flip. All nine ship `hugmesh-deploy.yaml`,
+> and the generators filter on that one name; the last pre-rebrand spelling was renamed
+> in its repo on 2026-08-20 and the legacy filter entry was retired on 2026-10-21. The
+> adoption state is registered in [`catalog/adopters.yaml`](../specs/cluster/catalog/adopters.yaml)
 > and enforced by `scripts/validate-catalog-discovery.sh`. The org has **38**
 > `hugmesh-*` repos, **32** of which produce a container image, so **23 have not
 > adopted yet** (you can prepare them now, no cluster needed). See
@@ -360,7 +361,7 @@ base path `hugmesh/`; the base segment tracks the brand slug). The **External Se
 Operator** then materializes the k8s Secrets the workloads already consume, starting
 with `casdoor-google` (`hugmesh-pki`), `clickhouse-auth` (`hugmesh-backend` +
 `observability`) and `uptrace-auth` (`observability`), and now well over a hundred
-more (`specs/cluster/manifests/external-secrets/` holds 108 ExternalSecret objects).
+more (`specs/cluster/manifests/external-secrets/` holds 110 ExternalSecret objects on `main` as of 2026-11-04).
 It does this through a ClusterSecretStore **`hugmesh-vault`** (provider `vault`, token
 auth from the `vault-token` Secret in `external-secrets`), with one ExternalSecret per
 Secret, typically refreshed hourly. Workload `secretKeyRef`s are unchanged.
@@ -470,9 +471,11 @@ complete on `main`. Each entry names what lights it and which caveat survives.
   over the device-SSH-license transport. The client side is in
   `specs/etc/hugmesh/desktop-governance/`, the server side is a controller set in
   `hugmesh-admin-bff-api`. It is dark behind `app.desktop.registry.enabled=false` /
-  `app.desktop.remote-install.enabled=false`. ⚠️ The SSO greeter/PAM **token producer**
-  is still deferred, so the deposit path has no producer even once the flags flip.
-  See [`CLIENT-IMAGES.md`](CLIENT-IMAGES.md) §7.
+  `app.desktop.remote-install.enabled=false`. ⚠️ The SSO token **producer**
+  (`hugmesh-sso-token`, RFC 8628 device flow) is written and unit-tested but has never
+  run against a live Casdoor or on an image, so the sudo leg is inert in practice even
+  once the flags flip. The go-live preconditions (security re-review,
+  `device_ssh_dial` rows, dial-key mount) are in [`CLIENT-IMAGES.md`](CLIENT-IMAGES.md) §7.
 - **✅ Encrypted versioned backups** — the Velero server and node-agent (Kopia) as
   `apps/55-velero.yaml`, and the BSL, ESO credentials, least-privilege RBAC and
   status-sweep CronJob as `apps/56-velero-config.yaml`. Backups are per-domain plus
@@ -503,30 +506,38 @@ complete on `main`. Each entry names what lights it and which caveat survives.
 What is **not done**, or only partly done. Some entries have partial code on `main`;
 each says which.
 
-- **🚧 kind-cluster SSO e2e — login path green, the rest open.** "Progress" above has
-  the 2026-08-06 result. The open items are in
-  [`KIND-SSO-E2E-FINDINGS.md`](KIND-SSO-E2E-FINDINGS.md). They include the harness gap
-  that stops node-side API specs (19, 20, 23, 29) from resolving the cluster hostname,
-  and the non-Spring callers that never got the mTLS client wave. The first run
-  (2026-08-05) failed on fresh-cluster blockers, because the GitOps payload had never
-  run end to end and every workaround lived in `tests/stack/compose.local.yaml`. A
-  green login e2e is not a finished platform.
+- **🚧 kind-cluster SSO e2e — harness shipped, payload blockers and the JWKS fix merged,
+  live proof not run.** `KIND_PROFILE=sso` with `make kind-images|kind-up|kind-e2e|kind-down`
+  stands up a real cluster, and the chain reaches Casdoor and mints a session against
+  a real IdP. The 16 fresh-cluster blockers of the first run are fixed on `main` (item
+  1 for kind only; item 16 in the admin-bff source, image rebuild unverified), as
+  re-measured on 2026-10-14 against the tree, not a cluster. The BFFs used to fetch
+  Casdoor's signing keys from a public host that does not resolve in-cluster, so
+  `GET /bff/session` answered 500 (#693). That is fixed on `main` (pull requests #709
+  and #736 merged 2026-10-14, #693 closed, the in-cluster `CASDOOR_JWKS_URI` pinned by
+  `tests/scripts/test-bff-jwks-in-cluster.sh`). **Open:** the live proof (the guard
+  reads manifests, not a cluster); the Harbor pull path is never exercised on kind
+  (finding 17); findings 20, 25 and 26. The last recorded green run (2026-08-06)
+  covers the cookie mint only. See [`KIND-SSO-E2E-FINDINGS.md`](KIND-SSO-E2E-FINDINGS.md).
 - **🔭 The live MFA operator flip** — verify that every privileged principal can
   produce a fresh `mfa_satisfied` stamp. Then flip `mfa.enabled` to `true`. Then, as a
   separate step (`enforce-privileged-floor` is **not** a sub-flag of `enabled`), flip
   `enforcePrivilegedFloor` to `true`, moving the posture-gate expectations in lockstep.
   See [`MFA-ROLLOUT.md`](MFA-ROLLOUT.md).
-- **🔭 SELinux enforcing** — node-policy modules compile and install into every image.
-  A module whose refpolicy dependency is missing is skipped, with the package named
-  (per `selinux-module-loading.md`). Whether booted images load them is tracked in
-  issue #45 and was not re-measured for this page. The fleet boots **permissive**, and
-  the enforce-gate ships inert (no runlevel, `SELINUX_ENFORCE_GATE="no"`). The `.te`
-  rules are still tagged `INFERRED-WIDE` and can only be narrowed against AVC logs from
-  a real protected build and boot. See
+- **🔭 SELinux enforcing** — node-policy modules compile, install and load on every
+  image. A module whose refpolicy dependency is missing from the policy store is
+  skipped, with the Gentoo package that would fix it named. The fleet boots
+  **permissive**, and the enforce-gate ships inert (no runlevel,
+  `SELINUX_ENFORCE_GATE="no"`). The `.te` rules are still tagged `INFERRED-WIDE` and
+  can only be narrowed against AVC logs from a real protected build and boot. See
   [`selinux-module-loading.md`](selinux-module-loading.md).
-- **🔭 Group-call SFU** — coturn is a 1:1/mesh relay only. MatrixRTC, Element Call and
-  LiveKit-class group calling do not exist in any form.
-- **🔭 Desktop-governance SSO greeter / PAM token producer** (FD-07 increment 2).
+- **🔭 Group-call SFU** — coturn is a 1:1/mesh relay only. The MatrixRTC client half is
+  merged and dark in `hugmesh-matrix-ui` (`__HUG_MATRIX_RTC__`, default off). The
+  server half (LiveKit, lk-jwt-service, tuwunel `livekit_url`) is designed but not
+  built. See [`GROUP-CALL-SFU.md`](GROUP-CALL-SFU.md).
+- **🚧 Desktop-governance SSO token producer** (FD-07 increment 2): code and unit tests
+  landed. It is unproven on a live Casdoor and on an image, and the lightdm-greeter /
+  password-grant PAM login is not built.
 - **🚧 MDM phones (GrapheneOS on Pixel)** — the fourth onboarding form.
   `scripts/phone-wizard.sh` flashes signature-verified GrapheneOS, enrolls the handset
   into the Tailscale root domain (headscale tailnet, ADR-14 register-and-approve),

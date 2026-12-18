@@ -52,6 +52,44 @@ spec:
       # First full sync BEFORE nginx serves, so the static container never comes up
       # empty. Reads the same federation creds + target dir as the loop sidecar.
       initContainers:
+        # API-to-API mTLS client identity. federation-api serves TLS with client-auth=need,
+        # so a plain-http (or certificate-less) sync is cut off at the handshake. Same shape
+        # as admin-bff-api / mod-bff-api: the Vault-PKI-issued, ESO-synced
+        # hugmesh-remote-fragment-mtls Secret (tls.crt/tls.key/ca.crt) becomes a PKCS12
+        # identity + a truststore holding the cluster CA, with the in-pod generated store
+        # password kept only in the tmpfs /stores emptyDir (never in git, a Secret or the pod
+        # spec). The app's OutboundMtlsClient (HUGMESH_MTLS_CLIENT_*) reads them.
+        # Only the federation call uses it; the Casdoor token call stays plain http.
+        - name: build-keystore
+          image: hugmesh/hugmesh-remote-fragment:dev
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              P="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+              openssl pkcs12 -export -inkey /pki/tls.key -in /pki/tls.crt \
+                -certfile /pki/ca.crt -name hugmesh-remote-fragment \
+                -out /stores/keystore.p12 -passout "pass:${P}"
+              keytool -importcert -noprompt -alias hugmesh-cluster-ca \
+                -file /pki/ca.crt -keystore /stores/truststore.p12 \
+                -storetype PKCS12 -storepass "${P}"
+              # application.properties (NOT application-<name>.properties: that loads only
+              # under a profile of that name) is read from SPRING_CONFIG_ADDITIONAL_LOCATION.
+              umask 077
+              cat > /stores/application.properties <<EOF
+              hugmesh.mtls.client.key-store-password=${P}
+              hugmesh.mtls.client.trust-store-password=${P}
+              EOF
+              echo "keystore + truststore + application.properties built"
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          volumeMounts:
+            - { name: pki,    mountPath: /pki, readOnly: true }
+            - { name: stores, mountPath: /stores }
         - name: sync-init
           image: hugmesh/hugmesh-remote-fragment:dev
           securityContext:
@@ -63,10 +101,12 @@ spec:
             - { name: SERVER_PORT, value: "8081" }
             - { name: SYNC_TARGET_DIR, value: "/usr/share/nginx/html" }
             - name: FEDERATION_BASE_URL
-              value: "http://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080"
+              value: "https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080"
             - name: CASDOOR_TOKEN_URL
               value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/api/login/oauth/access_token"
             - { name: CASDOOR_ORG, value: "hugmesh" }
+            - { name: HUGMESH_MTLS_CLIENT_ENABLED, value: "true" }
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/stores/" }
             - name: CASDOOR_CLIENT_ID
               valueFrom: { secretKeyRef: { name: fragment-sync-casdoor, key: clientId } }
             - name: CASDOOR_CLIENT_SECRET
@@ -77,6 +117,7 @@ spec:
           volumeMounts:
             - { name: bundles, mountPath: /usr/share/nginx/html }
             - { name: tmp, mountPath: /tmp }
+            - { name: stores, mountPath: /stores, readOnly: true }
       containers:
         - name: web
           # Pinned tag (was untagged => floating :latest). NIST 800-190 §4.3,
@@ -110,7 +151,7 @@ spec:
             - { name: SYNC_TARGET_DIR, value: "/usr/share/nginx/html" }
             # The federation registry/bundle API this fleet syncs FROM (backend ns).
             - name: FEDERATION_BASE_URL
-              value: "http://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080"
+              value: "https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080"
             # Casdoor client-credentials token mint (machine account app-fragment-sync).
             # The minted RS256 JWT is validated by federation's resource server
             # (issuer https://id.hugmesh.net); manifest+bundles need only the
@@ -120,6 +161,8 @@ spec:
             - name: CASDOOR_TOKEN_URL
               value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/api/login/oauth/access_token"
             - { name: CASDOOR_ORG, value: "hugmesh" }
+            - { name: HUGMESH_MTLS_CLIENT_ENABLED, value: "true" }
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/stores/" }
             - name: CASDOOR_CLIENT_ID
               valueFrom: { secretKeyRef: { name: fragment-sync-casdoor, key: clientId } }
             - name: CASDOOR_CLIENT_SECRET
@@ -138,7 +181,16 @@ spec:
           volumeMounts:
             - { name: bundles, mountPath: /usr/share/nginx/html }
             - { name: tmp, mountPath: /tmp }
+            - { name: stores, mountPath: /stores, readOnly: true }
       volumes:
+        # Vault-PKI-issued client identity, synced by ESO (kubernetes.io/tls).
+        - name: pki
+          secret:
+            secretName: hugmesh-remote-fragment-mtls
+        # tmpfs for the assembled PKCS12 stores + the in-pod properties.
+        - name: stores
+          emptyDir:
+            medium: Memory
         - name: nginx-conf
           configMap: { name: remote-fragment-nginx }
         # Ephemeral content-addressed mirror of the enabled-fragment set; the init

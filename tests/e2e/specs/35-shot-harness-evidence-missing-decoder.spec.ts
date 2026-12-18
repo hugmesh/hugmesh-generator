@@ -35,12 +35,41 @@ function fakePng(width = 400, height = 300, totalBytes = 4096): Buffer {
   return buf;
 }
 
+/** A node --require preload that makes `pngjs` unresolvable no matter where it is
+ *  installed. The "no node_modules in the ancestry" isolation alone is not hermetic: a
+ *  stray ~/node_modules/pngjs, a parent checkout's node_modules or NODE_PATH still
+ *  resolves from a tmp dir, and the fixture check then fails on a machine that merely has
+ *  pngjs installed somewhere above it. This blocks the module explicitly, the same
+ *  MODULE_NOT_FOUND a skipped `npm ci` produces. */
+const BLOCK_PNGJS = [
+  "const Module = require('node:module');",
+  'const orig = Module._resolveFilename;',
+  'Module._resolveFilename = function (request, ...rest) {',
+  "  if (request === 'pngjs' || request.startsWith('pngjs/')) {",
+  "    const e = new Error(\"Cannot find module '\" + request + \"'\");",
+  "    e.code = 'MODULE_NOT_FOUND';",
+  '    throw e;',
+  '  }',
+  '  return orig.call(this, request, ...rest);',
+  '};',
+  '',
+].join('\n');
+
 function isolatedEvidenceCopy(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-mjs-no-pngjs-'));
   const dest = path.join(dir, 'evidence.mjs');
   fs.writeFileSync(dest, fs.readFileSync(REAL_EVIDENCE));
+  fs.writeFileSync(path.join(dir, 'block-pngjs.cjs'), BLOCK_PNGJS);
   return dest;
 }
+
+/** Node args that run `script` with pngjs blocked (the preload sits next to it). */
+function noPngjsArgs(script: string, ...rest: string[]): string[] {
+  return ['--require', path.join(path.dirname(script), 'block-pngjs.cjs'), script, ...rest];
+}
+
+/** The environment for those runs: no NODE_PATH escape hatch either. */
+const NO_NODE_PATH = { ...process.env, NODE_PATH: '' };
 
 type ExecErr = { status: number | null; stdout?: string; stderr?: string };
 
@@ -54,7 +83,7 @@ test('fixture check: pngjs is genuinely unresolvable from the isolated copy '
     + "createRequire(import.meta.url)('pngjs');\n"
     + "console.log('RESOLVED');\n",
   );
-  expect(() => execFileSync(process.execPath, [probe], { stdio: 'pipe' })).toThrow();
+  expect(() => execFileSync(process.execPath, noPngjsArgs(probe), { stdio: 'pipe', env: NO_NODE_PATH })).toThrow();
 });
 
 test('a screenshot cleared by every pre-decode check is REJECTED, not silently '
@@ -67,7 +96,7 @@ test('a screenshot cleared by every pre-decode check is REJECTED, not silently '
   let stderr = '';
   let status: number | null = 0;
   try {
-    stdout = execFileSync(process.execPath, [evidencePath, pngPath], { encoding: 'utf8' });
+    stdout = execFileSync(process.execPath, noPngjsArgs(evidencePath, pngPath), { encoding: 'utf8', env: NO_NODE_PATH });
   } catch (e) {
     const err = e as ExecErr;
     status = err.status;

@@ -54,6 +54,14 @@ spring:
               uri: http://hugmesh-edge-ai-tts:8080
               predicates:
                 - Path=/v1/synthesize/**
+            # edge-ai — everything else under /v1/** (/v1/chat/completions, /v1/models,
+            # /v1/embeddings) -> the Ollama model server (compose profile `edge-ai-ollama`,
+            # off by default). Declared AFTER the more specific /v1/synthesize/** above.
+            # route-access: the seeded hugmesh-be-gateway /v1/** ROLE_USER row.
+            - id: edge-ai
+              uri: http://hugmesh-ollama:11434
+              predicates:
+                - Path=/v1/**
             - id: federation-api
               uri: http://hugmesh-federation-api:8080
               predicates:

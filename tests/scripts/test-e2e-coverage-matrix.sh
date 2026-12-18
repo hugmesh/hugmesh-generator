@@ -13,7 +13,7 @@
 #   C. every SERVICE in SERVICES has scenarios that actually generate;
 #   D. every FUNCTION in the catalogue has scenarios that actually generate;
 #   E. every PERSONA x SERVICE pair carries an expected-OUTCOME assertion
-#      (admitted | refused), not merely a page-loaded assertion;
+#      (admitted | refused | ungoverned), not merely a page-loaded assertion;
 #   F. the reverse direction — no generated scenario names a persona, service or
 #      function the catalogues no longer carry.
 #
@@ -356,7 +356,7 @@ seen_roles, seen_services, seen_funcs = set(), set(), set()
 seen_cells, seen_pairs = set(), set()
 # Emitted outline titles read:
 #   <role> is <outcome> at <function> @role:<role> @service:<svc> @layer:… @coverage-matrix
-cell_re = re.compile(r'\bis (admitted|refused) at (\S+) @role:(\S+) @service:(\S+)')
+cell_re = re.compile(r'\bis (admitted|refused|ungoverned) at (\S+) @role:(\S+) @service:(\S+)')
 for line in titles:
     for m in re.finditer(r'@role:([^\s]+)', line):
         seen_roles.add(m.group(1))
@@ -665,12 +665,13 @@ restore_all
 
 # ── M6: somebody hand-edits an outcome in a GENERATED feature ───────────────
 cat > "${WORK}/m6.py" <<'PY'
-import sys
+import re, sys
 p = sys.argv[1]; s = open(p).read()
-old = "| admin@hugmesh.net            | wiki.administer | admitted |"
-new = "| admin@hugmesh.net            | wiki.administer | refused  |"
-if old not in s: sys.exit('anchor row not found')
-open(p, 'w').write(s.replace(old, new, 1))
+# Whitespace-tolerant: the emitter pads every column to its widest cell, so a
+# longer function id added anywhere in the wiki catalogue re-aligns this row.
+row = re.compile(r"(\|\s*admin@hugmesh\.net\s*\|\s*wiki\.administer\s*\|\s*)admitted(\s*\|)")
+if not row.search(s): sys.exit('anchor row not found')
+open(p, 'w').write(row.sub(lambda m: m.group(1) + 'refused ' + m.group(2), s, count=1))
 PY
 if mutate tests/e2e/features/coverage/access-matrix-wiki.feature "${WORK}/m6.py"; then
   emit_and_diff m6 || true

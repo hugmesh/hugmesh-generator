@@ -17,7 +17,7 @@
 # Character forge (3D) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 4 functions = 124 cells.
+# 66 personas x 4 functions = 264 cells.
 # 3 of 4 function probe paths are DERIVED from a committed artefact;
 # 1 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -26,9 +26,11 @@
 #   role     the persona handle, from the union of the three seeding rosters
 #   function the catalogued function id (steps/coverage-catalogue.ts FUNCTIONS)
 #   outcome  what the COMMITTED gateway_route_access seed decides for that
-#            persona's effective role-set — admitted | refused
+#            persona's effective role-set — admitted | refused | ungoverned
+#            (ungoverned: no url_pattern matches, so the gateway FORWARDS the
+#            request and the upstream's own security decides; it is not a refusal)
 #   pattern  the url_pattern that won the most-specific match, or
-#            "(none — default deny)" when the seed governs no pattern at all
+#            "(none — ungoverned, the gateway forwards)" when the seed governs no pattern at all
 #   source   which seeding lanes create this persona. The three rosters DISAGREE;
 #            the disagreement is shown here rather than resolved behind the scenes.
 @layer:gateway @service:character-forge @coverage-matrix
@@ -88,6 +90,22 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-forum                    | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-forum-2                  | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-forum-2                  | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-forum-2                  | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-forum-mod                | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-forum-mod                | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-forum-mod                | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-forum-mod                | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-admin     | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-games-services-admin     | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-admin     | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-admin     | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-runner    | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-games-services-runner    | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-runner    | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-games-services-runner    | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-gamesadmin               | character-forge.open   | admitted | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
@@ -100,6 +118,18 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-mastodon                 | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-mastodon-2               | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-2               | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-2               | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-3               | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-mastodon-3               | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-3               | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-3               | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | character-forge.open   | admitted | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
@@ -108,10 +138,26 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-mastodon-external-client | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-matrix                   | character-forge.open   | admitted | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-2                 | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-2                 | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-2                 | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-admin             | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-admin             | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-admin             | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-admin             | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-matrix-domainlocked      | character-forge.open   | admitted | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
@@ -124,22 +170,118 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-matrix-groupchat         | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-mod               | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-mod               | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-mod               | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-mod                      | character-forge.open   | refused  | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-forge.create | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-forge.save   | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-forge.export | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | character-forge.open   | refused  | /character-forge/**     | extra-personas-sh              |
+      | e2e-mod-2                    | character-forge.create | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mod-2                    | character-forge.save   | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-mod-2                    | character-forge.export | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast                  | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-owncast                  | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast                  | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast                  | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-admin            | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-owncast-admin            | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-admin            | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-admin            | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-pending                  | character-forge.open   | refused  | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-forge.create | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-forge.save   | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-forge.export | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-superadmin               | character-forge.open   | refused  | /character-forge/**     | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-forge.create | refused  | /bff/character-forge/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-forge.save   | refused  | /bff/character-forge/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-forge.export | refused  | /bff/character-forge/** | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-forge.open   | refused  | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-forge.create | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-forge.save   | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-forge.export | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-forge.open   | refused  | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-forge.create | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-forge.save   | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-forge.export | refused  | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-user             | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tenant2-user             | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-user             | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tenant2-user             | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube                     | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tube                     | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube                     | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube                     | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-2                   | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tube-2                   | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-2                   | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-2                   | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-admin               | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tube-admin               | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-admin               | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-admin               | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-user                     | character-forge.open   | admitted | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-forge.create | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-forge.save   | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-forge.export | admitted | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-user-2                   | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-user-2                   | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-user-2                   | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | eve@gmail.com                | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
       | eve@gmail.com                | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
       | eve@gmail.com                | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |

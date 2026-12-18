@@ -48,8 +48,57 @@
 # inbound replies to unrelated outbound UDP flows whose local port landed in
 # the window.
 #
+# HEADSCALE LAN CONTROL CARVE-OUT (the pki node only). Before go-live a worker
+# reaches the control plane at http://<pki LAN address>:<port> (keys-provision
+# resolve_control_endpoint) — it cannot use the tailnet, it is joining it. No
+# shipped image enables firewalld today (x86 ships it NOT enabled; ARM leaves it
+# out) and the nftables tables do not drop that port, so the dial is open as built.
+# An operator who enables firewalld on an ENV=prod image gets DefaultZone=drop,
+# which WOULD drop it; this carve-out keeps it open then. keys-provision
+# (provision_headscale) writes headscale's listen port to ONE marker:
+#
+#   /etc/hugmesh/headscale-lan-control   "<port>"  => admit <port>/tcp from the
+#                                                    RFC1918 ranges ONLY
+#
+# Admitted as firewalld RUNTIME rich rules (one per range, never --permanent: the
+# same convergence-floor model as the TURN ports), never from a public source, and
+# never through the nftables table below (which drops only the TURN port set, so it
+# has nothing to lift). Marker absent or malformed => the rules this script wrote
+# are removed (fail-closed). This script removes ONLY what it wrote: the port it
+# admitted is recorded in a runtime state file (/run, gone with a reboot exactly
+# as runtime rules are), and a rule is removed only when it has the carve-out's
+# exact shape AND that recorded port. An operator's rich rule for any other port
+# is never touched; an identical hand-added rule for the SAME range and port is
+# indistinguishable from ours and goes with it.
+# HEADSCALE STUN CARVE-OUT (operator decision 2026-11-10, "Built-in relay on";
+# docs/HEADSCALE-DERP.md). The pki node's headscale runs an EMBEDDED DERP relay
+# whose STUN listener is UDP 3478 — the same port this table drops by default, and
+# exactly the port a LAN peer that is not on the tailnet yet must reach. keys-
+# provision (provision_headscale_derp) writes that port to ONE marker:
+#
+#   /etc/hugmesh/headscale-derp-stun   "<port>"  => admit <port>/udp, nothing else
+#
+# The marker exists only where headscale runs with its embedded relay on (the pki
+# node); everywhere else this script behaves exactly as before. The carve-out is a
+# single `udp dport <port> accept` ahead of the drops (no TCP, no 5349, no relay
+# window) and, where firewalld runs, the same single <port>/udp in the default zone.
+# A malformed marker is ignored (fail-closed: nothing is admitted). On a node that
+# is ALSO a coturn-public relay (an omnibus node), coturn and headscale would both
+# bind 3478/udp on the host, and a headscale (re)start that loses that race exits
+# (headscale 0.23 treats a STUN bind failure as fatal). The clash is logged; the fix
+# is another stun_listen_addr in that node's KEYS headscale/config.yaml (the marker,
+# and so this carve-out, follow the port).
+#
 # FAIL-CLOSED: any render/apply error KEEPS the existing ruleset; the
 # first-ever posture (no marker) is CLOSED — deny by default, never allow.
+# "Keep the existing ruleset" is only fail-closed when this table IS loaded. When
+# it is ABSENT (first boot, `nft` missing, or a kernel that refuses `table inet`
+# — the 2026-10-30 x86 ISOs, built without CONFIG_NF_TABLES_INET, failed this load
+# on every boot and still logged "fail-closed") there is no backstop at all, so
+# the script now says so: ERROR + ${HEALTH_DIR}/${TABLE}.unprotected (the
+# boot-scoped "node unhealthy" mark) + exit 1, the hugmesh-firewall-reconcile /
+# hugmesh-sunshine-firewall contract. A load is confirmed with `nft list table`
+# before the mark is cleared.
 
 set -uo pipefail
 
@@ -60,14 +109,79 @@ TABLE="hugmesh_coturn_relay"
 # v6 ULA prefix needs its own rules — the hugmesh-sunshine-firewall lesson).
 TS_V4_PREFIX="${HUGMESH_TS_V4_PREFIX:-100.64.0.0/10}"
 TS_V6_PREFIX="${HUGMESH_TS_V6_PREFIX:-fd7a:115c:a1e0::/48}"
+HS_LAN_MARKER="${HUGMESH_HEADSCALE_LAN_MARKER:-/etc/hugmesh/headscale-lan-control}"
+HS_LAN_SOURCES="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+HS_LAN_FW_STATE="${HUGMESH_HEADSCALE_LAN_FW_STATE:-/run/hugmesh/headscale-lan-control.fw}"
+HS_STUN_MARKER="${HUGMESH_HEADSCALE_STUN_MARKER:-/etc/hugmesh/headscale-derp-stun}"
+# The headscale STUN port this script last admitted in firewalld, so a port the marker
+# no longer names (it moved, or headscale's relay went away) is taken back out.
+HS_STUN_FW_STATE="${HUGMESH_HEADSCALE_STUN_FW_STATE:-/var/lib/hugmesh/headscale-derp-stun.firewalld}"
 RELAY_MIN="${HUGMESH_COTURN_RELAY_MIN:-49152}"
 RELAY_MAX="${HUGMESH_COTURN_RELAY_MAX:-49200}"
 LOG_TAG="hugmesh-coturn-firewall"
+HEALTH_DIR="${HUGMESH_FIREWALL_HEALTH_DIR:-/run/hugmesh/firewall-health}"
+UNPROTECTED_MARK="${HEALTH_DIR}/${TABLE}.unprotected"
 
 log()  { echo "[${LOG_TAG} $(date -u '+%Y-%m-%dT%H:%M:%SZ')] $*"; command -v logger >/dev/null 2>&1 && logger -t "${LOG_TAG}" -- "$*" 2>/dev/null || true; }
 warn() { log "WARNING: $*"; }
+error() { log "ERROR: $*"; }
+
+# Record (but do not yet exit on) "no backstop table is live". The firewalld
+# layer below still runs when nft is merely missing, so the exit is deferred to
+# the end of the script via UNPROTECTED.
+UNPROTECTED=""
+mark_unprotected() {
+    UNPROTECTED="$*"
+    mkdir -p "${HEALTH_DIR}" 2>/dev/null || true
+    printf 'table=inet %s\nsince=%s\nreason=%s\n' "${TABLE}" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(printf '%s' "$*" | tr '\n' ' ')" \
+        > "${UNPROTECTED_MARK}" 2>/dev/null || true
+    error "NO coturn backstop is loaded (table inet ${TABLE} is ABSENT) — the TURN port set on this node is UNPROTECTED, NOT fail-closed: $* (marked ${UNPROTECTED_MARK})"
+}
+table_live() { nft list table inet "${TABLE}" >/dev/null 2>&1; }
 
 PUBLIC="absent"; [ -e "${MARKER}" ] && PUBLIC="present"
+
+# headscale LAN control port (see the header): a single 1-65535 integer or nothing.
+HS_LAN_PORT=""
+if [ -e "${HS_LAN_MARKER}" ]; then
+    _hs_lan="$(tr -d '[:space:]' < "${HS_LAN_MARKER}" 2>/dev/null)"
+    if [[ "${_hs_lan}" =~ ^[0-9]{1,5}$ ]] && [ "${_hs_lan}" -ge 1 ] && [ "${_hs_lan}" -le 65535 ]; then
+        HS_LAN_PORT="${_hs_lan}"
+    else
+        warn "ignoring ${HS_LAN_MARKER}: '${_hs_lan}' is not a port number — no headscale LAN control port admitted"
+    fi
+    unset _hs_lan
+fi
+# The exact rich rule for one source range (firewall-cmd --list-rich-rules prints
+# this same spelling back).
+hs_lan_rule() { printf 'rule family="ipv4" source address="%s" port port="%s" protocol="tcp" accept' "$1" "$2"; }
+# The port(s) this script admitted and has not yet taken back (the state file
+# above: whitespace-separated port numbers; anything else in it is ignored).
+HS_LAN_PREV=""
+if [ -r "${HS_LAN_FW_STATE}" ]; then
+    for _hs_prev in $(tr -c '0-9\n' ' ' < "${HS_LAN_FW_STATE}" 2>/dev/null); do
+        [[ "${_hs_prev}" =~ ^[0-9]{1,5}$ ]] && [ "${_hs_prev}" -ge 1 ] && [ "${_hs_prev}" -le 65535 ] \
+            && HS_LAN_PREV="${HS_LAN_PREV} ${_hs_prev}"
+    done
+    unset _hs_prev
+fi
+# headscale embedded-DERP STUN port (see the header): a single 1-65535 integer or
+# nothing at all.
+HS_STUN_PORT=""
+if [ -e "${HS_STUN_MARKER}" ]; then
+    _hs_port="$(tr -d '[:space:]' < "${HS_STUN_MARKER}" 2>/dev/null)"
+    if [[ "${_hs_port}" =~ ^[0-9]{1,5}$ ]] && [ "${_hs_port}" -ge 1 ] && [ "${_hs_port}" -le 65535 ]; then
+        HS_STUN_PORT="${_hs_port}"
+    else
+        warn "ignoring ${HS_STUN_MARKER}: '${_hs_port}' is not a port number — no headscale STUN port admitted"
+    fi
+    unset _hs_port
+fi
+if [ -n "${HS_STUN_PORT}" ] && [ "${PUBLIC}" = "present" ] && [ "${HS_STUN_PORT}" = "3478" ]; then
+    warn "coturn-public AND headscale's embedded DERP both want 3478/udp on this node — only one can bind it, and a headscale (re)start that loses the race EXITS (STUN bind failure is fatal); move headscale's stun_listen_addr via a KEYS headscale/config.yaml (docs/HEADSCALE-DERP.md)"
+fi
+HS_STUN_RULE=""
+[ -n "${HS_STUN_PORT}" ] && HS_STUN_RULE="        udp dport ${HS_STUN_PORT} accept  # headscale embedded DERP STUN (${HS_STUN_MARKER})"
 
 # ── Layer 1: the own-table nftables backstop (fail-closed gate) ──────────────
 if command -v nft >/dev/null 2>&1; then
@@ -83,7 +197,9 @@ if command -v nft >/dev/null 2>&1; then
 EOF
 )"
     fi
-    TMP="$(mktemp)" || { warn "mktemp failed — keeping the existing ruleset (fail-closed)"; exit 0; }
+    TMP="$(mktemp)" || {
+        table_live || { mark_unprotected "mktemp failed before the first ruleset was ever loaded"; exit 1; }
+        warn "mktemp failed — keeping the existing ruleset (fail-closed)"; exit 0; }
     trap 'rm -f "${TMP}"' EXIT
     cat > "${TMP}" <<RULES
 #!/usr/sbin/nft -f
@@ -105,16 +221,28 @@ table inet ${TABLE} {
         # Tailnet admitted both families (mirrors the release-gate admit-set).
         ip saddr ${TS_V4_PREFIX} accept
         ip6 saddr ${TS_V6_PREFIX} accept
+${HS_STUN_RULE}
 ${DROP_RULES}
     }
 }
 RULES
     if ! NFT_ERR="$(nft -f "${TMP}" 2>&1)"; then
-        warn "nft -f failed (${NFT_ERR}) — keeping the existing ruleset (fail-closed)"
+        # Keeping "the existing ruleset" is only fail-closed when one exists.
+        if ! table_live; then
+            mark_unprotected "nft -f failed (${NFT_ERR}) and there is no earlier ruleset to keep (wanted posture: ${POSTURE})"
+            exit 1
+        fi
+        warn "nft -f failed (${NFT_ERR}) — keeping the existing ruleset (fail-closed; the PREVIOUS table inet ${TABLE} is still loaded)"
         exit 0
     fi
+    if table_live; then
+        rm -f "${UNPROTECTED_MARK}" 2>/dev/null || true
+    else
+        mark_unprotected "nft -f reported success but table inet ${TABLE} is not present afterwards"
+        exit 1
+    fi
 else
-    warn "nft not found — skipping the coturn backstop table (firewalld layer still reconciled)"
+    mark_unprotected "nft not found — the coturn backstop table cannot be loaded (firewalld layer still reconciled)"
 fi
 
 # ── Layer 2: firewalld runtime admission (the prod DefaultZone=drop opener) ──
@@ -124,7 +252,10 @@ if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>
         warn "firewalld is running but --get-default-zone returned nothing — leaving firewalld untouched"
     else
         PORTS="3478/udp 3478/tcp 5349/udp 5349/tcp ${RELAY_MIN}-${RELAY_MAX}/udp"
+        HS_FW_PORT=""; [ -n "${HS_STUN_PORT}" ] && HS_FW_PORT="${HS_STUN_PORT}/udp"
         for p in ${PORTS}; do
+            # The headscale STUN port is admitted below; never remove it here.
+            [ "${p}" = "${HS_FW_PORT}" ] && continue
             if [ "${PUBLIC}" = "present" ]; then
                 firewall-cmd --zone="${ZONE}" --query-port="${p}" >/dev/null 2>&1 \
                     || firewall-cmd --zone="${ZONE}" --add-port="${p}" >/dev/null 2>&1 \
@@ -136,6 +267,61 @@ if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>
                 fi
             fi
         done
+        # headscale LAN control port: take back what this script admitted earlier and
+        # no longer wants (a changed port, or no marker) — only rules of the
+        # carve-out's exact shape for a RECORDED port — then admit the wanted set.
+        # The record is written BEFORE the adds, so a half-applied set is still taken
+        # back on a later run, and a port whose removal failed stays recorded.
+        HS_LAN_RECORD="${HS_LAN_PORT}"
+        for p in ${HS_LAN_PREV}; do
+            [ "${p}" = "${HS_LAN_PORT}" ] && continue
+            while IFS= read -r r; do
+                [ -n "${r}" ] || continue
+                for src in ${HS_LAN_SOURCES}; do
+                    [ "${r}" = "$(hs_lan_rule "${src}" "${p}")" ] || continue
+                    firewall-cmd --zone="${ZONE}" --remove-rich-rule="${r}" >/dev/null 2>&1 && continue
+                    warn "firewall-cmd --remove-rich-rule failed (zone ${ZONE}): ${r}"
+                    case " ${HS_LAN_RECORD} " in *" ${p} "*) ;; *) HS_LAN_RECORD="${HS_LAN_RECORD} ${p}" ;; esac
+                done
+            done < <(firewall-cmd --zone="${ZONE}" --list-rich-rules 2>/dev/null)
+        done
+        if [ -n "${HS_LAN_RECORD// /}" ]; then
+            { mkdir -p "$(dirname "${HS_LAN_FW_STATE}")" && printf '%s\n' "${HS_LAN_RECORD# }" > "${HS_LAN_FW_STATE}"; } 2>/dev/null \
+                || warn "cannot record the admitted headscale LAN control port in ${HS_LAN_FW_STATE} — a later port change or marker removal will not take these rules back"
+        else
+            rm -f "${HS_LAN_FW_STATE}" 2>/dev/null || true
+        fi
+        if [ -n "${HS_LAN_PORT}" ]; then
+            for src in ${HS_LAN_SOURCES}; do
+                r="$(hs_lan_rule "${src}" "${HS_LAN_PORT}")"
+                firewall-cmd --zone="${ZONE}" --query-rich-rule="${r}" >/dev/null 2>&1 \
+                    || firewall-cmd --zone="${ZONE}" --add-rich-rule="${r}" >/dev/null 2>&1 \
+                    || warn "firewall-cmd --add-rich-rule failed (zone ${ZONE}) — headscale LAN control from ${src}"
+            done
+        fi
+        # A port an earlier run admitted for headscale STUN that the marker no longer
+        # names comes back out, unless the coturn pass above owns it right now.
+        HS_FW_PREV="$(tr -d '[:space:]' < "${HS_STUN_FW_STATE}" 2>/dev/null)"
+        if [[ "${HS_FW_PREV}" =~ ^[0-9]{1,5}/udp$ ]] && [ "${HS_FW_PREV}" != "${HS_FW_PORT}" ]; then
+            case " ${PORTS} " in
+                *" ${HS_FW_PREV} "*) [ "${PUBLIC}" = "present" ] && HS_FW_PREV="" ;;
+            esac
+            if [ -n "${HS_FW_PREV}" ] && firewall-cmd --zone="${ZONE}" --query-port="${HS_FW_PREV}" >/dev/null 2>&1; then
+                firewall-cmd --zone="${ZONE}" --remove-port="${HS_FW_PREV}" >/dev/null 2>&1 \
+                    && log "headscale STUN port ${HS_FW_PREV} is no longer named by ${HS_STUN_MARKER} — removed from firewalld (zone ${ZONE})" \
+                    || warn "firewall-cmd --remove-port=${HS_FW_PREV} failed (zone ${ZONE}) — stale headscale STUN port"
+            fi
+        fi
+        if [ -n "${HS_FW_PORT}" ]; then
+            firewall-cmd --zone="${ZONE}" --query-port="${HS_FW_PORT}" >/dev/null 2>&1 \
+                || firewall-cmd --zone="${ZONE}" --add-port="${HS_FW_PORT}" >/dev/null 2>&1 \
+                || warn "firewall-cmd --add-port=${HS_FW_PORT} failed (zone ${ZONE}) — headscale STUN"
+            mkdir -p "$(dirname "${HS_STUN_FW_STATE}")" 2>/dev/null
+            printf '%s\n' "${HS_FW_PORT}" > "${HS_STUN_FW_STATE}" 2>/dev/null \
+                || warn "could not record the admitted headscale STUN port in ${HS_STUN_FW_STATE}"
+        else
+            rm -f "${HS_STUN_FW_STATE}" 2>/dev/null
+        fi
     fi
 else
     # No firewalld => nothing to admit here. EXPECTED on ARM images (deliberate
@@ -145,5 +331,10 @@ else
     ZONE="(firewalld absent/not running)"
 fi
 
-log "applied: coturn-public=${PUBLIC} zone=${ZONE:-?} relay=${RELAY_MIN}-${RELAY_MAX}/udp"
+if [ -n "${UNPROTECTED}" ]; then
+    error "firewalld layer reconciled (zone=${ZONE:-?}) but the nftables backstop is NOT loaded — exiting 1 (${UNPROTECTED})"
+    exit 1
+fi
+log "applied: coturn-public=${PUBLIC} zone=${ZONE:-?} relay=${RELAY_MIN}-${RELAY_MAX}/udp headscale-lan=${HS_LAN_PORT:-none}"
+log "applied: coturn-public=${PUBLIC} zone=${ZONE:-?} relay=${RELAY_MIN}-${RELAY_MAX}/udp headscale-stun=${HS_STUN_PORT:-none}"
 exit 0
