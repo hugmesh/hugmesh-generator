@@ -69,22 +69,6 @@ def test_the_go_live_plan_follows_the_token_and_the_last_go_live(
         assert p.go_live_domains == ("shop.example.org", "blog.example.org")
 
 
-def test_a_domain_with_go_live_configured_starts_ticked_without_having_gone_live_before():
-    rows = ({"name": "shop.example.org", "optional_services": [], "go_live": "cloudflare-tunnel"},
-            {"name": "blog.example.org", "optional_services": []})
-    p = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=True)
-    assert p.go_live_default is True, "configured go-live is the consent: ticked by default"
-    # no configuration, no history: still not ticked (the old behaviour)
-    q = sp.plan_for(_cfg(rows=ROWS), label="Shop", has_token=True)
-    assert q.go_live_default is False
-    # a missing tunnel token still blocks it, with its reason
-    r = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=False)
-    assert r.go_live_default is False and "No tunnel token" in r.go_live_blocker
-    # a test mesh is never published, configured or not
-    t = sp.plan_for(_cfg(env="test", rows=rows), label="T", has_token=True)
-    assert t.go_live_default is False
-
-
 def test_live_now_is_said_with_its_names():
     p = sp.plan_for(_cfg(rows=ROWS), label="Shop", has_token=True,
                     live=dg.LiveState(True, "connected", ("shop.example.org",)))

@@ -142,12 +142,6 @@ def plan_for(config: dict, *, label: str, saved: dict | None = None,
                                     why + ": not part of this start"))
     go_names = docker_golive.clean_domains(
         [d.name for d in lines if d.external and "not part of" not in d.changed])
-    # A domain whose go-live was CONFIGURED (``go_live`` on its row, "Go live when ready")
-    # goes live on start by default: choosing it is the consent (docs/GO-LIVE-WHEN-READY.md),
-    # so the dialog opens with it ticked instead of asking again. The blockers still apply:
-    # a tunnel cannot be opened without its token.
-    row_dicts = _row_dicts(config)
-    configured = any(str((row_dicts.get(n) or {}).get("go_live") or "").strip() for n in go_names)
     blocker = ""
     if not prod:
         blocker = "A test mesh is never published; only a production mesh goes live."
@@ -164,8 +158,7 @@ def plan_for(config: dict, *, label: str, saved: dict | None = None,
         live_now=bool(live and live.live),
         live_domains=tuple(live.domains if live else ()),
         go_live_domains=go_names, go_live_blocker=blocker,
-        go_live_default=not blocker and (bool(was_live) or bool(live and live.live)
-                                         or configured))
+        go_live_default=not blocker and (bool(was_live) or bool(live and live.live)))
 
 
 # ── Which mesh this checkout started last ─────────────────────────────────────
