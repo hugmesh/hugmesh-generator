@@ -4292,6 +4292,10 @@ echo "hostname=\"${HOSTNAME}\"" > "${SYSROOT}/etc/conf.d/hostname"
 echo "${TIMEZONE}" > "${SYSROOT}/etc/timezone"
 ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "${SYSROOT}/etc/localtime"
 echo "en_US.UTF-8 UTF-8" > "${SYSROOT}/etc/locale.gen"
+# Compile it into the image now, with the target's own localedef under qemu
+# (#866) — the first-boot locale-gen runs after the greeter has started.
+# Best-effort: never fails the build (scripts/_dracut-cross-lib.sh).
+dracut_cross_compile_locales "${SYSROOT}"
 
 # CNI / containerd directories — cluster-node roles only.
 if ! ${ROLE_CLIENT}; then

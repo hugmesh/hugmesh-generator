@@ -348,5 +348,71 @@ else
     bad "Dockerfile.build missing"
 fi
 
+# ── Build-time locale compile (#866) ─────────────────────────────────────────
+# dracut_cross_compile_locales runs the TARGET's localedef under qemu for each
+# locale.gen entry, stages and then removes the interpreter, and never fails.
+# `chroot` is shadowed by a shell function that records its arguments, so no
+# root and no real aarch64 sysroot are needed.
+LROOT="${WORK}/sysroot-locale"
+mkdir -p "${LROOT}/etc" "${LROOT}/usr/bin" "${LROOT}/usr/lib/locale"
+printf '#!/bin/sh\n:\n' > "${LROOT}/usr/bin/localedef"; chmod +x "${LROOT}/usr/bin/localedef"
+printf '# comment\n\nen_US.UTF-8 UTF-8\nde_DE@euro ISO-8859-15\n' > "${LROOT}/etc/locale.gen"
+CHROOT_LOG="${WORK}/chroot.log"; : > "${CHROOT_LOG}"
+CHROOT_RC=0
+INTERP_SEEN=""
+chroot() {
+    printf '%s\n' "$*" >> "${CHROOT_LOG}"
+    [ -x "$1${MOCK_QEMU}" ] && INTERP_SEEN=yes
+    printf 'archive' > "$1/usr/lib/locale/locale-archive"
+    return "${CHROOT_RC}"
+}
+DRACUT_CROSS_BINFMT_NODE="${WORK}/node-good"
+dracut_cross_compile_locales "${LROOT}" 2>/dev/null; rc=$?
+[ "${rc}" -eq 0 ] && ok "compile_locales returns 0 on success" || bad "compile_locales returned ${rc}"
+grep -qxF "${LROOT} /usr/bin/localedef -c -i en_US -f UTF-8 en_US.UTF-8" "${CHROOT_LOG}" \
+    && ok "compile_locales: en_US.UTF-8 compiled from input en_US with charmap UTF-8" \
+    || bad "compile_locales: wrong en_US invocation: $(cat "${CHROOT_LOG}")"
+grep -qxF "${LROOT} /usr/bin/localedef -c -i de_DE@euro -f ISO-8859-15 de_DE@euro" "${CHROOT_LOG}" \
+    && ok "compile_locales: an @modifier is kept on the localedef input" \
+    || bad "compile_locales: wrong de_DE@euro invocation: $(cat "${CHROOT_LOG}")"
+[ "$(wc -l < "${CHROOT_LOG}")" -eq 2 ] \
+    && ok "compile_locales: comment and blank lines are skipped" \
+    || bad "compile_locales: expected 2 localedef runs, got $(wc -l < "${CHROOT_LOG}")"
+[ "${INTERP_SEEN}" = yes ] && ok "compile_locales: qemu interpreter staged inside the sysroot during the run" \
+    || bad "compile_locales: qemu interpreter was not staged inside the sysroot"
+[ ! -e "${LROOT}${MOCK_QEMU}" ] && ok "compile_locales: staged interpreter removed afterwards" \
+    || bad "compile_locales: staged interpreter left in the image"
+
+: > "${CHROOT_LOG}"; CHROOT_RC=4
+dracut_cross_compile_locales "${LROOT}" 2>/dev/null; rc=$?
+[ "${rc}" -eq 0 ] && ok "compile_locales stays non-fatal when localedef fails (first boot retries)" \
+    || bad "compile_locales returned ${rc} on a localedef failure"
+CHROOT_RC=0
+
+: > "${CHROOT_LOG}"
+DRACUT_CROSS_BINFMT_NODE="${WORK}/no-such-node"
+hostguard_mutation_allowed() { return 1; }
+dracut_cross_compile_locales "${LROOT}" 2>/dev/null; rc=$?
+if [ "${rc}" -eq 0 ] && [ ! -s "${CHROOT_LOG}" ]; then
+    ok "compile_locales without usable qemu: returns 0 and runs nothing (first-boot fallback)"
+else
+    bad "compile_locales without qemu: rc=${rc}, ran: $(cat "${CHROOT_LOG}")"
+fi
+unset -f chroot hostguard_mutation_allowed
+
+# Guard: every builder that writes /etc/locale.gen also compiles it — the
+# x86 builder with locale-gen in its chroot, the ARM builders through the lib.
+for b in "${REPO}"/build-*-stage4.sh; do
+    body="$(grep -vE '^[[:space:]]*#' "${b}")"
+    # here-strings, not pipes: under pipefail an early-exiting grep -q would
+    # SIGPIPE the printf and silently skip the builder.
+    grep -q '/etc/locale\.gen' <<<"${body}" || continue
+    if grep -qE '(^|[[:space:];&|])(locale-gen|dracut_cross_compile_locales)([[:space:];&|]|$)' <<<"${body}"; then
+        ok "$(basename "${b}"): writes locale.gen and compiles it"
+    else
+        bad "$(basename "${b}"): writes locale.gen but never compiles a locale (#866)"
+    fi
+done
+
 echo "== dracut-cross-lib: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
