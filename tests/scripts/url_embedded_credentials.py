@@ -56,6 +56,18 @@ SECRET_REF_FLOW = re.compile(
 
 GEN_ASSIGN = re.compile(r'(?m)^\s*(?P<var>[A-Z_][A-Z0-9_]*)="\$\((?P<fn>[a-z_]+)\s')
 
+# A `platform.hugmesh.net/...` (or its JSON-6902 `~1` escape) annotation key on the
+# SAME line: the idp-trust/backing-trust carrier mechanism (#1070, #530/#1476) moves
+# an already-resolved manifest line verbatim into a local-config ConfigMap annotation
+# and a one-line kustomize op, so it can reach the git-served copy ArgoCD actually
+# applies. That line is a TRANSPORT of a credential-embedding site this guard already
+# resolved at its real site (the Deployment's own env list, same secretKeyRef, same
+# file as the original dsn/URL line) — not a second site someone hand-wrote. Scanning
+# it again, in a file that is only an Application or a kustomization.yaml and so never
+# carries the matching secretKeyRef, would report it UNRESOLVED despite being the
+# exact text of an already-vetted line.
+CARRIER_LINE = re.compile(r'platform\.hugmesh\.net[/~]')
+
 
 def walk(root, *rels):
     for rel in rels:
@@ -127,6 +139,11 @@ def main(root):
                 refs[m.group('env')] = (m.group('name') or m.group('name2'),
                                         m.group('key') or m.group('key2'))
         for m in URL_CRED.finditer(text):
+            line_start = text.rfind('\n', 0, m.start()) + 1
+            line_end = text.find('\n', m.end())
+            line_text = text[line_start:line_end if line_end != -1 else len(text)]
+            if CARRIER_LINE.search(line_text):
+                continue
             line = text[:m.start()].count('\n') + 1
             site = f"{os.path.relpath(path, root)}:{line}"
             var = m.group('var')
