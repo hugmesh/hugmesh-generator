@@ -27,4 +27,4 @@ for b in acme hugmesh; do
   want="$b.net"; [ "$got" = "$want" ] && ok "gen-cluster-secrets default for $b is $want" || bad "gen-cluster-secrets default for $b: '$got' (want $want)"
 done
 echo "== mesh domain fallback: $pass passed, $fail failed =="
-[ "$fail" = 0 ]
+[ "$fail" -eq 0 ] || exit 1
