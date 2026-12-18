@@ -596,6 +596,7 @@ jobs:
             tests/scripts/test-kind-profile-route-closure.sh
             tests/scripts/test-lsm-posture-honesty.sh
             tests/scripts/test-makefile-reown-skips-sysroot.sh
+            tests/scripts/test-mesh-domain-fallback.sh
             tests/scripts/test-mesh-extension-gpu-throttle.sh
             tests/scripts/test-mesh-extension-keys-bundle.sh
             tests/scripts/test-mesh-extension-launcher.sh
