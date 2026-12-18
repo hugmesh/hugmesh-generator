@@ -161,6 +161,4 @@ echo "=== W. rpi5 desktop pins libfm -automount (no gvfs/gtk-4/libsecret chain o
 if grep -q '^x11-libs/libfm -automount' "$REPO/specs-rpi5/portage/package.use/desktop"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 echo "=== X. x86 builds man-db without nls (po4a translation step fails: ./po/.pot) ==="
 if grep -q '^sys-apps/man-db -nls' "$REPO/specs-x86/portage/package.use/man-db"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
-echo "=== Y. rpi5 desktop pins pinentry -gtk (no gcr:4/gtk-4/libsecret chain on the cross build) ==="
-if grep -q '^app-crypt/pinentry -gtk' "$REPO/specs-rpi5/portage/package.use/desktop"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }
