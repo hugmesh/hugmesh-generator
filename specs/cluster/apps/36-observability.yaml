@@ -18,6 +18,18 @@ spec:
     repoURL: https://github.com/hugmesh/hugmesh-generator.git
     targetRevision: main
     path: specs/cluster/manifests/observability
+    kustomize:
+      # MANAGED CLICKHOUSE (issue #530's bug class / PR #1070's "most serious
+      # finding"): this Application is applied from the image's BAKED tree; the
+      # manifests it points at come from git. gate_backing_services() in the
+      # stage4 builders rewrites the value below when `clickhouse` is a managed
+      # id, and the git-served kustomization.yaml copies it onto the ch.dsn line
+      # inside uptrace-config's uptrace.yml blob. ONE-LINE op so it stays
+      # sed-anchorable. At this default the render is unchanged.
+      patches:
+        - target: { version: v1, kind: ConfigMap, name: backing-trust }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1clickhouse-dsn-line, value: '  dsn: "clickhouse://snap:${CLICKHOUSE_PASSWORD}@clickhouse.hugmesh-backend.svc.cluster.local:9000/uptrace?sslmode=disable"' }
   destination:
     server: https://kubernetes.default.svc
     namespace: observability

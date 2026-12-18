@@ -3316,6 +3316,29 @@ _mgd_endpoint() {
     done
     return 1
 }
+# Rewrite a one-line JSON-6902 op's `value: "…"` in a BAKED apps/<n>.yaml, anchored
+# on the LITERAL annotation-key segment of its `path`. Mirrors rewrite_idp_sysroot's
+# approach for the idp-trust ops below, but anchored instead of swept-whole-tree,
+# because the pg/kafka/clickhouse/velero/fed-bundles endpoints are per-service, not
+# one global literal. Same single-line-op shape as the idp-issuer/idp-jwks ops.
+_mgd_rewrite_op() {  # file annotation_key new_value
+    local f="$1" key="$2" val="$3" val_e q
+    [ -f "${f}" ] || return 0
+    # Preserve whichever quote char the op's value already uses (single, so an
+    # embedded literal `"` in the new value -- e.g. observability's ch.dsn
+    # line, which IS itself `dsn: "clickhouse://..."` -- cannot collide; or
+    # double, the common case). Matched GREEDILY to the LAST such quote on the
+    # line (each op is one line ending `<quote> }`), so an embedded quote in
+    # the NEW value never truncates the match early either.
+    q="$(sed -nE "s#.*platform\\.hugmesh\\.net~1${key}, value: (.).*#\\1#p" "${f}" | head -1)"
+    [ -n "${q}" ] || return 0
+    val_e="$(_sed_rep_escape "${val}")"
+    if [ "${q}" = "'" ]; then
+        sed -i -E "s#(platform\\.hugmesh\\.net~1${key}, value: ').*('[[:space:]]*\\})#\\1${val_e}\\2#" "${f}"
+    else
+        sed -i -E "s#(platform\\.hugmesh\\.net~1${key}, value: \").*(\"[[:space:]]*\\})#\\1${val_e}\\2#" "${f}"
+    fi
+}
 _mgd_selected()  { _mgd_endpoint "$1" >/dev/null 2>&1; }
 _mgd_is_tier12() { case " ${_MGD_TIER12_IDS} " in *" $1 "*) return 0;; esac; return 1; }
 _mgd_is_tier3()  { case " ${_MGD_TIER3_IDS} "  in *" $1 "*) return 0;; esac; return 1; }
@@ -3360,10 +3383,23 @@ _mgd_rewrite_env() {
 }
 # Per-service Postgres: repoint BOTH URLs (R2DBC + Liquibase), delete the DB app +
 # manifests. Guarded on the consumer file existing (phpbb may have pruned it first).
-_mgd_pg() {  # tree endpoint dbname consumer_manifest db_app db_manifest
-    local tree="$1" ep="$2" db="$3" cons="$4" dbapp="$5" dbman="$6"
+# ALSO rewrites the pg-r2dbc-url/pg-liquibase-url ops in the consumer's OWN baked
+# Application (apps/<n>-<svc>-api.yaml) — that Application IS applied from the
+# baked tree (specs/cluster/bootstrap/bootstrap.sh), and its git-served
+# kustomization.yaml carries a `replacements` block that copies those two
+# idp-trust-carrier annotations onto SPRING_R2DBC_URL / SPRING_LIQUIBASE_URL at
+# render time (same value-surface mechanism as the idp-issuer/idp-jwks ops; see
+# issue #530 / #1070). The sed on the consumer MANIFEST below is kept (harmless,
+# matches docs/README-MANAGED.md's honesty notes) but is NOT what ArgoCD serves —
+# see PR #1070's body and docs/MANAGED-SERVICES.md.
+_mgd_pg() {  # tree endpoint dbname consumer_manifest db_app db_manifest consumer_app
+    local tree="$1" ep="$2" db="$3" cons="$4" dbapp="$5" dbman="$6" consapp="$7"
     _mgd_rewrite_env "${tree}/${cons}" SPRING_R2DBC_URL    "r2dbc:postgresql://${ep}/${db}"
     _mgd_rewrite_env "${tree}/${cons}" SPRING_LIQUIBASE_URL "jdbc:postgresql://${ep}/${db}"
+    [ -n "${consapp}" ] && {
+        _mgd_rewrite_op "${tree}/${consapp}" pg-r2dbc-url     "r2dbc:postgresql://${ep}/${db}"
+        _mgd_rewrite_op "${tree}/${consapp}" pg-liquibase-url "jdbc:postgresql://${ep}/${db}"
+    }
     rm -f  "${tree}/${dbapp}"
     rm -rf "${tree}/${dbman}"
 }
@@ -3371,11 +3407,18 @@ _mgd_pg() {  # tree endpoint dbname consumer_manifest db_app db_manifest
 # the single dataSourceName postgres:// URL (user:password@HOST:PORT/casdoor?sslmode=;
 # the credentials are __TOKEN__ placeholders the initContainer renders), drop the bundled
 # pg.yaml manifest + its kustomization line. Managed PG enforces TLS -> require.
+# ALSO rewrites the pg-datasource op in the baked apps/05-casdoor.yaml — the
+# git-served manifests/casdoor/kustomization.yaml copies that idp-trust-carrier
+# annotation onto casdoor-app-conf's app.conf.template at the SAME delimiter='"'
+# single-field slot the origin replacement uses (dataSourceName is the FIRST
+# quoted string in the template, so index 1), the way #1070 did for `origin`.
 _mgd_pg_casdoor() {  # tree endpoint(host[:port])
-    local tree="$1" ep="$2" h p
+    local tree="$1" ep="$2" h p ds
     h="${ep%%:*}"; p="5432"; case "${ep}" in *:*) p="${ep##*:}";; esac
     local cm="${tree}/manifests/casdoor/app-conf-configmap.yaml"
     [ -f "${cm}" ] && sed -i -E "/dataSourceName/ { s#@[^@:/]+:[0-9]+/#@${h}:${p}/#; s#sslmode=[a-z-]+#sslmode=require#; }" "${cm}"
+    ds="postgres://__CASDOOR_DB_USER__:__CASDOOR_DB_PASSWORD__@${h}:${p}/casdoor?sslmode=require"
+    _mgd_rewrite_op "${tree}/apps/05-casdoor.yaml" pg-datasource "${ds}"
     rm -f "${tree}/manifests/casdoor/pg.yaml"
     _opt_drop_kustomize_line "${tree}/manifests/casdoor/kustomization.yaml" pg.yaml
 }
@@ -3385,10 +3428,18 @@ _mgd_pg_casdoor() {  # tree endpoint(host[:port])
 _mgd_velero() {  # tree endpoint(aws|url)
     local tree="$1" ep="$2"
     local bsl="${tree}/manifests/velero/backupstoragelocation.yaml"
-    [ -f "${bsl}" ] || return 0
     local bucket="${MANAGED_VELERO_BUCKET:-hugmesh-backups}"
     local region="${MANAGED_VELERO_REGION:-us-east-1}"
     local s3url="${ep}"; [ "${ep}" = "aws" ] && s3url=""
+    # ALSO the git-served reach (#1070 follow-up): velero-config's OWN baked
+    # Application carries velero-bucket/velero-region/velero-s3-url carrier ops.
+    # An empty s3url (endpoint=aws) is written as an empty string -- kustomize
+    # replacements cannot DELETE the key the way the baked-copy sed below drops
+    # the line, and an empty string is falsy to the aws plugin, same as absent.
+    _mgd_rewrite_op "${tree}/apps/56-velero-config.yaml" velero-bucket   "${bucket}"
+    _mgd_rewrite_op "${tree}/apps/56-velero-config.yaml" velero-region   "${region}"
+    _mgd_rewrite_op "${tree}/apps/56-velero-config.yaml" velero-s3-url   "${s3url}"
+    [ -f "${bsl}" ] || return 0
     awk -v bucket="${bucket}" -v region="${region}" -v s3url="${s3url}" '
         BEGIN{doc=0}
         /^---/ { doc++ }
@@ -3469,14 +3520,17 @@ gate_backing_services() {
         ep="$(_mgd_endpoint "${id}")"
         info "MANAGED_SERVICES: '${id}' -> '${ep}' — pruning in-mesh workload + repointing consumers"
         case "${id}" in
-            postgres-admin-bff) _mgd_pg "${tree}" "${ep}" adminbff manifests/admin-bff-api/deployment.yaml apps/30-admin-bff-db.yaml manifests/admin-bff-db ;;
-            postgres-user-bff)  _mgd_pg "${tree}" "${ep}" userbff  manifests/user-bff-api/deployment.yaml  apps/34-user-bff-db.yaml  manifests/user-bff-db ;;
-            postgres-mod-bff)   _mgd_pg "${tree}" "${ep}" modbff   manifests/mod-bff-api/deployment.yaml   apps/32-mod-bff-db.yaml   manifests/mod-bff-db ;;
-            postgres-forum-bff) _mgd_pg "${tree}" "${ep}" forumbff manifests/forum-bff-api/deployment.yaml apps/38-forum-bff-db.yaml manifests/forum-bff-db ;;
-            postgres-wiki-bff)  _mgd_pg "${tree}" "${ep}" wikibff  manifests/wiki-bff-api/deployment.yaml  apps/34a-wiki-bff-db.yaml manifests/wiki-bff-db ;;
+            postgres-admin-bff) _mgd_pg "${tree}" "${ep}" adminbff manifests/admin-bff-api/deployment.yaml apps/30-admin-bff-db.yaml manifests/admin-bff-db apps/31-admin-bff-api.yaml ;;
+            postgres-user-bff)  _mgd_pg "${tree}" "${ep}" userbff  manifests/user-bff-api/deployment.yaml  apps/34-user-bff-db.yaml  manifests/user-bff-db  apps/37-user-bff-api.yaml ;;
+            postgres-mod-bff)   _mgd_pg "${tree}" "${ep}" modbff   manifests/mod-bff-api/deployment.yaml   apps/32-mod-bff-db.yaml   manifests/mod-bff-db   apps/33-mod-bff-api.yaml ;;
+            postgres-forum-bff) _mgd_pg "${tree}" "${ep}" forumbff manifests/forum-bff-api/deployment.yaml apps/38-forum-bff-db.yaml manifests/forum-bff-db apps/39-forum-bff-api.yaml ;;
+            postgres-wiki-bff)  _mgd_pg "${tree}" "${ep}" wikibff  manifests/wiki-bff-api/deployment.yaml  apps/34a-wiki-bff-db.yaml manifests/wiki-bff-db apps/34b-wiki-bff-api.yaml ;;
             postgres-casdoor)   _mgd_pg_casdoor "${tree}" "${ep}" ;;
             kafka)
                 _mgd_rewrite_env "${tree}/manifests/admin-bff-api/deployment.yaml" SPRING_KAFKA_BOOTSTRAP_SERVERS "${ep}"
+                # ALSO the git-served reach (#1070 follow-up): admin-bff-api's OWN
+                # baked Application carries a kafka-bootstrap carrier op.
+                _mgd_rewrite_op "${tree}/apps/31-admin-bff-api.yaml" kafka-bootstrap "${ep}"
                 rm -f "${apps}/35-analytics-kafka.yaml"; rm -rf "${tree}/manifests/analytics/kafka"
                 ;;
             clickhouse)
@@ -3485,6 +3539,14 @@ gate_backing_services() {
                 hostport="${ep#*://}"
                 [ -f "${tree}/manifests/observability/deployment.yaml" ] && \
                     sed -i -E "s#(clickhouse://[^@]+@)[^/]+#\\1${hostport}#" "${tree}/manifests/observability/deployment.yaml"
+                # ALSO the git-served reach (#1070 follow-up): admin-bff-api's OWN
+                # baked Application carries a clickhouse-url carrier op, and
+                # observability's OWN baked Application carries the FULL ch.dsn
+                # line (uptrace-config's uptrace.yml blob is not a plain env var,
+                # so the carrier holds the whole line, not just the hostport).
+                _mgd_rewrite_op "${tree}/apps/31-admin-bff-api.yaml" clickhouse-url "${churl}"
+                _mgd_rewrite_op "${tree}/apps/36-observability.yaml" clickhouse-dsn-line \
+                    "  dsn: \"clickhouse://snap:\${CLICKHOUSE_PASSWORD}@${hostport}/uptrace?sslmode=disable\""
                 rm -f "${apps}/35-analytics-clickhouse.yaml"; rm -rf "${tree}/manifests/analytics/clickhouse"
                 ;;
             velero-objectstore) _mgd_velero "${tree}" "${ep}" ;;

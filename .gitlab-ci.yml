@@ -3984,6 +3984,7 @@ orphan-guards-verify:
         tests/scripts/test-edge-ai-cuda-host-compiler.sh
         tests/scripts/test-edge-ai-ollama-pin.sh
         tests/scripts/test-eso-remoteref-brand.sh
+        tests/managed-services/test-managed-services-git-served.sh
         tests/scripts/test-first-run-lib.sh
         tests/scripts/test-headscale-embedded-derp.sh
         tests/scripts/test-headscale-oidc-secret-staging.sh

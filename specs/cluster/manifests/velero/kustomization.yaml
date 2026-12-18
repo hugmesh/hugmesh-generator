@@ -29,3 +29,39 @@ resources:
   # after the velero-repo-credentials Secret has materialized, then unpause per
   # docs/CLOUD-BACKUPS.md "Recurring schedules".
   # - schedule-template.yaml
+
+# ── MANAGED OBJECT STORE (gate_backing_services()/_mgd_velero, issue #530's bug
+# class / PR #1070's "most serious finding") ─────────────────────────────────
+# ArgoCD serves this directory from GIT, never the device's baked tree, so the
+# builder's sed on the baked manifests/velero/backupstoragelocation.yaml never
+# reached what Velero actually reads. Carried the same way the idp-trust
+# carriers move the IdP issuer/JWKS (issue #530): a local-config ConfigMap
+# whose annotations apps/56-velero-config.yaml sets with one-line ops, copied
+# onto the `default` BSL's bucket/region/s3Url by `replacements` below. At the
+# self-hosted defaults the render is unchanged. s3Url is left AS-IS for a real
+# AWS endpoint (the builder sets velero-s3-url to "" there; an empty string is
+# falsy to the aws plugin, same as the key being absent) rather than removed,
+# since kustomize replacements cannot delete a key -- documented judgment call,
+# see the fix's PR body.
+configMapGenerator:
+  - name: backing-trust
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/velero-bucket: "hugmesh-backups"
+        platform.hugmesh.net/velero-region: "hugmesh"
+        platform.hugmesh.net/velero-s3-url: "http://minio.hugmesh-backend.svc.cluster.local:9000"
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: backing-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/velero-bucket]" }
+    targets:
+      - select: { group: velero.io, kind: BackupStorageLocation, name: default }
+        fieldPaths: [spec.objectStorage.bucket]
+  - source: { version: v1, kind: ConfigMap, name: backing-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/velero-region]" }
+    targets:
+      - select: { group: velero.io, kind: BackupStorageLocation, name: default }
+        fieldPaths: [spec.config.region]
+  - source: { version: v1, kind: ConfigMap, name: backing-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/velero-s3-url]" }
+    targets:
+      - select: { group: velero.io, kind: BackupStorageLocation, name: default }
+        fieldPaths: [spec.config.s3Url]

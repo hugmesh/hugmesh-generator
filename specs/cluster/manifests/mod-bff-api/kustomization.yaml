@@ -39,6 +39,12 @@ configMapGenerator:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
         platform.hugmesh.net/idp-jwks: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
+        # MANAGED POSTGRES (gate_backing_services() / _mgd_pg, PR #1070's own
+        # "most serious finding" — it rewrote the baked manifests/ copy, which
+        # ArgoCD never serves). Same value-surface mechanism as idp-issuer/idp-jwks
+        # above: the carrier here, the op below in apps/33-mod-bff-api.yaml.
+        platform.hugmesh.net/pg-r2dbc-url: "r2dbc:postgresql://mod-bff-db.hugmesh-backend.svc.cluster.local:5432/modbff"
+        platform.hugmesh.net/pg-liquibase-url: "jdbc:postgresql://mod-bff-db.hugmesh-backend.svc.cluster.local:5432/modbff"
 replacements:
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
@@ -50,3 +56,13 @@ replacements:
       - select: { group: apps, kind: Deployment, name: hugmesh-mod-bff-api }
         fieldPaths:
           - spec.template.spec.containers.[name=hugmesh-mod-bff-api].env.[name=CASDOOR_JWKS_URI].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/pg-r2dbc-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-mod-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-mod-bff-api].env.[name=SPRING_R2DBC_URL].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/pg-liquibase-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-mod-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-mod-bff-api].env.[name=SPRING_LIQUIBASE_URL].value

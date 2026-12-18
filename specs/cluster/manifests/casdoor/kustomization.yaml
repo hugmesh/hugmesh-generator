@@ -38,6 +38,14 @@ configMapGenerator:
       annotations:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
+        # MANAGED POSTGRES for Casdoor itself (gate_backing_services() /
+        # _mgd_pg_casdoor, PR #1070's own "most serious finding" — it rewrote the
+        # baked manifests/ copy, which ArgoCD never serves). Default value is the
+        # FULL dataSourceName string byte-for-byte (credentials stay the
+        # __TOKEN__ placeholders the render-app-conf initContainer fills in; only
+        # the host:port and sslmode move for a managed id=endpoint). apps/05-casdoor.yaml
+        # sets this annotation with a one-line op, same as idp-issuer above.
+        platform.hugmesh.net/pg-datasource: "postgres://__CASDOOR_DB_USER__:__CASDOOR_DB_PASSWORD__@casdoor-pg:5432/casdoor?sslmode=disable"
 replacements:
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
@@ -45,3 +53,9 @@ replacements:
         fieldPaths:
           - data.[app.conf.template]
         options: { delimiter: '"', index: 7 }
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/pg-datasource]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: casdoor-app-conf }
+        fieldPaths:
+          - data.[app.conf.template]
+        options: { delimiter: '"', index: 1 }

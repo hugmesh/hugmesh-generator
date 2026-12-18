@@ -1126,6 +1126,7 @@ jobs:
             tests/stack/test-gateway-mfa-env.sh
             tests/stack/test-mdm-manifests-render.sh
             tests/scripts/test-eso-remoteref-brand.sh
+            tests/managed-services/test-managed-services-git-served.sh
             tests/scripts/test-kind-tor.sh
             tests/scripts/test-tor-onion-ingress.sh
             tests/scripts/test-optional-netpol-autosync.sh
