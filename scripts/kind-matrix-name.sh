@@ -27,7 +27,7 @@ fi
 case "${cmd}" in
   status) K get configmap matrix-server-name -o jsonpath='name={.data.name}{"\n"}' 2>/dev/null || echo "built-in: hugmesh.net"; exit 0 ;;
   set)
-    printf '%s' "${name}" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || fail "name '${name}' is not a lower-case DNS name" 2
+    printf '%s' "${name}" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' >/dev/null || fail "name '${name}' is not a lower-case DNS name" 2
     [ "${wipe}" = "--wipe" ] || fail "renaming wipes the homeserver data; add --wipe to confirm" 2
     K create configmap matrix-server-name --from-literal="name=${name}" --from-literal="well-known-server=${name}:443" \
       --dry-run=client -o yaml | K apply -f - >/dev/null || fail "ConfigMap"

@@ -23,7 +23,7 @@ cmd="${1:-status}"
 case "${cmd}" in
   up)
     [ -n "${HS_HOST}" ] || fail "set HS_HOST (for example hs.<your-domain>)" 2
-    printf '%s' "${HS_HOST}" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || fail "HS_HOST '${HS_HOST}' is not a lower-case DNS name" 2
+    printf '%s' "${HS_HOST}" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' >/dev/null || fail "HS_HOST '${HS_HOST}' is not a lower-case DNS name" 2
     DOM="$(domain_of "${HS_HOST}")"
     docker image inspect hugmesh-headscale:local >/dev/null 2>&1 || {
       docker build --network host -t hugmesh-headscale:local "${ROOT}/tests/stack/headscale" >/dev/null || fail "image build"; }

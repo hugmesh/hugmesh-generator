@@ -118,9 +118,9 @@ assert_maven_wired() { # <ctx> <repo>
   local df="${ctx}/Dockerfile"
   # Comment lines are ignored: a header that merely MENTIONS the patcher's file name
   # (hugmesh-actions' does) must not be read as the Dockerfile threading it.
-  if grep -v '^[[:space:]]*#' "${df}" | grep -q 'hugmesh-local-settings.xml'; then
+  if grep -v '^[[:space:]]*#' "${df}" | grep 'hugmesh-local-settings.xml' >/dev/null; then
     settings="${ctx}/hugmesh-local-settings.xml"      # patcher-injected (gateway)
-  elif grep -v '^[[:space:]]*#' "${df}" | grep -qE -- '-s[[:space:]]+settings\.xml|settings=settings\.xml'; then
+  elif grep -v '^[[:space:]]*#' "${df}" | grep -E -- '-s[[:space:]]+settings\.xml|settings=settings\.xml' >/dev/null; then
     settings="${ctx}/settings.xml"                    # committed (BFF siblings)
   else
     echo "${repo}: Dockerfile threads NO maven settings file, so the private" >&2

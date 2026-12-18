@@ -32,7 +32,7 @@ fi
 case "${cmd}" in
   on)
     name="${2:-general}"
-    printf '%s' "${name}" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,39}$' \
+    printf '%s' "${name}" | grep -E '^[a-z0-9][a-z0-9._-]{0,39}$' >/dev/null \
       || fail "room name '${name}' must be lower-case letters, digits, . _ - (max 40)" 2
     K create configmap matrix-default-room --from-literal="name=${name}" \
       --from-literal="auto-join=[\"#${name}:${SERVER}\"]" --from-literal="topic=${TOPIC:-}" --dry-run=client -o yaml | K apply -f - >/dev/null \
