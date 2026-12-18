@@ -17,7 +17,7 @@
 # admin-ui remote — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 7 functions = 217 cells.
+# 64 personas x 7 functions = 448 cells.
 # 7 of 7 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -126,6 +126,34 @@ Feature: admin-ui remote — every persona against every function
       | e2e-forum                    | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-forum-2                  | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-forum-2                  | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-forum-2                  | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-forum-2                  | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-forum-2                  | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-forum-2                  | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-forum-mod                | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-forum-mod                | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-forum-mod                | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-forum-mod                | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-forum-mod                | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-forum-mod                | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-forum-mod                | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-games-services-admin     | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-games-services-runner    | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-gamesadmin               | admin.console                | admitted | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | admin.allowlist              | admitted | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -147,6 +175,27 @@ Feature: admin-ui remote — every persona against every function
       | e2e-mastodon                 | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mastodon-2               | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mastodon-3               | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -161,6 +210,20 @@ Feature: admin-ui remote — every persona against every function
       | e2e-mastodon-external-client | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-matrix                   | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -168,6 +231,20 @@ Feature: admin-ui remote — every persona against every function
       | e2e-matrix                   | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-matrix-2                 | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-matrix-admin             | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-matrix-domainlocked      | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -189,6 +266,20 @@ Feature: admin-ui remote — every persona against every function
       | e2e-matrix-groupchat         | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-matrix-mod               | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-mod                      | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -196,6 +287,34 @@ Feature: admin-ui remote — every persona against every function
       | e2e-mod                      | admin.moderation-console     | admitted | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-mod-2                    | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-mod-2                    | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-mod-2                    | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-mod-2                    | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-mod-2                    | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-mod-2                    | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-owncast                  | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-owncast                  | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-owncast                  | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-owncast                  | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-owncast                  | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-owncast                  | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-owncast                  | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-owncast-admin            | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-pending                  | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -210,6 +329,104 @@ Feature: admin-ui remote — every persona against every function
       | e2e-superadmin               | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tenant2-user             | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tube                     | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tube                     | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tube                     | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tube                     | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tube                     | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tube                     | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tube                     | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tube-2                   | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tube-2                   | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tube-2                   | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tube-2                   | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tube-2                   | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tube-2                   | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tube-2                   | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tube-admin               | admin.console                | admitted | /admin/**                      | extra-personas-sh              |
+      | e2e-tube-admin               | admin.allowlist              | admitted | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tube-admin               | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tube-admin               | admin.api-docs               | admitted | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tube-admin               | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-tube-admin               | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tube-admin               | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-user                     | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -217,6 +434,20 @@ Feature: admin-ui remote — every persona against every function
       | e2e-user                     | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-user-2                   | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-user-2                   | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-user-2                   | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-user-2                   | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-user-2                   | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-user-2                   | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | eve@gmail.com                | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
       | eve@gmail.com                | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
       | eve@gmail.com                | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |

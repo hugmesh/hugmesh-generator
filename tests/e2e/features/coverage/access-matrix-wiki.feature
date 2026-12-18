@@ -17,7 +17,7 @@
 # Wiki — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 5 functions = 155 cells.
+# 64 personas x 5 functions = 320 cells.
 # 3 of 5 function probe paths are DERIVED from a committed artefact;
 # 2 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -102,6 +102,26 @@ Feature: Wiki — every persona against every function
       | e2e-forum                    | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-forum-2                  | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-forum-2                  | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-forum-2                  | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-forum-2                  | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-forum-mod                | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-forum-mod                | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-forum-mod                | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-forum-mod                | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-forum-mod                | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-games-services-admin     | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-games-services-admin     | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-games-services-admin     | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-games-services-runner    | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-games-services-runner    | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-games-services-runner    | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-gamesadmin               | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
@@ -117,6 +137,21 @@ Feature: Wiki — every persona against every function
       | e2e-mastodon                 | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mastodon-2               | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-2               | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-mastodon-3               | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mastodon-3               | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-3               | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mastodon-admin           | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-admin           | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
@@ -127,11 +162,31 @@ Feature: Wiki — every persona against every function
       | e2e-mastodon-external-client | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mastodon-mod             | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-mod             | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-matrix                   | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-matrix-2                 | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-matrix-2                 | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-matrix-admin             | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-matrix-admin             | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-matrix-admin             | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-matrix-domainlocked      | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
@@ -147,11 +202,41 @@ Feature: Wiki — every persona against every function
       | e2e-matrix-groupchat         | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-matrix-mod               | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-matrix-mod               | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-matrix-superadmin        | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-mod                      | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-mod-2                    | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mod-2                    | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-mod-2                    | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-mod-2                    | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-owncast                  | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-owncast                  | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast                  | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast                  | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-owncast                  | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-owncast-admin            | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-owncast-admin            | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-owncast-admin            | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-owncast-superadmin       | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-pending                  | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
@@ -162,11 +247,91 @@ Feature: Wiki — every persona against every function
       | e2e-superadmin               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-admin            | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-admin            | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-forum            | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-forum            | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-matrix           | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-mod              | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mod              | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast          | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tenant2-user             | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tenant2-user             | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-user             | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tube                     | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tube                     | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube                     | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube                     | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tube                     | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tube-2                   | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tube-2                   | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-2                   | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-2                   | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tube-2                   | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tube-admin               | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tube-admin               | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-admin               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-admin               | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tube-admin               | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tube-superadmin          | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tube-superadmin          | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-tube-ungranted           | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-tube-ungranted           | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-user                     | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-user-2                   | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-user-2                   | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-user-2                   | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-user-2                   | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | wiki.read            | admitted | /wiki/**                | extra-personas-sh              |
+      | e2e-wiki-mod                 | wiki.edit            | admitted | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | wiki.history         | admitted | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-wiki-mod                 | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | eve@gmail.com                | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
       | eve@gmail.com                | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
       | eve@gmail.com                | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |

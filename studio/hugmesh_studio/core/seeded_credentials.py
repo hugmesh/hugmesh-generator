@@ -119,6 +119,9 @@ ROLE_APPS = {
     "ROLE_MOD": "Moderation",
     "ROLE_SUPERADMIN": "Superadmin",
     "ROLE_FLEET_ADMIN": "Fleet",
+    "ROLE_TUBE": "Tube",
+    "ROLE_OWNCAST": "Owncast",
+    "ROLE_GAMES_SERVICES": "Games services",
 }
 
 

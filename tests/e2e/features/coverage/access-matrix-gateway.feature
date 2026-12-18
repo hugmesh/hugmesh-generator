@@ -17,7 +17,7 @@
 # fe/be/pki gateway route-access — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 6 functions = 186 cells.
+# 64 personas x 6 functions = 384 cells.
 # 6 of 6 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -114,6 +114,30 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-forum                    | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-forum-2                  | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-forum-2                  | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-forum-2                  | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-forum-2                  | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-forum-2                  | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-forum-mod                | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-games-services-admin     | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-games-services-runner    | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-gamesadmin               | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | gateway.session                 | admitted | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
@@ -132,6 +156,24 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-mastodon                 | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mastodon-2               | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mastodon-2               | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mastodon-2               | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mastodon-2               | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mastodon-2               | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mastodon-3               | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mastodon-admin           | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | gateway.session                 | admitted | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
@@ -144,12 +186,36 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-mastodon-external-client | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mastodon-mod             | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mastodon-mod             | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mastodon-mod             | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mastodon-mod             | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mastodon-mod             | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-matrix                   | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | gateway.session                 | admitted | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-matrix-2                 | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-matrix-2                 | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-matrix-2                 | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-matrix-2                 | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-matrix-2                 | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-matrix-admin             | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-matrix-domainlocked      | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | gateway.session                 | admitted | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
@@ -168,12 +234,48 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-matrix-groupchat         | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-matrix-mod               | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-matrix-mod               | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-matrix-mod               | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-matrix-mod               | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-matrix-mod               | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-matrix-superadmin        | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-mod                      | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.session                 | refused  | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.federation-manifest     | refused  | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-mod-2                    | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-mod-2                    | gateway.session                 | refused  | /bff/me/**                   | extra-personas-sh              |
+      | e2e-mod-2                    | gateway.federation-manifest     | refused  | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-mod-2                    | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-mod-2                    | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-owncast                  | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-owncast                  | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-owncast                  | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-owncast                  | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-owncast                  | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-owncast                  | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-owncast-admin            | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-owncast-superadmin       | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-pending                  | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | gateway.session                 | refused  | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
@@ -186,12 +288,108 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-superadmin               | gateway.federation-manifest     | refused  | /api/federation/manifest     | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-admin            | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-admin            | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-admin            | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-admin            | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-admin            | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-forum            | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-matrix           | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.session                 | refused  | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.federation-manifest     | refused  | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-mod              | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-owncast          | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.session                 | refused  | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.federation-manifest     | refused  | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tenant2-user             | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tube                     | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tube                     | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tube                     | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tube                     | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tube                     | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tube                     | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tube-2                   | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tube-admin               | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tube-superadmin          | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-tube-ungranted           | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-user                     | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | gateway.session                 | admitted | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | gateway.federation-manifest     | admitted | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-user-2                   | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-user-2                   | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-user-2                   | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-user-2                   | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-user-2                   | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-wiki-mod                 | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | eve@gmail.com                | gateway.front-door              | admitted | /                            | extra-personas-sh              |
       | eve@gmail.com                | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
       | eve@gmail.com                | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |

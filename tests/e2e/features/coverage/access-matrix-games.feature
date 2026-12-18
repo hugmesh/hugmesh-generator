@@ -17,7 +17,7 @@
 # Games platform — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 8 functions = 248 cells.
+# 64 personas x 8 functions = 512 cells.
 # 8 of 8 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -138,6 +138,38 @@ Feature: Games platform — every persona against every function
       | e2e-forum                    | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-forum-2                  | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-forum-2                  | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-forum-2                  | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-forum-2                  | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-forum-2                  | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-forum-2                  | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-forum-2                  | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-forum-mod                | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-forum-mod                | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-forum-mod                | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-forum-mod                | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-forum-mod                | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-forum-mod                | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-forum-mod                | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-forum-mod                | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-games-services-admin     | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-games-services-admin     | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-games-services-admin     | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-games-services-admin     | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-games-services-admin     | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-games-services-admin     | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-games-services-runner    | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-games-services-runner    | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-games-services-runner    | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-games-services-runner    | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-games-services-runner    | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-games-services-runner    | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-gamesadmin               | games.list               | admitted | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | games.launch             | admitted | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | games.member-api         | admitted | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -162,6 +194,30 @@ Feature: Games platform — every persona against every function
       | e2e-mastodon                 | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-2               | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-2               | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-2               | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-mastodon-2               | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mastodon-2               | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-mastodon-3               | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-3               | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-3               | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-3               | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-mastodon-3               | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mastodon-3               | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mastodon-admin           | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -178,6 +234,22 @@ Feature: Games platform — every persona against every function
       | e2e-mastodon-external-client | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mastodon-mod             | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-matrix                   | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -186,6 +258,22 @@ Feature: Games platform — every persona against every function
       | e2e-matrix                   | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-2                 | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-2                 | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-matrix-2                 | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-matrix-2                 | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-matrix-2                 | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-matrix-admin             | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-matrix-admin             | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-matrix-admin             | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-matrix-admin             | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-matrix-admin             | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-matrix-admin             | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-matrix-domainlocked      | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -210,6 +298,22 @@ Feature: Games platform — every persona against every function
       | e2e-matrix-groupchat         | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-mod               | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-mod               | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-matrix-mod               | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-matrix-mod               | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-matrix-mod               | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-matrix-superadmin        | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-mod                      | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -218,6 +322,38 @@ Feature: Games platform — every persona against every function
       | e2e-mod                      | games.server-fleet       | admitted | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mod-2                    | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-mod-2                    | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mod-2                    | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-mod-2                    | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-mod-2                    | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-mod-2                    | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-mod-2                    | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-owncast                  | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-owncast                  | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-owncast                  | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast                  | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-owncast                  | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast                  | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-owncast                  | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-owncast                  | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-owncast-admin            | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-owncast-admin            | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-owncast-admin            | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-owncast-admin            | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-owncast-admin            | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-owncast-admin            | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-owncast-superadmin       | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-pending                  | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -234,6 +370,118 @@ Feature: Games platform — every persona against every function
       | e2e-superadmin               | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-admin            | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-forum            | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-matrix           | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-mod              | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-owncast          | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tenant2-user             | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-user             | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tenant2-user             | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-user             | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tenant2-user             | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tenant2-user             | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tube                     | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube                     | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube                     | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube                     | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tube                     | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube                     | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tube                     | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tube                     | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tube-2                   | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-2                   | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-2                   | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-2                   | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tube-2                   | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-2                   | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tube-2                   | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tube-2                   | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tube-admin               | games.list               | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tube-admin               | games.launch             | admitted | /games/**                | extra-personas-sh              |
+      | e2e-tube-admin               | games.member-api         | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-admin               | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tube-admin               | games.instance-lifecycle | admitted | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-admin               | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-tube-admin               | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tube-admin               | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tube-superadmin          | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-tube-ungranted           | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-user                     | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -242,6 +490,22 @@ Feature: Games platform — every persona against every function
       | e2e-user                     | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-user-2                   | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-user-2                   | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-user-2                   | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-user-2                   | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-user-2                   | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-user-2                   | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-user-2                   | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-wiki-mod                 | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | eve@gmail.com                | games.list               | refused  | /games/**                | extra-personas-sh              |
       | eve@gmail.com                | games.launch             | refused  | /games/**                | extra-personas-sh              |
       | eve@gmail.com                | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |

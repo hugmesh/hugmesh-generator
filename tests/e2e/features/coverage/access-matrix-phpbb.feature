@@ -17,7 +17,7 @@
 # Forum (phpBB) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 6 functions = 186 cells.
+# 64 personas x 6 functions = 384 cells.
 # 6 of 6 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -114,6 +114,30 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-forum                    | phpbb.reply      | admitted | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | phpbb.open-ui    | admitted | /social/forum/**         | extra-personas-sh              |
+      | e2e-forum-2                  | phpbb.read-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-2                  | phpbb.post-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-2                  | phpbb.reply      | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-2                  | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-forum-2                  | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.open-ui    | admitted | /social/forum/**         | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.read-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.post-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.reply      | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-forum-mod                | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-games-services-admin     | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-games-services-runner    | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-gamesadmin               | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
@@ -132,6 +156,24 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-mastodon                 | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mastodon-2               | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-2               | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mastodon-2               | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mastodon-3               | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
@@ -144,12 +186,36 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-mastodon-external-client | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mastodon-mod             | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-mod             | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-matrix                   | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-matrix-2                 | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-2                 | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-matrix-2                 | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-matrix-admin             | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-matrix-domainlocked      | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
@@ -168,12 +234,48 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-matrix-groupchat         | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-matrix-mod               | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-mod               | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-matrix-mod               | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-mod                      | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-mod-2                    | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mod-2                    | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mod-2                    | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-mod-2                    | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-mod-2                    | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-owncast                  | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-owncast-admin            | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-pending                  | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
@@ -186,12 +288,108 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-superadmin               | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-admin            | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-admin            | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.open-ui    | admitted | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.read-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.post-topic | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.reply      | admitted | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tenant2-user             | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tube                     | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tube                     | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube                     | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube                     | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube                     | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tube                     | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tube-2                   | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tube-admin               | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-user                     | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-user-2                   | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-user-2                   | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-user-2                   | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-user-2                   | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-user-2                   | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | eve@gmail.com                | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
       | eve@gmail.com                | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
       | eve@gmail.com                | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |

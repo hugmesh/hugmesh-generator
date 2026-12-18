@@ -141,12 +141,12 @@ export function renderFunctionCatalogue(): string {
 # to tell a measurement from a judgement call.
 #
 # WHY THE 'unreachable' LIST IS AN ASSERTION AND NOT A COMMENT. ${unreachable.length} of the
-# ${FUNCTIONS.length} catalogued functions can be reached by NO seeded persona at all. Most of
-# those are a real gap rather than a bug in this file: no seeding lane grants
-# ROLE_WIKI, ROLE_OWNCAST, ROLE_TUBE, ROLE_FORUM_MOD or the ROLE_GAMES_SERVICES_*
-# pair, so three whole services and two consoles are gated behind roles that
-# nothing creates. Pinning the list means CLOSING one of those gaps (seeding the
-# role) turns this scenario red and forces the list to shrink deliberately —
+# ${FUNCTIONS.length} catalogued functions can be reached by NO seeded persona at all. Some of
+# those are gated on a DERIVED role (ROLE_FORUM_MOD, ROLE_GAMES_SERVICES_RUNNER): a
+# seeded persona holds the inputs (e2e-forum-mod, e2e-games-services-runner) and a
+# reconcile Job computes the role, which this static matrix does not model, so no
+# persona is ever granted it directly. Pinning the list means CLOSING a gap (seeding
+# the role) turns this scenario red and forces the list to shrink deliberately —
 # and means a new service arriving unreachable cannot slip in unnoticed.
 @layer:gateway @coverage-matrix
 Feature: The function catalogue the coverage matrix is computed from
