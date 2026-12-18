@@ -1,0 +1,51 @@
+# kind-only: admit the ONLY ingress controller kind runs (ingress-nginx-internal) to the
+# tiers the public facade normally fronts. Prod's tier-ingress policies name the PUBLIC
+# `ingress-nginx` namespace for hugmesh-frontend / hugmesh-backend / hugmesh-games and
+# deliberately leave the internal (LAN/VPN) one out; kind has no public controller, so
+# with the policy profile on (KIND_ADDONS=all) every door request timed out upstream.
+# NetworkPolicies only add allows, so this never narrows anything. Applied by
+# bootstrap-kind.sh, NOT by Argo, and it is not in any prod path.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kind-edge-ingress, namespace: hugmesh-frontend }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx-internal } }
+        # ingress-nginx-internal is hostNetwork: kindnet's policy engine sees its packets
+        # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
+        # from a pod, so the namespaceSelector alone matches nothing.
+        - ipBlock: { cidr: 10.244.0.1/32 }
+        - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kind-edge-ingress, namespace: hugmesh-backend }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx-internal } }
+        # ingress-nginx-internal is hostNetwork: kindnet's policy engine sees its packets
+        # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
+        # from a pod, so the namespaceSelector alone matches nothing.
+        - ipBlock: { cidr: 10.244.0.1/32 }
+        - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kind-edge-ingress, namespace: hugmesh-games }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx-internal } }
+        # ingress-nginx-internal is hostNetwork: kindnet's policy engine sees its packets
+        # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
+        # from a pod, so the namespaceSelector alone matches nothing.
+        - ipBlock: { cidr: 10.244.0.1/32 }
+        - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }

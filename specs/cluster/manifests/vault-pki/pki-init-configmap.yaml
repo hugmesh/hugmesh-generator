@@ -165,6 +165,7 @@ data:
                  hugmesh-superadmin-gateway:hugmesh-superadmin-gateway.hugmesh-pki \
                  hugmesh-be-gateway:hugmesh-be-gateway.hugmesh-backend \
                  hugmesh-fe-gateway:hugmesh-fe-gateway.hugmesh-frontend \
+                 hugmesh-remote-fragment:hugmesh-remote-fragment.hugmesh-frontend \
                  hugmesh-api:hugmesh-api.hugmesh-backend \
                  hugmesh-admin-bff-api:hugmesh-admin-bff-api.hugmesh-backend \
                  hugmesh-mod-bff-api:hugmesh-mod-bff-api.hugmesh-backend \

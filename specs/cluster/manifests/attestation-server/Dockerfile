@@ -51,7 +51,11 @@ ARG AUDITOR_PACKAGE=systems.hugmesh.auditor
 ARG AUDITOR_SIGNER_DIGEST=SET-FROM-FORK-RELEASE-CERT
 
 RUN git clone --recurse-submodules https://github.com/GrapheneOS/AttestationServer.git . \
-    && git checkout ${ATTESTATION_COMMIT}
+    && git checkout ${ATTESTATION_COMMIT} \
+    && git submodule update --init --recursive
+# ^ the clone's --recurse-submodules populated the submodules of upstream HEAD; checking out an
+# older pinned commit does not move them, so without this update the prebuilt native .so is absent
+# (libs/sqlite4java-prebuilt empty) and the image ships without it.
 # --recurse-submodules is REQUIRED: libs/sqlite4java-prebuilt (native .so dependency) is a git
 # submodule (GrapheneOS/sqlite4java-prebuilt.git), not a Maven-Central artifact.
 
@@ -111,6 +115,12 @@ RUN sed -i \
 # treat a green build alone as proof the pin is correct.
 
 RUN ./gradlew build --no-daemon
+# The native sqlite4java .so must sit beside the jars AND be findable at runtime. copyJavaDeps is
+# supposed to copy it (runtimeOnly(files(...))) but an image built without the submodule checked out
+# silently shipped no .so: the pod then crash-looped "no sqlite4java-linux-amd64-1.0.392 in
+# java.library.path". Copy it explicitly and FAIL THE BUILD if it is absent.
+RUN cp libs/sqlite4java-prebuilt/libsqlite4java-linux-amd64-*.so build/libs/ \
+    && ls build/libs/libsqlite4java-linux-amd64-*.so
 # CI-verified command (.github/workflows/build.yml): JDK 25 (Temurin), Gradle wrapper 9.6.1.
 #
 # IMPORTANT: this produces a THIN jar (manifest Class-Path attribute referencing sibling dependency
@@ -142,7 +152,8 @@ WORKDIR /data
 EXPOSE 8080
 
 # Standalone Java app with its own embedded HTTP server — run the jar directly, no app-server needed.
-ENTRYPOINT ["java", "-jar", "/app/attestation-server.jar"]
+# -Dsqlite4java.library.path: the .so lives in /app, which is not on java.library.path.
+ENTRYPOINT ["java", "-Dsqlite4java.library.path=/app", "-jar", "/app/attestation-server.jar"]
 
 # SMTP alert credentials are NOT read from env vars by this app — see the attestation-server-smtp
 # ExternalSecret + smtp-config-seeder sidecar comments in attestation-server.yaml for how they are

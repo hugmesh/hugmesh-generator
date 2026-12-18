@@ -146,6 +146,14 @@ services:
       # (an app attribute: HUG_ATTR_TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX; a QUOTED empty default
       # keeps the empty string the note above requires)
       TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: "${HUG_ATTR_TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX:-}"
+      # Default room for everyone (app attributes tuwunel.default_room / default_room_name). tuwunel
+      # ignores these two. They carry the declaration through this lane so Studio, the BFF contract
+      # and the cluster lane's room job (manifests/tuwunel/default-room-job.yaml) agree on one value;
+      # this lane does not create the room itself yet.
+      HUGMESH_MATRIX_DEFAULT_ROOM: "${HUG_ATTR_TUWUNEL_DEFAULT_ROOM:-false}"
+      HUGMESH_MATRIX_DEFAULT_ROOM_NAME: "${HUG_ATTR_TUWUNEL_DEFAULT_ROOM_NAME:-general}"
+      HUGMESH_MATRIX_SERVER_NAME: "${HUG_ATTR_TUWUNEL_SERVER_NAME:-}"
+      HUGMESH_MATRIX_DEFAULT_ROOM_TOPIC: "${HUG_ATTR_TUWUNEL_DEFAULT_ROOM_TOPIC:-Everyone on this mesh. Say hello.}"
       # ── SSO for a person's OWN Matrix client (Element, FluffyChat, ...) ─────
       # tuwunel 1.7 speaks OIDC (`m.login.sso`): the native app opens the browser at
       # /_matrix/client/v3/login/sso/redirect, the person signs in to Casdoor, and the

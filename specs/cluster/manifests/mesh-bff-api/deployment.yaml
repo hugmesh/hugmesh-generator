@@ -174,10 +174,10 @@ spec:
               value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000"
             - name: APP_CASDOOR_PLATFORM_CLIENT_ID
               valueFrom:
-                secretKeyRef: { name: mesh-bff-casdoor-client, key: client_id }
+                secretKeyRef: { name: mesh-bff-casdoor-client, key: client_id, optional: true }
             - name: APP_CASDOOR_PLATFORM_CLIENT_SECRET
               valueFrom:
-                secretKeyRef: { name: mesh-bff-casdoor-client, key: client_secret }
+                secretKeyRef: { name: mesh-bff-casdoor-client, key: client_secret, optional: true }
             # Config datastore: the mesh_node_directory + mesh_room tables. The app's
             # application.yml defaults spring.r2dbc + spring.liquibase to a literal
             # `hugmesh-pg` host that does NOT exist; OVERRIDE both here to the

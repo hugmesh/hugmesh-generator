@@ -56,7 +56,9 @@ data:
     . {
         errors
         health :8080
-        ready :8181
+        # 8182, not the 8181 default: this pod is hostNetwork, and ingress-nginx-internal
+        # (also hostNetwork on the same node) binds 8181 as its default-server port.
+        ready :8182
         cache 30
         forward . /etc/resolv.conf
         reload

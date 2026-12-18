@@ -57,7 +57,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
-            httpGet: { path: /ready, port: 8181 }
+            httpGet: { path: /ready, port: 8182 }
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:

@@ -1,0 +1,72 @@
+# (Kept out of specs/cluster/manifests on purpose: it is applied by the script, with a locally built image.)
+# The kind lane's tailnet control server (hs.<domain>): the same hugmesh-headscale image the compose
+# lane runs (tests/stack/headscale), as a single pod behind the existing Service `headscale`
+# (hugmesh-pki :8080). Applied by scripts/kind-headscale.sh (image build/load, policy ConfigMap, ingress
+# for the public host) — not an Argo app: it needs the per-operator public name and a locally built image.
+# State (node keys, users, pre-auth keys) lives on the PVC so a restart keeps joined machines.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: headscale-data, namespace: hugmesh-pki, labels: { app.kubernetes.io/name: headscale } }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headscale
+  namespace: hugmesh-pki
+  labels: { app.kubernetes.io/name: headscale, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app.kubernetes.io/name: headscale } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: headscale, app.kubernetes.io/part-of: hugmesh.net } }
+    spec:
+      nodeSelector: { hugmesh.net/backend: "true" }
+      containers:
+        - name: headscale
+          image: hugmesh-headscale:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: HUGMESH_DOMAIN, value: "hugmesh.net" }
+            - { name: HEADSCALE_MESH_ID, value: "hugmesh-local" }
+            - { name: HEADSCALE_SERVER_URL, value: "" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            exec: { command: ["sh", "-c", "headscale users list -o json >/dev/null 2>&1"] }
+            periodSeconds: 10
+            failureThreshold: 12
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/headscale }
+            - { name: policy, mountPath: /etc/hugmesh/headscale/policy.hujson.tmpl, subPath: policy.hujson.tmpl, readOnly: true }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: headscale-data }
+        - name: policy
+          configMap: { name: headscale-policy }
+---
+# Its own Service: `headscale` (service.yaml) is selector-less on purpose (the production control server
+# is a mesh node, not a pod), so the kind lane's pod gets a name of its own.
+apiVersion: v1
+kind: Service
+metadata: { name: headscale-kind, namespace: hugmesh-pki, labels: { app.kubernetes.io/name: headscale } }
+spec:
+  selector: { app.kubernetes.io/name: headscale }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+---
+# The ingress controller reaches the pod from the node network (hostNetwork), so a namespace peer alone
+# does not match it: admit the kind node subnet and the controller's namespace on the control port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: headscale-kind-ingress, namespace: hugmesh-pki, labels: { app.kubernetes.io/name: headscale } }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: headscale } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx-internal } }
+        - ipBlock: { cidr: 172.18.0.0/16 }
+        - ipBlock: { cidr: 10.244.0.1/32 }   # the node side of the pod bridge: hostNetwork callers arrive from it
+      ports: [{ protocol: TCP, port: 8080 }]

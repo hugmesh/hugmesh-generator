@@ -600,6 +600,25 @@ spec:
           # uses plain http tuwunel:8008 / mastodon-web:3000.
           # This cluster lane is NOT live on this machine, so — like the deep-link
           # route above — it is mirrored for parity, not independently live-verified.
+          # Matrix single sign-on hops (a person's own Matrix app). A signed-in browser's
+          # session becomes an Authorization header at this gateway, and tuwunel would read it
+          # as a (wrong) Matrix access token and answer M_UNKNOWN_TOKEN. These hops are
+          # anonymous to the homeserver, so the header goes off (its own nonce cookie still
+          # reaches it). Declared BEFORE matrix-cs-api (first match wins).
+          - id: matrix-sso-hops
+            uri: https://tuwunel-proxy.hugmesh-backend.svc.cluster.local:4443
+            path: /_matrix/client/v3/login/sso/**,/_matrix/client/r0/login/sso/**,/_matrix/client/unstable/login/sso/**,/_matrix/client/unstable/org.matrix.msc2858/login/sso/**
+            filters:
+              - RemoveRequestHeader=Authorization
+          # The browser lands here from the homeserver; user-bff checks the site session and the
+          # Matrix external-client right and sends it back with a code. Before mastodon-oauth
+          # (/oauth/**), which would otherwise take it.
+          - id: matrix-sso-authorize
+            # https: user-bff serves mutual TLS only; this gateway presents its client certificate.
+            uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /oauth/matrix/authorize
+            filters:
+              - SetPath=/bff/user/matrix-sso/authorize
           - id: matrix-cs-api
             uri: https://tuwunel-proxy.hugmesh-backend.svc.cluster.local:4443
             path: /_matrix/**

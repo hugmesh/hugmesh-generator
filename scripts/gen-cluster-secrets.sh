@@ -232,6 +232,13 @@ CASDOOR_DISCORD_CLIENT_ID="${CASDOOR_DISCORD_CLIENT_ID:-REPLACE_WITH_DISCORD_OAU
 # (tube-media-key / tube-token-dek) could never materialize on slug enable.
 TUBE_MEDIA_KEY="$(openssl rand -base64 32)"
 TUBE_TOKEN_DEK="$(openssl rand -base64 32)"
+# HMAC key for the Google OAuth `state` parameter (tube-bff-api requires it at startup,
+# base64, >= 16 bytes). Minted, never operator-issued.
+TUBE_GOOGLE_STATE_HMAC_KEY="$(openssl rand -base64 32)"
+# Matrix SSO (a person's own Matrix app): the provider client secret and the HMAC key user-bff
+# signs its stateless authorization codes with (>= 32 chars). Shared by tuwunel and user-bff.
+MATRIX_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
+MATRIX_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-$(keyfile_get tube.google_client_id)}"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-REPLACE_WITH_GOOGLE_OAUTH_CLIENT_ID}"
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET:-$(keyfile_get tube.google_client_secret)}"
@@ -658,7 +665,11 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
             media_key="${TUBE_MEDIA_KEY}" \
             token_dek="${TUBE_TOKEN_DEK}" \
             google_client_id="${TUBE_GOOGLE_CLIENT_ID}" \
-            google_client_secret="${TUBE_GOOGLE_CLIENT_SECRET}"
+            google_client_secret="${TUBE_GOOGLE_CLIENT_SECRET}" \
+            google_state_hmac_key="${TUBE_GOOGLE_STATE_HMAC_KEY}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/matrix-sso" \
+            client_secret="${MATRIX_SSO_CLIENT_SECRET}" \
+            signing_key="${MATRIX_SSO_SIGNING_KEY}"
         # phpBB forum (backend-only, isolated hugmesh-forum ns). phpbb-secrets
         # multi-key (DB_PASSWORD owner + ADMIN_PASSWORD first-install admin) at
         # /forum; the phpbb_app runtime role password at /forum-db (app_password).
@@ -882,6 +893,9 @@ CHARACTER_FORGE_BFF_DB_PASSWORD="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}" \
 TUBE_MEDIA_KEY="${TUBE_MEDIA_KEY}" \
 TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
+TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
+MATRIX_SSO_CLIENT_SECRET="${MATRIX_SSO_CLIENT_SECRET}" \
+MATRIX_SSO_SIGNING_KEY="${MATRIX_SSO_SIGNING_KEY}" \
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID}" \
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET}" \
 FEDERATION_DB_APP_PASSWORD="${FEDERATION_DB_APP_PASSWORD}" \
@@ -1066,6 +1080,10 @@ data = {
         },
     },
     f"{brand}-backend": {
+        "matrix-sso": {
+            "clientSecret": os.environ["MATRIX_SSO_CLIENT_SECRET"],
+            "signingKey": os.environ["MATRIX_SSO_SIGNING_KEY"],
+        },
         "clickhouse-auth": {
             "password": os.environ["CLICKHOUSE_PASSWORD"],
         },
@@ -1295,6 +1313,7 @@ data = {
         "google-oauth": {
             "clientId": os.environ["TUBE_GOOGLE_CLIENT_ID"],
             "clientSecret": os.environ["TUBE_GOOGLE_CLIENT_SECRET"],
+            "stateHmacKey": os.environ["TUBE_GOOGLE_STATE_HMAC_KEY"],
         },
     },
     "observability": {

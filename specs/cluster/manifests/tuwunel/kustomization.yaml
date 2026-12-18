@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - tuwunel.yaml
   - admin-sync-job.yaml   # maps Casdoor ROLE_MOD/ROLE_ADMIN -> Matrix admin-room membership
+  - default-room-job.yaml   # default public room for everyone (app attribute tuwunel.default_room)

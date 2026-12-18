@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|132|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|134|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -118,17 +118,21 @@ APPS=(
 # 153/151/130: +1 unserved for node-report-externalsecret.tpl.yaml (hugmesh/device/<id>/node-report,
 # hugmesh-generator#748), a per-device template like device-ssh's, rendered by the device's
 # provisioning and never listed in resources.
-# The apps/04 render count (131, APPS above) is one more than EXP_SERVED: node-report-clients'
+# 154/152/18: +1 unserved for tube's google_state_hmac_key (tube-externalsecrets.yaml is a slug-owned,
+# standalone file outside resources; the OAuth state HMAC the tube BFF refuses to start without).
+# 156/154/132: +2 served for matrix-sso-externalsecrets.yaml (client_secret + signing_key, shared by
+# tuwunel's identity_provider and user-bff's provider).
+# The apps/04 render count (133, APPS above) is one more than EXP_SERVED: node-report-clients'
 # dataFrom.find.path (hugmesh/device) is a brand-bearing Vault path but not a `key:` literal,
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
-# 154/152/131: +1 for mod-delegate-casdoor (hugmesh/casdoor-apps, property mod-delegate: mod-bff's
-# moderation-delegate Casdoor machine account, hugmesh-admin-bff-api#110).
-EXP_TOTAL=154      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=152       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=131     # ... carried by apps/04 (files listed in its kustomization resources)
+# 157/155/133: main's count (incl. mod-delegate-casdoor, hugmesh-admin-bff-api#110) +2 for this lane:
+# tube google_state_hmac_key and the matrix-sso client secret / signing key.
+EXP_TOTAL=157      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=155       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=133     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
-EXP_UNSERVED=17    # ... in files NOT listed in resources: azure-intune 3 (commented out,
+EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,
                    #     opt-in), device-ssh .tpl 4 (a template), node-report .tpl 1 (a
                    #     template), meshbridge 5, tube 4.
                    #     Not served, so not read; add one to resources and target (a) of
