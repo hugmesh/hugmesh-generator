@@ -26,5 +26,14 @@ for b in acme hugmesh; do
   got=$(BRAND=$b CLUSTER_DOMAIN= LINE="$line" bash -c 'eval "$LINE"; CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"; echo "$CLUSTER_DOMAIN"')
   want="$b.net"; [ "$got" = "$want" ] && ok "gen-cluster-secrets default for $b is $want" || bad "gen-cluster-secrets default for $b: '$got' (want $want)"
 done
+# The x86 and rpi5 builders: the default follows --brand, an explicit domain never moves.
+for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
+  for case in "|hugmesh.net" "--brand acme|acme.net" "--brand acme --cluster-domain hugmesh.net|hugmesh.net" "--brand acme --cluster-domain x.org|x.org"; do
+    args=${case%|*}; want=${case#*|}
+    # shellcheck disable=SC2086
+    got=$(bash "$b" --print-plan $args 2>/dev/null | sed -n 's/^PLAN_CLUSTER_DOMAIN=//p' | head -1)
+    [ "$got" = "$want" ] && ok "$b [$args] -> $want" || bad "$b [$args]: '$got' (want $want)"
+  done
+done
 echo "== mesh domain fallback: $pass passed, $fail failed =="
 [ "$fail" -eq 0 ] || exit 1
