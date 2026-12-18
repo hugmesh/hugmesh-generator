@@ -87,6 +87,15 @@ def _pinned(monkeypatch, tmp_path):
     monkeypatch.setattr(lai, "start_assistant",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("real start called")))
     monkeypatch.setenv("HUGMESH_LOCAL_AI_DIR", str(tmp_path / "localai"))
+    # No test here means to exercise the background model-tip request (that is
+    # test_assistant_tips.py's job, Qt-free). A loaded, visible, idle dock with the
+    # canned snapshot's loaded model makes _maybe_model_tip() live after
+    # MODEL_TIP_SETTLE_S of wall-clock time on the page; a slow CI runner can cross
+    # that while a test is mid-flight, and the request it fires lands in the SAME
+    # `sent`/`send_prompt` a test monkeypatches for its own prompt, intermittently
+    # failing an assertion that expects only the test's own prompt there. Pin the
+    # settle time out of reach so the request never fires during this file's tests.
+    monkeypatch.setattr(dock_mod, "MODEL_TIP_SETTLE_S", 1e9)
 
 
 @pytest.fixture

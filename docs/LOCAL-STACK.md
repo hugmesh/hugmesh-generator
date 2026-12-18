@@ -398,6 +398,19 @@ passes every other Host to the gateway, whose shell file has every option off. T
 public announcement cards with a Sign in link, instead of the sign-in page. Switching it off removes the
 file. The mesh's own domain is not served by Host, so it has no row; the kind lane's door is not changed.
 
+**Matrix extras on the kind lane.** Three small operator scripts, each with its own usage in its
+header comment:
+- `scripts/kind-matrix-name.sh {status|sync|set <name> --wipe|reset --wipe}` — what the kind
+  lane's Matrix homeserver is called. A rename always needs `--wipe`: the name is baked into
+  every account, room and key, so there is no in-place rename.
+- `scripts/kind-default-room.sh {on [NAME]|off|sync|status}` — the cluster lane's switch for a
+  public room every member auto-joins (tuwunel's `default_room`/`default_room_name`), the same
+  setting the Studio GUI/TUI/CLI and the admin web editor read and write.
+- `HS_HOST=hs.example.org scripts/kind-headscale.sh {up|token [ROLE] [NODE_NAME]|status}` — a
+  tailnet control server on the kind lane, so a machine elsewhere can join the mesh and share its
+  CPU/GPU with the backend and AI pools. `HS_HOST` needs its own Cloudflare tunnel hostname
+  (`No TLS Verify`, `https://127.0.0.1:8443`) added by the operator.
+
 ## Alternative social backends — `PHPBB=1` / `AKKOMA=1`
 
 Two third-party servers are **options** alongside the first-party
