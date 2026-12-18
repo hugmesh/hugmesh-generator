@@ -31,3 +31,11 @@ def test_the_bootstrap_config_uses_the_brand_derived_default():
     assert LocalMeshBootstrapConfig().resolved_domain() == "hugmesh.net"
     assert LocalMeshBootstrapConfig(brand="acme").resolved_domain() == "acme.net"
     assert LocalMeshBootstrapConfig(brand="acme", cluster_domain="x.org").resolved_domain() == "x.org"
+
+
+def test_the_fleet_row_zero_follows_the_brand_like_the_builders():
+    from hugmesh_studio.core.fleet import FLEET_DEFAULT_DOMAIN, fleet_own_domain
+    assert fleet_own_domain("") == FLEET_DEFAULT_DOMAIN == "hugmesh.net"
+    assert fleet_own_domain("", "hugmesh") == "hugmesh.net"
+    assert fleet_own_domain("", "acme") == "acme.net"
+    assert fleet_own_domain("x.org", "acme") == "x.org"

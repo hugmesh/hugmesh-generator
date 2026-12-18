@@ -128,7 +128,8 @@ class FleetScreen:
         if stage == "brand":
             self.brand.enter(j)
         if stage == "domains":
-            seed_fleet_domains(self.state(j), self.options(j).cluster_domain)
+            seed_fleet_domains(self.state(j), self.options(j).cluster_domain,
+                                 str(getattr(self.options(j), "brand", "") or ""))
         if stage == "services":
             self.services.enter(j)
         self.stage = stage
