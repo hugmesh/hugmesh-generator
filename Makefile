@@ -2451,30 +2451,7 @@ COMPOSE_CMD   ?= docker compose
 M2_REGISTRY_NAME ?= hugmesh-m2-registry
 STACK_M2_ENV     := tests/stack/.m2-registry.env
 STACK_M2_COMPOSE := tests/stack/compose.m2-local.yaml
-# JAVA_LIBS: where the Java services get net.hugmesh:* libraries at image-build time
-# (operator decision 27, hugmesh-generator#347).
-#   packages (DEFAULT) - from the published GitHub Packages, with PACKAGES_READ_TOKEN
-#   source             - built from source into the local registry (make stack-m2-bootstrap)
-JAVA_LIBS        ?= packages
-STACK_PACKAGES_COMPOSE := tests/stack/compose.packages.yaml
 STACK_M2_FLAGS    = $(if $(wildcard $(STACK_M2_ENV)),--env-file $(STACK_M2_ENV) -f $(STACK_M2_COMPOSE),)
-# packages (the default) never uses the local registry: the packages override replaces the flags
-ifneq ($(JAVA_LIBS),source)
-STACK_M2_FLAGS    = $(if $(filter packages,$(JAVA_LIBS)),-f $(STACK_PACKAGES_COMPOSE),)
-endif
-
-.PHONY: stack-java-libs-check
-stack-java-libs-check: ## refuse a bad JAVA_LIBS, and (packages) a missing PACKAGES_READ_TOKEN, before any image builds
-	@case '$(JAVA_LIBS)' in \
-	  source) exit 0 ;; \
-	  packages) \
-	    if [ -z "$${PACKAGES_READ_TOKEN:-}" ]; then \
-	      echo "stack-java-libs-check: JAVA_LIBS=packages (the default) needs PACKAGES_READ_TOKEN, a classic read:packages token, in the environment." >&2; \
-	      echo "  Export it, or build the libraries from source instead:  make <target> JAVA_LIBS=source  (after: make stack-m2-bootstrap)" >&2; \
-	      exit 1; \
-	    fi ;; \
-	  *) echo "stack-java-libs-check: JAVA_LIBS must be 'packages' or 'source', got '$(JAVA_LIBS)'" >&2; exit 1 ;; \
-	esac
 
 # stack-m2-check — the env file records the registry container's BRIDGE IP, which
 # docker reassigns whenever the daemon restarts or the container is recreated. The
@@ -2495,7 +2472,6 @@ stack-lan-bind-check: ## refuse a non-loopback STACK_BIND_ADDR while a Casdoor s
 	@bash tests/stack/lan-bind-preflight.sh
 
 stack-m2-check: ## verify the private maven registry container is live and self-heal it
-	@[ '$(JAVA_LIBS)' = source ] || exit 0
 	@[ -f $(STACK_M2_ENV) ] || exit 0
 	@live=$$(docker inspect -f '{{.State.Running}}' $(M2_REGISTRY_NAME) 2>/dev/null || echo false); \
 	 ip=$$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $(M2_REGISTRY_NAME) 2>/dev/null || true); \
@@ -2642,7 +2618,7 @@ stack-route-access-env: ## ensure tests/stack/.env holds ROUTE_ACCESS_DB_PASSWOR
 stack-db-env: ## ensure tests/stack/.env holds the local stack's per-role DB passwords (create-if-missing, adopts existing volumes)
 	@bash tests/stack/gen-stack-db-env.sh
 
-stack-build: stack-java-libs-check stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
+stack-build: stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
 	$(STACK_BUILD_NET_GEN)
 	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
 

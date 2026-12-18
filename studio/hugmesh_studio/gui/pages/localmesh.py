@@ -1674,17 +1674,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         guard.setWordWrap(True)
         guard.setStyleSheet("color: gray;")
         sl.addWidget(guard)
-        # Decision 27 (#347): the Java libraries come from the published packages by default
-        # (PACKAGES_READ_TOKEN in the environment); this box builds them from source instead.
-        self.java_libs_source = QtWidgets.QCheckBox(
-            "Build the Java libraries from source (default: use the published packages)")
-        self.java_libs_source.setObjectName("java_libs_source")
-        self.java_libs_source.setToolTip(
-            "Off: the Java services resolve hugmesh-parent, -commons, -auth-core and "
-            "-build-config from GitHub Packages and need PACKAGES_READ_TOKEN in the "
-            "environment. On: they are built from source into a local registry first "
-            "(make stack-m2-bootstrap).")
-        sl.addWidget(self.java_libs_source)
 
         # The honest deferral: a DISABLED card can never lie. ChoiceCard renders a
         # disabled option with a DASHED border — a shape cue, not just grey text — so
@@ -2887,7 +2876,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             superbrand=self._superbrand_block(),
             source_mode=("existing" if self.src_existing.isChecked() else "clone"),
             source_dir=self.src_dir.text().strip(),
-            java_libs=("source" if self.java_libs_source.isChecked() else "packages"),
             web_locales=_parse_web_locales(self.web_locales.text()),
             member_default_roles=tuple(k for k, cb in self.member_default_boxes.items() if cb.isChecked()),
             # the people planned in the Users tab: the carrier is their one editing home
@@ -3080,7 +3068,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             else:
                 self.src_clone.setChecked(True)
             self.src_dir.setText(cfg.source_dir)
-            self.java_libs_source.setChecked(cfg.java_libs == "source")
             if (cfg.source_mode == "existing" and cfg.source_dir
                     and not os.path.isdir(cfg.source_dir)):
                 missing.append("source_dir")
