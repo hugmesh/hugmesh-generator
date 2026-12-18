@@ -610,8 +610,12 @@ def test_enter_on_a_dock_button_presses_that_button_and_escape_there_closes_noth
         # folder; on a loaded Windows runner that took longer than wait_for's default 5 s
         # (this case failed there on 3 runs with every other test green). It returns as
         # soon as the prompt has gone, so the longer limit costs nothing when it works.
-        assert wait_for(qapp, lambda: sent == ["a question"] and not dock._busy,
+        # The page's tip (assistant_tips.model_tip) asks the same send_prompt from a
+        # worker thread; on a slow runner it lands in this list too, and an exact
+        # `sent == [...]` then never holds. Only the user's own prompt counts.
+        assert wait_for(qapp, lambda: "a question" in sent and not dock._busy,
                         timeout=40.0), "Enter on Send did not send the prompt"
+        assert [t for t in sent if t == "a question"] == ["a question"]
     else:
         assert dock.answer.toPlainText() == "", "Enter on Clear did not clear the answer"
     # Escape on the button: nothing is cancelled and the key never reaches the wizard
