@@ -867,3 +867,20 @@ paths, not a 404).
   There is likewise no separate "superadmin-appstore" service/repo to wire:
   that name is the design doc's project codename for this same
   service-catalog feature, not a distinct deliverable.
+
+## Kind lane helper scripts
+
+Three scripts under `scripts/` adjust the kind lane's Matrix and tailnet pieces. Each has its own
+usage header; the short version:
+
+- `scripts/kind-default-room.sh on [NAME]` / `off` / `sync` / `status`: the default Matrix room that
+  every member is auto-joined into (the `tuwunel.default_room` app attributes). `off` stops the
+  auto-join and keeps the room.
+- `scripts/kind-matrix-name.sh status` / `sync --wipe` / `set NAME --wipe` / `reset --wipe`: what the
+  lane's Matrix homeserver is called (the part after the colon in `@user:name`). A homeserver cannot
+  be renamed in place, so every change except `status` requires `--wipe` and clears the lane's
+  homeserver data.
+- `HS_HOST=<host> scripts/kind-headscale.sh up` / `token [ROLE] [NODE_NAME]` / `status`: a tailnet
+  control server on the lane, so a machine elsewhere can join the mesh. `token` writes a single-use
+  join token to a 0600 file and prints only its path. `HS_HOST` must sit under the lane's access
+  domain and be added to the tunnel by the operator.
