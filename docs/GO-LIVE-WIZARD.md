@@ -21,12 +21,12 @@ internet. The go-live wizard does this in a careful order, shows you what it wil
 before it changes anything, and can undo it at any time.
 
 ```mermaid
-flowchart LR
-  where["See where you stand<br/>(status)"] --> preview["Preview the DNS records<br/>(dry run: nothing changes)"]
-  preview --> dns["Add the records<br/>at your registrar"]
-  dns --> live["Go live<br/>(you confirm first)"]
-  live --> public["Public within about a minute"]
-  public -. "change your mind" .-> back["Roll back<br/>(closes again within a minute)"]
+flowchart TB
+  where["👀 See where you stand<br/>(status)"] --> preview["📡 Preview the DNS records<br/>(dry run: nothing changes)"]
+  preview --> dns["📡 Add the records<br/>at your registrar"]
+  dns --> live["🌐 Go live<br/>(you confirm first)"]
+  live --> public["🌐 Public within about a minute"]
+  public -. "change your mind" .-> back["↩️ Roll back<br/>(closes again within a minute)"]
 ```
 
 The same wizard drives every front end: the Studio, the terminal menu, the command line

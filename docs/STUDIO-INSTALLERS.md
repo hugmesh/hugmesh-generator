@@ -42,20 +42,20 @@ some ask you for a copy.
 
 ```mermaid
 flowchart TB
-  os{"Your computer"}
-  os -->|Windows| msi["Windows installer (.msi)"]
-  os -->|Linux| lin{"Which kind?"}
-  lin --> flat["Flatpak<br/>(any distribution, x86_64 or ARM64)"]
-  lin --> tar["Tarball<br/>(x86_64)"]
-  os -->|macOS| dmg["Disk image (.dmg)"]
-  msi --> verify["Check the download<br/>(SHA256SUMS + signature)"]
+  os{"❓ Your computer"}
+  os --> msi["📦 Windows:<br/>.msi"]
+  os -->|Linux| lin{"❓ Which<br/>kind?"}
+  lin --> flat["📦 Flatpak"]
+  lin --> tar["📦 Tarball"]
+  os --> dmg["📦 macOS:<br/>.dmg"]
+  msi --> verify["✅ Check the download<br/>(SHA256SUMS + signature)"]
   flat --> verify
   tar --> verify
   dmg --> verify
-  verify --> start["Start the Studio"]
-  start --> scripts{"Does this package carry<br/>the build scripts?"}
-  scripts -->|yes| ready["It sets them up for you"]
-  scripts -->|no| clone["It asks for a folder where<br/>you cloned hugmesh-generator"]
+  verify --> start["⚡ Start the Studio"]
+  start --> scripts{"❓ Does this package<br/>carry the build<br/>scripts?"}
+  scripts -->|yes| ready["✅ It sets them up for you"]
+  scripts -->|no| clone["📜 It asks where you<br/>cloned hugmesh-generator"]
 ```
 
 The Downloads page on hugmesh.net says, for each file, whether it carries the scripts.

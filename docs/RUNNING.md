@@ -17,11 +17,11 @@ the source.
 The pipeline at a glance:
 
 ```mermaid
-flowchart LR
-  a["prereqs"] --> b["clone"] --> c["brand.conf + knobs"] --> d["BUILD images<br/>(Pi 5 aarch64 / x86 amd64)"]
-  d --> e["gen-cluster-secrets"] --> f["gen-provision-keys"] --> g["make-keys-usb<br/>(one KEYS stick per node)"]
-  g --> h["flash-disk<br/>(.img/.iso to SD/USB/NVMe)"] --> i["insert KEYS, BOOT<br/>(self-provisions)"]
-  i --> j["pki node first"] --> k["ArgoCD app-of-apps"] --> l["workers join"] --> m["platform converges"]
+flowchart TB
+  a["🧰 prereqs"] --> b["⌨️ clone"] --> c["⚙️ brand.conf + knobs"] --> d["📦 BUILD images<br/>(Pi 5 aarch64 / x86 amd64)"]
+  d --> e["🔑 gen-cluster-secrets"] --> f["🔑 gen-provision-keys"] --> g["🔌 make-keys-usb<br/>(one KEYS stick per node)"]
+  g --> h["💾 flash-disk<br/>(.img/.iso to SD/USB/NVMe)"] --> i["⚡ insert KEYS, BOOT<br/>(self-provisions)"]
+  i --> j["🖥️ pki node first"] --> k["🤖 ArgoCD app-of-apps"] --> l["🖥️ workers join"] --> m["🧩 platform converges"]
 ```
 
 There are **two front doors** to every build step:
@@ -45,16 +45,16 @@ the same journey with the commands visible.
 ```mermaid
 flowchart TB
   subgraph prep["Get ready"]
-    direction LR
-    p0["0 · Install the tools"] --> p1["1 · Get the generator"] --> p2["2 · Choose your settings<br/>(brand.conf)"]
+    direction TB
+    p0["🧰 0 · Install the tools"] --> p1["⌨️ 1 · Get the generator"] --> p2["⚙️ 2 · Choose your settings<br/>(brand.conf)"]
   end
   subgraph build["Build"]
-    direction LR
-    b3["3 · Build an image<br/>for each machine"] --> b4["4 · Make the mesh's<br/>shared secrets"] --> b5["5 · Make each machine's<br/>keys folder"]
+    direction TB
+    b3["📦 3 · Build an image<br/>for each machine"] --> b4["🔑 4 · Make the mesh's<br/>shared secrets"] --> b5["🔑 5 · Make each machine's<br/>keys folder"]
   end
   subgraph run["Run"]
-    direction LR
-    r6["Write the KEYS sticks"] --> r7["Flash the images"] --> r8["Start the pki machine first"] --> r9["The others join;<br/>services install"]
+    direction TB
+    r6["🔌 Write the KEYS sticks"] --> r7["💾 Flash the images"] --> r8["⚡ Start the pki machine first"] --> r9["🧩 The others join;<br/>services install"]
   end
   prep --> build --> run
 ```
@@ -62,12 +62,12 @@ flowchart TB
 There are two ways to run every build step, and both give the same result:
 
 ```mermaid
-flowchart LR
-  you["You"] --> make["make targets<br/>(recommended)"]
-  you --> scripts["The scripts directly"]
-  make --> docker["Builds inside a Docker container.<br/>Your computer needs no special tools<br/>and no root."]
-  scripts --> gentoo["Runs as root on a Gentoo<br/>build computer (NATIVE=1)."]
-  docker --> same["Identical images"]
+flowchart TB
+  you["👤 You"] --> make["⌨️ make targets<br/>(recommended)"]
+  you --> scripts["⌨️ The scripts directly"]
+  make --> docker["🐳 Builds inside a Docker container.<br/>Your computer needs no special tools<br/>and no root."]
+  scripts --> gentoo["🖥️ Runs as root on a Gentoo<br/>build computer (NATIVE=1)."]
+  docker --> same["📦 Identical images"]
   gentoo --> same
 ```
 
@@ -658,11 +658,11 @@ toggle. Schema + examples: [`keys-template/README.md`](../keys-template/README.m
 ## 6. Write the KEYS USB (`make-keys-usb.sh`)
 
 ```mermaid
-flowchart LR
-  secrets["gen-cluster-secrets.sh<br/>(once per mesh)"] --> keys["gen-provision-keys.sh -r ROLE<br/>(once per machine)"]
-  keys --> folder["keys-ROLE/ folder"]
-  folder --> usb["sudo make-keys-usb.sh /dev/sdX keys-ROLE<br/>(erases that stick)"]
-  usb --> stick["A FAT32 stick labelled KEYS"]
+flowchart TB
+  secrets["🔑 gen-cluster-secrets.sh<br/>(once per mesh)"] --> keys["🔑 gen-provision-keys.sh -r ROLE<br/>(once per machine)"]
+  keys --> folder["🔑 keys-ROLE/ folder"]
+  folder --> usb["🔌 sudo make-keys-usb.sh /dev/sdX keys-ROLE<br/>(erases that stick)"]
+  usb --> stick["🔌 A FAT32 stick labelled KEYS"]
 ```
 
 Format a USB as a single FAT32 partition labelled `KEYS` and copy a keys dir onto
@@ -776,15 +776,15 @@ KEYS `provision.json` decide what `keys-provision` does at first boot, in this o
 
 ```mermaid
 flowchart TB
-  boot["pki node, first boot"] --> q1{"kubernetes.bootstrap<br/>on the stick?"}
-  q1 -->|"false (the template)"| staged["Stage the kubeadm config and stop.<br/>You run kubeadm init by hand."]
-  q1 -->|true| init["kubeadm init:<br/>the cluster exists"]
+  boot["🖥️ pki node, first boot"] --> q1{"❓ kubernetes.bootstrap<br/>on the stick?"}
+  q1 -->|"false (the template)"| staged["☸️ Stage the kubeadm config and stop.<br/>You run kubeadm init by hand."]
+  q1 -->|true| init["☸️ kubeadm init:<br/>the cluster exists"]
   staged -. "after kubeadm init" .-> q2
-  init --> q2{"hugmesh.gitops.enabled?"}
-  q2 -->|"true (the template)"| argo["Install ArgoCD and the root app-of-apps"]
-  q2 -->|false| none["No services installed"]
-  argo --> join["backend, frontend and host nodes join<br/>with the token on their own sticks"]
-  join --> converge["ArgoCD installs every service"]
+  init --> q2{"❓ hugmesh.gitops.enabled?"}
+  q2 -->|"true (the template)"| argo["🤖 Install ArgoCD and the root app-of-apps"]
+  q2 -->|false| none["🧩 No services installed"]
+  argo --> join["🖥️ backend, frontend and host nodes join<br/>with the token on their own sticks"]
+  join --> converge["🤖 ArgoCD installs every service"]
 ```
 
 1. **`kubernetes.bootstrap`** decides whether it runs `kubeadm init` (on the first

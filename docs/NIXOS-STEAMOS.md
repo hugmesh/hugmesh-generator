@@ -40,12 +40,12 @@ Steam Deck, and the usual gaming and desktop distributions. The launcher works o
 your system has and fills the gaps, so the steps are short.
 
 ```mermaid
-flowchart LR
-  you{"Your system"}
-  you -->|NixOS| nix["nix develop<br/>(or nix-shell)"]
-  you -->|SteamOS| steam["Desktop Mode, then the launcher<br/>(no pacman: it would be wiped)"]
-  you -->|Debian, Ubuntu, Fedora, Arch| distro["The distribution's Qt package,<br/>or let the launcher make a venv"]
-  nix --> run["The Studio starts"]
+flowchart TB
+  you{"❓ Your system"}
+  you -->|NixOS| nix["⌨️ nix develop<br/>(or nix-shell)"]
+  you -->|SteamOS| steam["🧰 Desktop Mode,<br/>then the launcher<br/>(no pacman)"]
+  you -->|"Debian, Ubuntu,<br/>Fedora, Arch"| distro["📦 Your distro's<br/>Qt package,<br/>or a venv"]
+  nix --> run["⚡ The Studio starts"]
   steam --> run
   distro --> run
 ```

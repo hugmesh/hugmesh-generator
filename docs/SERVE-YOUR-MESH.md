@@ -24,17 +24,14 @@ you want to, you make it reachable from outside your own network.
 ```mermaid
 flowchart TB
   subgraph local["Part 1 · Serve it on this computer"]
-    direction LR
-    gen["Generate every password<br/>and secret, offline"] --> up["Start every service<br/>(make stack-up)"]
-    up --> seed["Create the first admin<br/>account (stack-seed)"]
-    seed --> open["Open the sign-in page<br/>https://localhost:8488"]
+    direction TB
+    gen["🔑 Generate every password<br/>and secret, offline"] --> up["🐳 Start every service<br/>(make stack-up)"]
+    up --> seed["🛡️ Create the first admin<br/>account (stack-seed)"]
+    seed --> open["👤 Open the sign-in page<br/>https://localhost:8488"]
   end
   subgraph public["Part 2 · Open it to the world (optional)"]
-    direction LR
-    tor["Tor onion address"]
-    ddns["Dynamic DNS name"]
-    tunnel["Cloudflare tunnel"]
-    own["Your own domain<br/>or a router port"]
+    direction TB
+    ways["Pick one way in:<br/>🧅 a Tor onion address<br/>📡 a dynamic DNS name<br/>🔗 a Cloudflare tunnel<br/>🌐 your own domain or a router port"]
   end
   local --> public
 ```
@@ -114,15 +111,12 @@ logs) and tells you the exact public address. Its dry run is `make go-live`.
 
 ```mermaid
 flowchart TB
-  start["Studio · Local Mesh · from scratch<br/>(or make mesh-bootstrap-up, or the terminal menu)"]
-  start --> creds["Mint every credential, offline"]
-  creds --> up["make stack-up<br/>(the full platform)"]
-  up --> seed["make stack-seed<br/>(superadmin created)"]
-  seed --> local["Served locally<br/>https://localhost:8488"]
-  local -. "optional: Studio · Go Live" .-> tor["tor-onion<br/>v3 .onion"]
-  local -.-> ddns["duckdns<br/>dynamic DNS"]
-  local -.-> cf["cloudflare-tunnel<br/>zero trust"]
-  local -.-> byo["byo-domain<br/>your own domain"]
+  start["🧰 Studio · Local Mesh · from scratch<br/>(or make mesh-bootstrap-up,<br/>or the terminal menu)"]
+  start --> creds["🔑 Mint every credential, offline"]
+  creds --> up["🐳 make stack-up<br/>(the full platform)"]
+  up --> seed["🐳 make stack-seed<br/>(superadmin created)"]
+  seed --> local["💻 Served locally<br/>https://localhost:8488"]
+  local -. "optional: Studio · Go Live" .-> golive["🧅 tor-onion: a v3 .onion<br/>📡 duckdns: dynamic DNS<br/>🔗 cloudflare-tunnel: zero trust<br/>🌐 byo-domain: your own domain"]
 ```
 
 ## Previewing the themed platform first

@@ -15,10 +15,10 @@ address, no Cloudflare, no email server and no outside sign-in provider. It is t
 default, and the best way to check everything works before you go public.
 
 ```mermaid
-flowchart LR
-  build["make local<br/>builds every image for hugmesh.test"] --> boot["Start the machines<br/>on your network"]
-  boot --> dns["Point your computer's DNS<br/>at the cluster (once)"]
-  dns --> browse["Open https://hugmesh.test<br/>from any device on the network"]
+flowchart TB
+  build["📦 make local<br/>builds every image for hugmesh.test"] --> boot["⚡ Start the machines<br/>on your network"]
+  boot --> dns["📡 Point your computer's DNS<br/>at the cluster (once)"]
+  dns --> browse["💻 Open https://hugmesh.test<br/>from any device on the network"]
 ```
 
 Why the DNS step? Names ending in `.test` are not on the public internet. The cluster runs
@@ -29,9 +29,9 @@ What changes between `test` and `prod`, at a glance:
 
 ```mermaid
 flowchart TB
-  env{"--env"}
-  env -->|"test (default)"| t["Name: hugmesh.test<br/>Names answered inside the cluster<br/>Certificates from the cluster's own authority<br/>No Cloudflare, OAuth or email needed"]
-  env -->|prod| p["Name: your real domain<br/>Public DNS or Cloudflare<br/>Cluster certificates plus public ones<br/>OAuth and email from the KEYS stick"]
+  env{"❓ --env"}
+  env -->|"test (default)"| t["🔒 Name: hugmesh.test<br/>Names answered inside the cluster<br/>Certificates from the cluster's own authority<br/>No Cloudflare, OAuth or email needed"]
+  env -->|prod| p["🌐 Name: your real domain<br/>Public DNS or Cloudflare<br/>Cluster certificates plus public ones<br/>OAuth and email from the KEYS stick"]
 ```
 
 ## TL;DR

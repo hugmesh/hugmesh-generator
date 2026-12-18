@@ -23,21 +23,21 @@ one x86_64 computer. There are no images to build for real machines and nothing 
 It is for trying HugMesh out and for developing it; a real mesh runs on a cluster instead.
 
 ```mermaid
-flowchart LR
-  pre["Check the prerequisites<br/>(Docker, Compose v2, buildx)"] --> boot["First time only:<br/>make stack-m2-bootstrap"]
-  boot --> up["make stack-up<br/>builds and starts every service"]
-  up --> seed["make stack-seed<br/>creates sign-in, roles<br/>and test accounts"]
-  seed --> open["Open http://localhost:8088<br/>and sign in"]
+flowchart TB
+  pre["✅ Check the prerequisites<br/>(Docker, Compose v2, buildx)"] --> boot["🐳 First time only:<br/>make stack-m2-bootstrap"]
+  boot --> up["🐳 make stack-up<br/>builds and starts every service"]
+  up --> seed["🐳 make stack-seed<br/>creates sign-in, roles<br/>and test accounts"]
+  seed --> open["👤 Open http://localhost:8088<br/>and sign in"]
 ```
 
 What `make stack-up` starts, grouped by job:
 
 ```mermaid
-flowchart TB
-  door["Front door: gateways"] --> uis["The web pages<br/>(host shell and every service's screens)"]
-  door --> bffs["Each service's server (BFF)<br/>admin, moderator, user, forum, wiki, video…"]
-  bffs --> data["Data: nine Postgres databases<br/>and Cassandra"]
-  door --> signin["Sign-in (Casdoor)"]
+flowchart LR
+  door["🚪 Front door:<br/>gateways"] --> uis["🧩 Web pages<br/>(host shell, every<br/>service's screens)"]
+  door --> bffs["🧩 Each service's<br/>server (BFF): admin,<br/>moderator, user, forum,<br/>wiki, video…"]
+  bffs --> data["🗄️ Data: 9 Postgres<br/>databases and<br/>Cassandra"]
+  door --> signin["👤 Sign-in (Casdoor)"]
 ```
 
 The first `stack-up` builds every service from its source, which takes a while. Later

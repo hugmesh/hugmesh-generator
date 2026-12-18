@@ -10,12 +10,12 @@ The Studio is a desktop app for building HugMesh. It does three jobs, all from o
 
 ```mermaid
 flowchart LR
-  studio["HugMesh Studio"] --> build["Build images<br/>for your machines"]
-  studio --> local["Run a mesh on this computer<br/>(Docker or virtual machines)"]
-  studio --> manage["Look after a running mesh<br/>(the panel at the bottom)"]
-  build --> flash["Flash them to cards or disks"]
-  local --> try["Sign in and try it"]
-  manage --> watch["See what is running,<br/>scale it, find its addresses"]
+  studio["🧰 HugMesh<br/>Studio"] --> build["📦 Build images<br/>for your machines"]
+  studio --> local["🐳 Run a mesh<br/>on this computer<br/>(Docker or VMs)"]
+  studio --> manage["⚙️ Look after a<br/>running mesh (the<br/>panel at the bottom)"]
+  build --> flash["💾 Flash them to<br/>cards or disks"]
+  local --> try["👤 Sign in<br/>and try it"]
+  manage --> watch["👀 See what runs,<br/>scale it, find<br/>its addresses"]
 ```
 
 You can drive the same jobs three ways: the windowed app, a terminal UI, or headless

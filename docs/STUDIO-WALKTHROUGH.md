@@ -16,13 +16,13 @@ picture shows the shape; the rest of the page explains each page in the order yo
 
 ```mermaid
 flowchart TB
-  welcome["Welcome<br/>points the Studio at the build scripts"] --> prior["Prior sessions<br/>(only if you asked for it)"]
-  prior --> menu{"The build menu<br/>(ten cards)"}
-  menu -->|"Mesh node · Standalone · Cloud"| shape["Shaping the mesh<br/>machines, branding, domains, services"]
-  shape --> finish["Building and finishing<br/>users, identity, secrets, desktop"]
-  finish --> review["Review<br/>the exact command, before it runs"]
-  review --> build["Build<br/>live output, Cancel stops everything"]
-  menu -->|"the other seven cards"| side["A side-flow with its own page<br/>(local Docker mesh, MDM, cloud deploy,<br/>tests, emulation, identity provider…)"]
+  welcome["🧰 Welcome<br/>points the Studio at the build scripts"] --> prior["Prior sessions<br/>(only if you asked for it)"]
+  prior --> menu{"❓ The build menu<br/>(ten cards)"}
+  menu -->|"Mesh node · Standalone · Cloud"| shape["🖥️ Shaping the mesh<br/>machines, branding, domains, services"]
+  shape --> finish["⚙️ Building and finishing<br/>users, identity, secrets, desktop"]
+  finish --> review["👀 Review<br/>the exact command, before it runs"]
+  review --> build["📦 Build<br/>live output, Cancel stops everything"]
+  menu -->|"the other seven cards"| side["🐳 A side-flow with its own page<br/>(local Docker mesh, MDM, cloud deploy,<br/>tests, emulation, identity provider…)"]
 ```
 
 Only three of the ten cards build an image (`standalone`, `cloud` and `mesh`). The other

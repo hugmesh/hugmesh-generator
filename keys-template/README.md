@@ -24,11 +24,11 @@ The image on the machine holds no secrets at all, which is why one image can be 
 many machines.
 
 ```mermaid
-flowchart LR
-  gen["gen-provision-keys.sh<br/>fills in password hashes and SSH keys"] --> folder["A keys folder<br/>for one machine"]
-  folder --> usb["make-keys-usb.sh<br/>writes it to a stick labelled KEYS"]
-  usb --> boot["First start: keys-provision<br/>reads the stick, read-only"]
-  boot --> applied["Users, SSH keys, certificates,<br/>network and cluster settings applied"]
+flowchart TB
+  gen["🔑 gen-provision-keys.sh<br/>fills in password hashes and SSH keys"] --> folder["🔑 A keys folder<br/>for one machine"]
+  folder --> usb["🔌 make-keys-usb.sh<br/>writes it to a stick labelled KEYS"]
+  usb --> boot["⚡ First start: keys-provision<br/>reads the stick, read-only"]
+  boot --> applied["✅ Users, SSH keys, certificates,<br/>network and cluster settings applied"]
   applied --> marker["A marker stops it running again<br/>(unless you add .provision-force)"]
 ```
 
@@ -38,18 +38,18 @@ different things:
 ```mermaid
 flowchart TB
   subgraph pki["pki stick (the first machine)"]
-    direction TB
-    u["users.json: the accounts"]
-    full["provision.json: every service setting"]
-    ca["The cluster's certificate authority"]
-    vault["The Vault token"]
+    direction LR
+    u["👤 users.json: the accounts"]
+    full["⚙️ provision.json: every service setting"]
+    ca["🔑 The cluster's certificate authority"]
+    vault["🔑 The Vault token"]
   end
   subgraph worker["worker stick (backend, frontend, host)"]
-    direction TB
-    join["The cluster join code"]
-    netkey["The private network key"]
-    cacert["The cluster's CA certificate"]
-    rootkey["An emergency root SSH key"]
+    direction LR
+    join["🔑 The cluster join code"]
+    netkey["🔒 The private network key"]
+    cacert["🔑 The cluster's CA certificate"]
+    rootkey["🔑 An emergency root SSH key"]
   end
   pki -->|"workers get everything else<br/>from the pki machine"| worker
 ```
