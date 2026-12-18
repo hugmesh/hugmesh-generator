@@ -648,11 +648,24 @@ ANUBIS_LABELS = {"": "Default", "on": "Force on", "off": "Force off"}
 def anubis_locked(optional_services) -> bool:
     """Is the anubis choice locked at Default by a whole-set selection?
 
-    ``--optional-services ""`` (no services at all) and ``--all-services`` each REPLACE
-    the slug list the choice rides in, so on both faces the row is decided by the preset
-    and reads Default until the operator goes back to picking services one by one."""
+    Only ``--optional-services ""`` (no services at all) locks it: that spelling REPLACES
+    the slug list the choice rides in, so on both faces the row reads Default until the
+    operator goes back to picking services one by one. ``--all-services`` does NOT lock
+    it (operator decision B on #384): both builders carry a ``-anubis`` token across the
+    ``all`` expansion (``_opt_negative_tokens``), so Force off is honest there. Force on
+    is not offered beside it; see ``anubis_force_on_offered``."""
     svcs = [str(s) for s in (optional_services or [])]
-    return SERVICES_NONE in svcs or SERVICES_ALL in svcs
+    return SERVICES_NONE in svcs
+
+
+def anubis_force_on_offered(optional_services) -> bool:
+    """Can the anubis row be set to Force on with this picker value?
+
+    Not beside ``--all-services``: the operator allowed Default and Force off there
+    (#384, decision B), so both faces offer those two and read a stray Force on as
+    Default."""
+    svcs = [str(s) for s in (optional_services or [])]
+    return SERVICES_ALL not in svcs
 
 
 def anubis_shown(cfg) -> str:

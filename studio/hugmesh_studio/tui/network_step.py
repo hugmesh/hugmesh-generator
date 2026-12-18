@@ -5,8 +5,9 @@ egress, security stack, the other services) keeps its defaults, as every un-port
 does (``PendingStep``). The row is the same three-valued choice the GUI shows as a
 dropdown — Default / Force on / Force off — written to the same field
 (``ImageConfig.anubis``), with the same words (``config.ANUBIS_LABELS``) and the same
-lock: a whole-set selection (``--all-services`` or "no services at all") replaces the list
-the choice rides in, so there the row reads Default and ``config.anubis_locked`` says why.
+lock: "no services at all" replaces the list the choice rides in, so there the row reads
+Default and ``config.anubis_locked`` says why. With ``--all-services`` the row offers Default
+and Force off only (``config.anubis_force_on_offered``, #384 decision B).
 
 Why it is real rather than a stub: the other half of #384 gave Studio a field that can
 say "anubis off", and a face that cannot set it would leave a prod mesh's public
@@ -17,7 +18,8 @@ from __future__ import annotations
 from ..core import mesh_control, pki_lan, plain_words
 from ..core.config import (
     ANUBIS_CHOICES, ANUBIS_LABELS, PLATFORM_FIELD_SUPPORT, SERVICE_DESCRIPTIONS,
-    UNAFFILIATED_ROLE, _OPI_NODE_PLATFORMS, anubis_locked, anubis_shown,
+    UNAFFILIATED_ROLE, _OPI_NODE_PLATFORMS, anubis_force_on_offered, anubis_locked,
+    anubis_shown,
     services_catalog, services_picker_hidden,
 )
 
@@ -158,9 +160,12 @@ class NetworkScreen:
         if why:
             return "", why
         if anubis_locked(cfg.optional_services):
-            return "", ("locked by the whole-set services selection — pick services "
+            return "", ("locked by the no-optional-services selection — pick services "
                         "individually in the GUI to force it")
-        return anubis_shown(cfg), ""
+        shown = anubis_shown(cfg)
+        if shown == "on" and not anubis_force_on_offered(cfg.optional_services):
+            return "", ""
+        return shown, ""
 
     def lines(self, j) -> list[str]:
         from . import model
@@ -196,7 +201,8 @@ class NetworkScreen:
         cfg = j.cfg
         word = line.strip().lower()
         if word == "":
-            if self._state(cfg)[1]:
+            if self._state(cfg)[1] or (cfg.anubis == "on"
+                                       and not anubis_force_on_offered(cfg.optional_services)):
                 cfg.anubis = ""
             j.advance()
             return
@@ -214,10 +220,16 @@ class NetworkScreen:
         if why:
             j.status = f"anubis: not changed — {why}"
             return
+        offered = [v for v in ANUBIS_CHOICES
+                   if v != "on" or anubis_force_on_offered(cfg.optional_services)]
         if word == "1":
-            new = ANUBIS_CHOICES[(ANUBIS_CHOICES.index(value) + 1) % len(ANUBIS_CHOICES)]
+            new = offered[(offered.index(value) + 1) % len(offered)]
         elif word in _WORDS:
             new = _WORDS[word]
+            if new not in offered:
+                j.status = ("anubis: not changed — Force on is not offered with every "
+                            "user-level service; Default or off are")
+                return
         else:
             j.status = (f"unrecognised command: {line.strip()!r} "
                         "(1 cycles; default, on or off sets it; Enter continues)")

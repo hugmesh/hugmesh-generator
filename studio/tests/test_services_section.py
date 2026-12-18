@@ -717,9 +717,11 @@ def test_the_whole_set_preset_locks_the_rows_it_decides_and_leaves_the_rest_live
     assert "tor" in left_alone                       # x86's --with-tor: a real choice
     assert set(discarded) == {"egress-vpn", "workloadConsole"}, discarded
     # anubis is the third infra slug-channel row, but a three-valued combo (#384) and so
-    # not in service_boxes: the same lock, read off the combo — Default and greyed.
+    # not in service_boxes. It is NOT locked by ALL (operator decision B): it reads
+    # Default, stays live, and offers Force off but not Force on.
     assert not net._svc_items["anubis"].isHidden()
-    assert net.anubis_mode.currentIndex() == 0 and not net.anubis_mode.isEnabled()
+    assert net.anubis_mode.currentIndex() == 0 and net.anubis_mode.isEnabled()
+    assert not net.anubis_mode.model().item(1).isEnabled()
     # …and no --no-<x> for a service the preset bakes: the builder has no false arm for
     # those flags, so emitting one would be a claim the build cannot honour. Nor any
     # infra slug: the sentinel is the whole list, so one beside it would be dead argv.

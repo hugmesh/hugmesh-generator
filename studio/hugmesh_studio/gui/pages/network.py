@@ -250,17 +250,20 @@ _HELP_SERVICES_PRESET = (
     "these two say what it cannot. No optional services emits an explicit empty "
     "list, which also suppresses the builders' own default set. Every user-level "
     "service emits --all-services, which expands a fixed USER-level catalogue and "
-    "leaves the infra rows (tor, egress-vpn, workloadConsole) to the table; "
-    "either shortcut locks anubis at Default, so a prod build still turns it on "
-    "by itself.")
+    "leaves the infra rows (tor, egress-vpn, workloadConsole) to the table. "
+    "No optional services locks anubis at Default; every user-level service still "
+    "lets you force it off.")
 _HELP_ANUBIS = (
     "The public proof-of-work gate in front of the web routes. Three values rather than "
     "a checkbox because the build has its own policy: Default emits nothing and lets it "
     "decide (on for a prod build, off for a test build), Force on adds the anubis "
     "service, Force off adds -anubis, which keeps it out of a prod build too.")
 _ANUBIS_LOCKED_TIP = (
-    "Locked at Default: the whole-set selection above replaces the service list this "
-    "choice rides in. Pick services individually to force anubis on or off.")
+    "Locked at Default: No optional services replaces the service list this choice "
+    "rides in. Pick services individually to force anubis on or off.")
+_ANUBIS_ALL_TIP = (
+    "With every user-level service, anubis can be left at Default or forced off; the "
+    "build keeps -anubis beside the whole set. Pick services individually to force it on.")
 _HELP_EDGE_AI_RUNTIME = (
     "Which inference server actually runs the models on the GPU node "
     "(--edge-ai-runtime): ollama is the builder's default, vllm the alternative "
@@ -1228,8 +1231,10 @@ class NetworkPage(QtWidgets.QWizardPage):
               back out: --no-character-studio / --no-character-forge only SKIP a fold-in
               (:1166-1171, :1182-1187 are `if [ "${WANT_…}" = "true" ]` with no false arm),
               and `games` has no --no- flag at all.
-          The anubis combo asks this same question (it is a slug-channel row too), so under
-          EITHER preset it is locked at Default.
+          The anubis combo is a slug-channel row too, but it is NOT decided by ALL: the
+          builders carry its ``-anubis`` token across the expansion, so under ALL it keeps
+          Default and Force off (#384, decision B). Only NONE locks it at Default
+          (``_anubis_follow_preset``).
           What it does NOT take over is a flag-channel row outside that set — `tor` on x86
           and `edge-ai-tts` — which is the (true) half of the claim this method's
           predecessor generalised from and got wrong for the other three.
@@ -1264,29 +1269,19 @@ class NetworkPage(QtWidgets.QWizardPage):
         it), so the body is wrapped — the worst outcome of a bad state here must be a stale
         grey, not a dead wizard."""
         try:
+            self._anubis_follow_preset(idx)
             if idx == _PRESET_CUSTOM:
                 saved, self._custom_checked = self._custom_checked, None
                 for slug, box in self.service_boxes.items():
                     if saved is not None and slug in saved:
                         box.setChecked(saved[slug])
                     box.setEnabled(True)
-                held, self._anubis_held = self._anubis_held, None
-                if held is not None:
-                    self.anubis_mode.setCurrentIndex(held)
-                self.anubis_mode.setEnabled(True)
-                self.anubis_mode.setToolTip(_HELP_ANUBIS)
                 return
             # Snapshot ONCE per departure from CUSTOM: flipping none->all must not
             # overwrite the operator's ticks with the previous preset's forced state.
             if self._custom_checked is None:
                 self._custom_checked = {s: b.isChecked()
                                         for s, b in self.service_boxes.items()}
-                self._anubis_held = self.anubis_mode.currentIndex()
-            if self._preset_takes_over(ANUBIS_SLUG, idx):
-                # A force-on/off cannot ride a list the preset replaces: show Default.
-                self.anubis_mode.setCurrentIndex(ANUBIS_CHOICES.index(""))
-                self.anubis_mode.setEnabled(False)
-                self.anubis_mode.setToolTip(_ANUBIS_LOCKED_TIP)
             for slug, box in self.service_boxes.items():
                 if not self._preset_takes_over(slug, idx):
                     box.setEnabled(True)
@@ -1295,6 +1290,36 @@ class NetworkPage(QtWidgets.QWizardPage):
                 box.setEnabled(False)
         except Exception:            # noqa: BLE001 — see the PyQt6 note above
             pass
+
+    def _anubis_follow_preset(self, idx):
+        """Set the anubis combo to what whole-set preset ``idx`` allows (#384).
+
+        * NONE replaces the list the choice rides in, so the row is locked at Default;
+          the operator's value is held and given back when they leave NONE.
+        * ALL keeps it live with Default and Force off (operator decision B): the
+          builders carry ``-anubis`` across the ``all`` expansion. Force on is not
+          offered there, so a held or current Force on reads Default.
+        * CUSTOM offers all three values."""
+        on_item = self.anubis_mode.model().item(ANUBIS_CHOICES.index("on"))
+        if idx == _PRESET_NONE:
+            if self._anubis_held is None:
+                self._anubis_held = self.anubis_mode.currentIndex()
+            self.anubis_mode.setCurrentIndex(ANUBIS_CHOICES.index(""))
+            self.anubis_mode.setEnabled(False)
+            self.anubis_mode.setToolTip(_ANUBIS_LOCKED_TIP)
+            return
+        held, self._anubis_held = self._anubis_held, None
+        if held is not None:
+            self.anubis_mode.setCurrentIndex(held)
+        self.anubis_mode.setEnabled(True)
+        if on_item is not None:
+            on_item.setEnabled(idx != _PRESET_ALL)
+        if idx == _PRESET_ALL:
+            if self.anubis_mode.currentIndex() == ANUBIS_CHOICES.index("on"):
+                self.anubis_mode.setCurrentIndex(ANUBIS_CHOICES.index(""))
+            self.anubis_mode.setToolTip(_ANUBIS_ALL_TIP)
+        else:
+            self.anubis_mode.setToolTip(_HELP_ANUBIS)
 
     def _hosting_changed(self, ep, idx):
         """Endpoint field is live only while this backing service is 'Managed'.
@@ -2357,9 +2382,12 @@ class NetworkPage(QtWidgets.QWizardPage):
         # row is on screen AND live: a hidden picker, a platform with no such row, and a
         # whole-set preset (which replaces the list the choice rides in) all leave the
         # field at its default, which is exactly what the row shows.
-        if (offered.get(ANUBIS_SLUG) and not hidden
-                and not self._preset_takes_over(ANUBIS_SLUG, preset)):
-            c.anubis = ANUBIS_CHOICES[self.anubis_mode.currentIndex()]
+        # Under the ALL preset the row stays live with Default and Force off (#384,
+        # decision B), so it is collected there too; Force on is not offered beside it.
+        mode = ANUBIS_CHOICES[self.anubis_mode.currentIndex()]
+        if (offered.get(ANUBIS_SLUG) and not hidden and preset != _PRESET_NONE
+                and not (preset == _PRESET_ALL and mode == "on")):
+            c.anubis = mode
         else:
             c.anubis = _field_default("anubis")
         # ASK 2, verbatim: "remove the exclude services field, it makes no sense". The
