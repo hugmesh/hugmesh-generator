@@ -354,7 +354,7 @@ class MonitorSnapshot:
         """``(ready, total)`` for the headline. ``completed`` one-shots (finished work)
         keep their table rows but are left out of BOTH numbers, so a healthy mesh reads
         N/N instead of 41/43 (#378)."""
-        counted = [u for u in self.units if u.state != "completed"]
+        counted = [u for u in self.units if u.state != "completed" and u.owner != "Ingress"]
         return sum(1 for u in counted if u.ready), len(counted)
 
 
@@ -897,7 +897,55 @@ def _join(objects: dict, host_ports: dict[int, tuple[str, int]], catalog, live: 
             detail="\n".join(detail_bits), scale=_pod_scale_target(pod, ns),
             domain=domain, domain_why=domain_why,
             control=_pod_control(pod, ns, name)))
+    units.extend(_ingress_door_units(ingresses, classes))
     return units, notes
+
+
+def apex_of(host: str) -> str:
+    """The domain a host belongs to: its last two labels ("hs.example.org" -> "example.org").
+    "" for a wildcard-only, bare-label, IP or onion host: those name no domain."""
+    h = (host or "").strip().lower().lstrip("*.").rstrip(".")
+    if not h or h.endswith(".onion") or h.replace(".", "").isdigit():
+        return ""
+    parts = h.split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else ""
+
+
+def _ingress_door_units(ingresses: list[dict], classes: set[str]) -> list["MeshUnit"]:
+    """One row per Ingress that names a host, carrying the DOMAIN its host belongs to.
+
+    A kind pod has no ``hugmesh.net/domain`` label on a lane the Studio did not render, so the
+    Running mesh section showed no domain beyond the Studio's own config and a domain brought up
+    by the lane scripts (a second one, with its own door) never appeared. An Ingress host is
+    ground truth for what the cluster answers to; the row makes the domain visible and gives
+    the per-domain controls and the Domain column something real to name. The door is the same
+    gated one every row gets: a hostname cannot be opened directly, only through a view row."""
+    out: list[MeshUnit] = []
+    for ing in ingresses:
+        ns, iname = _meta(ing)
+        spec = ing.get("spec") or {}
+        cls = str(spec.get("ingressClassName") or
+                  ((ing.get("metadata") or {}).get("annotations") or {})
+                  .get("kubernetes.io/ingress.class") or "")
+        served = (cls in classes) if cls else False
+        hosts = [str(r.get("host") or "") for r in (spec.get("rules") or [])]
+        hosts = [h for h in hosts if h and apex_of(h)]
+        apexes = sorted({apex_of(h) for h in hosts})
+        if len(apexes) != 1:
+            continue                      # no host, or hosts of several domains: shared, no domain
+        domain = apexes[0]
+        out.append(MeshUnit(
+            lane="kind", namespace=ns, name=f"ingress/{iname}", owner="Ingress",
+            phase="Served" if served else f"class '{cls or '<none>'}' not served",
+            ready=served, reason="" if served else "no IngressClass serves it",
+            state="ok" if served else "failed",
+            external=", ".join(sorted(set(hosts))),
+            door=Door(blocked="a hostname cannot be opened directly: use the browser door "
+                              "for this domain"),
+            detail=f"Ingress {iname}\nhosts: {', '.join(sorted(set(hosts)))}\nclass: {cls or '<none>'}",
+            domain=domain,
+            domain_why=f"Ingress host {hosts[0]} belongs to {domain}"))
+    return out
 
 
 def _kind_units(node, generator_dir: str, catalog, live: dict, budget: _Budget, *,
