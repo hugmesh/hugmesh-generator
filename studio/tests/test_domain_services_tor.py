@@ -1597,6 +1597,7 @@ FEATURE = os.path.join(GENERATOR_DIR, "tests", "e2e", "features", "platform",
                        "tor-onion-domains.feature")
 STEPS = os.path.join(GENERATOR_DIR, "tests", "e2e", "steps", "tor-onion-domains.steps.ts")
 SEED = os.path.join(GENERATOR_DIR, "tests", "stack", "seed-e2e.sh")
+PERSONAS = os.path.join(GENERATOR_DIR, "tests", "e2e-extra-personas.sh")
 FLIP = os.path.join(GENERATOR_DIR, "tests", "stack", "tor_flip_wiring.py")
 ONION_TAGS_DOMAINS = "@via:onion-domains and @env:docker"
 
@@ -1841,7 +1842,13 @@ def test_the_brand_b_persona_is_the_seeders_spelling():
     roles = re.search(r"const DOMAIN_PERSONA_ROLES = \[([^\]]*)\]", code).group(1)
     seed = open(SEED, encoding="utf-8").read()
     spec = re.search(r'SYSTEMS_ROLE_USERS="([^"]+)"', seed.split("LEG 1b", 1)[1]).group(1)
-    handle, seeded_roles, _pw = spec.split(":", 2)
+    var = re.fullmatch(r"\$\{(\w+)\}", spec)
+    if var:                                                # leg 1b seeds a named persona list
+        personas = open(PERSONAS, encoding="utf-8").read()
+        spec = re.search(var.group(1) + r'="\\?\n?([^"]+)"', personas).group(1)
+    rows = {row.split(":", 1)[0]: row for row in spec.split()}
+    assert persona in rows, (persona, sorted(rows))
+    handle, seeded_roles, _pw = rows[persona].split(":", 2)
     assert persona == handle
     assert sorted(r.strip(" '\"") for r in roles.split(",")) == \
         sorted(r.replace("ROLE_", "").lower() for r in seeded_roles.split(","))
