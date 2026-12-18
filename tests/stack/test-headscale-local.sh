@@ -668,7 +668,7 @@ PY
         '-f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v'"${NL}" \
         '-f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v'"${NL}"
     control "HUGMESH_DOMAIN decoupled from stack-certs' domain" Makefile \
-        'STACK_HUGMESH_DOMAIN := $(if $(strip $(DOMAIN)),$(DOMAIN),$(if $(strip $(BRAND)),$(strip $(BRAND)).net,hugmesh.net))' 'STACK_HUGMESH_DOMAIN := hugmesh.net'
+        'STACK_HUGMESH_DOMAIN := $(if $(strip $(DOMAIN)),$(DOMAIN),hugmesh.net)' 'STACK_HUGMESH_DOMAIN := hugmesh.net'
     control "stack-up no longer mints the key first" Makefile \
         'STACK_HEADSCALE_DEP := $(if $(strip $(HEADSCALE)),stack-mesh-token-key,)' 'STACK_HEADSCALE_DEP :='
     control "stack-mesh-token-key re-mints every run" Makefile \

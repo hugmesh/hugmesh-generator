@@ -2310,7 +2310,7 @@ STACK_POISONER_ENV := $(if $(strip $(POISONER)),MEDIA_POISONING_ENABLED='true' M
 # build/up/logs/ps only: down/halt/clean reap with `--profile headscale` alone (the
 # overlay adds no container or volume of its own, and it names the issuer key file,
 # which a down must not require).
-STACK_HUGMESH_DOMAIN := $(if $(strip $(DOMAIN)),$(DOMAIN),$(if $(strip $(BRAND)),$(strip $(BRAND)).net,hugmesh.net))
+STACK_HUGMESH_DOMAIN := $(if $(strip $(DOMAIN)),$(DOMAIN),hugmesh.net)
 STACK_MESH_TOKEN_DIR := tests/stack/.mesh-token
 STACK_HEADSCALE_COMPOSE := tests/stack/compose.headscale.yaml
 STACK_HEADSCALE_PROFILE := $(if $(strip $(HEADSCALE)), --profile headscale,)
