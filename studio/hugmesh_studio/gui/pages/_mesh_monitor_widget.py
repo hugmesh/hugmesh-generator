@@ -386,6 +386,13 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             b.clicked.connect(lambda _c=False, v=verb: self._domain_clicked(v))
             drow.addWidget(b)
             self.domain_btns[verb] = b
+        self.domain_open_btn = QtWidgets.QPushButton("Open door")
+        self.domain_open_btn.setToolTip(
+            "Open the selected domain's front door in your browser: the first door among "
+            "this domain's rows that can be opened. When none can, the note below says why "
+            "(usually: press 'Open the browser door' first).")
+        self.domain_open_btn.clicked.connect(self._domain_open_clicked)
+        drow.addWidget(self.domain_open_btn)
         dlay.addWidget(drow_w)
         self.domain_note = _grey_note(_DOMAIN_NONE)
         dlay.addWidget(self.domain_note)
@@ -840,10 +847,34 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             return None
         return mesh_controls.domain_plan(snap.units, dom, verb)
 
+    def domain_door(self, dom: str):
+        """``(url, "")`` for the first openable door among this domain's rows, else
+        ``("", why)``. Pure of Qt state, so a test can call it."""
+        snap = self._snapshot
+        rows = [u for u in (snap.units if snap else ()) if u.domain == dom]
+        if not rows:
+            return "", f"No rows belong to {dom} yet."
+        for u in rows:
+            if u.door.url and not u.door.blocked:
+                return u.door.url, ""
+        why = next((u.door.blocked for u in rows if u.door.blocked), "")
+        return "", why or f"None of {dom}'s rows has a door."
+
+    def _domain_open_clicked(self) -> None:
+        dom = self.current_domain()
+        if not dom:
+            return
+        url, why = self.domain_door(dom)
+        if url:
+            self.open_requested.emit(url)
+        else:
+            self.domain_note.setText(f"Not opened: {why}")
+
     def _paint_domain_buttons(self) -> None:
         dom = self.current_domain()
         has = bool(dom)
         self.domain_combo.setEnabled(has and not self._domain_busy)
+        self.domain_open_btn.setEnabled(has)
         if not has:
             self.domain_note.setText(_DOMAIN_NONE)
         for verb, b in self.domain_btns.items():
