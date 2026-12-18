@@ -1852,6 +1852,12 @@ def test_expanding_the_monitor_reads_once_off_the_gui_thread_through_this_pages_
     monkeypatch.setattr(mm, "snapshot", fake)
     page = _page(wiz)
     assert page.monitor.snapshot is None and threads == [], "mounting read the mesh"
+    # _on_toggled(True) also starts the section's own 10 s poll timer (the same one
+    # start()/_tick() use); on a loaded runner the first read alone can take long
+    # enough for that timer to fire a second one before this assertion runs. Put
+    # it out of reach — this test is about the ONE read an expand itself triggers,
+    # not the periodic poll (MeshMonitorSection's own tests pin that separately).
+    page.monitor.timer.setInterval(3_600_000)
     page.monitor.section.toggle.setChecked(True)
     try:
         assert _mon_wait(qapp, lambda: page.monitor.snapshot is not None)

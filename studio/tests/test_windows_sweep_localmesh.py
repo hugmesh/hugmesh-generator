@@ -197,3 +197,51 @@ def test_on_native_windows_readiness_names_no_m2_remedy(monkeypatch, as_native_w
 def test_on_linux_readiness_still_names_the_m2_button(monkeypatch, as_linux):
     ok, lines = _readiness(monkeypatch)
     assert not ok and "'Build maven prereqs (m2)'" in lines[-1]
+
+
+# ── Go live… / Take offline (#1436): greyed, no probe, no tunnel run ────────────────
+GOLIVE = _REAL_BLOCKER("Going live", osname="nt", runs="bash scripts")
+
+
+def test_on_native_windows_go_live_and_take_offline_are_greyed_with_the_sentence(
+        monkeypatch, as_native_windows, page):
+    def _boom(*a, **k):
+        raise AssertionError("no tunnel status probe through the WSL launcher")
+    monkeypatch.setattr(localmesh, "StateWorker", _boom)
+    page._mesh_up = True                        # a mesh a WSL2 Studio started
+    page._probe_public()
+    for btn in (page.go_live_btn, page.offline_btn):
+        assert not btn.isEnabled()
+        assert btn.toolTip() == f"Disabled: {GOLIVE}"
+    assert page._public_label.text() == f"Public: {GOLIVE}"
+    assert "WSL2" in GOLIVE and "bash scripts" in GOLIVE
+
+
+@pytest.mark.parametrize("verb", ["_go_live", "_take_offline"])
+def test_on_native_windows_go_live_and_take_offline_refuse_before_anything(
+        monkeypatch, as_native_windows, page, verb):
+    def _boom(*a, **k):
+        raise AssertionError("nothing may open or run for a verb that cannot run")
+    monkeypatch.setattr(localmesh, "DockerGoLiveDialog", _boom)
+    monkeypatch.setattr(localmesh, "TunnelWorker", _boom)
+    refused = []
+    monkeypatch.setattr(page, "_refuse", refused.append)
+    getattr(page, verb)()
+    assert refused == [GOLIVE]
+
+
+def test_on_native_windows_going_live_after_the_start_runs_no_tunnel(
+        monkeypatch, as_native_windows, page):
+    def _boom(*a, **k):
+        raise AssertionError("no tunnel run on native Windows")
+    monkeypatch.setattr(localmesh, "TunnelWorker", _boom)
+    refused = []
+    monkeypatch.setattr(page, "_refuse", refused.append)
+    page._run_tunnel(["bash", "scripts/kind-tunnel.sh", "up"], {}, "Going live after the start…")
+    assert refused == [GOLIVE]
+
+
+def test_on_linux_go_live_keeps_its_own_gate(as_linux, page):
+    page._sync_native_windows_gate()
+    assert "WSL2" not in page.go_live_btn.toolTip()
+    assert page._golive_blocker() == ""
