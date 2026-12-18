@@ -260,3 +260,85 @@ dracut_cross_target_exec_blockers() {
     done
     return 0
 }
+
+# ── Build-time locale compile (#866) ────────────────────────────────
+# Every ARM builder writes ${SYSROOT}/etc/locale.gen (en_US.UTF-8) but, unlike
+# the x86 builder (which runs locale-gen in its chroot), never compiled it: the
+# shared first-boot script runs locale-gen, but OpenRC's `local` service starts
+# after the display manager, so the greeter and the first session of a fresh
+# image started with LANG=en_US.UTF-8 pointing at a locale that did not exist
+# yet (glibc falls back to C; GTK warns; tools that refuse C.* die).
+#
+# This compiles each locale.gen entry INTO the target image with the TARGET's
+# own localedef, run under the same qemu-aarch64 binfmt emulator the
+# qemu-chroot dracut strategy uses. The host's localedef is deliberately NOT
+# used: its glibc version need not match the target's, and the compiled
+# locale-archive format is glibc-version specific.
+#
+# Best-effort by contract: it never fails the build. When qemu is unusable, or
+# the sysroot has no localedef, it warns and leaves the first-boot locale-gen
+# (specs/etc/local.d/01-firstboot.start.tmpl) as the fallback — exactly the
+# behaviour before this step existed. Always returns 0.
+# The first-boot locale-gen still runs and rebuilds the archive from the
+# installed glibc, so a later glibc change (REBUILD_TOOLCHAIN=true) self-heals.
+#
+#     dracut_cross_compile_locales "${SYSROOT}"
+dracut_cross_compile_locales() {
+    local root="${1:?dracut_cross_compile_locales: sysroot path required}"
+    local gen="${root}/etc/locale.gen"
+    [ -s "${gen}" ] || return 0
+
+    dracut_cross_register_qemu || true
+    if ! dracut_cross_preflight_ok; then
+        _dxc_warn "locale: qemu-${DRACUT_CROSS_QEMU_ARCH} is not usable — the image's locale will be compiled at first boot instead (the greeter may start in the C locale on that one boot)."
+        return 0
+    fi
+    if [ ! -x "${root}/usr/bin/localedef" ]; then
+        _dxc_warn "locale: ${root}/usr/bin/localedef is missing — the image's locale will be compiled at first boot instead."
+        return 0
+    fi
+
+    local interp staged=false
+    interp="$(dracut_cross_qemu_interp)"
+    if [ ! -e "${root}${interp}" ]; then
+        mkdir -p "${root}$(dirname "${interp}")"
+        if cp "${interp}" "${root}${interp}" 2>/dev/null; then
+            staged=true
+        else
+            _dxc_warn "locale: could not stage ${interp} into the sysroot — the image's locale will be compiled at first boot instead."
+            return 0
+        fi
+    fi
+
+    # locale.gen lines are "<name> <charmap>", e.g. "en_US.UTF-8 UTF-8" or
+    # "de_DE@euro ISO-8859-15". The localedef INPUT is the name with its
+    # ".<codeset>" part removed and any "@modifier" kept.
+    local name charmap _rest base mod input rc ok=0 failed=0
+    while read -r name charmap _rest; do
+        case "${name}" in ''|'#'*) continue ;; esac
+        [ -n "${charmap}" ] || continue
+        mod=""
+        base="${name}"
+        case "${name}" in *@*) mod="@${name#*@}"; base="${name%%@*}" ;; esac
+        input="${base%%.*}${mod}"
+        rc=0
+        chroot "${root}" /usr/bin/localedef -c -i "${input}" -f "${charmap}" "${name}" \
+            >/dev/null 2>&1 || rc=$?
+        # localedef -c exits 1 for warnings and still writes the locale.
+        if [ "${rc}" -le 1 ]; then
+            ok=$((ok + 1))
+        else
+            failed=$((failed + 1))
+            _dxc_warn "locale: localedef ${input} -f ${charmap} ${name} failed (exit ${rc}); first boot will retry it."
+        fi
+    done < "${gen}"
+
+    ${staged} && rm -f "${root}${interp}"
+
+    if [ "${ok}" -gt 0 ] && [ -s "${root}/usr/lib/locale/locale-archive" ]; then
+        _dxc_info "locale: compiled ${ok} locale(s) into the image at build time."
+    elif [ "${failed}" -eq 0 ] && [ "${ok}" -gt 0 ]; then
+        _dxc_warn "locale: localedef reported success but no locale-archive was written — first boot will compile the locale."
+    fi
+    return 0
+}
