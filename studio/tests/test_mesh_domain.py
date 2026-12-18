@@ -31,3 +31,12 @@ def test_the_bootstrap_config_uses_the_brand_derived_default():
     assert LocalMeshBootstrapConfig().resolved_domain() == "hugmesh.net"
     assert LocalMeshBootstrapConfig(brand="acme").resolved_domain() == "acme.net"
     assert LocalMeshBootstrapConfig(brand="acme", cluster_domain="x.org").resolved_domain() == "x.org"
+
+
+def test_java_libs_defaults_to_packages_and_reaches_the_make_environment():
+    from hugmesh_studio.core.local_mesh_bootstrap import LocalMeshBootstrapConfig
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    assert LocalMeshBootstrapConfig().java_libs == "packages"
+    assert LocalMeshBootstrapConfig(java_libs="source").to_dict()["java_libs"] == "source"
+    import inspect
+    assert inspect.signature(LocalStackNode.__init__).parameters["java_libs"].default == "packages"

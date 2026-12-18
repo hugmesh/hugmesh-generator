@@ -1,0 +1,74 @@
+# compose.packages.yaml: the DEFAULT way the Java services get their org libraries
+# (JAVA_LIBS=packages, operator decision 27 on hugmesh-generator#347). The libraries
+# (hugmesh-parent, hugmesh-commons, hugmesh-auth-core, hugmesh-build-config) are resolved
+# from their published GitHub Packages, not built from source. Each service's Dockerfile
+# already has this path: a BuildKit secret `packages_read_token` switches it from the
+# GitLab-shaped settings.xml to .github/maven-ci-settings.xml. This override only mounts
+# that secret into every Java service's build.
+#
+# The token is a classic PAT with read:packages, taken from the environment variable
+# PACKAGES_READ_TOKEN (never from a file in the repo, never printed). The Makefile refuses
+# `make stack-build` without it and says how to set it, or how to build the libraries from
+# source instead: JAVA_LIBS=source (see stack-m2-bootstrap). Build-time only: no
+# environment: here (tests/stack/test-gateway-mfa-env.sh keeps overrides env-free).
+services:
+  hugmesh-federation-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-admin-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-mod-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-user-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-forum-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-wiki-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-owncast-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-tube-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-character-forge-bff-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-pki-gateway:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-be-gateway:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-fe-gateway:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-api:
+    build:
+      secrets:
+        - packages_read_token
+  hugmesh-remote-fragment:
+    build:
+      secrets:
+        - packages_read_token
+
+secrets:
+  packages_read_token:
+    environment: PACKAGES_READ_TOKEN
