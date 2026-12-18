@@ -56,3 +56,11 @@ def test_cli_refuses_a_bad_java_libs_value():
     with pytest.raises(SystemExit) as e:
         b.main(["plan", "--java-libs", "nope"])
     assert e.value.code == 2
+
+
+def test_the_fleet_row_zero_follows_the_brand_like_the_builders():
+    from hugmesh_studio.core.fleet import FLEET_DEFAULT_DOMAIN, fleet_own_domain
+    assert fleet_own_domain("") == FLEET_DEFAULT_DOMAIN == "hugmesh.net"
+    assert fleet_own_domain("", "hugmesh") == "hugmesh.net"
+    assert fleet_own_domain("", "acme") == "acme.net"
+    assert fleet_own_domain("x.org", "acme") == "x.org"
