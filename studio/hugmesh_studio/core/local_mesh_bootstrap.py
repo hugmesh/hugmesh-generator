@@ -45,7 +45,7 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
-from . import (app_attributes, brand_model, domain_reach, look_serving, own_casdoor, platform_info,
+from . import (app_attributes, brand_model, domain_reach, look_serving, mesh_domain, own_casdoor, platform_info,
                public_pages, reach_apply, theme)
 from .config import DOMAIN_FIELDS, IDP_CHOICES, IDP_LABELS, _IDP_CLIENT_ID_RE, _IDP_URL_RE, \
     clean_signin_methods, domain_signin_problems, effective_signin, github_org_problem, \
@@ -88,7 +88,7 @@ SEED_SUPERADMIN_USERNAME_ENV = "CASDOOR_SUPERADMIN_USERNAME"
 
 # Default brand + its apex domain (mirrors gen-cluster-secrets.sh's own defaults).
 DEFAULT_BRAND = "hugmesh"
-DEFAULT_DOMAIN = "hugmesh.net"
+DEFAULT_DOMAIN = "hugmesh.net"  # the TEST default only; resolve through mesh_domain.default_domain_for(brand)
 
 # A BCP-47-shaped locale tag: a primary subtag plus optional script/region subtags
 # (e.g. de, fr, pt-BR, zh-Hant, en-XA). Deliberately lenient on SHAPE only — the
@@ -609,7 +609,7 @@ class LocalMeshBootstrapConfig:
         """The apex the minted Casdoor issuer/superadmin align with. In prod the
         operator-supplied ``cluster_domain`` (or brand default); in test the brand
         default (never surfaced as a public issuer — test issuer is localhost)."""
-        return (self.cluster_domain.strip() or DEFAULT_DOMAIN)
+        return mesh_domain.resolve(self.cluster_domain, brand=self.brand)
 
     def issuer(self) -> str:
         """The Casdoor issuer the stack derives (Makefile ENV->issuer, mirrored here

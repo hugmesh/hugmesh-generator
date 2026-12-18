@@ -58,8 +58,9 @@ if [ -n "${BRAND:-}" ] && [ -f "${REPO}/brands/${BRAND}.conf" ]; then
   # shellcheck disable=SC1090
   . "${REPO}/brands/${BRAND}.conf"
 fi
-DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"
 BRAND="${BRAND:-hugmesh}"
+# the default domain follows the brand name (hugmesh -> hugmesh.net, the test default)
+DOMAIN="${CLUSTER_DOMAIN:-${BRAND}.net}"
 
 # ── Multi-tenancy: per-domain CA loop (PR4) ─────────────────────────
 # By DEFAULT this script provisions ONE domain (the single ${BRAND}/${DOMAIN}
