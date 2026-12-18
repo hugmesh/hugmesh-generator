@@ -1084,6 +1084,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/bff/mod/**',           'ROLE_MOD',       true),  -- moderation BFF (mod floor)
   ('hugmesh-fe-gateway',  '/bff/mod/**',           'ROLE_ADMIN',     true),  -- (admins superset)
   ('hugmesh-fe-gateway',  '/bff/user/**',          'ROLE_USER',      true),  -- user self-service BFF
+  ('hugmesh-fe-gateway',  '/bff/user/avatar/public/**', 'PUBLIC',    true),  -- a profile picture by its unguessable handle (the OIDC `picture` URL other services fetch)
   -- ── SERVICE-ONLY INTERNAL INGEST SURFACES: explicit DENY ───────────────────
   -- `/bff/**` is Ant-matched, so a `**` floor row SUBSUMES every deeper path
   -- under it — including the service-to-service `/…/internal/**` receivers that

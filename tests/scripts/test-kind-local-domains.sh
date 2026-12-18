@@ -42,6 +42,7 @@ echo "$*" >> "${STUB_LOG}"
 case "$*" in
   *"config get-contexts"*) echo "${STUB_CONTEXTS:-kind-hugmesh-local}"; exit 0 ;;
   *" get ns "*) [ "${STUB_NS:-present}" = "present" ] && exit 0 || exit 1 ;;
+  *"get deploy hugmesh-anubis"*) [ "${STUB_ANUBIS:-absent}" = "present" ] && exit 0 || exit 1 ;;
   *" apply -f "*) a="$*"; f="${a##* -f }"; f="${f%% *}"; cp "$f" "${STUB_APPLIED}"; exit 0 ;;
 esac
 exit 0
@@ -121,6 +122,14 @@ n="$(grep -c ' delete ' "${STUB_LOG}")"
 d="$(grep ' delete ' "${STUB_LOG}")"
 case "${d}" in *"-l hugmesh.net/local-domains=true"*) ok "selected by the label" ;; *) bad "no label selector: ${d}" ;; esac
 case "${d}" in *hugmesh-look-door*|*hugmesh-fe-gateway*) bad "named an object: ${d}" ;; *) ok "names no object" ;; esac
+
+echo "== 6b. an installed Anubis gate is re-applied after the apply (the apply un-gates the door)"
+printf '#!/usr/bin/env bash\necho "kind-anubis $*" >> "${STUB_LOG}"\nexit 0\n' > "${WORK}/repo/scripts/kind-anubis.sh"
+reset; rc="$(STUB_ANUBIS=present run up)"
+grep -q '^kind-anubis up' "${STUB_LOG}" && ok "kind-anubis.sh up ran" || bad "gate not re-applied"
+reset; rc="$(STUB_ANUBIS=absent run up)"
+! grep -q '^kind-anubis' "${STUB_LOG}" && ok "no gate installed: kind-anubis.sh not run" || bad "ran kind-anubis.sh with no gate"
+rm -f "${WORK}/repo/scripts/kind-anubis.sh"
 
 echo "== 7. unknown verb"
 reset; rc="$(run bogus)"

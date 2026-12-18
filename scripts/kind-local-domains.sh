@@ -130,6 +130,12 @@ cmd_up() {
     K -n hugmesh-backend create configmap matrix-sso-public --from-literal="url=${sso_url}" \
       --dry-run=client -o yaml | K apply -f - >/dev/null || fail "could not write ConfigMap matrix-sso-public"
   fi
+  # The apply above points the domain Ingresses at the look door. When the Anubis gate is
+  # installed (scripts/kind-anubis.sh), that silently un-gated the public door: put it back.
+  if K -n "${NS}" get deploy hugmesh-anubis >/dev/null 2>&1; then
+    log "Anubis is installed: sending the domain Ingresses back through the gate"
+    bash "${REPO}/scripts/kind-anubis.sh" up || fail "could not re-apply the Anubis gate (the door is un-gated until scripts/kind-anubis.sh up succeeds)"
+  fi
   # One Ingress carries every domain host and one ConfigMap every file, so applying
   # REPLACES them: a domain that is gone is gone from both, nothing to prune.
   K -n "${NS}" rollout status deploy/hugmesh-look-door --timeout=180s \
