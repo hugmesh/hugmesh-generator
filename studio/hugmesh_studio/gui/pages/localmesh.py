@@ -3639,6 +3639,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         Docker engine was started somewhere that can run those recipes (the Studio
         inside WSL2, for one), and is stopped there. A no-op anywhere else, so Linux
         and WSL keep the gates above."""
+        self._sync_golive_gate()
         stack = LocalMeshBootstrap.teardown_refusal()
         if not stack:
             return
@@ -5644,7 +5645,29 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                   if isinstance(r, dict)]
         return docker_golive.clean_domains(names)
 
+    def _golive_blocker(self) -> str:
+        """Why Go live… / Take offline cannot run here ("" where they can) (#1436).
+        Both run scripts/kind-tunnel.sh with `bash`, and on native Windows that is
+        the WSL launcher, which runs the script inside the Linux VM against a
+        /mnt/c path. So they are greyed with the WSL2 sentence, like every other
+        local-stack verb on this page, and the tunnel's state is not probed there."""
+        return platform_info.native_windows_blocker("Going live", runs="bash scripts")
+
+    def _sync_golive_gate(self) -> bool:
+        """Grey Go live… and Take offline with the sentence; True when it did."""
+        why = self._golive_blocker()
+        go_live = getattr(self, "go_live_btn", None)
+        if not why or go_live is None:
+            return False
+        for b in (go_live, self.offline_btn):
+            b.setEnabled(False)
+            b.setToolTip(f"Disabled: {why}")
+        self._public_label.setText(f"Public: {why}")
+        return True
+
     def _probe_public(self) -> None:
+        if self._sync_golive_gate():
+            return
         if getattr(self, "_public_worker", None) is not None:
             return
         if not getattr(self, "_mesh_up", None):
@@ -5684,6 +5707,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                         "running mesh's front door.")
 
     def _go_live(self) -> None:
+        why = self._golive_blocker()
+        if why:
+            self._refuse(why)
+            return
         dlg = DockerGoLiveDialog(self.generator_dir, self._public_domains(),
                                  is_prod=self.boot.cfg.is_prod(), parent=self)
         self._golive_dialog = dlg
@@ -5702,6 +5729,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
 
     def _run_tunnel(self, argv, env, what: str) -> None:
         if getattr(self, "_tunnel_worker", None) is not None:
+            return
+        why = self._golive_blocker()
+        if why:                 # Take offline and go-live-after-start land here too
+            self._refuse(why)
             return
         self._public_label.setText(f"Public: {what}")
         self.go_live_btn.setEnabled(False)
