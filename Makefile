@@ -1490,6 +1490,7 @@ kind-domains-status: ## read-only: is the look door there, and does it answer fo
 kind-e2e: playwright-deps ## run the native-login e2e (spec 27) against the kind cluster
 	cd tests/e2e && \
 	  SNAP_BASE_URL='https://hugmesh.net:8443' \
+	  NODE_OPTIONS="--require $$PWD/tools/host-map.cjs" \
 	  SNAP_HOST_RESOLVER='MAP hugmesh.net 127.0.0.1, MAP *.hugmesh.net 127.0.0.1' \
 	  npx playwright test specs/27-native-login.spec.ts
 
