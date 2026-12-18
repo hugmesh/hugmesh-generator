@@ -69,7 +69,6 @@ import dataclasses
 import ipaddress
 import json
 import os
-import posixpath
 import re
 import shlex
 import shutil
@@ -336,12 +335,9 @@ def local_node_refusal(etc_dir: str | None = None,
     ``GL_ETC_HUGMESH`` seam names the /etc/hugmesh it reads."""
     which = which or _which_sbin
     etc = etc_dir or os.environ.get("GL_ETC_HUGMESH", "/etc/hugmesh")
-    # The node's /etc/hugmesh is a POSIX path: joined with os.path.join on Windows it
-    # read "/etc/hugmesh\\release-state" in the Go Live preflight.
-    marker = (posixpath.join if etc.startswith("/") else os.path.join)(etc, "release-state")
     missing = []
-    if not os.path.exists(marker):
-        missing.append(f"{marker} does not exist")
+    if not os.path.exists(os.path.join(etc, "release-state")):
+        missing.append(f"{os.path.join(etc, 'release-state')} does not exist")
     if not which("hugmesh-firewall-reconcile"):
         missing.append("hugmesh-firewall-reconcile is not installed")
     if not missing:
