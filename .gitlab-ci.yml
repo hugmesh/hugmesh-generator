@@ -2318,6 +2318,25 @@ lint:x86-prefetch-gate:
         - build-x86-host-stage4.sh
         - tests/scripts/test-x86-prefetch-gate.sh
 
+# DISTDIR watchdog (issue #322 box 3): the lib that warns when a background
+# distfile download stops growing during the payload merges, executed against a
+# temporary DISTDIR, plus its call sites in build-x86-host-stage4.sh.
+# bash + GNU coreutils (timeout, stat); no portage, no network, no root.
+lint:distdir-watchdog:
+  stage: lint
+  image: bash:5
+  tags: [hugmesh-x86]
+  before_script:
+    - apk add --no-cache coreutils grep sed
+  script:
+    - bash tests/scripts/test-distdir-watchdog.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - scripts/_distdir-watchdog-lib.sh
+        - build-x86-host-stage4.sh
+        - tests/scripts/test-distdir-watchdog.sh
+
 # Documentation coverage for every user-facing scripts/ command (issue #268, the
 # #49 box a scoped `Closes` left unsatisfied): every tracked scripts/ command
 # (100755 or .sh/.py/.ps1/.js, minus _*-lib.sh) must be named in docs/**/*.md or a
