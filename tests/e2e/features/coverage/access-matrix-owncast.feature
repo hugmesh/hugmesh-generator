@@ -17,7 +17,7 @@
 # Owncast live streaming — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 4 functions = 124 cells.
+# 66 personas x 4 functions = 264 cells.
 # 2 of 4 function probe paths are DERIVED from a committed artefact;
 # 2 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -90,6 +90,22 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-forum                    | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-forum-2                  | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-forum-2                  | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-forum-2                  | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-forum-mod                | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-forum-mod                | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-forum-mod                | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-forum-mod                | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-games-services-admin     | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-games-services-admin     | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-games-services-admin     | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-games-services-admin     | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-games-services-runner    | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-games-services-runner    | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-games-services-runner    | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-games-services-runner    | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-gamesadmin               | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
@@ -102,6 +118,18 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-mastodon                 | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mastodon-2               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-2               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-2               | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-mastodon-3               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mastodon-3               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-3               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-3               | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mastodon-admin           | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-admin           | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-admin           | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
@@ -110,10 +138,26 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-mastodon-external-client | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mastodon-mod             | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-mod             | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-mod             | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-matrix                   | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-2                 | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-2                 | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-2                 | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-matrix-admin             | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-admin             | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-admin             | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-admin             | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-matrix-domainlocked      | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
@@ -126,22 +170,118 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-matrix-groupchat         | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-mod               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-mod               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-mod               | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-superadmin        | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-superadmin        | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-superadmin        | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-mod                      | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-mod-2                    | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mod-2                    | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-mod-2                    | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-owncast                  | owncast.watch      | admitted | /owncast/**           | extra-personas-sh              |
+      | e2e-owncast                  | owncast.publish    | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast                  | owncast.chat       | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast                  | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-owncast-admin            | owncast.watch      | admitted | /owncast/**           | extra-personas-sh              |
+      | e2e-owncast-admin            | owncast.publish    | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast-admin            | owncast.chat       | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast-admin            | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | owncast.watch      | admitted | /owncast/**           | extra-personas-sh              |
+      | e2e-owncast-superadmin       | owncast.publish    | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast-superadmin       | owncast.chat       | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-owncast-superadmin       | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-pending                  | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-superadmin               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-admin            | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-admin            | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-admin            | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-forum            | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-forum            | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-forum            | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-matrix           | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-matrix           | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-matrix           | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-mod              | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-mod              | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-mod              | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | owncast.watch      | admitted | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-owncast          | owncast.publish    | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-owncast          | owncast.chat       | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-owncast          | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | owncast.watch      | admitted | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | owncast.publish    | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | owncast.chat       | admitted | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tenant2-user             | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tenant2-user             | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-user             | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tenant2-user             | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tube                     | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tube                     | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube                     | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube                     | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tube-2                   | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tube-2                   | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-2                   | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-2                   | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tube-admin               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tube-admin               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-admin               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-admin               | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tube-superadmin          | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-superadmin          | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-superadmin          | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-tube-ungranted           | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-ungranted           | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-tube-ungranted           | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-user                     | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-user-2                   | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-user-2                   | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-user-2                   | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-wiki-mod                 | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-wiki-mod                 | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-wiki-mod                 | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | eve@gmail.com                | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
       | eve@gmail.com                | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
       | eve@gmail.com                | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |

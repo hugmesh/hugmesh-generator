@@ -17,7 +17,7 @@
 # Mastodon-compatible server (akkoma) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 9 functions = 279 cells.
+# 66 personas x 9 functions = 594 cells.
 # 9 of 9 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -150,6 +150,42 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-forum                    | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-forum-2                  | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-forum-mod                | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-games-services-admin     | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-games-services-runner    | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-gamesadmin               | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | akkoma.sign-in           | admitted | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | akkoma.post              | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -177,6 +213,33 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-mastodon                 | akkoma.delete-post       | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mastodon-2               | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mastodon-3               | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | akkoma.sign-in           | admitted | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | akkoma.post              | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -195,6 +258,24 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-mastodon-external-client | akkoma.delete-post       | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-matrix                   | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | akkoma.sign-in           | refused  | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | akkoma.post              | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -204,6 +285,24 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-matrix                   | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-2                 | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-admin             | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-matrix-domainlocked      | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | akkoma.sign-in           | refused  | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | akkoma.post              | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -231,6 +330,33 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-matrix-groupchat         | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-mod               | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mod                      | akkoma.open-ui           | refused  | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.sign-in           | admitted | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.post              | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -240,6 +366,42 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-mod                      | akkoma.delete-post       | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | akkoma.open-ui           | refused  | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-mod-2                    | akkoma.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-owncast                  | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-owncast-admin            | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-pending                  | akkoma.open-ui           | refused  | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.sign-in           | refused  | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.post              | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -249,6 +411,15 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-pending                  | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-superadmin               | akkoma.open-ui           | refused  | /social/mastodon/**      | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh+ts-catalogue |
@@ -258,6 +429,132 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-superadmin               | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.provision-account | refused  | /bff/provision/**        | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.open-ui           | refused  | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | akkoma.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.open-ui           | refused  | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | akkoma.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tenant2-user             | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube                     | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tube                     | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tube                     | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube                     | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube                     | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube                     | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube                     | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube                     | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tube                     | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tube-2                   | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tube-admin               | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-user                     | akkoma.open-ui           | admitted | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | akkoma.sign-in           | refused  | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | akkoma.post              | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -267,6 +564,24 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-user                     | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | akkoma.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-user-2                   | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.boost             | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.follow            | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.timeline          | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | eve@gmail.com                | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
       | eve@gmail.com                | akkoma.sign-in           | admitted | /oauth/**                | extra-personas-sh              |
       | eve@gmail.com                | akkoma.post              | admitted | /api/v1/**               | extra-personas-sh              |

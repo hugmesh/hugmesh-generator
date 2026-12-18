@@ -17,7 +17,7 @@
 # login-ui remote — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 7 functions = 217 cells.
+# 66 personas x 7 functions = 462 cells.
 # 7 of 7 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -126,6 +126,34 @@ Feature: login-ui remote — every persona against every function
       | e2e-forum                    | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-forum-2                  | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-forum-2                  | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-forum-2                  | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-forum-2                  | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-forum-2                  | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-forum-2                  | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-forum-mod                | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-forum-mod                | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-forum-mod                | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-forum-mod                | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-forum-mod                | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-forum-mod                | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-forum-mod                | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-admin     | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-games-services-admin     | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-games-services-admin     | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-admin     | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-games-services-admin     | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-games-services-admin     | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-admin     | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-runner    | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-games-services-runner    | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-games-services-runner    | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-runner    | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-games-services-runner    | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-games-services-runner    | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-games-services-runner    | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-gamesadmin               | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | login.register         | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -147,6 +175,27 @@ Feature: login-ui remote — every persona against every function
       | e2e-mastodon                 | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mastodon-2               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mastodon-2               | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-2               | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mastodon-2               | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mastodon-2               | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-2               | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-3               | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mastodon-3               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mastodon-3               | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-3               | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mastodon-3               | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mastodon-3               | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-3               | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-admin           | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | login.register         | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -161,6 +210,20 @@ Feature: login-ui remote — every persona against every function
       | e2e-mastodon-external-client | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-mod             | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-matrix                   | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | login.register         | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -168,6 +231,20 @@ Feature: login-ui remote — every persona against every function
       | e2e-matrix                   | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-2                 | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-2                 | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-2                 | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-2                 | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-2                 | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-2                 | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-admin             | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-admin             | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-admin             | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-admin             | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-admin             | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-admin             | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-admin             | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-matrix-domainlocked      | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | login.register         | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -189,6 +266,27 @@ Feature: login-ui remote — every persona against every function
       | e2e-matrix-groupchat         | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-mod               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-mod               | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-mod               | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-mod               | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-mod               | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-mod               | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-superadmin        | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-mod                      | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.register         | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -196,6 +294,34 @@ Feature: login-ui remote — every persona against every function
       | e2e-mod                      | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.register-google  | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.register-discord | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-mod-2                    | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-mod-2                    | login.register         | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mod-2                    | login.provision        | refused    | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-mod-2                    | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-mod-2                    | login.register-google  | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-mod-2                    | login.register-discord | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast                  | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-owncast                  | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-owncast                  | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast                  | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-owncast                  | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-owncast                  | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast                  | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-admin            | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-owncast-admin            | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-owncast-admin            | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-admin            | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-owncast-admin            | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-owncast-admin            | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-admin            | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-owncast-superadmin       | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-pending                  | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.register         | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -203,6 +329,13 @@ Feature: login-ui remote — every persona against every function
       | e2e-pending                  | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.register-google  | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.register-discord | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-superadmin               | login.form             | admitted   | /login/**                                 | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.register         | refused    | /bff/register/**                          | extra-personas-sh+ts-catalogue |
@@ -210,6 +343,104 @@ Feature: login-ui remote — every persona against every function
       | e2e-superadmin               | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.register-google  | refused    | /bff/register/**                          | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.register-discord | refused    | /bff/register/**                          | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-admin            | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-forum            | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-matrix           | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.register         | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.provision        | refused    | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.register-google  | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-mod              | login.register-discord | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast          | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.register         | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.provision        | refused    | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.register-google  | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | login.register-discord | refused    | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-user             | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tenant2-user             | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tenant2-user             | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-user             | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tenant2-user             | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tenant2-user             | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tenant2-user             | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube                     | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tube                     | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tube                     | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube                     | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tube                     | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tube                     | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube                     | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-2                   | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tube-2                   | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tube-2                   | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-2                   | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tube-2                   | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tube-2                   | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-2                   | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-admin               | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tube-admin               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tube-admin               | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-admin               | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tube-admin               | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tube-admin               | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-admin               | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-superadmin          | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-tube-ungranted           | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-user                     | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | login.register         | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -217,6 +448,20 @@ Feature: login-ui remote — every persona against every function
       | e2e-user                     | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | login.register-google  | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | login.register-discord | admitted   | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-user-2                   | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-user-2                   | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-user-2                   | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-user-2                   | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-user-2                   | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-user-2                   | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-wiki-mod                 | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | eve@gmail.com                | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
       | eve@gmail.com                | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
       | eve@gmail.com                | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |

@@ -13,7 +13,7 @@
 #                                 see docs/DOMAIN-LOCK.md "ADD-semantics, not a ban")
 #        e2e-mastodon-domainlocked / e2e-matrix-domainlocked  (lock = PRESENCE
 #                                 of the ROLE_*_DOMAINLOCKED marker, access kept)
-#        e2e-tenant2-user        (second-tenant — seeded into the BRAND-B Casdoor
+#        e2e-tenant2-*           (second-tenant — seeded into the BRAND-B Casdoor
 #                                 when CASDOOR_BRAND_B_URL is set; the single-
 #                                 Casdoor compose stack cannot model a second
 #                                 tenant, so without it this leg WARNs loudly)
@@ -365,12 +365,14 @@ ensure_org() { # <base-url> <org>
   log "org ${org} created"
 }
 
-# seed-accounts.sh declared_roles, PLUS the two roles this script grants that the
+# seed-accounts.sh declared_roles, PLUS the roles this script grants that the
 # base matrix does not declare:
 #   ROLE_SUPERADMIN  — the base matrix omits it because the cluster seeds it in
 #                      init-data; compose has neither.
 #   ROLE_FLEET_ADMIN — granted below to the e2e-fleet persona (see EXTRA_SPECS).
-# Both MUST be listed here: apply-systems-roles.sh reaches these role objects with
+#   ROLE_TUBE / ROLE_OWNCAST / ROLE_GAMES_SERVICES — granted to the UI-suite
+#                      personas (the #618 rows of E2E_EXTRA_PERSONAS).
+# All of them MUST be listed here: apply-systems-roles.sh reaches these role objects with
 # update-role, which needs a role that already EXISTS in Casdoor. A granted-but-
 # undeclared role is a seed failure, not a silent no-op.
 # NOTE: character-studio + character-forge deliberately have NO role here — both
@@ -382,7 +384,7 @@ REQUIRED_ROLES="ROLE_SUPERADMIN ROLE_ADMIN ROLE_MOD ROLE_MATRIX ROLE_MASTODON \
 ROLE_MATRIX_DOMAINLOCKED ROLE_MASTODON_DOMAINLOCKED \
 ROLE_MATRIX_EXTERNAL_CLIENT ROLE_MASTODON_EXTERNAL_CLIENT \
 ROLE_FORUM ROLE_FORUM_MOD ROLE_WIKI ROLE_GAMES ROLE_GAMES_ADMIN ROLE_USER \
-ROLE_FLEET_ADMIN"
+ROLE_FLEET_ADMIN ROLE_TUBE ROLE_OWNCAST ROLE_GAMES_SERVICES"
 
 ensure_roles() { # <base-url> <org>
   local base="$1" org="$2" r
@@ -976,16 +978,16 @@ if [ "${SEED_COMPLETE_REGISTRATION}" = "1" ]; then
   log "          Matrix needs ROLE_MATRIX (e.g. e2e-matrix); Mastodon needs ROLE_MASTODON (e.g. e2e-mastodon)."
   log "          e2e-admin/e2e-mod hold NO platform-access role — their Matrix/Mastodon tabs will 403 BY DESIGN."
 fi
-# ── LEG 1b: second-tenant persona (needs a brand-B Casdoor) ──────────────────
+# ── LEG 1b: second-tenant personas (needs a brand-B Casdoor) ──────────────────
 if [ -n "${CASDOOR_BRAND_B_URL}" ]; then
-  log "leg 1b: second-tenant persona at ${CASDOOR_BRAND_B_URL}"
+  log "leg 1b: second-tenant personas at ${CASDOOR_BRAND_B_URL}"
   curl -sf -o /dev/null --max-time 5 "${CASDOOR_BRAND_B_URL}/" \
     || die "CASDOOR_BRAND_B_URL=${CASDOOR_BRAND_B_URL} set but not answering"
   casdoor_admin_session "${CASDOOR_BRAND_B_URL}"
   ensure_org    "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
   ensure_roles  "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
   ensure_app    "${CASDOOR_BRAND_B_URL}" "${CASDOOR_ORG}"
-  SYSTEMS_ROLE_USERS="e2e-tenant2-user:ROLE_USER:E2E_TENANT2_PASSWORD" \
+  SYSTEMS_ROLE_USERS="${E2E_TENANT2_PERSONAS}" \
   SYSTEMS_CASDOOR_URL="${CASDOOR_BRAND_B_URL}" E2E_PASSWORD="${E2E_PASSWORD}" \
     bash "${SEED_ACCOUNTS}" --roles "${SEED_WORKDIR}/roles-render-brandb" >/dev/null
   CASDOOR_URL="${CASDOOR_BRAND_B_URL}" \
@@ -995,14 +997,17 @@ if [ -n "${CASDOOR_BRAND_B_URL}" ]; then
   PREMINT_DIR="${SEED_WORKDIR}/jwt-cache-brandb" \
     bash "${SEED_WORKDIR}/roles-render-brandb/roles/apply-systems-roles.sh" \
     || die "apply-systems-roles.sh failed against brand-B ${CASDOOR_BRAND_B_URL}"
-  # re-login to brand-A style verification against brand B:
-  curl -s -b "${CJ}" "${CASDOOR_BRAND_B_URL}/api/get-user?id=${CASDOOR_ORG}/e2e-tenant2-user" \
-    | jq -e '.data.name // empty | length > 0' >/dev/null \
-    || die "e2e-tenant2-user did not land in brand-B Casdoor"
-  log "leg 1b OK: e2e-tenant2-user verified in brand-B Casdoor"
+  # re-login to brand-A style verification against brand B, one per persona:
+  for spec in ${E2E_TENANT2_PERSONAS}; do
+    t2user="${spec%%:*}"
+    curl -s -b "${CJ}" "${CASDOOR_BRAND_B_URL}/api/get-user?id=${CASDOOR_ORG}/${t2user}" \
+      | jq -e '.data.name // empty | length > 0' >/dev/null \
+      || die "${t2user} did not land in brand-B Casdoor"
+  done
+  log "leg 1b OK: the second-tenant personas verified in brand-B Casdoor"
   casdoor_admin_session "${CASDOOR_URL}"   # restore the brand-A admin session
 else
-  MSG="second-tenant persona NOT seeded — the standard compose stack runs a SINGLE Casdoor, so cross-tenant (brand-wall) scenarios are unverifiable here. Set CASDOOR_BRAND_B_URL (e.g. the tests/pentest two-brand profile) to seed e2e-tenant2-user."
+  MSG="second-tenant persona NOT seeded — the standard compose stack runs a SINGLE Casdoor, so cross-tenant (brand-wall) scenarios are unverifiable here. Set CASDOOR_BRAND_B_URL (e.g. the tests/pentest two-brand profile) to seed the e2e-tenant2-* personas."
   if [ "${SEED_STRICT}" = "1" ]; then die "${MSG}"; else warn "${MSG}"; fi
 fi
 

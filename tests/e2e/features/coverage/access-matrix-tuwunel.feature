@@ -17,7 +17,7 @@
 # Matrix homeserver (tuwunel) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 9 functions = 279 cells.
+# 66 personas x 9 functions = 594 cells.
 # 9 of 9 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -150,6 +150,42 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-forum                    | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-forum-2                  | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-forum-mod                | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-games-services-admin     | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-games-services-runner    | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-gamesadmin               | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | tuwunel.join-room         | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -177,6 +213,33 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-mastodon                 | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mastodon-2               | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mastodon-3               | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mastodon-admin           | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | tuwunel.join-room         | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -195,6 +258,24 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-mastodon-external-client | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mastodon-mod             | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-matrix                   | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | tuwunel.join-room         | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -204,6 +285,24 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-matrix                   | tuwunel.leave-room        | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | tuwunel.well-known        | admitted | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-2                 | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-admin             | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-matrix-domainlocked      | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | tuwunel.join-room         | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -231,6 +330,33 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-matrix-groupchat         | tuwunel.leave-room        | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | tuwunel.well-known        | admitted | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-mod               | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-superadmin        | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mod                      | tuwunel.open-ui           | refused  | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.join-room         | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -240,6 +366,42 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-mod                      | tuwunel.leave-room        | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.well-known        | admitted | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | tuwunel.open-ui           | refused  | /social/matrix/**        | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-mod-2                    | tuwunel.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-owncast                  | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-owncast-admin            | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-owncast-superadmin       | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-pending                  | tuwunel.open-ui           | refused  | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.join-room         | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -249,6 +411,15 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-pending                  | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-superadmin               | tuwunel.open-ui           | refused  | /social/matrix/**        | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh+ts-catalogue |
@@ -258,6 +429,132 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-superadmin               | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.provision-account | refused  | /bff/provision/**        | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-admin            | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-forum            | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-matrix           | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.open-ui           | refused  | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-mod              | tuwunel.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-owncast          | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.open-ui           | refused  | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | tuwunel.provision-account | refused  | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tenant2-user             | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tube                     | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tube-2                   | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tube-admin               | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tube-superadmin          | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-tube-ungranted           | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-user                     | tuwunel.open-ui           | admitted | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | tuwunel.join-room         | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -267,6 +564,24 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-user                     | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | tuwunel.provision-account | admitted | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-user-2                   | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.send-message      | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.receive-message   | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.start-call        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-wiki-mod                 | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | eve@gmail.com                | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
       | eve@gmail.com                | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
       | eve@gmail.com                | tuwunel.join-room         | admitted | /_matrix/**              | extra-personas-sh              |

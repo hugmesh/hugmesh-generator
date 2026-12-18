@@ -17,7 +17,7 @@
 # Character studio (2D editor) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 31 personas x 4 functions = 124 cells.
+# 66 personas x 4 functions = 264 cells.
 # 3 of 4 function probe paths are DERIVED from a committed artefact;
 # 1 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -90,6 +90,22 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-forum                    | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-forum                    | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-forum-2                  | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-forum-2                  | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-forum-2                  | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-forum-2                  | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-forum-mod                | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-forum-mod                | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-forum-mod                | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-forum-mod                | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-admin     | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-games-services-admin     | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-admin     | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-admin     | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-runner    | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-games-services-runner    | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-runner    | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-games-services-runner    | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-gamesadmin               | character-studio.open   | admitted | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-gamesadmin               | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
@@ -102,6 +118,18 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-mastodon                 | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon                 | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-2               | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-mastodon-2               | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-2               | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-2               | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-3               | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-mastodon-3               | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-3               | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-3               | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-admin           | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-mastodon-domainlocked    | character-studio.open   | admitted | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-domainlocked    | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
@@ -110,10 +138,26 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-mastodon-external-client | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mastodon-external-client | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-mastodon-mod             | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-mod             | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-mastodon-superadmin      | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-matrix                   | character-studio.open   | admitted | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix                   | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-2                 | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-2                 | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-2                 | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-2                 | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-admin             | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-admin             | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-admin             | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-admin             | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-matrix-domainlocked      | character-studio.open   | admitted | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-domainlocked      | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
@@ -126,22 +170,118 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-matrix-groupchat         | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-matrix-groupchat         | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-matrix-mod               | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-mod               | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-mod               | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-mod               | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-superadmin        | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-mod                      | character-studio.open   | refused  | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-studio.create | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-studio.save   | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-studio.export | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-mod-2                    | character-studio.open   | refused  | /character-studio/** | extra-personas-sh              |
+      | e2e-mod-2                    | character-studio.create | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-mod-2                    | character-studio.save   | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-mod-2                    | character-studio.export | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast                  | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-owncast                  | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast                  | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast                  | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-admin            | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-owncast-admin            | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-admin            | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-admin            | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-owncast-superadmin       | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-pending                  | character-studio.open   | refused  | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-studio.create | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-studio.save   | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-studio.export | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-superadmin               | character-studio.open   | refused  | /character-studio/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-studio.create | refused  | /bff/user/**         | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-studio.save   | refused  | /bff/user/**         | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-studio.export | refused  | /bff/user/**         | extra-personas-sh+ts-catalogue |
+      | e2e-tenant2-admin            | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-admin            | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-forum            | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mastodon         | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-matrix           | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-studio.open   | refused  | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-studio.create | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-studio.save   | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-mod              | character-studio.export | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast          | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-owncast-admin    | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-studio.open   | refused  | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-studio.create | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-studio.save   | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-superadmin       | character-studio.export | refused  | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-user             | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tenant2-user             | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-user             | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tenant2-user             | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube                     | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tube                     | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube                     | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube                     | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-2                   | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tube-2                   | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-2                   | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-2                   | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-admin               | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tube-admin               | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-admin               | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-admin               | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-superadmin          | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-tube-ungranted           | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-user                     | character-studio.open   | admitted | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-studio.create | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-studio.save   | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-user                     | character-studio.export | admitted | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-user-2                   | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-user-2                   | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-user-2                   | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-user-2                   | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-wiki-mod                 | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | eve@gmail.com                | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
       | eve@gmail.com                | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
       | eve@gmail.com                | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
