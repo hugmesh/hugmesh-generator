@@ -17,7 +17,7 @@
 # Character forge (3D) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 4 functions = 256 cells.
+# 66 personas x 4 functions = 264 cells.
 # 3 of 4 function probe paths are DERIVED from a committed artefact;
 # 1 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -178,6 +178,10 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-matrix-superadmin        | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-matrix-superadmin        | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-matrix-superadmin        | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-mod                      | character-forge.open   | refused  | /character-forge/**     | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-forge.create | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-forge.save   | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
@@ -202,6 +206,10 @@ Feature: Character forge (3D) — every persona against every function
       | e2e-pending                  | character-forge.create | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-forge.save   | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-forge.export | refused  | /bff/character-forge/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | character-forge.open   | admitted | /character-forge/**     | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.create | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.save   | admitted | /bff/character-forge/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-forge.export | admitted | /bff/character-forge/** | extra-personas-sh              |
       | e2e-superadmin               | character-forge.open   | refused  | /character-forge/**     | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-forge.create | refused  | /bff/character-forge/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-forge.save   | refused  | /bff/character-forge/** | extra-personas-sh+ts-catalogue |

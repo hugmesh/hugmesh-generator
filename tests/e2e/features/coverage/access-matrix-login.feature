@@ -17,7 +17,7 @@
 # login-ui remote — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 7 functions = 448 cells.
+# 66 personas x 7 functions = 462 cells.
 # 7 of 7 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -280,6 +280,13 @@ Feature: login-ui remote — every persona against every function
       | e2e-matrix-superadmin        | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
       | e2e-matrix-superadmin        | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-matrix-superadmin        | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-mod                      | login.form             | admitted   | /login/**                                 | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.native-sign-in   | admitted   | /bff/login                                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | login.register         | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
@@ -322,6 +329,13 @@ Feature: login-ui remote — every persona against every function
       | e2e-pending                  | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.register-google  | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | login.register-discord | refused    | /bff/register/**                          | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | login.form             | admitted   | /login/**                                 | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register         | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.provision        | admitted   | /bff/provision/**                         | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.sign-out         | ungoverned | (none — ungoverned, the gateway forwards) | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register-google  | admitted   | /bff/register/**                          | extra-personas-sh              |
+      | e2e-role-grant-victim        | login.register-discord | admitted   | /bff/register/**                          | extra-personas-sh              |
       | e2e-superadmin               | login.form             | admitted   | /login/**                                 | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.native-sign-in   | admitted   | /bff/login                                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | login.register         | refused    | /bff/register/**                          | extra-personas-sh+ts-catalogue |

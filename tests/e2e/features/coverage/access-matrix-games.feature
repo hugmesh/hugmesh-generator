@@ -17,7 +17,7 @@
 # Games platform — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 8 functions = 512 cells.
+# 66 personas x 8 functions = 528 cells.
 # 8 of 8 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -314,6 +314,14 @@ Feature: Games platform — every persona against every function
       | e2e-matrix-superadmin        | games.server-fleet       | admitted | /games/servers/**        | extra-personas-sh              |
       | e2e-matrix-superadmin        | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
       | e2e-matrix-superadmin        | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-mod                      | games.list               | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.launch             | refused  | /games/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | games.member-api         | refused  | /games/api/**            | seed-accounts-sh+ts-catalogue  |
@@ -362,6 +370,14 @@ Feature: Games platform — every persona against every function
       | e2e-pending                  | games.server-fleet       | refused  | /games/servers/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | games.admin-console      | refused  | /games/admin/**          | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | games.services-runner    | refused  | /admin/games-services/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | games.list               | refused  | /games/**                | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.launch             | refused  | /games/**                | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.member-api         | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.admin-api          | refused  | /games/api/admin/**      | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.instance-lifecycle | refused  | /games/api/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.server-fleet       | refused  | /games/servers/**        | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.admin-console      | refused  | /games/admin/**          | extra-personas-sh              |
+      | e2e-role-grant-victim        | games.services-runner    | refused  | /admin/games-services/** | extra-personas-sh              |
       | e2e-superadmin               | games.list               | refused  | /games/**                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | games.launch             | refused  | /games/**                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | games.member-api         | refused  | /games/api/**            | extra-personas-sh+ts-catalogue |

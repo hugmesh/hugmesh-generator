@@ -17,10 +17,10 @@
 # THE PERSONA ROSTER, reconciled across THREE DISAGREEING SOURCES.
 #
 #   17  specs/rbac-roles.ts SYSTEMS_SEED_USERS
-#   48  tests/e2e-extra-personas.sh
+#   50  tests/e2e-extra-personas.sh
 #   16  tests/qemu/seed-accounts.sh SYSTEMS_ROLE_USERS
 #    0  seeded by all three
-#   64  union — the roster the access matrices iterate
+#   66  union — the roster the access matrices iterate
 #
 # The disagreement is REPRESENTED, not resolved: the `lanes` column names which
 # seeders create each handle. Resolving it means changing what a seeder seeds,
@@ -72,12 +72,14 @@ Feature: The persona roster the coverage matrix iterates
       | e2e-matrix-groupchat         | seed-accounts-sh+ts-catalogue  | ROLE_MATRIX,ROLE_USER                                 | true                  |
       | e2e-matrix-mod               | extra-personas-sh              | ROLE_MATRIX,ROLE_MOD,ROLE_USER                        | true                  |
       | e2e-matrix-superadmin        | extra-personas-sh              | ROLE_ADMIN,ROLE_MATRIX,ROLE_SUPERADMIN,ROLE_USER      | true                  |
+      | e2e-matrix-unlock-victim     | extra-personas-sh              | ROLE_USER                                             | true                  |
       | e2e-mod                      | seed-accounts-sh+ts-catalogue  | ROLE_MOD                                              | true                  |
       | e2e-mod-2                    | extra-personas-sh              | ROLE_MOD                                              | true                  |
       | e2e-owncast                  | extra-personas-sh              | ROLE_OWNCAST,ROLE_USER                                | true                  |
       | e2e-owncast-admin            | extra-personas-sh              | ROLE_ADMIN,ROLE_OWNCAST,ROLE_USER                     | true                  |
       | e2e-owncast-superadmin       | extra-personas-sh              | ROLE_OWNCAST,ROLE_SUPERADMIN,ROLE_USER                | true                  |
       | e2e-pending                  | seed-accounts-sh+ts-catalogue  | (none)                                                | false                 |
+      | e2e-role-grant-victim        | extra-personas-sh              | ROLE_USER                                             | true                  |
       | e2e-superadmin               | extra-personas-sh+ts-catalogue | ROLE_SUPERADMIN                                       | true                  |
       | e2e-tenant2-admin            | extra-personas-sh              | ROLE_ADMIN,ROLE_USER                                  | true                  |
       | e2e-tenant2-forum            | extra-personas-sh              | ROLE_FORUM,ROLE_USER                                  | true                  |

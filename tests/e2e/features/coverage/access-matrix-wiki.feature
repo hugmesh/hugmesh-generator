@@ -17,7 +17,7 @@
 # Wiki — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 5 functions = 320 cells.
+# 66 personas x 5 functions = 330 cells.
 # 3 of 5 function probe paths are DERIVED from a committed artefact;
 # 2 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -212,6 +212,11 @@ Feature: Wiki — every persona against every function
       | e2e-matrix-superadmin        | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
       | e2e-matrix-superadmin        | wiki.administer      | admitted | /bff/wiki/admin/**      | extra-personas-sh              |
       | e2e-matrix-superadmin        | wiki.brand-catalogue | admitted | /bff/wiki/superadmin/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-mod                      | wiki.read            | refused  | /wiki/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.edit            | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
@@ -242,6 +247,11 @@ Feature: Wiki — every persona against every function
       | e2e-pending                  | wiki.history         | refused  | /bff/wiki/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | wiki.administer      | refused  | /bff/wiki/admin/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | wiki.read            | refused  | /wiki/**                | extra-personas-sh              |
+      | e2e-role-grant-victim        | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | wiki.administer      | refused  | /bff/wiki/admin/**      | extra-personas-sh              |
+      | e2e-role-grant-victim        | wiki.brand-catalogue | refused  | /bff/wiki/superadmin/** | extra-personas-sh              |
       | e2e-superadmin               | wiki.read            | refused  | /wiki/**                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | wiki.edit            | refused  | /bff/wiki/**            | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | wiki.history         | refused  | /bff/wiki/**            | extra-personas-sh+ts-catalogue |

@@ -17,7 +17,7 @@
 # fe/be/pki gateway route-access — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 6 functions = 384 cells.
+# 66 personas x 6 functions = 396 cells.
 # 6 of 6 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -246,6 +246,12 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-matrix-superadmin        | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
       | e2e-matrix-superadmin        | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
       | e2e-matrix-superadmin        | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-mod                      | gateway.front-door              | admitted | /                            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.host-shell-importmap    | admitted | /importmap.json              | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | gateway.session                 | refused  | /bff/me/**                   | seed-accounts-sh+ts-catalogue  |
@@ -282,6 +288,12 @@ Feature: fe/be/pki gateway route-access — every persona against every function
       | e2e-pending                  | gateway.federation-manifest     | refused  | /api/federation/manifest     | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | gateway.federation-capabilities | admitted | /api/federation/capabilities | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | gateway.internal-refused        | refused  | /bff/internal/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | gateway.front-door              | admitted | /                            | extra-personas-sh              |
+      | e2e-role-grant-victim        | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh              |
+      | e2e-role-grant-victim        | gateway.session                 | admitted | /bff/me/**                   | extra-personas-sh              |
+      | e2e-role-grant-victim        | gateway.federation-manifest     | admitted | /api/federation/manifest     | extra-personas-sh              |
+      | e2e-role-grant-victim        | gateway.federation-capabilities | admitted | /api/federation/capabilities | extra-personas-sh              |
+      | e2e-role-grant-victim        | gateway.internal-refused        | refused  | /bff/internal/**             | extra-personas-sh              |
       | e2e-superadmin               | gateway.front-door              | admitted | /                            | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | gateway.host-shell-importmap    | admitted | /importmap.json              | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | gateway.session                 | refused  | /bff/me/**                   | extra-personas-sh+ts-catalogue |

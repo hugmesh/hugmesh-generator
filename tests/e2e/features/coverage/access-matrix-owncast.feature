@@ -17,7 +17,7 @@
 # Owncast live streaming — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 4 functions = 256 cells.
+# 66 personas x 4 functions = 264 cells.
 # 2 of 4 function probe paths are DERIVED from a committed artefact;
 # 2 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -178,6 +178,10 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-matrix-superadmin        | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
       | e2e-matrix-superadmin        | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
       | e2e-matrix-superadmin        | owncast.administer | admitted | /bff/owncast/admin/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-mod                      | owncast.watch      | refused  | /owncast/**           | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
@@ -202,6 +206,10 @@ Feature: Owncast live streaming — every persona against every function
       | e2e-pending                  | owncast.publish    | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | owncast.chat       | refused  | /bff/owncast/**       | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | owncast.administer | refused  | /bff/owncast/admin/** | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | owncast.watch      | refused  | /owncast/**           | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh              |
+      | e2e-role-grant-victim        | owncast.administer | refused  | /bff/owncast/admin/** | extra-personas-sh              |
       | e2e-superadmin               | owncast.watch      | refused  | /owncast/**           | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | owncast.publish    | refused  | /bff/owncast/**       | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | owncast.chat       | refused  | /bff/owncast/**       | extra-personas-sh+ts-catalogue |

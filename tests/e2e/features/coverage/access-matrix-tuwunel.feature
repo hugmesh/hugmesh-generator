@@ -17,7 +17,7 @@
 # Matrix homeserver (tuwunel) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 9 functions = 576 cells.
+# 66 personas x 9 functions = 594 cells.
 # 9 of 9 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -348,6 +348,15 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-matrix-superadmin        | tuwunel.leave-room        | admitted | /_matrix/**              | extra-personas-sh              |
       | e2e-matrix-superadmin        | tuwunel.well-known        | admitted | /.well-known/matrix/**   | extra-personas-sh              |
       | e2e-matrix-superadmin        | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mod                      | tuwunel.open-ui           | refused  | /social/matrix/**        | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | tuwunel.join-room         | admitted | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
@@ -402,6 +411,15 @@ Feature: Matrix homeserver (tuwunel) — every persona against every function
       | e2e-pending                  | tuwunel.leave-room        | refused  | /_matrix/**              | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.well-known        | refused  | /.well-known/matrix/**   | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | tuwunel.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | tuwunel.open-ui           | admitted | /social/matrix/**        | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.send-message      | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.receive-message   | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.start-call        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.leave-room        | refused  | /_matrix/**              | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.well-known        | refused  | /.well-known/matrix/**   | extra-personas-sh              |
+      | e2e-role-grant-victim        | tuwunel.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-superadmin               | tuwunel.open-ui           | refused  | /social/matrix/**        | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.sign-in           | refused  | /_matrix/client/v3/login | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | tuwunel.join-room         | refused  | /_matrix/**              | extra-personas-sh+ts-catalogue |

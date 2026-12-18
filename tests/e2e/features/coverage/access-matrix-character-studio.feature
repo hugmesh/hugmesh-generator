@@ -17,7 +17,7 @@
 # Character studio (2D editor) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 4 functions = 256 cells.
+# 66 personas x 4 functions = 264 cells.
 # 3 of 4 function probe paths are DERIVED from a committed artefact;
 # 1 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -178,6 +178,10 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-matrix-superadmin        | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-matrix-superadmin        | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-matrix-superadmin        | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-mod                      | character-studio.open   | refused  | /character-studio/** | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-studio.create | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | character-studio.save   | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
@@ -202,6 +206,10 @@ Feature: Character studio (2D editor) — every persona against every function
       | e2e-pending                  | character-studio.create | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-studio.save   | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | character-studio.export | refused  | /bff/user/**         | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | character-studio.open   | admitted | /character-studio/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.create | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.save   | admitted | /bff/user/**         | extra-personas-sh              |
+      | e2e-role-grant-victim        | character-studio.export | admitted | /bff/user/**         | extra-personas-sh              |
       | e2e-superadmin               | character-studio.open   | refused  | /character-studio/** | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-studio.create | refused  | /bff/user/**         | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | character-studio.save   | refused  | /bff/user/**         | extra-personas-sh+ts-catalogue |

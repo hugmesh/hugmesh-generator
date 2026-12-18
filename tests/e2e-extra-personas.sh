@@ -52,7 +52,7 @@ SUPERADMIN_PERSONA="${CASDOOR_SUPERADMIN_USERNAME:-e2e-superadmin}"
 # must be pre-seeded as a bare ROLE_USER or the login 401s at setup and the
 # denial/role assertions never run.
 #
-# The e2e-user-2 ... e2e-games-services-runner rows at the end of the list below
+# The e2e-user-2 ... e2e-matrix-unlock-victim rows at the end of the list below
 # are the UI-suite personas (hugmesh-generator #618). Each UI repo's
 # e2e/tests/helpers/roles.ts once signed in as names no seed created (admin-domain-a,
 # forum-mod, tube-user, ...), so its "is logged in" rows could not run against a
@@ -71,6 +71,10 @@ SUPERADMIN_PERSONA="${CASDOOR_SUPERADMIN_USERNAME:-e2e-superadmin}"
 # ROLE_FORUM_MOD and ROLE_GAMES_SERVICES_ADMIN/_RUNNER are DERIVED (forum reconcile /
 # games-services-*-sync Jobs), so e2e-forum-mod and e2e-games-services-* hold the
 # INPUTS to those derivations, never the derived role itself.
+# e2e-role-grant-victim (admin-ui) and e2e-matrix-unlock-victim (matrix-ui) are the
+# fixed targets the suites grant ROLE_MATRIX to and revoke it from. Casdoor can only
+# change roles on an account that exists, so they are seeded bare ROLE_USER, the
+# state each scenario starts and ends in.
 E2E_EXTRA_PERSONAS="\
 ${SUPERADMIN_PERSONA}:ROLE_SUPERADMIN:E2E_SUPERADMIN_PASSWORD \
 e2e-banned:ROLE_USER:E2E_BANNED_PASSWORD \
@@ -111,6 +115,8 @@ e2e-owncast-admin:ROLE_OWNCAST,ROLE_ADMIN,ROLE_USER:E2E_OWNCAST_ADMIN_PASSWORD \
 e2e-owncast-superadmin:ROLE_OWNCAST,ROLE_SUPERADMIN,ROLE_USER:E2E_OWNCAST_SUPERADMIN_PASSWORD \
 e2e-games-services-admin:ROLE_GAMES_SERVICES,ROLE_ADMIN,ROLE_USER:E2E_GAMES_SERVICES_ADMIN_PASSWORD \
 e2e-games-services-runner:ROLE_GAMES_SERVICES,ROLE_MOD,ROLE_USER:E2E_GAMES_SERVICES_RUNNER_PASSWORD \
+e2e-role-grant-victim:ROLE_USER:E2E_ROLE_GRANT_VICTIM_PASSWORD \
+e2e-matrix-unlock-victim:ROLE_USER:E2E_MATRIX_UNLOCK_VICTIM_PASSWORD \
 "
 
 # The second-tenant (brand-B Casdoor) personas, seeded by tests/stack/seed-e2e.sh leg

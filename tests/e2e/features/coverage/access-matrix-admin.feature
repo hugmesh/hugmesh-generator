@@ -17,7 +17,7 @@
 # admin-ui remote — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 7 functions = 448 cells.
+# 66 personas x 7 functions = 462 cells.
 # 7 of 7 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -280,6 +280,13 @@ Feature: admin-ui remote — every persona against every function
       | e2e-matrix-superadmin        | admin.moderation-console     | admitted | /mod/**                        | extra-personas-sh              |
       | e2e-matrix-superadmin        | admin.superadmin-catalog     | admitted | /superadmin/service-catalog/** | extra-personas-sh              |
       | e2e-matrix-superadmin        | admin.service-store-withdraw | admitted | /bff/superadmin/**             | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-mod                      | admin.console                | refused  | /admin/**                      | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.allowlist              | refused  | /bff/admin/**                  | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | seed-accounts-sh+ts-catalogue  |
@@ -322,6 +329,13 @@ Feature: admin-ui remote — every persona against every function
       | e2e-pending                  | admin.moderation-console     | refused  | /mod/**                        | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | admin.service-store-withdraw | refused  | /bff/superadmin/**             | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | admin.console                | refused  | /admin/**                      | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.phone-fleet            | refused  | /bff/admin/phone-fleet/**      | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.api-docs               | refused  | /api-docs/**                   | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.moderation-console     | refused  | /mod/**                        | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.superadmin-catalog     | refused  | /superadmin/service-catalog/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | admin.service-store-withdraw | refused  | /bff/superadmin/**             | extra-personas-sh              |
       | e2e-superadmin               | admin.console                | refused  | /admin/**                      | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | admin.allowlist              | refused  | /bff/admin/**                  | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | admin.phone-fleet            | admitted | /bff/admin/phone-fleet/**      | extra-personas-sh+ts-catalogue |

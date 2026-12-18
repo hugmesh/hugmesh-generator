@@ -17,7 +17,7 @@
 # Mastodon-compatible server (akkoma) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 9 functions = 576 cells.
+# 66 personas x 9 functions = 594 cells.
 # 9 of 9 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -348,6 +348,15 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-matrix-superadmin        | akkoma.delete-post       | admitted | /api/v1/**               | extra-personas-sh              |
       | e2e-matrix-superadmin        | akkoma.moderate          | admitted | /api/v1/pleroma/admin/** | extra-personas-sh              |
       | e2e-matrix-superadmin        | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-mod                      | akkoma.open-ui           | refused  | /social/mastodon/**      | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.sign-in           | admitted | /oauth/**                | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | akkoma.post              | admitted | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
@@ -402,6 +411,15 @@ Feature: Mastodon-compatible server (akkoma) — every persona against every fun
       | e2e-pending                  | akkoma.delete-post       | refused  | /api/v1/**               | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | akkoma.provision-account | refused  | /bff/provision/**        | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | akkoma.open-ui           | admitted | /social/mastodon/**      | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.boost             | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.follow            | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.timeline          | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.delete-post       | refused  | /api/v1/**               | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.moderate          | refused  | /api/v1/pleroma/admin/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | akkoma.provision-account | admitted | /bff/provision/**        | extra-personas-sh              |
       | e2e-superadmin               | akkoma.open-ui           | refused  | /social/mastodon/**      | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.sign-in           | refused  | /oauth/**                | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | akkoma.post              | refused  | /api/v1/**               | extra-personas-sh+ts-catalogue |

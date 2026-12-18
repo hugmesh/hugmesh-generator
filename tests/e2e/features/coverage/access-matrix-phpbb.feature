@@ -17,7 +17,7 @@
 # Forum (phpBB) — the ACCESS MATRIX: every seeded persona against every catalogued
 # function of this service.
 #
-# 64 personas x 6 functions = 384 cells.
+# 66 personas x 6 functions = 396 cells.
 # 6 of 6 function probe paths are DERIVED from a committed artefact;
 # 0 are ASSERTED (no artefact pins them yet) — see the FUNCTIONS entry's
 # `source` field, which the function-catalogue feature pins row by row.
@@ -246,6 +246,12 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-matrix-superadmin        | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
       | e2e-matrix-superadmin        | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
       | e2e-matrix-superadmin        | phpbb.administer | admitted | /bff/forum/admin/**      | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-matrix-unlock-victim     | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-mod                      | phpbb.open-ui    | refused  | /social/forum/**         | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.read-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-mod                      | phpbb.post-topic | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
@@ -282,6 +288,12 @@ Feature: Forum (phpBB) — every persona against every function
       | e2e-pending                  | phpbb.reply      | refused  | /bff/forum/**            | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | phpbb.moderate   | refused  | /bff/forum/moderation/** | seed-accounts-sh+ts-catalogue  |
       | e2e-pending                  | phpbb.administer | refused  | /bff/forum/admin/**      | seed-accounts-sh+ts-catalogue  |
+      | e2e-role-grant-victim        | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh              |
+      | e2e-role-grant-victim        | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | phpbb.reply      | refused  | /bff/forum/**            | extra-personas-sh              |
+      | e2e-role-grant-victim        | phpbb.moderate   | refused  | /bff/forum/moderation/** | extra-personas-sh              |
+      | e2e-role-grant-victim        | phpbb.administer | refused  | /bff/forum/admin/**      | extra-personas-sh              |
       | e2e-superadmin               | phpbb.open-ui    | refused  | /social/forum/**         | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | phpbb.read-topic | refused  | /bff/forum/**            | extra-personas-sh+ts-catalogue |
       | e2e-superadmin               | phpbb.post-topic | refused  | /bff/forum/**            | extra-personas-sh+ts-catalogue |
