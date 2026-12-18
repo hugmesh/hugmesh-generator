@@ -44,7 +44,7 @@ import os
 from ..core.config import (
     SECRET_FIELDS, SIGNIN_HANDLES_NOT_APPLIED, scope_violations, user_signin_handle_warnings,
     IDP_CHOICES, IDP_LABELS, MODE_DEFAULT_ROLE, MODE_SKIPPED_PAGES, PERSON_ROLE_CHOICES,
-    ROLE_CHOICES, UNAFFILIATED_ROLE, USER_GRANT_CHOICES, USER_ROLE_CHOICES, VAULT_FIELDS,
+    ROLE_CHOICES, USER_GRANT_CHOICES, USER_ROLE_CHOICES, VAULT_FIELDS,
     WIZARD_PAGE_SLUGS,
     ImageConfig, ca_cert_error, derive_hostname, describe_ca_cert,
     enter_mesh_defaults, normalize_user_roles, vault_field_error,
@@ -834,10 +834,10 @@ class RoleScreen:
         j.cfg.platform = axes["platform"]
         j.cfg.board = axes["board"]
         self._committed = self.device
-        # the ModePage/RolePage bundle_source rule: standalone bundles the
-        # generator source EXCEPT the unaffiliated role (builder hard-conflict).
+        # the ModePage/RolePage bundle_source rule: back to Default (#521), which
+        # bundles the source on a standalone image except the unaffiliated role.
         if j.cfg.mode == "standalone":
-            j.cfg.bundle_source = j.cfg.role != UNAFFILIATED_ROLE
+            j.cfg.bundle_source = ""
         j.advance()
 
 
@@ -1809,8 +1809,7 @@ class Journey:
         cfg.mode = mid
         if cfg.role not in {r for r, _, _ in ROLE_CHOICES[mid]}:
             cfg.role = MODE_DEFAULT_ROLE[mid]
-        cfg.bundle_source = (mid == "standalone"
-                             and cfg.role != UNAFFILIATED_ROLE)
+        cfg.bundle_source = ""           # Default (#521): see ImageConfig.bundle_source_enabled
         if mid == "mesh":
             enter_mesh_defaults(cfg, fresh=(prev != "mesh"))
             if prev != "mesh":

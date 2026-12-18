@@ -116,7 +116,7 @@ def test_an_unknown_key_is_reported_with_the_name_it_probably_meant():
     assert f.check == cc.CHECK_UNKNOWN_KEY
     assert "'bundle_sourc'" in f.message and "did you mean 'bundle_source'" in f.message
     # ...and the loader really does drop it, which is why it must be said
-    assert ImageConfig.from_dict(d).bundle_source is True
+    assert ImageConfig.from_dict(d).bundle_source == ""     # Default (#521)
 
 
 def test_unknown_keys_are_found_in_every_shape_the_loader_filters():

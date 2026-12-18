@@ -17,9 +17,10 @@ behaviour rather than in what feels tidy:
 
   LEAK vs EXPLICIT: only a NON-DEFAULT value is reported. A field at its dataclass default
   is a leak nobody asked for and belongs to the resolve lane (this is the rule
-  _DEFAULT_LEAK_ROLES already states for role resolution). bundle_source defaults to True,
-  so True-on-a-node is a LEAK and must NOT appear here — finding 4/5 is a resolve, not a
-  warning. test_bundle_source_default_is_a_leak_not_a_violation pins that boundary.
+  _DEFAULT_LEAK_ROLES already states for role resolution). bundle_source is a tri-state
+  whose Default resolves OFF on a node in to_cli_args (#521), and an explicit True there is
+  a buildable choice, so neither appears here.
+  test_bundle_source_default_is_a_leak_not_a_violation pins that boundary.
 """
 from __future__ import annotations
 
@@ -114,13 +115,16 @@ def test_standalone_false_is_silent_on_a_node():
 
 
 def test_bundle_source_default_is_a_leak_not_a_violation():
-    """THE LEAK/EXPLICIT BOUNDARY. bundle_source is out of scope on a node AND defaults to
-    True, so a node config trivially carries an out-of-scope value. It must stay silent:
-    nobody asked for it, so it is finding 4/5's resolve, not a warning to nag about."""
+    """THE LEAK/EXPLICIT BOUNDARY. bundle_source is out of scope on a node. Its Default
+    resolves OFF there in to_cli_args (#521), so it emits nothing and is not reported; an
+    explicit True is a buildable choice the builder honours, so it is not reported either."""
     cfg = _cfg()
-    assert cfg.bundle_source is True
+    assert cfg.bundle_source == ""
     assert not field_in_scope("bundle_source", cfg)      # genuinely out of scope
     assert scope_violations(cfg) == ([], [])             # ...and deliberately not reported
+    args = cfg.to_cli_args()
+    assert "--bundle-source" not in args and "--no-bundle-source" not in args
+    assert scope_violations(_cfg(bundle_source=True)) == ([], [])
 
 
 # ── finding 6: egress VPN scope ─────────────────────────────────────────────────────────

@@ -1715,11 +1715,10 @@ class BuilderDefault:
                      the sentinel fires and the builder's own fork owns the value. This is
                      the correct posture: the builder knows the role.
     * ``resolve``  — studio reproduces the builder's fork ITSELF for a field whose scope
-                     excludes the current role-class. RESERVED, and deliberately unused
-                     today: the audited plan put bundle_source here via a materialize-time
-                     lane, and the codebase rejected that placement (see the note under
-                     FIELD_SCOPE). Any future use must resolve in a place BOTH the worklist
-                     and flat channels pass through, or the two disagree about the same cell.
+                     excludes the current role-class. Used by installer_ui (materialize +
+                     --print-command) and bundle_source (to_cli_args, #521). Any use must
+                     resolve in a place BOTH the worklist and flat channels pass through,
+                     or the two disagree about the same cell.
     * ``override`` — studio emits a FLAT CONSTANT that kills the sentinel outright, so the
                      builder's role-aware default is unreachable. This is a KNOWN GAP, not
                      a design: it is how --installer-ui ships an ISO-installer stack onto a
@@ -1823,10 +1822,11 @@ _BD_INSTALLER_UI = BuilderDefault(
                              # everyone would strip calamares from a mesh laptop.
 _BD_BUNDLE_SOURCE = BuilderDefault(
     var="BUNDLE_SOURCE", condition="${STANDALONE}", when_true="true", when_false="false",
-    policy="override")       # GAP (finding 4/5): bundle_source=True ALWAYS emits, so :1248
-                             # never fires and a headless node gets 33MB of generator tree.
-                             # See resolve-lane note under FIELD_SCOPE for why the fix is
-                             # NOT a materialize-time resolve.
+    policy="resolve")        # #521: bundle_source is a mode-aware tri-state resolved in
+                             # to_cli_args (shared by BOTH channels): a Default on a
+                             # node-class image resolves to the false arm and emits nothing,
+                             # so the builder's own sentinel picks false
+                             # (effective_bundle_source is the probe GUARD A reads).
 
 # Platforms whose builder gates --standalone on role-class AT ALL — the union of "errors on
 # a node" (rpi5 :1037) and "accepts it and builds the wrong thing" (x86, ROLE_K8S=none).
@@ -1865,10 +1865,8 @@ _CLUSTER_PLANE_MODE_GATED_PLATFORMS = ("x86",)
 #   * THEME_FIELDS       -> branding_allowed()      (desktop-class, any mode)
 #   * HOME_DESKTOP_FIELDS-> home_options_allowed()  (desktop-class, any mode)
 #   * standalone         -> HomePage's hide gate + scope_allows()  [finding 1]
-# bundle_source's classes=("desktop",) is the ONE narrowing here with no enforcement yet: it
-# is read by GUARD A (which pins the gap as `override`) but by no gate, because the fix
-# belongs in to_cli_args and lands with finding 4/5. It is declared rather than withheld
-# precisely so the guard can hold the gap open — see the note under FIELD_SCOPE.
+#   * bundle_source      -> ImageConfig._bundle_source_args (#521): a Default on an
+#                           out-of-scope node emits nothing, so the builder picks false.
 # Fields whose scope is still a GAP with no consumer (egress_vpn-on-node, ...) remain
 # deliberately undeclared: a scope nothing reads would be policy with no effect. They land
 # with their enforcement, not before.
@@ -2800,6 +2798,16 @@ def effective_installer_ui(cfg: "ImageConfig") -> str:
     return probe.installer_ui
 
 
+def effective_bundle_source(cfg: "ImageConfig") -> str:
+    """The BUNDLE_SOURCE value ("true" / "false") the build will actually get for ``cfg``
+    (#521), in the builder's own spelling: the emitted flag when there is one, else the
+    builder's `[ -z "${BUNDLE_SOURCE}" ]` sentinel, which picks false for every image
+    Studio leaves quiet (a node-class image, never ${STANDALONE}). Read-only."""
+    if unaffiliated_image(cfg):
+        return "false"
+    return "true" if cfg.bundle_source_enabled() else "false"
+
+
 def field_default(name: str):
     """The dataclass default for one ImageConfig field.
 
@@ -2937,9 +2945,10 @@ def scope_violations(cfg: "ImageConfig") -> tuple[list[str], list[str]]:
     LEAK vs EXPLICIT: only a value differing from the dataclass default is reported. A
     field sitting at its default is a LEAK (nobody asked for it) and belongs to the
     resolve lane, not here — this is the same rule _DEFAULT_LEAK_ROLES states for role
-    resolution, applied to the scope axes. It also keeps bundle_source (default True, so
-    True-on-a-node is a leak) deliberately OUT of this function: finding 4/5 is a resolve,
-    not a warning. Nothing here fires for any config that was already valid.
+    resolution, applied to the scope axes. bundle_source stays OUT of this function: its
+    Default is resolved in to_cli_args (#521), and an explicit True on a node is a
+    buildable choice the builder honours. Nothing here fires for any config that was
+    already valid.
     """
     blocking: list[str] = []
     advisory: list[str] = []
@@ -2986,86 +2995,15 @@ def scope_violations(cfg: "ImageConfig") -> tuple[list[str], list[str]]:
     return blocking, advisory
 
 
-# ── why finding 4/5's fix is NOT a materialize-time resolve ──────────────────────────
-# The audited design routed bundle_source's leak through a "silently resolve at materialize"
-# lane, next to resolve_platform_defaults. It was implemented, and the codebase rejected it:
-# tests/test_worklist.py::test_materialize_matches_hand_built_flat_config pins "a
-# materialized mesh entry's argv equals the argv of the flat single-image config a user
-# would build by hand for that image" — the redesign's CORE parity claim. bundle_source's
-# leak is present identically in BOTH channels (both simply leave the field at its dataclass
-# default), so correcting it in only one makes the same cell build two different images
-# depending on which channel dispatched it. That is a worse bug than the one being fixed.
-#
-# resolve_platform_defaults survives at materialize precisely because it does NOT have this
-# property: it fires only for a role/flavor that is INVALID for the target platform, a shape
-# a hand-built config for the same cell never carries — so equivalence holds for every valid
-# cell. bundle_source's leak fires on perfectly VALID cells, so it cannot live there.
-#
-# The honest fix is therefore in to_cli_args (which both channels share) — i.e. stop emitting
-# the flag when the field is at its default and the role-class is out of scope, letting
-# build-x86:1623 fire. That changes emission for existing node configs, so it belongs with
-# finding 4/5 proper (step (c)), not here. BUILDER_DEFAULTS declares the gap as `override`
-# and GUARD A pins it, so it cannot be forgotten.
-#
-# TODO(finding 4/5, bundle_source): DEFERRED — the fix is a tri-state, the shape is now
-# settled (see SEQUENCING below), and what remains is a UX + product decision, not mechanics.
-# Step (c) attempted the to_cli_args fix and found a SECOND blocker the audit did not have.
-# Recorded rather than worked around, because the workaround would be a silent-wrong-image
-# bug of its own:
-#
-#   THE LEAK/EXPLICIT DISCRIMINATOR DOES NOT EXIST FOR THIS FIELD. The whole tier design
-#   rests on "at the dataclass default => leak => resolve; explicitly set => honour + WARN".
-#   That works for `standalone` (default False, so True is unambiguously explicit) and it is
-#   what scope_violations() keys on. It CANNOT work for bundle_source: the default is True,
-#   and from_dict is `cls(**{k: v for k, v in d.items() if k in known})` — it keeps no record
-#   of which keys the JSON actually carried. So a config that OMITS the key and one that says
-#   `"bundle_source": true` produce byte-identical objects. Resolving True-on-a-node would
-#   therefore ALSO silently override an operator who explicitly asked for the source tree on
-#   a node — the exact "silently corrected an explicit value" anti-pattern the WARN tier
-#   exists to prevent. Trading a silent-wrong-image for a different silent-wrong-image is not
-#   a fix.
-#
-#   The real fix needs an unset state, and the codebase already has the idiom: `tailscale` /
-#   `sso` are tri-states ('' | True | False) normalized at load (see from_dict), where ''
-#   means "nobody said" and the flag is simply not emitted. bundle_source wants the same
-#   shape, so the builder's :1248 fork owns the value whenever the operator stayed quiet.
-#
-#   SEQUENCING — RE-CHECKED, and the answer changed. This used to say "wait for
-#   fix/studio-installer-ui-node-default, then mirror it". That exemplar LANDED (#384,
-#   merged 2026-07-17) and it did NOT pick the tri-state: it picked a materialize-time
-#   RESOLVE + a NOTE (resolve_installer_ui_default, called from worklist._materialize_one
-#   AND app.py --print-command, so both channels resolve and the parity test above is
-#   satisfied). So the FIRST blocker recorded here — "correcting it in only one channel
-#   makes the same cell build two different images" — is dissolved: call it from both, as
-#   #384 does.
-#
-#   The SECOND blocker survives the exemplar, and #384's own justification is what proves
-#   it does not transfer. #384 overrides an EXPLICIT installer_ui on a node because on a
-#   node that value is UNSATISFIABLE: the calamares USE closure is copied only for
-#   ROLE_CLIENT (build-x86:3676), so honouring it buys a guaranteed ~16min failure (it
-#   killed 10 node images). `--bundle-source` on a node is the opposite — perfectly
-#   BUILDABLE, just 33MB of generator tree plus /usr/sbin/hugmesh-regenerate. Overriding it
-#   would be overriding a preference the builder CAN satisfy, which is exactly the
-#   "silently corrected an explicit value" anti-pattern #384 was careful not to commit. So
-#   the tri-state above is now the SETTLED shape for this field, not a candidate.
-#
-#   WHY IT IS STILL NOT DONE HERE (deferred with a reason, not forgotten). The tri-state is
-#   not a config.py-local change; it crosses surfaces that need a decision this file cannot
-#   make on its own:
-#     * gui/pages/build.py:784/:1199/:1462 drives bundle_source through a two-state
-#       QCheckBox. '' | True | False needs an affordance for "nobody said" — a
-#       partially-checked tristate box, or a different control. That is a UX decision.
-#     * SIX call sites ASSIGN the field outright on a mode/role change (gui/pages/mode.py:270,
-#       gui/pages/role.py:1317, gui/pages/localcloud_nodes.py:382, tui/journey.py:486,
-#       tui/journey.py:1023, tui/localcloud.py:100). While they all assign, the field is
-#       almost never LEFT unset, so the tri-state buys nothing until someone decides which
-#       of the six should instead stay quiet — a product decision about what a node image
-#       is allowed to contain, and specifically whether a node keeps hugmesh-regenerate.
-#     * BUILDER_DEFAULTS['bundle_source'].policy flips override -> defer, which turns
-#       GUARD A's test_guard_a_policy_override_pins_the_known_gap RED by design, and
-#       test_cli_args.py's X86 tails plus test_field_scope.py:190 move with it.
-#   GUARD A is doing its job in the meantime: it fails the moment either flag stops
-#   emitting unconditionally, so this cannot be quietly inherited.
+# ── bundle_source (finding 4/5, #521): resolved in to_cli_args, not at materialize ──
+# The leak (a node config that never set the field got --bundle-source, because the field
+# defaulted to True) is fixed where BOTH channels pass: to_cli_args. A materialize-time
+# resolve would have broken tests/test_worklist.py::test_materialize_matches_hand_built_
+# flat_config (the worklist and the flat channel must build the same image for the same
+# cell). The field is now a mode-aware tri-state ('' | True | False), like tailscale/sso,
+# so "nobody said" and an explicit True are different values: an explicit True on a node
+# is honoured (the builder can satisfy it), and only a Default resolves. See
+# ImageConfig.bundle_source_enabled / _bundle_source_args.
 
 
 def _reset_field(cfg: "ImageConfig", name: str) -> bool:
@@ -4234,19 +4172,18 @@ class ImageConfig:
     # Short version: cached / compress / resume DO change what a run produces (their
     # builder defaults are all false); live_iso does not (LIVE_ISO=true already).
     #
-    # bundle_source is the fifth and it is the one that needs saying out loud rather than
-    # being counted with either group. Its default here has been True since long before
-    # ask 13, so this lane moved nothing — but "default on" is NOT what a mesh operator
-    # sees, because ModePage:172 sets it to (mode == "standalone") when the mode is
-    # picked. That is deliberate and predates all of this: FieldScope pins bundle_source
-    # to classes=("desktop",) — baking the 33MB generator tree into a cluster NODE is not
-    # a thing anyone wants — so ask 13's "bundle … default on" holds on the standalone
-    # flow, where the option means something, and is deliberately off on mesh nodes.
-    # Left alone rather than "fixed" to match the ask literally: forcing it on for mesh
-    # would put a self-hosting generator tree inside every node image.
+    # bundle_source is the fifth. Its Default (#521) is ON for a standalone image, where
+    # ask 13's "bundle … default on" means something, and OFF for cloud/mesh images:
+    # FieldScope pins it to classes=("desktop",), and baking the 33MB generator tree into
+    # a cluster NODE is not a thing anyone wants.
     cached: bool = True                # --cached / --uncached  (ask 13: DEFAULT ON)
     live_toram: bool = True            # --live-toram / --no-live-toram
-    bundle_source: bool = True         # --bundle-source / --no-bundle-source
+    # MODE-AWARE tri-state (#521, operator decision A — Default / On / Off, as anubis
+    # has): '' = Default, resolved by bundle_source_enabled(): ON for a standalone image
+    # (not unaffiliated), OFF otherwise; a bool is an explicit choice. A Default that
+    # resolves OFF on a cluster NODE emits nothing, so build-x86's own BUNDLE_SOURCE
+    # sentinel picks false there.
+    bundle_source: bool | str = ""     # --bundle-source / --no-bundle-source ('' | True/'on' | False/'off')
     build_img: bool | str = ""         # tri-state --img / --no-img (x86/rpi5/jetson)
     live_iso: bool | str = ""          # tri-state --live-iso / --no-live-iso (x86)
     installer_iso: bool = False        # --installer-iso (x86; direct, not only an encrypt-root side effect)
@@ -4522,7 +4459,7 @@ class ImageConfig:
         # is always bool-or-'' — NetworkPage.initializePage seeds its checkboxes
         # with a truthy test (`c.tailscale or c.mode in ...`) that a truthy 'off'
         # string would silently invert.
-        for k in ("tailscale", "sso"):
+        for k in ("tailscale", "sso", "bundle_source"):
             if k in d:
                 v = cls._tri_explicit(d[k], k)
                 d[k] = "" if v is None else v
@@ -5047,6 +4984,37 @@ class ImageConfig:
         1089, no role-based forcing)."""
         v = self._tri_explicit(self.sso, "sso")
         return self._mesh_mode_default() if v is None else v
+
+    def bundle_source_enabled(self) -> bool:
+        """The RESOLVED --bundle-source choice (#521): the explicit user choice, else the
+        Default, which is the rule ModePage always applied — ON for a standalone image
+        (the self-hosting appliance), OFF for cloud/mesh images and for an unaffiliated
+        one (bundling the HugMesh source is a builder hard-conflict there)."""
+        v = self._tri_explicit(self.bundle_source, "bundle_source")
+        if v is not None:
+            return v
+        return self.mode == "standalone" and not unaffiliated_image(self)
+
+    def _bundle_source_args(self) -> list[str]:
+        """--bundle-source / --no-bundle-source, or nothing (#521).
+
+        * an explicit On/Off is honoured as given, on any image;
+        * a Default that resolves ON emits --bundle-source;
+        * a Default that resolves OFF on an image where the option is in scope (a
+          desktop-class image) emits --no-bundle-source, as it always did;
+        * a Default that resolves OFF on an out-of-scope cluster NODE emits NOTHING:
+          build-x86's `[ -z "${BUNDLE_SOURCE}" ]` sentinel then picks false itself (a
+          node is never ${STANDALONE}). Before #521 the field defaulted to True and
+          every node config that never set it got 33MB of generator tree.
+        The caller skips this for an unaffiliated image (the role presets it off)."""
+        v = self._tri_explicit(self.bundle_source, "bundle_source")
+        if v is not None:
+            return ["--bundle-source"] if v else ["--no-bundle-source"]
+        if self.bundle_source_enabled():
+            return ["--bundle-source"]
+        if field_in_scope("bundle_source", self):
+            return ["--no-bundle-source"]
+        return []
 
     def _brand_args(self) -> list[str]:
         """The brand-identity flags every builder parses identically (+ the -C/--config
@@ -5823,11 +5791,9 @@ class ImageConfig:
                 "brand identity assets (" + ", ".join(identity_assets)
                 + " — a logo is an organization's mark and --brand-locked locks a brand "
                   "this image does not have; see build-x86-host-stage4.sh:1578-1580)")
-        # bundle_source is NOT flagged here: its dataclass default is True (the
-        # branded-standalone self-hosting default), so an untouched config would
-        # false-conflict. The wizard clears it on role selection and _x86_args()
-        # normalizes it to False for this role (never emitting the flag pair) —
-        # mirroring the builder, which only errors on an EXPLICIT --bundle-source.
+        # bundle_source is NOT flagged here: an old config (or the wizard's standalone
+        # choice) may still carry True. _x86_args() never emits the flag pair for this
+        # role, mirroring the builder, which only errors on an EXPLICIT --bundle-source.
         if self.home_seed_code and self.home_seed_code != "none":
             conflicts.append("home_seed_code (seeds the HugMesh stack into the home)")
         # RESOLVED values: on the (required) standalone mode a never-set field is
@@ -6148,7 +6114,7 @@ class ImageConfig:
         a += ["--cached"] if self.cached else ["--uncached"]
         a += ["--live-toram"] if self.live_toram else ["--no-live-toram"]
         if not unaffiliated:  # the unaffiliated role presets no-bundled-source itself
-            a += ["--bundle-source"] if self.bundle_source else ["--no-bundle-source"]
+            a += self._bundle_source_args()
         a += self._grow_args()
         if self.img_size:
             a += ["--img-size", str(self.img_size)]

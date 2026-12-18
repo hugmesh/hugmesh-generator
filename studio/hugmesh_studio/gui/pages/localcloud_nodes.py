@@ -637,7 +637,7 @@ class LocalCloudNodesPage(QtWidgets.QWizardPage):
         cfg.mode = "mesh"
         if cfg.role not in {r for r, _, _ in ROLE_CHOICES["mesh"]}:
             cfg.role = MODE_DEFAULT_ROLE["mesh"]
-        cfg.bundle_source = False            # mesh images never bundle the source
+        cfg.bundle_source = ""               # Default (#521): a mesh image resolves it off
         enter_mesh_defaults(cfg, fresh=(prev != "mesh"))
         if prev != "mesh":
             self.wiz.worklist = None         # fresh worklist on transition into mesh

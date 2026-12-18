@@ -152,8 +152,8 @@ def test_the_unaffiliated_role_suppresses_the_brand_plane_and_bundle_pair(wiz):
         "the composable --unaffiliated checkbox still duplicates the role row")
     build = advance_to(wiz, wizard_mod.BuildPage)
     assert wiz.cfg.role == UNAFFILIATED_ROLE
-    assert not build.bundle_source.isEnabled()
-    assert not build.bundle_source.isChecked()
+    assert not build.bundle_source_row.isEnabled()
+    assert build.bundle_source.currentIndex() == 2          # Off
     assert build.bundle_note.isVisible()
     args = wiz.cfg.to_cli_args()
     assert "--role" in args and UNAFFILIATED_ROLE in args
@@ -487,11 +487,9 @@ def test_ask13_defaults_that_change_the_build_are_the_single_flags(wiz):
 
     * live_iso     — NO. LIVE_ISO=true already (build-x86-host-stage4.sh:298); the box
       now emits --live-iso explicitly where it emitted nothing, and the ISO is identical.
-    * bundle_source — NO CHANGE BY THIS LANE, which is a weaker and more accurate claim
-      than "the builder was already doing it": ImageConfig.bundle_source has defaulted
-      True since long before ask 13, so nothing moved. The BUILDER's own default is
-      BUNDLE_SOURCE="" resolved at x86:1495 to standalone?true:false, so on a node build
-      Studio has always overridden it. Pre-existing, and named rather than glossed.
+    * bundle_source — NO CHANGE BY THIS LANE. Since #521 it is a Default / On / Off
+      choice; Default is on for a standalone image (this one) and emits --bundle-source,
+      and on a cluster node it emits nothing so the builder's own default picks false.
     * cached / compress / resume — YES. All three builder defaults are FALSE
       (ISO_CACHED x86:403, COMPRESS_IMG x86:242/rpi5:186/jetson:165, RESUME x86:207/
       rpi5:174/jetson:156) and each is a SINGLE positive flag, so flipping the ImageConfig
@@ -501,12 +499,12 @@ def test_ask13_defaults_that_change_the_build_are_the_single_flags(wiz):
       sysroot instead of wiping it. This test is the record of that, so a later reader
       does not have to take the commit message's word for it."""
     build = advance_to(wiz, wizard_mod.BuildPage)
-    for box in (build.cached, build.live_iso, build.bundle_source, build.compress,
-                build.resume):
+    for box in (build.cached, build.live_iso, build.compress, build.resume):
         assert box.isChecked(), box.text()
+    assert build.bundle_source.currentIndex() == 0          # Default (on here)
     build._preview()
     args = wiz.cfg.to_cli_args()
-    for flag in ("--cached", "--compress", "--resume", "--live-iso"):
+    for flag in ("--cached", "--compress", "--resume", "--live-iso", "--bundle-source"):
         assert flag in args, flag
     assert "--uncached" not in args and "--no-bundle-source" not in args
     # and unticking each one is expressible — a definite default is not a locked one

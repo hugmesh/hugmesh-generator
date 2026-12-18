@@ -341,6 +341,22 @@ def _flag_check(text):
     return box
 
 
+# The bundle-source choice (#521): combo index -> ImageConfig.bundle_source value.
+_BUNDLE_DEFAULT, _BUNDLE_ON, _BUNDLE_OFF = 0, 1, 2
+_BUNDLE_VALUES = ("", True, False)
+_BUNDLE_SOURCE_TIP = (
+    "Default lets the image type decide: on for a standalone image (it can rebuild "
+    "itself), off for cloud and mesh images, and on a cluster node no flag at all, so "
+    "the builder leaves the source out. On and Off say it either way.")
+
+
+def _bundle_default_text(resolved):
+    """The Default item's words, with what Default means for THIS image when known."""
+    if resolved is None:
+        return "Default"
+    return "Default (on for this image)" if resolved else "Default (off for this image)"
+
+
 def _set_flag(box, value):
     """Show a flag-pair config value. Only an explicit "off" unchecks — '' (never set),
     True and "on" all read as checked, because the builder's unset behaviour for every
@@ -761,13 +777,10 @@ class BuildPage(QtWidgets.QWizardPage):
         #             The box now emits --live-iso explicitly where it used to emit
         #             nothing; the builder was already doing it.
         #   bundle_source                                                -> no change BY
-        #             THIS LANE, and deliberately not claimed as "the builder was already
-        #             doing it": ImageConfig.bundle_source has defaulted True since long
-        #             before ask 13, so nothing here moved. The builder's own default is
-        #             BUNDLE_SOURCE="" resolved at x86:1495 to standalone?true:false — so
-        #             on a NODE build Studio has always overridden it to true. That is
-        #             pre-existing behaviour, out of this lane's scope, and recorded here
-        #             rather than smoothed over.
+        #             THIS LANE. Since #521 it is a three-way choice (Default / On / Off):
+        #             Default is on for a standalone image and off otherwise, and on a
+        #             cluster NODE it emits no flag, so the builder's own default
+        #             (BUNDLE_SOURCE="" -> standalone?true:false) picks false there.
         #
         # So three of the five genuinely change output and two do not. That distinction was
         # not visible anywhere before; it is now a caption beside each box, and
@@ -852,10 +865,25 @@ class BuildPage(QtWidgets.QWizardPage):
         self.build_tar = _art_row(
             _flag_check("Rootfs tar"), "→ fs.tar.xz — the mounted-filesystem tarball "
             "(--tar / --no-tar)", "build_tar")
-        self.bundle_source = _art_row(
-            QtWidgets.QCheckBox("Bundle the generator source into the image"),
+        # A three-way choice (#521, operator decision A, the anubis pattern): Default lets
+        # the image type decide (on for a standalone image, off otherwise, and on a
+        # cluster node no flag at all), On and Off are explicit. A two-state box had no
+        # way to say "nobody chose", so it always emitted a flag.
+        self.bundle_source_row = QtWidgets.QWidget()
+        _bs_lay = QtWidgets.QHBoxLayout(self.bundle_source_row)
+        _bs_lay.setContentsMargins(0, 0, 0, 0)
+        _bs_lab = QtWidgets.QLabel("Bundle the generator source into the image")
+        self.bundle_source = QtWidgets.QComboBox()
+        self.bundle_source.addItems([_bundle_default_text(None), "On", "Off"])
+        self.bundle_source.setToolTip(_BUNDLE_SOURCE_TIP)
+        _bs_lab.setBuddy(self.bundle_source)
+        _bs_lay.addWidget(_bs_lab)
+        _bs_lay.addWidget(self.bundle_source)
+        _bs_lay.addStretch(1)
+        _art_row(
+            self.bundle_source_row,
             "→ the generator tree + /usr/sbin/hugmesh-regenerate INSIDE every artifact "
-            "— a self-hosting image (--bundle-source)", "bundle_source")
+            "— a self-hosting image (--bundle-source / --no-bundle-source)", "bundle_source")
         # shown INSTEAD of an enabled checkbox when the unaffiliated role is selected
         self.bundle_note = QtWidgets.QLabel(
             "Source bundling does not apply — unaffiliated build (bundling the HugMesh "
@@ -1351,8 +1379,15 @@ class BuildPage(QtWidgets.QWizardPage):
         # pattern), so the wizard can never re-set what RolePage cleared
         # (config.py suppresses the flag pair for unaffiliated as the final guard).
         unaffiliated = c.role == UNAFFILIATED_ROLE or c.unaffiliated
-        self.bundle_source.setEnabled(not unaffiliated)   # platform half: the gate map below
-        self.bundle_source.setChecked(False if unaffiliated else c.bundle_source)
+        self.bundle_source_row.setEnabled(not unaffiliated)   # platform half: the gate map below
+        probe = copy.copy(c)
+        probe.bundle_source = ""
+        self.bundle_source.setItemText(
+            _BUNDLE_DEFAULT, _bundle_default_text(probe.bundle_source_enabled()))
+        explicit = ImageConfig._tri_explicit(c.bundle_source, "bundle_source")
+        self.bundle_source.setCurrentIndex(
+            _BUNDLE_OFF if unaffiliated or explicit is False
+            else _BUNDLE_ON if explicit else _BUNDLE_DEFAULT)
         self.bundle_note.setVisible(unaffiliated)
         self.compress.setChecked(c.compress)
         # A --config JSON may carry any compress_level at all. clamp_compress_level is
@@ -1445,7 +1480,7 @@ class BuildPage(QtWidgets.QWizardPage):
             # setEnabled above, because that one is a builder HARD CONFLICT the operator
             # must be able to read the reason for (bundle_note) — hiding it would delete
             # the explanation along with the control.
-            "bundle_source": (self.bundle_source, _A["bundle_source"]),
+            "bundle_source": (self.bundle_source_row, _A["bundle_source"]),
             # the SECTION, not sb_box: sb_box is now the section's collapsible CONTENT,
             # and Collapsible.set_expanded drives the content's setVisible — a gate
             # pinned on the content would be fought by every expand. Hiding the section
@@ -1641,7 +1676,7 @@ class BuildPage(QtWidgets.QWizardPage):
         # cleared in initializePage — force the field too, so a stale standalone
         # default can never linger in the config.
         c.bundle_source = (False if (c.role == UNAFFILIATED_ROLE or c.unaffiliated)
-                           else self.bundle_source.isChecked())
+                           else _BUNDLE_VALUES[self.bundle_source.currentIndex()])
         c.compress = self.compress.isChecked()
         # currentData() is an int for all ten entries; the None arm is the empty-combo
         # guard, so a construction change can never persist None into a saved config.

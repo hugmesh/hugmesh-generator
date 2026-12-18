@@ -97,7 +97,7 @@ def test_confirming_commits_the_mesh_chain_and_rejoins_at_idp():
     assert j.slug == "idp"                          # the abbreviated wizard rejoins
     assert j.cfg.mode == "mesh"
     assert j.cfg.role == "omnibus"                  # mesh default, reset by id
-    assert j.cfg.bundle_source is False
+    assert j.cfg.bundle_source == ""                # Default: resolves off on a mesh node
 
 
 # ── the k8s gate: consent is half of it, the cluster being down is the other (G37) ──

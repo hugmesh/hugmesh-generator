@@ -130,9 +130,15 @@ def test_artifact_and_sb_toggles_are_all_checkboxes_no_dropdowns_left(wiz):
     "which VALUE?", which is the split the page's own module docstring states (pick-one
     value enumerations are dropdowns; on/off build toggles are checkboxes). Asserting
     the exact object rather than a count keeps the guard sharp: a future artifact
-    TOGGLE cannot slip back in as a dropdown under cover of this exemption."""
+    TOGGLE cannot slip back in as a dropdown under cover of this exemption.
+
+    A SECOND exemption, also by identity: bundle source (#521, operator decision A). It is
+    a three-way Default / On / Off choice like anubis, because Default must emit nothing
+    on a cluster node, and a two-state box can only ever say on or off."""
     build = advance_to(wiz, wizard_mod.BuildPage)
-    assert build.artifacts_box.findChildren(QtWidgets.QComboBox) == [build.compress_level]
+    combos = build.artifacts_box.findChildren(QtWidgets.QComboBox)
+    assert len(combos) == 2
+    assert set(map(id, combos)) == {id(build.compress_level), id(build.bundle_source)}
     assert build.sb_box.findChildren(QtWidgets.QComboBox) == []
     for w in (build.build_img, build.live_iso, build.installer_iso, build.build_iso,
               build.sd_only, build.build_tar, build.skip_iso, build.image_only,
@@ -161,10 +167,12 @@ def test_flag_pairs_are_two_state_and_default_checked(wiz):
     for box in build.findChildren(QtWidgets.QCheckBox):
         assert not box.isTristate(), box.text()
         assert box.checkState() != Qt.CheckState.PartiallyChecked, box.text()
-    # ask 13's five, at their DEFINITE defaults: all five checked on arrival.
-    for box in (build.cached, build.live_iso, build.bundle_source, build.compress,
-                build.resume):
+    # ask 13's five, at their DEFINITE defaults: the four boxes checked on arrival, and
+    # bundle source (a Default / On / Off choice since #521) on Default, which reads "on"
+    # for this standalone image.
+    for box in (build.cached, build.live_iso, build.compress, build.resume):
         assert box.isChecked(), box.text()
+    assert build.bundle_source.currentText() == "Default (on for this image)"
 
 
 def test_value_enumerations_stay_dropdowns_and_actions_stay_buttons(wiz):
