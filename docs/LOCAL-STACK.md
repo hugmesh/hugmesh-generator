@@ -28,10 +28,8 @@ compose topology translates those manifests faithfully to compose DNS.
   without a word and dies with opaque Dockerfile parse errors. `docker buildx version`
   must work as the invoking user.
 - **A cold build** (no `hugmesh-local-*` images yet, e.g. a fresh box or a
-  wiped docker data-root) also needs the org maven libraries. By default they come from
-  the published GitHub Packages and need `PACKAGES_READ_TOKEN` (a classic `read:packages`
-  token) in the environment; to build them from source instead, run **`make
-  stack-m2-bootstrap` once first** and pass `JAVA_LIBS=source` (see "Cold builds" below).
+  wiped docker data-root) also needs the org-private maven artifacts. Run
+  **`make stack-m2-bootstrap` once first** (see "Cold builds" below).
 - **x86_64 / amd64.** First-party images are amd64 (Temurin JRE, node-alpine,
   nginx). Apple Silicon / arm64 would need emulation, which is out of scope.
 - **GitHub access OR internal VPN**, so the repos can be cloned. Either:
@@ -101,19 +99,6 @@ make stack-up ENV=prod CASDOOR_ISSUER=https://id.hugmesh.net     # prod mode
 ```
 
 ---
-
-## Where the Java libraries come from — `JAVA_LIBS`
-
-`JAVA_LIBS=packages` is the **default** (operator decision 27, #347): the Java services
-resolve `net.hugmesh:hugmesh-parent/-commons/-auth-core/-build-config` from their published
-GitHub Packages. `tests/stack/compose.packages.yaml` mounts the BuildKit secret
-`packages_read_token` into each service's build; the token is `PACKAGES_READ_TOKEN` from your
-environment (never printed, never written to a file). `make stack-build` refuses to start
-without it and says so before any image builds.
-
-`JAVA_LIBS=source` is the opt-in: build the libraries from source into the local registry
-(next section) and use that instead, e.g. `make stack-build JAVA_LIBS=source`. The same
-choice is offered in the Studio (`--java-libs {packages,source}` on the local-mesh CLI).
 
 ## Cold builds — `make stack-m2-bootstrap` (private maven artifacts)
 

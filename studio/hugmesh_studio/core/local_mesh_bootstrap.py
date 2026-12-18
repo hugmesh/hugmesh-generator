@@ -321,11 +321,6 @@ class LocalMeshBootstrapConfig:
     #                and SKIP the clone (STACK_NO_CLONE=1) so it is never git-reset.
     # DEFAULT "clone" + empty source_dir == zero regression: LocalStackNode._build_env()
     # sets nothing new, STACK_SRC stays unset, the Makefile's own default resolves as now.
-    # Where the Java services get the net.hugmesh:* libraries when their images build
-    # (operator decision 27, #347): "packages" (DEFAULT) = the published GitHub Packages,
-    # needing PACKAGES_READ_TOKEN in the environment; "source" = built from source into the
-    # local registry (make stack-m2-bootstrap). Exported to make as JAVA_LIBS.
-    java_libs: str = "packages"
     source_mode: str = "clone"
     source_dir: str = ""
     # Translation catalogs the login-ui image is BUILT with. EMPTY (the default) =
@@ -924,7 +919,6 @@ class LocalMeshBootstrap:
                               with_poisoner=self.cfg.effective_poisoner(),
                               with_egress_vpn=egress.on,
                               egress_vpn_conf=egress.conf,
-                              java_libs=self.cfg.java_libs,
                               idp=self.cfg.idp,
                               idp_issuer=self.cfg.idp_issuer.strip(),
                               idp_client_id=self.cfg.idp_client_id.strip(),
@@ -2467,7 +2461,6 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
         cluster_domain=args.cluster_domain,
-        java_libs=getattr(args, "java_libs", "packages") or "packages",
         source_mode=args.source_mode, source_dir=args.source_dir,
         web_locales=_parse_web_locales(args.web_locales),
         member_default_roles=_parse_member_default_roles(getattr(args, "member_default_roles", "")),
@@ -2758,11 +2751,6 @@ def main(argv: list[str] | None = None) -> int:
                         "be the record's superbrand id, or it is refused.")
     p.add_argument("--cluster-domain", default="",
                    help="public apex domain (REQUIRED in prod).")
-    p.add_argument("--java-libs", choices=("packages", "source"), default="packages",
-                   help="where the Java services get the net.hugmesh libraries: "
-                        "'packages' (default) = the published GitHub Packages, with "
-                        "PACKAGES_READ_TOKEN in the environment; 'source' = build them "
-                        "from source into the local registry (make stack-m2-bootstrap).")
     p.add_argument("--source-mode", choices=("clone", "existing"), default="clone",
                    help="'clone' (default) = make stack-clone downloads/updates all "
                         "repos into ./.stack-src and compose builds from there — "
