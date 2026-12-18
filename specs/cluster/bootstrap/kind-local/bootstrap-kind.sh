@@ -794,12 +794,6 @@ esac
 log "Namespaces"
 kubectl apply -f "${CLUSTER_DIR}/namespaces/namespaces.yaml"
 
-# kind runs only ingress-nginx-internal (hostNetwork); the policy profile's tier-ingress
-# names the public controller, so without this every door request times out upstream.
-log "Admitting the kind edge controller through the tier-ingress policies"
-KIND_NODE_IP="$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
-sed "s/NODE_IP_PLACEHOLDER/${KIND_NODE_IP}/" "${SCRIPT_DIR}/kind-edge-netpol.yaml" | kubectl apply -f -
-
 # ─────────────────────────────────────────────────────────────────────────
 # 3b) LOCAL-DEV cluster CA. On a real node the `cluster-ca` Secret is
 #     provisioned OFFLINE by keys-provision from the KEYS USB
@@ -920,9 +914,8 @@ if ! grep -q 'HTTPRoute' <<<"${_excl}"; then
   - "*"'
   kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
     -p "$(jq -nc --arg v "${_excl}" '{data:{"resource.exclusions":$v}}')" >/dev/null
-  # No restart here: the controller restart below (and the repo-server roll its `set env`
-  # causes) already pick this key up, and a second `rollout restart` inside the same second
-  # is refused ("restart has already been triggered within the past second") and kills kind-up.
+  kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller \
+    deploy/argocd-repo-server >/dev/null 2>&1 || true
 fi
 
 # Poll the mesh git every 30s (default 180s + jitter). Argo only deploys what it has noticed:
@@ -932,13 +925,6 @@ fi
 # in-cluster git daemon), so the extra fetches cost nothing on the network.
 kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
   -p '{"data":{"timeout.reconciliation":"30s","timeout.reconciliation.jitter":"10s"}}' >/dev/null
-
-# Resources edited from the admin console's Argo tab (cpu/memory requests and limits) must survive
-# self-heal: ignore differences on container resources for every Deployment and StatefulSet. An
-# Application that carries RespectIgnoreDifferences=true keeps the live value on sync as well.
-kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge -p '{"data":{
-"resource.customizations.ignoreDifferences.apps_Deployment":"jqPathExpressions:\n- .spec.template.spec.containers[].resources\n",
-"resource.customizations.ignoreDifferences.apps_StatefulSet":"jqPathExpressions:\n- .spec.template.spec.containers[].resources\n"}}' >/dev/null
 
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
@@ -1612,10 +1598,6 @@ fi
 # could not track it, and a hand-listed name that drifts from the file's
 # metadata.name is precisely how an Application becomes invisible here.
 for f in ${ADDON_APP_FILES[@]+"${ADDON_APP_FILES[@]}"}; do
-  # An ApplicationSet (games-instances, optional-services, ...) generates its Applications at
-  # runtime and has no Application of its own to wait for; it is applied, and its children are
-  # reported by the controller. Only a file with NO kind at all is the "declares nothing" case.
-  if grep -q '^kind: ApplicationSet$' "${CLUSTER_DIR}/apps/${f}"; then continue; fi
   addon_app_name="$(app_object_name "${f}")"
   [ -n "${addon_app_name}" ] || {
     echo "FATAL: add-on manifest specs/cluster/apps/${f} declares no Application metadata.name — it would be applied and then never waited for, never reported, and its failure would be invisible." >&2

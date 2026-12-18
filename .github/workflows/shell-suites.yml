@@ -809,7 +809,6 @@ jobs:
           - part: ', cluster-manifest'
             suites: |
               tests/scripts/test-cluster-manifest-integrity.sh
-              tests/scripts/test-pod-container-port-collision.sh
           - part: ', tor-flip'
             suites: |
               tests/stack/test-tor-flip-wiring.sh

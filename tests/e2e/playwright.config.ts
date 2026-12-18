@@ -1,4 +1,4 @@
-import { defineConfig, devices, request } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 import { defineBddConfig } from 'playwright-bdd';
 import * as fs from 'node:fs';
 
@@ -65,24 +65,6 @@ fs.mkdirSync(bddTestDir, { recursive: true });
 // Drives the hugmesh.net host (served over the GENERATED TLS cert with
 // the GENERATED runtime values) and the federated Matrix/Mastodon/login/admin
 // micro-frontends. Run against the rootless integration stack (tests/stack).
-// A lane that sits behind Anubis (kind-anubis, the live door) answers every
-// browser-looking request outside /login with a proof-of-work page and HTTP 200 — to a
-// Playwright `request` context too, which shares the page's User-Agent. API specs then
-// read that 200 as the service's answer ("anon GET /bff/admin/allowlist -> 200"). Setting
-// SNAP_E2E_USER_AGENT to a non-browser string (e.g. "hugmesh-e2e") makes every context
-// identify as the automation it is, so Anubis lets it through to the real service and the
-// suite measures the service, not the gate. Unset = the stock Chrome UA (compose lanes).
-const e2eUserAgent = process.env.SNAP_E2E_USER_AGENT
-  ? { userAgent: process.env.SNAP_E2E_USER_AGENT } : {};
-// Standalone `request.newContext()` calls (most API specs) never see `use.userAgent`, so
-// they get the same default default-UA treatment: default it here, once, for every worker
-// (the config module is evaluated in each). An explicit userAgent in a spec still wins.
-if (process.env.SNAP_E2E_USER_AGENT) {
-  const ua = process.env.SNAP_E2E_USER_AGENT;
-  const original = request.newContext.bind(request);
-  request.newContext = (options = {}) => original({ userAgent: ua, ...options });
-}
-
 export default defineConfig({
   testDir: './specs',
   timeout: 90_000,
@@ -144,8 +126,8 @@ export default defineConfig({
   },
   projects: [
     // The 33 handwritten TypeScript specs (testDir './specs', set above).
-    { name: 'chromium', use: { ...devices['Desktop Chrome'], ...e2eUserAgent } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     // The Gherkin lane. Runs the bddgen output; `npx bddgen` must have run.
-    { name: 'bdd', testDir: bddTestDir, use: { ...devices['Desktop Chrome'], ...e2eUserAgent } },
+    { name: 'bdd', testDir: bddTestDir, use: { ...devices['Desktop Chrome'] } },
   ],
 });

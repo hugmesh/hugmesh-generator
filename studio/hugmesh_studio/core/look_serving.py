@@ -496,16 +496,6 @@ server {{
         add_header Cache-Control "no-store" always;
     }}
 
-    # Matrix client autodiscovery, per DOMAIN. tuwunel serves ONE static document naming the
-    # mesh's own host, so a person typing this domain into NeoChat/Element was sent to a host
-    # that is not this door (and often does not resolve). The domain they typed IS the door.
-    location = /.well-known/matrix/client {{
-        default_type application/json;
-        add_header Access-Control-Allow-Origin "*" always;
-        add_header Cache-Control "no-store" always;
-        return 200 '{{"m.homeserver":{{"base_url":"$door_proto://$http_host"}}}}';
-    }}
-
     location @gateway {{
         proxy_pass http://$fe_gateway$request_uri;
     }}

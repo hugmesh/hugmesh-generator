@@ -29,13 +29,8 @@ spec:
         # ── owncast — HLS live-streaming server ──────────────────────────────────
         - name: owncast
           image: owncast/owncast
-          # One pod, one network namespace: owncast, the BFF and the UI cannot all
-          # bind :8080 (the second to start dies "address already in use" and the pod
-          # CrashLoops). The UI keeps 8080 (federation-api's remote_entry_url names it);
-          # the BFF and owncast itself move, and the Services' targetPorts follow.
-          args: ["-webserverport", "8082"]
           ports:
-            - { name: http,  containerPort: 8082, protocol: TCP }
+            - { name: http,  containerPort: 8080, protocol: TCP }
             - { name: rtmp,  containerPort: 1935, protocol: TCP }
           env:
             - { name: DATA_DIRECTORY, value: /app/data }
@@ -51,9 +46,8 @@ spec:
         - name: owncast-bff-api
           image: hugmesh/owncast-bff-api
           ports:
-            - { name: bff-http, containerPort: 8081, protocol: TCP }
+            - { name: bff-http, containerPort: 8080, protocol: TCP }
           env:
-            - { name: SERVER_PORT, value: "8081" }
             # Systems-realm Casdoor (NOT casdoor-games): the signing keys come from
             # CASDOOR_JWKS_URI below; this value is the `iss` claim only.
             # WAS http://casdoor.hugmesh-casdoor.svc.cluster.local:8000, which is

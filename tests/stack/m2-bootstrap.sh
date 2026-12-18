@@ -149,12 +149,6 @@ PINS=(
   "hugmesh-parent|d9c299beab9f94604c9861e12a8b2b0db174fafc|hugmesh-parent|2.10.0-beta.1|pom|net/hugmesh"
   "hugmesh-commons|479e54d5524ec8dec4d253c0921d45b371506084|hugmesh-commons|2.3.0-beta.1|jar+tests|net/hugmesh"
   "hugmesh-auth-core|c3b456baaf676389d7495b3986dbb462e8e7461a|hugmesh-auth-core|2.7.0-beta.1|jar|net/hugmesh"
-  # 2026-12-17: user-bff (and any consumer on main) now asks for parent 2.10.0-beta.3, which manages
-  # auth-core 2.7.0-beta.4 (commons stays 2.3.0-beta.1, build-config 0.7.0-beta.1: already above).
-  "hugmesh-parent|e54f97ce0661a7e403ad12d746818865d38b24e1|hugmesh-parent|2.10.0-beta.3|pom|net/hugmesh"
-  "hugmesh-auth-core|b2ee442705ad26266945716932bf20571c2ba249|hugmesh-auth-core|2.7.0-beta.4|jar|net/hugmesh"
-  # admin-bff main asks for auth-core 2.7.0-beta.6 (annotated tag: the pin is the peeled commit).
-  "hugmesh-auth-core|88f051d58b2b948896d84c3d80b85094b1802a34|hugmesh-auth-core|2.7.0-beta.6|jar|net/hugmesh"
 )
 
 M2_REPO="${M2_CACHE}/m2/repository"

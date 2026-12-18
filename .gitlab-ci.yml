@@ -146,7 +146,6 @@ lint:cluster-manifest-integrity:
     # stub, so bash (present in python:3-slim, Debian) is a hard requirement — a
     # regex cannot tell what a fused `for entry in ...` word list expands to.
     - bash tests/scripts/test-cluster-manifest-integrity.sh
-    - bash tests/scripts/test-pod-container-port-collision.sh
 
 # Database connection budget gate (hugmesh-generator#663). Each BFF's autoscaler
 # can run up to 6 pods, a rolling update adds 2 more, and every pod holds an

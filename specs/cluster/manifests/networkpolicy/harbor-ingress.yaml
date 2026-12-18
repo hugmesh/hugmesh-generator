@@ -49,20 +49,10 @@ metadata:
   namespace: hugmesh-pki
   labels: { app: harbor, app.kubernetes.io/part-of: hugmesh.net }
 spec:
-  # `app: harbor` is on EVERY chart pod, including the bundled redis and database (the
-  # header above assumed it was not). Selecting them with a 80/443-only rule cut
-  # harbor-core off from harbor-redis (:6379) and harbor-database (:5432), so core and
-  # jobservice crash-looped on "failed to ping redis ... i/o timeout". The bundled
-  # storage is therefore excluded from the selector, as the EXCLUDES note intends.
   podSelector:
     matchLabels: { app: harbor }
-    matchExpressions:
-      - { key: app.kubernetes.io/component, operator: NotIn, values: [redis, database] }
   policyTypes: [Ingress]
   ingress:
-    # Other namespaces: only the registry-facing surface. NetworkPolicy ports are the
-    # POD's ports, not the Service's: core/portal/jobservice listen on 8080 (Service
-    # :80), the registry on 5000 (Service :5000), so 80/443 alone matched nothing.
     - from:
         # be-gateway (hugmesh-backend) — pull-auth passthrough.
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-backend } }
@@ -70,14 +60,13 @@ spec:
             matchLabels: { app.kubernetes.io/instance: hugmesh-be-gateway }
         # hugmesh-image-builds (opt-in Kaniko build namespace) — image pushes.
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-image-builds } }
-        # devops (ArgoCD) — health/sync probes.
+        # devops (ArgoCD) — the harbor-provision PostSync hook Job's own
+        # reconcile calls run IN hugmesh-pki (self), covered by the rule
+        # below; this entry is for ArgoCD's own health/sync probes if any.
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: devops } }
+        # self (hugmesh-pki) — the harbor-provision Job talks to
+        # harbor-core over the in-namespace ClusterIP Service.
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-pki } }
       ports:
         - { protocol: TCP, port: 80 }
         - { protocol: TCP, port: 443 }
-        - { protocol: TCP, port: 8080 }
-        - { protocol: TCP, port: 5000 }
-    # Self (hugmesh-pki): the chart's components talk to each other on their own ports
-    # (core <-> registry/jobservice/portal), and the provision Job calls core.
-    - from:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-pki } }

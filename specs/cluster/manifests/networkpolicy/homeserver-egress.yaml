@@ -129,11 +129,3 @@ spec:
             matchLabels: { app: egress-proxy }
       ports:
         - { protocol: TCP, port: 3128 }
-    # Matrix single sign-on: the homeserver's own token + userinfo + discovery calls go to the
-    # platform's provider (user-bff, same namespace) on its pod port. Without this the sign-in
-    # redirect answers 500 "error sending request .../matrix-sso/openid-configuration".
-    - to:
-        - podSelector:
-            matchLabels: { app: hugmesh-user-bff-api }
-      ports:
-        - { protocol: TCP, port: 8080 }
