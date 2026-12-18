@@ -239,6 +239,43 @@ rest of the line to their own command and return its status.
 """
 
 
+# Flags that only change what another flag does (their help says "with --x: ...").
+# Given alone, each used to fall through to the GUI launch, so a scripted call opened
+# a window and never returned (hugmesh-generator#1437). (attribute, flag, parents)
+_MODIFIER_PARENTS = (
+    ("e2e_boot", "--e2e-boot", (("e2e_plan", "--e2e-plan"),)),
+    ("e2e_evidence_live", "--e2e-evidence-live", (("e2e_evidence", "--e2e-evidence"),)),
+    ("apply_portage_fixes", "--apply-portage-fixes", (("desktop_pretend", "--desktop-pretend"),)),
+    ("image", "--image", (("print_commands", "--print-commands"),
+                          ("print_specs", "--print-specs"),
+                          ("desktop_pretend", "--desktop-pretend"))),
+    # --yes is harmless next to the other session commands, and scripts pass it there.
+    ("yes", "--yes", (("delete_session", "--delete-session"),),
+     ("list_sessions", "show_session", "session_artifacts")),
+    ("delete_artifacts", "--delete-artifacts", (("delete_session", "--delete-session"),)),
+    ("kernel_config_args", "--kernel-config-args", (("kernel_config_set", "--kernel-config-set"),)),
+)
+
+
+def _given(value) -> bool:
+    # ``is``, not ``in``: --image 0 is a real value, and 0 == False.
+    return not (value is None or value is False or value == "")
+
+
+def _refuse_lone_modifiers(ap, args) -> None:
+    """Exit 2 (argparse's own error) when a modifier flag comes without any of its parents.
+
+    A row may carry a fourth item: other flags it is quietly allowed beside.
+    """
+    for attr, flag, parents, *quiet in _MODIFIER_PARENTS:
+        if not _given(getattr(args, attr, None)):
+            continue
+        allowed = [p_attr for p_attr, _ in parents] + list(quiet[0] if quiet else ())
+        if any(_given(getattr(args, a, None)) for a in allowed):
+            continue
+        ap.error(f"{flag} needs {' or '.join(p_flag for _, p_flag in parents)}")
+
+
 def main(argv=None) -> int:
     # FIRST thing, before argparse and long before any Qt import: a crash from here
     # on leaves a file behind. Under PyQt6 an unhandled exception in a slot calls
@@ -515,6 +552,7 @@ def main(argv=None) -> int:
     from .core.golive_target import add_cli_arguments as _add_golive_target_args
     _add_golive_target_args(ap)
     args = ap.parse_args(argv)
+    _refuse_lone_modifiers(ap, args)
 
     _drop_remember_roles_without_peer_check(args)
 
