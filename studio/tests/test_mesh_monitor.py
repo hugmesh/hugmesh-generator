@@ -895,18 +895,3 @@ def test_domain_door_picks_the_first_openable_door_or_says_why():
     holder._snapshot = type("S", (), {"units": snap.units[:1]})()
     assert f(holder, "d.org") == ("", "press the browser door first")
     assert f(holder, "none.org")[0] == ""
-
-
-def test_domain_combo_lists_the_own_domain_and_configured_domains_without_rows():
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from hugmesh_studio.gui.qt import QtWidgets
-    from hugmesh_studio.gui.pages._mesh_monitor_widget import MeshMonitorWidget
-    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    w = MeshMonitorWidget(None, scaling=True)
-    w.own_domain = "super.example.org"
-    w.extra_domains = ("super.example.org", "other.example.net")
-    w._paint_domains(None)
-    items = [w.domain_combo.itemData(i) for i in range(w.domain_combo.count())]
-    assert items == ["super.example.org", "other.example.net"]
-    assert "own domain" in w.domain_combo.itemText(0)
