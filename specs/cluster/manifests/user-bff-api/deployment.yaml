@@ -373,9 +373,6 @@ spec:
             # to operate (mint → 503). Do NOT set this false: it is the ONLY homeserver
             # path, and darking it would break the cutover.
             - { name: APP_HS_TOKEN_ENABLED, value: "true" }
-            # A saved profile picture is also set on the caller's own Matrix account (upload + avatar_url with the
-            # custody token above). Needs APP_HS_TOKEN_ENABLED + the custody key. NOT avatar.matrix.enabled.
-            - { name: AVATAR_MATRIX_PUBLISH_ENABLED, value: "true" }
             # APP_HS_TOKEN_KEY — the 256-bit AES-GCM data key the homeserver-token
             # custody cipher uses to encrypt each minted token at rest (mirrors
             # admin-bff MfaSecretCipher: base64-decoded 32-byte key preferred, SHA-256
