@@ -64,6 +64,9 @@ class StartPlan:
     go_live_blocker: str
     #: tick "go live after it starts" by default: it was live, or its plan says so
     go_live_default: bool
+    #: go-live is configured but no tunnel token is saved yet: the dialog asks for it
+    #: once (masked) instead of blocking, and saves it for every later start
+    go_live_needs_token: bool = False
 
     @property
     def internal(self) -> tuple[str, ...]:
@@ -153,9 +156,10 @@ def plan_for(config: dict, *, label: str, saved: dict | None = None,
         blocker = "A test mesh is never published; only a production mesh goes live."
     elif not go_names:
         blocker = "This mesh has no public domain to publish."
-    elif not has_token:
+    elif not has_token and not configured:
         blocker = ("No tunnel token is saved yet. Use Go live… once the mesh runs to "
                    "add one.")
+    needs_token = bool(prod and go_names and not has_token and configured)
     port = https_port or 8488
     return StartPlan(
         label=label, prod=prod, front_door=f"https://localhost:{port}", tor=tor,
@@ -165,7 +169,8 @@ def plan_for(config: dict, *, label: str, saved: dict | None = None,
         live_domains=tuple(live.domains if live else ()),
         go_live_domains=go_names, go_live_blocker=blocker,
         go_live_default=not blocker and (bool(was_live) or bool(live and live.live)
-                                         or configured))
+                                         or configured),
+        go_live_needs_token=needs_token)
 
 
 # ── Which mesh this checkout started last ─────────────────────────────────────

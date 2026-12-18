@@ -4153,6 +4153,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._start_dialog = dlg
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return None
+        # a tunnel token typed once in the dialog is saved before anything starts, so a
+        # token that is refused (spaces, empty) stops the start instead of a half-start
+        token = getattr(dlg, "go_live_token", lambda: "")()
+        if token:
+            try:
+                docker_golive.save_token(self.generator_dir, token)
+            except ValueError as e:
+                self._refuse(str(e))
+                return None
         return dlg.chosen_key(), dlg.go_live_domains()
 
     def _go_live_once_up(self) -> None:
