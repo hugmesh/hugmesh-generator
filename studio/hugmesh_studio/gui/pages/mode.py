@@ -42,7 +42,7 @@ from ..qt import QtWidgets
 from ._scroll import scrollable
 from ._widgets import page_intro
 from ...core.config import (
-    MODE_DEFAULT_ROLE, ROLE_CHOICES, UNAFFILIATED_ROLE, enter_mesh_defaults,
+    MODE_DEFAULT_ROLE, ROLE_CHOICES, enter_mesh_defaults,
 )
 
 # option id -> choice_icons registry name (PRESENTATION only — the option ids the
@@ -94,12 +94,11 @@ def commit_image_mode(wiz, mid: str) -> None:
     # uses the WorklistPage, whose default row derives from this reset role)
     if wiz.cfg.role not in {r for r, _, _ in ROLE_CHOICES[mid]}:
         wiz.cfg.role = MODE_DEFAULT_ROLE[mid]
-    # bundle the generator source only for standalone (self-hosting appliance);
-    # cloud/mesh client images keep it off, mirroring the build script's default.
-    # The UNAFFILIATED role must stay clear: bundling the HugMesh source is a
-    # builder hard-conflict there (RolePage clears it again when it's picked).
-    wiz.cfg.bundle_source = (mid == "standalone"
-                             and wiz.cfg.role != UNAFFILIATED_ROLE)
+    # a mode change puts bundle_source back to Default (#521), which resolves ON only
+    # for a standalone image (the self-hosting appliance) and OFF for cloud/mesh images
+    # and the UNAFFILIATED role (a builder hard-conflict there); see
+    # ImageConfig.bundle_source_enabled.
+    wiz.cfg.bundle_source = ""
     if mid == "mesh":
         # entering mesh: clear the desktop-class surfaces (theming/home/tailnet-SSO)
         # and force tailscale=sso on off-UI (materialize re-forces them per image),

@@ -631,13 +631,15 @@ def test_buildpage_defaults_and_new_widget_emission(wiz):
     # default on" — `cached` flipped with it (ImageConfig.cached = True).
     assert build.cached.isChecked()
     assert build.live_toram.isChecked()
-    assert build.bundle_source.isChecked() and build.bundle_source.isEnabled()
+    # bundle source is Default / On / Off (#521); Default reads "on" for a standalone image
+    assert build.bundle_source.currentIndex() == 0 and build.bundle_source_row.isEnabled()
+    assert build.bundle_source.currentText() == "Default (on for this image)"
     assert not build.bundle_note.isVisible()
     # flip everything, refresh the preview, and check the emitted argv
     build.img_size.setValue(4096)
     build.cached.setChecked(False)
     build.live_toram.setChecked(False)
-    build.bundle_source.setChecked(False)
+    build.bundle_source.setCurrentIndex(2)          # Off
     build._preview()
     c = wiz.cfg
     assert (c.img_size, c.cached, c.live_toram, c.bundle_source) == (4096, False, False, False)
@@ -653,8 +655,12 @@ def test_buildpage_defaults_and_new_widget_emission(wiz):
 def test_buildpage_bundle_source_default_follows_the_mode(wiz):
     pick_mode(wiz, "cloud")
     build = advance_to(wiz, wizard_mod.BuildPage)
-    # cloud: ModePage keeps bundle_source off (the build script's own default)
-    assert not build.bundle_source.isChecked() and build.bundle_source.isEnabled()
+    # cloud: Default, which resolves off for a cloud image (the build script's own default)
+    assert build.bundle_source.currentIndex() == 0 and build.bundle_source_row.isEnabled()
+    assert build.bundle_source.currentText() == "Default (off for this image)"
+    build._preview()
+    assert wiz.cfg.bundle_source == ""
+    assert "--no-bundle-source" in wiz.cfg.to_cli_args()
 
 
 def test_buildpage_unaffiliated_disables_and_clears_bundle_source(wiz):
@@ -663,8 +669,8 @@ def test_buildpage_unaffiliated_disables_and_clears_bundle_source(wiz):
     the preview must succeed (no conflict raised)."""
     pick_role(wiz, UNAFFILIATED_ROLE)
     build = advance_to(wiz, wizard_mod.BuildPage)
-    assert not build.bundle_source.isEnabled()
-    assert not build.bundle_source.isChecked()
+    assert not build.bundle_source_row.isEnabled()
+    assert build.bundle_source.currentIndex() == 2   # Off
     assert build.bundle_note.isVisible()
     build._preview()
     assert wiz.cfg.bundle_source is False
@@ -695,8 +701,8 @@ def test_buildpage_role_detour_round_trips_bundle_source(wiz):
     back_to(wiz, wizard_mod.RolePage)
     pick_role(wiz, "standalone-thick")
     build = advance_to(wiz, wizard_mod.BuildPage)
-    assert build.bundle_source.isEnabled() and not build.bundle_note.isVisible()
-    build.bundle_source.setChecked(True)
+    assert build.bundle_source_row.isEnabled() and not build.bundle_note.isVisible()
+    build.bundle_source.setCurrentIndex(1)          # On
     build._preview()
     assert wiz.cfg.bundle_source is True
     assert "--bundle-source" in wiz.cfg.to_cli_args()

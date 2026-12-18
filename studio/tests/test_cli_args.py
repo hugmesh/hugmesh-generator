@@ -60,7 +60,14 @@ from hugmesh_studio.core.config import (
 # `--cached` (not `--uncached`) since ask 13 flipped ImageConfig.cached to True; the two
 # all-platform members of that ask, --compress and --resume, ride ALL_TAIL below because
 # every builder parses them.
-X86_TAIL = ["--snort", "--installer-ui", "all", "--cached", "--live-toram", "--bundle-source"]
+X86_TAIL_BASE = ["--snort", "--installer-ui", "all", "--cached", "--live-toram"]
+# bundle_source is a mode-aware tri-state (#521): its Default resolves ON for a standalone
+# image and OFF otherwise. A standalone image carries --bundle-source; a cloud/mesh
+# desktop-class image carries --no-bundle-source; a mesh NODE carries neither, so the
+# builder's own `[ -z "${BUNDLE_SOURCE}" ]` sentinel picks false there.
+X86_TAIL = [*X86_TAIL_BASE, "--bundle-source"]
+X86_CLOUD_TAIL = [*X86_TAIL_BASE, "--no-bundle-source"]
+X86_NODE_TAIL = X86_TAIL_BASE
 
 # The invariant ALL-PLATFORM tail. ask 13, verbatim: "cached iso, live iso, bundle,
 # compress and resume should all be default on". compress and resume are the two that are
@@ -317,8 +324,8 @@ def test_x86_unaffiliated_look_and_identity_split_covers_every_branding_field():
 
 
 def test_x86_unaffiliated_bundle_source_default_is_normalized_not_a_conflict():
-    """bundle_source defaults True (the branded-standalone self-hosting default), so
-    an untouched config must NOT raise — it is normalized like the wizard does on
+    """An explicit bundle_source=True left over from a branded standalone image must
+    NOT raise — it is normalized like the wizard does on
     role selection: the argv carries NEITHER --bundle-source NOR --no-bundle-source
     (the role presets no-bundled-source builder-side; only an EXPLICIT
     --bundle-source flag errors there)."""
@@ -374,7 +381,7 @@ def test_x86_client_roles_golden(role):
     args = ImageConfig(mode="cloud", role=role, platform="x86",
                        tailscale=True, sso=True).to_cli_args()
     assert args == ["--role", role, "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
-                    "--with-tailscale", "--with-sso", "--person-role", "user", *X86_TAIL, *ALL_TAIL]
+                    "--with-tailscale", "--with-sso", "--person-role", "user", *X86_CLOUD_TAIL, *ALL_TAIL]
 
 
 # ---- Chromebook: a coreboot/UEFI laptop-class DESKTOP image (ADR-16) ----------
@@ -502,7 +509,7 @@ def test_x86_mesh_roles_golden(role):
     # <brand>.internal). --superdomain rides the cluster/mesh identity block.
     assert args == ["--role", role, "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                     "--with-tailscale", "--with-sso",
-                    "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                    "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     assert "--person-role" not in args
     assert "--domains" not in args
 
@@ -747,6 +754,34 @@ def test_x86_iso_finish_pairs_flip():
     assert "--cached" in args and "--uncached" not in args
     assert "--no-live-toram" in args and "--live-toram" not in args
     assert "--no-bundle-source" in args and "--bundle-source" not in args
+
+
+@pytest.mark.parametrize("mode, role, value, expected", [
+    # Default: ON for a standalone image, OFF for a cloud desktop, quiet on a mesh node
+    ("standalone", "standalone-thick", "", "--bundle-source"),
+    ("standalone", "laptop", "", "--bundle-source"),
+    ("cloud", "laptop", "", "--no-bundle-source"),
+    ("mesh", "backend", "", None),
+    # an explicit choice is honoured wherever it is made, a node included (#521)
+    ("standalone", "standalone-thick", False, "--no-bundle-source"),
+    ("cloud", "laptop", True, "--bundle-source"),
+    ("mesh", "backend", True, "--bundle-source"),
+    ("mesh", "backend", False, "--no-bundle-source"),
+])
+def test_x86_bundle_source_tristate_emission(mode, role, value, expected):
+    """#521, operator decision A: bundle_source is Default / On / Off like anubis."""
+    args = ImageConfig(mode=mode, role=role, platform="x86",
+                       bundle_source=value).to_cli_args()
+    got = [a for a in args if a in ("--bundle-source", "--no-bundle-source")]
+    assert got == ([] if expected is None else [expected])
+
+
+def test_bundle_source_tristate_loads_from_json():
+    """A saved config that omits the key loads as Default, and 'true'/'false' strings
+    normalize to bools, the same as tailscale/sso."""
+    assert ImageConfig.from_dict({}).bundle_source == ""
+    assert ImageConfig.from_dict({"bundle_source": True}).bundle_source is True
+    assert ImageConfig.from_dict({"bundle_source": False}).bundle_source is False
 
 
 # ---- rpi5: server node roles (be/fe spelled out) -----------------------------
@@ -1965,7 +2000,7 @@ _FIELD_PROBE = {
     "include_home_archive": {"include_home_archive": "/tmp/home.tar"},
     "seed_packages_from": {"seed_packages_from": "/tmp/pkgs"},
     "installer_ui": {"installer_ui": "cli"}, "cached": {"cached": False},
-    "live_toram": {"live_toram": False}, "bundle_source": {"bundle_source": False},
+    "live_toram": {"live_toram": False}, "bundle_source": {"bundle_source": True},
     "build_img": {"build_img": "off"}, "live_iso": {"live_iso": "on"},
     "installer_iso": {"installer_iso": True}, "build_tar": {"build_tar": "off"},
     "skip_iso": {"skip_iso": True}, "build_iso": {"build_iso": True},
@@ -2470,12 +2505,12 @@ def test_enter_mesh_defaults_adds_exactly_encrypt_root_to_the_mesh_x86_golden():
     ISO, and with no --luks-pass the installer PROMPTS for a passphrase at install
     time. That is a real change to what a mesh build produces, made deliberately.
     """
-    # *ALL_TAIL as well as *X86_TAIL: ask 13 added --compress/--resume to every image's
-    # argv after this baseline was first written, so pinning only X86_TAIL made the
+    # *ALL_TAIL as well as *X86_NODE_TAIL: ask 13 added --compress/--resume to every image's
+    # argv after this baseline was first written, so pinning only the x86 tail made the
     # "baseline itself drifted" guard fire on a correct tree.
     old_golden = ["--role", "omnibus", "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                   "--with-tailscale", "--with-sso",
-                  "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                  "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     plain = ImageConfig(mode="mesh", role="omnibus", platform="x86")
     assert plain.to_cli_args() == old_golden, "the pre-ask-12 baseline itself drifted"
 
@@ -2487,12 +2522,12 @@ def test_enter_mesh_defaults_adds_exactly_encrypt_root_to_the_mesh_x86_golden():
         "enter_mesh_defaults changed the mesh argv by more than --encrypt-root")
     assert got.count("--encrypt-root") == 1
     # ...and the flag lands where to_cli_args puts it, not appended ad hoc.
-    # Built from X86_TAIL/ALL_TAIL rather than a literal: ask 13 moved that tail
+    # Built from X86_NODE_TAIL/ALL_TAIL rather than a literal: ask 13 moved that tail
     # (--uncached -> --cached, and --compress/--resume arrived), which is exactly the
     # kind of drift a hand-written golden absorbs silently.
     expected = ["--role", "omnibus", "--env", "test", "--local-user", DEFAULT_LOCAL_USER,
                 "--with-tailscale", "--with-sso",
-                "--superdomain", "hugmesh.internal", *X86_TAIL, *ALL_TAIL]
+                "--superdomain", "hugmesh.internal", *X86_NODE_TAIL, *ALL_TAIL]
     expected.insert(expected.index("--snort") + 1, "--encrypt-root")
     assert got == expected
 
