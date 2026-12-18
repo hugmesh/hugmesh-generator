@@ -359,6 +359,7 @@ class LocalStackNode:
                  with_games: bool = False, with_tts: bool = False,
                  with_poisoner: bool = False,
                  with_egress_vpn: bool = False, egress_vpn_conf: str = "",
+                 java_libs: str = "packages",
                  idp: str = "casdoor",
                  idp_issuer: str = "", idp_client_id: str = "", idp_jwks: str = "",
                  services=None,
@@ -426,6 +427,9 @@ class LocalStackNode:
         # exit gate unchecks, and a conf-less container refuses to start.
         self.with_egress_vpn = with_egress_vpn
         self.egress_vpn_conf = (egress_vpn_conf or "").strip()
+        # packages (default) | source: the Makefile's JAVA_LIBS (anything else is refused by
+        # `make stack-java-libs-check` before an image builds)
+        self.java_libs = (java_libs or "packages").strip() or "packages"
         self.public_host_port = public_host_port
         # The TLS front door (Makefile PUBLIC_HTTPS_PORT ?= 8488). web_url hands this
         # out rather than the plaintext port, so every operator-facing surface teaches
@@ -1070,6 +1074,7 @@ class LocalStackNode:
         env["TTS"] = "1" if self.with_tts else ""
         env["POISONER"] = "1" if self.with_poisoner else ""
         env["EGRESS_VPN"] = "1" if self.with_egress_vpn else ""
+        env["JAVA_LIBS"] = self.java_libs
         if self.with_egress_vpn and self.egress_vpn_conf:
             # abspath: the Makefile $(abspath) would resolve a relative path
             # against ITS cwd, not the operator's picker — hand it absolute.

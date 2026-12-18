@@ -580,6 +580,7 @@ jobs:
             tests/scripts/test-image-builder-always-on.sh
             tests/scripts/test-installer-ui-node-default.sh
             tests/scripts/test-intltool-preseed.sh
+            tests/scripts/test-java-libs-switch.sh
             tests/scripts/test-kernel-artifact-cache.sh
             tests/scripts/test-kernel-reconfig-x86.sh
             tests/scripts/test-keys-breakglass-root-key.sh

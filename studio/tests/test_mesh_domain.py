@@ -33,6 +33,31 @@ def test_the_bootstrap_config_uses_the_brand_derived_default():
     assert LocalMeshBootstrapConfig(brand="acme", cluster_domain="x.org").resolved_domain() == "x.org"
 
 
+def test_java_libs_defaults_to_packages_and_reaches_the_make_environment():
+    from hugmesh_studio.core.local_mesh_bootstrap import LocalMeshBootstrapConfig
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    assert LocalMeshBootstrapConfig().java_libs == "packages"
+    assert LocalMeshBootstrapConfig(java_libs="source").to_dict()["java_libs"] == "source"
+    import inspect
+    assert inspect.signature(LocalStackNode.__init__).parameters["java_libs"].default == "packages"
+
+
+def test_tui_command_carries_java_libs_only_when_source():
+    from hugmesh_studio.core.local_mesh_domains import LocalMeshDomains
+    from hugmesh_studio.tui.localmesh import bootstrap_command
+    md = LocalMeshDomains()
+    assert "--java-libs" not in bootstrap_command(md, False)
+    assert bootstrap_command(md, False, java_libs="source")[-2:] == ["--java-libs", "source"]
+
+
+def test_cli_refuses_a_bad_java_libs_value():
+    import pytest
+    from hugmesh_studio.core import local_mesh_bootstrap as b
+    with pytest.raises(SystemExit) as e:
+        b.main(["plan", "--java-libs", "nope"])
+    assert e.value.code == 2
+
+
 def test_the_fleet_row_zero_follows_the_brand_like_the_builders():
     from hugmesh_studio.core.fleet import FLEET_DEFAULT_DOMAIN, fleet_own_domain
     assert fleet_own_domain("") == FLEET_DEFAULT_DOMAIN == "hugmesh.net"
