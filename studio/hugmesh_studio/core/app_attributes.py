@@ -62,10 +62,29 @@ SCHEMAS: dict[str, dict[str, Any]] = {
              "type": "string", "default": "", "max": 24,
              "env": "TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX", "restart": "rollout",
              "help": "Appended to a new user's display name (for example a tag for this domain)."},
+            {"key": "default_room", "label": "Default room for everyone", "type": "bool",
+             "default": False, "env": "HUGMESH_MATRIX_DEFAULT_ROOM", "restart": "rollout",
+             "help": "On: one public room exists on this homeserver and every member is joined "
+                     "into it automatically (new members as they arrive, existing members when "
+                     "the room is first made), so members can message each other from day one."},
+            {"key": "default_room_name", "label": "Default room name", "type": "string",
+             "default": "general", "max": 40, "pattern": r"^[a-z0-9][a-z0-9._-]*$",
+             "env": "HUGMESH_MATRIX_DEFAULT_ROOM_NAME", "restart": "rollout",
+             "help": "The room's address (lower-case letters, digits, . _ -), for example "
+                     "general gives #general on this homeserver. Used only when the default "
+                     "room is on."},
         ],
     },
-    "phpbb": {"note": "The forum. Its board settings (name, rules, registration) live in the "
-                      "forum's own admin panel, not in configuration.", "attributes": []},
+    "phpbb": {"note": "The forum. Its other board settings (name, rules, registration) live in the "
+                      "forum's own admin panel, not in configuration.",
+              "attributes": [
+                  {"key": "default_categories", "label": "Starting categories", "type": "string",
+                   "default": "General Discussion,Announcements,Help & Support,Off-Topic", "max": 400,
+                   "env": "HUGMESH_FORUM_DEFAULT_CATEGORIES", "restart": "rollout",
+                   "help": "Comma-separated category names created on the forum if they are missing, so "
+                           "the board is never empty. Leave it empty to start with none. Existing "
+                           "categories are never changed or removed."},
+              ]},
     "games": {"note": _THEME_ONLY, "attributes": []},
     "owncast": {"note": _THEME_ONLY, "attributes": []},
     "tube": {"note": _THEME_ONLY, "attributes": []},

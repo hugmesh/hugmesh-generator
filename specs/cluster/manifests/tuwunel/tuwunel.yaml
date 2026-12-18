@@ -285,6 +285,11 @@ spec:
             # scripts/kind-local-domains.sh). Kubernetes expands $(VAR) from EARLIER env entries,
             # so the secret never appears in this file. With either source absent the entries
             # stay unset/literal and the sign-in button simply fails, never a bypass.
+            # New members join the default room as they arrive (app attribute tuwunel.default_room).
+            # The ConfigMap matrix-default-room is written by scripts/kind-default-room.sh; absent or
+            # key unset => env unset => tuwunel's own default (no auto-join), byte-identical to before.
+            - name: TUWUNEL_AUTO_JOIN_ROOMS
+              valueFrom: { configMapKeyRef: { name: matrix-default-room, key: auto-join, optional: true } }
             - name: MATRIX_SSO_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: matrix-sso, key: clientSecret, optional: true } }
             - name: MATRIX_SSO_PUBLIC_URL

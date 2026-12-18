@@ -65,7 +65,8 @@ def test_clean_keeps_only_valid_non_default_known_values():
 
 def test_effective_and_preview_show_defaults_and_flag_changes():
     eff = aa.effective("tuwunel", {"allow_federation": True})
-    assert eff == {"allow_federation": True, "new_user_displayname_suffix": ""}
+    assert eff == {"allow_federation": True, "new_user_displayname_suffix": "",
+                   "default_room": False, "default_room_name": "general"}
     rows = {r["key"]: r for r in aa.preview("tuwunel", {"allow_federation": True})}
     assert rows["allow_federation"]["value"] == "on" and not rows["allow_federation"]["default"]
     assert rows["new_user_displayname_suffix"]["default"] is True
@@ -173,3 +174,22 @@ def test_the_committed_contract_file_is_exactly_the_schemas():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(root, aa.SCHEMAS_JSON_RELPATH), encoding="utf-8") as fh:
         assert fh.read() == aa.schemas_json()
+
+
+def test_tuwunel_declares_the_default_room_option():
+    """The default Matrix room is an app attribute, so the GUI box, the TUI step, the
+    `settings: as set` CLI and the vendored BFF contract all offer it from one declaration."""
+    rows = {r["key"]: r for r in aa.SCHEMAS["tuwunel"]["attributes"]}
+    assert rows["default_room"]["type"] == "bool" and rows["default_room"]["default"] is False
+    assert rows["default_room_name"]["default"] == "general"
+    assert aa.problems("tuwunel", {"default_room": True, "default_room_name": "lounge"}) == []
+    assert aa.problems("tuwunel", {"default_room_name": "Has Space"}) != []
+    env = aa.env_overlay("tuwunel", {"default_room": True, "default_room_name": "lounge"})
+    assert env["HUG_ATTR_TUWUNEL_DEFAULT_ROOM"].lower() in ("true", "1")
+    assert env["HUG_ATTR_TUWUNEL_DEFAULT_ROOM_NAME"] == "lounge"
+
+
+def test_phpbb_declares_starting_categories():
+    a = {x["key"]: x for x in aa.SCHEMAS["phpbb"]["attributes"]}["default_categories"]
+    assert a["type"] == "string" and "General Discussion" in a["default"]
+    assert a["env"] == "HUGMESH_FORUM_DEFAULT_CATEGORIES"

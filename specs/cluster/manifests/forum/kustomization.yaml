@@ -6,6 +6,7 @@ resources:
   - network-policy.yaml     # default-deny + ingress only forum-bff/admin-bff/sync
   - phpbb-db.yaml           # Postgres 16 (hardened, least-privilege app role)
   - phpbb.yaml              # phpBB + hugmesh/forum-api extension (backend-only)
+  - default-categories-job.yaml   # basic categories (app attribute phpbb.default_categories)
   - admin-sync-job.yaml     # Casdoor roles -> phpBB groups (declarative, stub-aware)
   # Operator DECISION 34a (2026-09-17): one backing-service-endpoints ConfigMap
   # PER NAMESPACE + the fan-out writer's resourceNames-closed grant. It ships from

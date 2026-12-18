@@ -72,6 +72,9 @@ spec:
         # so a same-namespace podSelector (no namespaceSelector) admits it.
         - podSelector:
             matchLabels: { app: forum-admin-sync }
+        # The starting-categories seed Job (default-categories-job.yaml), same namespace.
+        - podSelector:
+            matchLabels: { app: forum-default-categories }
       ports:
         # NetworkPolicy ingress ports match the TARGET CONTAINER port, not the Service
         # port. The phpBB container listens ROOTLESS on 8080 (a non-root user cannot bind
