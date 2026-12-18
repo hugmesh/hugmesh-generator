@@ -1,0 +1,6 @@
+# man-db without NLS: with +nls the ebuild BDEPENDs app-text/po4a, man-db's configure then finds
+# po4a and the man/po4a translation step dies in `make`:
+#     cp: cannot stat './po/.pot': No such file or directory   (make[4]: *** [all-local] Error 1)
+# Measured 2026-12-17: x86-pki, x86-backend and x86-desktop all failed man-db-2.13.1-r1 at compile,
+# so no image shipped `man`. Translated man pages are not worth a failed package on any role.
+sys-apps/man-db -nls
