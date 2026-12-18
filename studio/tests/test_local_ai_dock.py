@@ -441,8 +441,10 @@ def test_enter_in_the_prompt_sends_and_leaves_the_wizard_on_its_page(shell, qapp
     qapp.processEvents()
     for kind in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
         qapp.sendEvent(dock.prompt, QtGui.QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier, "\r"))
-    assert wait_for(qapp, lambda: sent and not dock._busy)
-    assert sent == ["hello local model"]
+    assert wait_for(qapp, lambda: "hello local model" in sent and not dock._busy)
+    # The page's tip (assistant_tips.model_tip) asks the same send_prompt from a worker
+    # thread; on a slow runner it lands in this list too. Only the user's own prompt counts.
+    assert [t for t in sent if t == "hello local model"] == ["hello local model"]
     assert (wiz.currentId(), wiz.currentPage().title()) == (page_before, title_before), \
         f"Enter in the prompt moved the wizard to {wiz.currentPage().title()!r}"
     # ordinary typing still lands in the prompt...
