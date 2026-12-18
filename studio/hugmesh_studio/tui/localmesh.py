@@ -126,7 +126,7 @@ def sync_brand_session(session: BrandSession, cfg: LocalMeshBootstrapConfig, *,
 
 
 def bootstrap_command(md: LocalMeshDomains, prod: bool, *, brand: str = "",
-                      record: str = "") -> list[str]:
+                      record: str = "", java_libs: str = "packages") -> list[str]:
     """The ``hugmesh-mesh-bootstrap plan`` argv that carries what the steps decided:
     env, the prod apex, one ``--own-casdoor-domain`` per Own row, and — once the person
     chose or designed a superbrand — ``--brand ID`` and ``--record FILE`` (the brand
@@ -144,6 +144,9 @@ def bootstrap_command(md: LocalMeshDomains, prod: bool, *, brand: str = "",
         argv += ["--brand", brand]
     if record:
         argv += ["--record", record]
+    if java_libs == "source":
+        # decision 27 (#347): packages is the default and needs no flag
+        argv += ["--java-libs", "source"]
     return argv
 
 
@@ -179,6 +182,8 @@ class LocalMeshScreen:
     def __init__(self):
         self.stage = "choice"
         self.prod = False
+        #: where the Java libraries come from: "packages" (default) | "source"
+        self.java_libs = "packages"
         #: the record file the last save of this flow wrote ("" = none)
         self.saved_record = ""
         self.services = DomainServicesScreen(
@@ -390,6 +395,8 @@ class LocalMeshScreen:
                 "sign-in (Superdomain Casdoor <-> Own Casdoor) · o NUMBER ORG|-=set "
                 "its GitHub org (row 1 too) · p NAME=prod mesh with this public apex · "
                 "p -=back to a test mesh · "
+                "l source|packages=where the Java libraries come from "
+                f"(now: {self.java_libs}; packages needs PACKAGES_READ_TOKEN) · "
                 f"{plain_words.term('superbrand')}=choose or design the superbrand · "
                 "Enter=continue",
                 "'GitHub org' = the organisation this domain's repositories are "
@@ -425,6 +432,13 @@ class LocalMeshScreen:
         verb, arg = verb.lower(), arg.strip()
         if verb == plain_words.term("superbrand") and not arg:
             self._open_brand(j)
+            return
+        if verb == "l":
+            if arg not in ("source", "packages"):
+                j.status = "l source (build the libraries from source) or l packages (the default)"
+                return
+            self.java_libs = arg
+            j.status = f"Java libraries: {arg}"
             return
         if verb == "a":
             if not _NAME_RE.match(arg):
@@ -533,7 +547,8 @@ class LocalMeshScreen:
                 "(issue #519): finish it in the GUI (python -m hugmesh_studio), or "
                 "preview the bring-up headlessly with:",
                 "  " + shlex.join(bootstrap_command(md, self.prod, brand=brand,
-                                                  record=record)),
+                                                  record=record,
+                                                  java_libs=self.java_libs)),
                 "That command carries the env, the apex, every Own sign-in and the "
                 "superbrand's record; the "
                 "per-domain services have no CLI flag — the GUI records them with the "

@@ -2467,7 +2467,7 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
         cluster_domain=args.cluster_domain,
-        java_libs=args.java_libs,
+        java_libs=getattr(args, "java_libs", "packages") or "packages",
         source_mode=args.source_mode, source_dir=args.source_dir,
         web_locales=_parse_web_locales(args.web_locales),
         member_default_roles=_parse_member_default_roles(getattr(args, "member_default_roles", "")),
