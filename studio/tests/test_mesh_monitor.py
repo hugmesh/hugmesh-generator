@@ -881,6 +881,7 @@ def test_an_unserved_ingress_is_a_failed_row_not_a_silent_one():
 
 
 def test_domain_door_picks_the_first_openable_door_or_says_why():
+    pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding (PySide6/PyQt6) installed")
     from hugmesh_studio.gui.pages._mesh_monitor_widget import MeshMonitorWidget
     snap = type("S", (), {"units": [
         mm.MeshUnit(lane="kind", namespace="a", name="x", owner="o", phase="", ready=True,
