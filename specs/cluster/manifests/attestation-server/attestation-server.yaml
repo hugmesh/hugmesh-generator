@@ -55,9 +55,7 @@ spec:
       containers:
         - name: attestation-server
           image: registry.hugmesh.net/hugmesh/hugmesh-attestation-server:main
-          # IfNotPresent like every other first-party workload here: `Always` on a kind
-          # node (image side-loaded, registry unreachable) leaves the pod in ImagePullBackOff forever.
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports: [{ name: http, containerPort: 8080 }]
           workingDir: /data
           securityContext:

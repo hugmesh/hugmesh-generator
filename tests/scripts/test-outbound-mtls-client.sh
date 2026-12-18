@@ -290,9 +290,7 @@ for f in "${DIR}"/*/*.yaml; do
   if [ "${has_client_pw}" = yes ]; then
     skey="$(rhs "${f}" "${SERVER_KEY_PW}")"
     strust="$(rhs "${f}" "${SERVER_TRUST_PW}")"
-    if [ -z "${skey}" ] && [ -z "${strust}" ] && ! grep -qE 'SSL_ENABLED|server\.ssl' "${f}"; then
-      :  # a client-only pod (no inbound TLS listener, e.g. remote-fragment): only the client half exists
-    elif [ -z "${skey}" ] || [ -z "${strust}" ]; then
+    if [ -z "${skey}" ] || [ -z "${strust}" ]; then
       violations+=("${svc}: writes client store passwords but not the server ones — the two halves are supposed to share one generated password, so this cannot be right")
     else
       [ -n "${ckey}" ]   && [ "${ckey}" != "${skey}" ] \
@@ -364,8 +362,18 @@ done
 # build rather than quietly widening. These are recorded as OPEN in
 # docs/KIND-SSO-E2E-FINDINGS.md; they are real defects, not false positives.
 #
-#   (remote-fragment -> federation-api was listed here; it now presents a client certificate
-#   and calls https://, so its exemption is gone and the rule bites on it.)
+#   remote-fragment/deployment.yaml -> federation-api
+#     NOT a non-Spring caller, as this note used to say: remote-fragment is a Spring Boot
+#     WebFlux app (hugmesh-remote-fragment, FederationSyncClient on a WebClient). It has no
+#     outbound mTLS leg: nothing in its source reads hugmesh.mtls.client.* or builds an
+#     SslContext, and hugmesh-commons does not provide one (admin-bff and auth-core each
+#     carry their own). federation-api serves TLS with client-auth=need, so today the sync
+#     is cut off at the handshake. Fixing it is a SEQUENCE, in this order: (1) a client leg in
+#     the hugmesh-remote-fragment repo (the same shape as admin-bff's OutboundMtlsClient)
+#     and a released image; (2) a client identity for the pod: a pki_int role, an
+#     ExternalSecret, and the store-building init container the other BFFs have; (3) only
+#     then these two URLs flip to https://. Flipping the scheme first would trade a refused
+#     read for a handshake error, on a service that already cannot sync.
 #
 #   test-runner/test-job-{lean,heavy}.yaml -> admin-bff /bff/admin/test-reports/ingest
 #     MEASURED 2026-11-18: mTLS is the THIRD fault on this call, not the first. (1) The path
@@ -392,7 +400,7 @@ done
 # calls to TLS-serving peers cannot succeed by any scheme. Tracked as OPEN in
 # docs/KIND-SSO-E2E-FINDINGS.md rather than papered over with a scheme flip that
 # would swap a connection error for a handshake error.
-EXEMPT_HTTP_TLS="specs/cluster/manifests/test-runner/test-job-lean.yaml specs/cluster/manifests/test-runner/test-job-heavy.yaml"
+EXEMPT_HTTP_TLS="specs/cluster/manifests/remote-fragment/deployment.yaml specs/cluster/manifests/test-runner/test-job-lean.yaml specs/cluster/manifests/test-runner/test-job-heavy.yaml"
 
 if [ -z "${tls_hosts// /}" ]; then
   # Child probes stage a couple of synthetic manifests and no TLS-serving service;

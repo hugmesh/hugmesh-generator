@@ -54,9 +54,6 @@ resources:
   # mounts it. The SAME Secret is consumed by both coturn (validates client creds)
   # and tuwunel (mints them) so there is one source of truth and no drift.
   - coturn-externalsecrets.yaml    # coturn-shared-secret
-  # Matrix SSO for a person's own Matrix app: client secret + code-signing key, shared by
-  # tuwunel (identity_provider) and user-bff (the provider). secret/<brand>/matrix-sso.
-  - matrix-sso-externalsecrets.yaml   # matrix-sso
   # Velero object-store credentials (ns velero, key `cloud`) — the Velero server +
   # BSL credential — PLUS the kopia repository ENCRYPTION password
   # (velero-repo-credentials, key `repository-password`; absent = upstream's
@@ -163,7 +160,6 @@ replacements:
           - name: hugmesh-forum-bff-api-mtls
           - name: hugmesh-mesh-bff-api-mtls
           - name: hugmesh-mod-bff-api-mtls
-          - name: hugmesh-remote-fragment-mtls
           - name: hugmesh-pki-gateway-mtls
           - name: hugmesh-superadmin-gateway-mtls
           - name: hugmesh-user-bff-api-mtls
