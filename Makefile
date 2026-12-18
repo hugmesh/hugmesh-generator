@@ -2457,7 +2457,11 @@ STACK_M2_COMPOSE := tests/stack/compose.m2-local.yaml
 #   source             - built from source into the local registry (make stack-m2-bootstrap)
 JAVA_LIBS        ?= packages
 STACK_PACKAGES_COMPOSE := tests/stack/compose.packages.yaml
-STACK_M2_FLAGS    = $(if $(filter source,$(JAVA_LIBS)),$(if $(wildcard $(STACK_M2_ENV)),--env-file $(STACK_M2_ENV) -f $(STACK_M2_COMPOSE),),$(if $(filter packages,$(JAVA_LIBS)),-f $(STACK_PACKAGES_COMPOSE),))
+STACK_M2_FLAGS    = $(if $(wildcard $(STACK_M2_ENV)),--env-file $(STACK_M2_ENV) -f $(STACK_M2_COMPOSE),)
+# packages (the default) never uses the local registry: the packages override replaces the flags
+ifneq ($(JAVA_LIBS),source)
+STACK_M2_FLAGS    = $(if $(filter packages,$(JAVA_LIBS)),-f $(STACK_PACKAGES_COMPOSE),)
+endif
 
 .PHONY: stack-java-libs-check
 stack-java-libs-check: ## refuse a bad JAVA_LIBS, and (packages) a missing PACKAGES_READ_TOKEN, before any image builds
