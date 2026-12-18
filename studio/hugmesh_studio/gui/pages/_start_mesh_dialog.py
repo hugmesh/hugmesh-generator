@@ -83,14 +83,6 @@ class StartMeshDialog(QtWidgets.QDialog):
         self.go_live_note.setWordWrap(True)
         self.go_live_note.setStyleSheet("color: gray;")
         lay.addWidget(self.go_live_note)
-        # go-live is configured but no tunnel token is saved: asked for once, here
-        self.token_edit = QtWidgets.QLineEdit()
-        self.token_edit.setObjectName("start_mesh_token")
-        self.token_edit.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.token_edit.setPlaceholderText("Cloudflare tunnel token (saved for later starts)")
-        self.token_edit.setStyleSheet("margin-left: 20px;")
-        self.token_edit.setVisible(False)
-        lay.addWidget(self.token_edit)
         # the same statement Go live… asks for: publishing is never ticked by default
         # without it (the tunnel script refuses without the confirmation)
         self.statement = QtWidgets.QCheckBox(STATEMENT)
@@ -99,7 +91,6 @@ class StartMeshDialog(QtWidgets.QDialog):
         lay.addWidget(self.statement)
         self.go_live_check.toggled.connect(self._sync)
         self.statement.toggled.connect(self._sync)
-        self.token_edit.textChanged.connect(self._sync)
 
         self.refusal_label = QtWidgets.QLabel("")
         self.refusal_label.setObjectName("start_mesh_refusal")
@@ -140,23 +131,12 @@ class StartMeshDialog(QtWidgets.QDialog):
         c = self.choice()
         return tuple(c.plan.go_live_domains) if c and self.go_live_after() else ()
 
-    def go_live_token(self) -> str:
-        """The tunnel token typed here ("" when none was needed or entered); the page
-        saves it before the start, so the dialog itself never writes a file."""
-        c = self.choice()
-        if not (c and c.plan.go_live_needs_token and self.go_live_after()):
-            return ""
-        return self.token_edit.text().strip()
-
     def _sync(self, *_a) -> None:
         c = self.choice()
         want = self.go_live_check.isEnabled() and self.go_live_check.isChecked()
         self.statement.setVisible(want)
-        need_tok = bool(c and c.plan.go_live_needs_token)
-        self.token_edit.setVisible(want and need_tok)
         self.start_btn.setEnabled(bool(c) and not c.refusal
-                                  and (not want or self.statement.isChecked())
-                                  and (not (want and need_tok) or bool(self.token_edit.text().strip())))
+                                  and (not want or self.statement.isChecked()))
 
     # ── drawing ──────────────────────────────────────────────────────────────────
     def _clear_body(self) -> None:
@@ -255,10 +235,7 @@ class StartMeshDialog(QtWidgets.QDialog):
             self.go_live_check.setEnabled(True)
             self.go_live_check.setChecked(p.go_live_default)
             self.go_live_note.setText(
-                state + (" Go live is set up for this mesh, so this is ticked; paste the "
-                         "tunnel token once below and it is saved for later starts."
-                         if p.go_live_needs_token else
-                         " It was live before, so this is ticked." if p.go_live_default
+                state + (" It was live before, so this is ticked." if p.go_live_default
                          else " Tick it to publish these names once the mesh runs.")
                 + " Going live also needs the statement below ticked; untick going "
                   "live to start without publishing.")
