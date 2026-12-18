@@ -10,7 +10,7 @@ and shows the script's own words (its refusals name their fix).
 """
 from __future__ import annotations
 
-from ..qt import QtCore, QtWidgets, Signal
+from ..qt import QtCore, QtWidgets
 
 from ...core import docker_golive
 
@@ -147,7 +147,7 @@ _atexit.register(_wait_all)
 
 class TunnelWorker(QtCore.QThread):
     """Runs one tunnel command (up / down / status) off the UI thread."""
-    done = Signal(int, str)
+    done = QtCore.Signal(int, str)
 
     def __init__(self, generator_dir, argv, env, parent=None, *, timeout: float = 180.0):
         super().__init__(parent)
@@ -166,7 +166,7 @@ class TunnelWorker(QtCore.QThread):
 
 
 class StateWorker(QtCore.QThread):
-    done = Signal(object)
+    done = QtCore.Signal(object)
 
     def __init__(self, generator_dir, https_port, parent=None):
         super().__init__(parent)
