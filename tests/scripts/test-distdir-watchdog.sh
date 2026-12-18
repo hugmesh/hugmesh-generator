@@ -133,9 +133,13 @@ fi
 # w7: a shell that exits between start and stop (the builder's "exit 1" paths)
 # does not leave the loop running: it ends within a couple of ticks.
 run_leg w7 'bash -c ". \"\${LIB}\"; hugmesh_distdir_watchdog_start; echo \"\${HUGMESH_WATCHDOG_PID}\" > \"\${D}/pid\"; exit 1" || true
-sleep 3
 p="$(cat "${D}/pid")"
-if kill -0 "${p}" 2>/dev/null; then echo "ORPHAN ${p}"; kill "${p}"; exit 5; fi
+# An orphan is reparented to PID 1; in a container whose PID 1 does not reap (the alpine CI
+# job), a loop that HAS ended stays a zombie and still answers kill -0. A zombie is ended.
+alive() { [ "$(awk "{print \$3}" "/proc/${1}/stat" 2>/dev/null)" ] && [ "$(awk "{print \$3}" "/proc/${1}/stat" 2>/dev/null)" != Z ]; }
+n=0
+while [ "${n}" -lt 8 ]; do alive "${p}" || break; sleep 1; n=$((n+1)); done
+if alive "${p}"; then echo "ORPHAN ${p}"; kill "${p}"; exit 5; fi
 echo DONE'
 if [ "$(rc_of w7)" = 0 ] && has w7 '^DONE$'; then
     ok "w7: the loop ends by itself when the shell that started it exits"
