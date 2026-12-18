@@ -9,3 +9,35 @@ resources:
 # and secret/<brand>/clickhouse) — see manifests/external-secrets.
 # The offline/USB path (KEYS/vault/secrets.json) is created by keys-provision.
 # The workloads keep their existing secretKeyRef usage unchanged.
+
+# ── MANAGED CLICKHOUSE (gate_backing_services()/_mgd_rewrite_op, issue #530's
+# bug class / PR #1070's "most serious finding") ────────────────────────────
+# ArgoCD serves this directory from GIT, never the device's baked tree, so the
+# builder's sed on the baked manifests/observability/deployment.yaml never
+# reached what the Uptrace pod actually reads. The ch.dsn line inside the
+# uptrace-config ConfigMap's uptrace.yml blob is carried the same way the
+# idp-trust carriers move the IdP issuer/JWKS (issue #530): a local-config
+# ConfigMap annotation holds the FULL replacement line (so the surrounding
+# block-scalar indentation stays exact), and `replacements` below splits
+# data.[uptrace.yml] on newlines and replaces element [5] -- the ch.dsn line,
+# pinned by counting lines in the literal block (listen.http, listen.grpc, the
+# comment, `ch:`, then this line == index 5). A new line ABOVE it in
+# deployment.yaml's uptrace.yml block shifts this index; re-measure with
+# `kustomize build . | sed -n '80,88p'` before changing that file.
+# apps/36-observability.yaml sets the annotation with a one-line op (same
+# shape as the idp-issuer/idp-jwks/pg-* ops). At the self-hosted default the
+# render is unchanged.
+configMapGenerator:
+  - name: backing-trust
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/clickhouse-dsn-line: '  dsn: "clickhouse://snap:${CLICKHOUSE_PASSWORD}@clickhouse.hugmesh-backend.svc.cluster.local:9000/uptrace?sslmode=disable"'
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: backing-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/clickhouse-dsn-line]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: uptrace-config }
+        fieldPaths:
+          - data.[uptrace.yml]
+        options: { delimiter: "\n", index: 5 }

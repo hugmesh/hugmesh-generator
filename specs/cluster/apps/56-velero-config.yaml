@@ -41,6 +41,21 @@ spec:
     repoURL: https://github.com/hugmesh/hugmesh-generator.git
     targetRevision: main
     path: specs/cluster/manifests/velero
+    kustomize:
+      # MANAGED OBJECT STORE (issue #530's bug class / PR #1070's "most serious
+      # finding"): this Application is applied from the image's BAKED tree; the
+      # manifests it points at come from git. gate_backing_services()/_mgd_velero
+      # in the stage4 builders rewrites the three values below when
+      # velero-objectstore is a managed id, and the git-served kustomization.yaml
+      # copies them onto the `default` BackupStorageLocation's bucket/region/
+      # s3Url. ONE-LINE ops so each stays sed-anchorable. At these defaults the
+      # render is unchanged.
+      patches:
+        - target: { version: v1, kind: ConfigMap, name: backing-trust }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1velero-bucket, value: "hugmesh-backups" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1velero-region, value: "hugmesh" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1velero-s3-url, value: "http://minio.hugmesh-backend.svc.cluster.local:9000" }
   destination:
     server: https://kubernetes.default.svc
     namespace: velero

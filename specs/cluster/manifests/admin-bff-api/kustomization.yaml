@@ -63,6 +63,17 @@ configMapGenerator:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
         platform.hugmesh.net/idp-jwks: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
+        # MANAGED POSTGRES (gate_backing_services() / _mgd_pg, PR #1070's own
+        # "most serious finding" — it rewrote the baked manifests/ copy, which
+        # ArgoCD never serves). Same value-surface mechanism as idp-issuer/idp-jwks
+        # above: the carrier here, the op below in apps/31-admin-bff-api.yaml.
+        platform.hugmesh.net/pg-r2dbc-url: "r2dbc:postgresql://admin-bff-db.hugmesh-backend.svc.cluster.local:5432/adminbff"
+        platform.hugmesh.net/pg-liquibase-url: "jdbc:postgresql://admin-bff-db.hugmesh-backend.svc.cluster.local:5432/adminbff"
+        # MANAGED KAFKA / CLICKHOUSE (gate_backing_services(), same #1070 follow-up
+        # as pg-r2dbc-url/pg-liquibase-url above — the builder's inline sed on the
+        # baked manifests/ copy never reached what ArgoCD serves).
+        platform.hugmesh.net/kafka-bootstrap: "kafka:9092"
+        platform.hugmesh.net/clickhouse-url: "http://clickhouse:8123"
 replacements:
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
@@ -74,3 +85,23 @@ replacements:
       - select: { group: apps, kind: Deployment, name: hugmesh-admin-bff-api }
         fieldPaths:
           - spec.template.spec.containers.[name=hugmesh-admin-bff-api].env.[name=CASDOOR_JWKS_URI].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/pg-r2dbc-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-admin-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-admin-bff-api].env.[name=SPRING_R2DBC_URL].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/pg-liquibase-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-admin-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-admin-bff-api].env.[name=SPRING_LIQUIBASE_URL].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/kafka-bootstrap]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-admin-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-admin-bff-api].env.[name=SPRING_KAFKA_BOOTSTRAP_SERVERS].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/clickhouse-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-admin-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-admin-bff-api].env.[name=CLICKHOUSE_URL].value

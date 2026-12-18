@@ -23,6 +23,16 @@ spec:
         - target: { version: v1, kind: ConfigMap, name: idp-trust }
           patch: |-
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-issuer, value: "https://id.hugmesh.net" }
+            # MANAGED POSTGRES for Casdoor itself (gate_backing_services()/_mgd_pg_casdoor
+            # in the stage4 builders — PR #1070's own "most serious finding": it
+            # rewrote the baked manifests/ copy, which ArgoCD never serves).
+            # _mgd_pg_casdoor now ALSO rewrites this op to the full dataSourceName
+            # string with the operator-supplied host:port and sslmode=require; the
+            # git-served kustomization.yaml copies it onto app.conf.template at the
+            # same delimiter='"' slot used for `origin` (index 1 = dataSourceName,
+            # the FIRST quoted string in the template). Self-hosted default leaves
+            # this byte-identical.
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1pg-datasource, value: "postgres://__CASDOOR_DB_USER__:__CASDOOR_DB_PASSWORD__@casdoor-pg:5432/casdoor?sslmode=disable" }
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-pki

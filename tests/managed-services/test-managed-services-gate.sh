@@ -40,9 +40,9 @@ extract_fn() {
 }
 # Builder-side data (the tier id sets) + no-op logging stubs.
 eval "$(grep -E '^_MGD_TIER(12|3)_IDS=' "${BUILDER}")"
-info(){ :; }; warn(){ :; }
-for fn in _mgd_die _mgd_tier3_blocker _mgd_endpoint _mgd_selected _mgd_is_tier12 \
-          _mgd_is_tier3 validate_managed_services _mgd_rewrite_env _mgd_pg \
+info(){ :; }; warn(){ :; }; err(){ echo "ERR: $*" >&2; }
+for fn in _sed_rep_escape _mgd_die _mgd_tier3_blocker _mgd_endpoint _mgd_selected _mgd_is_tier12 \
+          _mgd_is_tier3 validate_managed_services _mgd_rewrite_env _mgd_rewrite_op _mgd_pg \
           _mgd_pg_casdoor _mgd_velero _mgd_fed_bundles _mgd_bake_readme \
           gate_backing_services; do
     eval "$(extract_fn "${fn}")"
@@ -108,7 +108,9 @@ seed() {
     mkdir -p "${tree}/apps" "${tree}/manifests"
     local a m
     for a in 30-admin-bff-db 34-user-bff-db 32-mod-bff-db 38-forum-bff-db 34a-wiki-bff-db \
-             35-analytics-kafka 35-analytics-clickhouse 35-analytics-discovery; do
+             35-analytics-kafka 35-analytics-clickhouse 35-analytics-discovery \
+             31-admin-bff-api 37-user-bff-api 33-mod-bff-api 39-forum-bff-api \
+             34b-wiki-bff-api 05-casdoor 36-observability 56-velero-config; do
         cp "${SRC}/apps/${a}.yaml" "${tree}/apps/" 2>/dev/null
     done
     for m in admin-bff-api user-bff-api mod-bff-api forum-bff-api wiki-bff-api federation-api \
@@ -159,6 +161,18 @@ grep -q 'admin-bff-db-app-auth' "${dep}" \
     && ok "pg: ESO Secret names KEPT (admin-bff-db-app-auth still sourced)" || bad "pg: ESO Secret name lost"
 # usernames/valueFrom blocks untouched (the rewrite only touched the two value: lines)
 grep -q 'SPRING_R2DBC_USERNAME' "${dep}" && ok "pg: unrelated env (USERNAME) untouched" || bad "pg: clobbered USERNAME"
+# ── 3a-op. THE #1070 FOLLOW-UP: the consumer's OWN baked Application (apps/31)
+# must ALSO carry the repointed pg-r2dbc-url/pg-liquibase-url ops — this is the
+# half that reaches what ArgoCD actually serves (the manifests/ sed above never
+# did; see PR #1070's "most serious finding"). tests/managed-services/
+# test-managed-services-git-served.sh proves the git-served render moves too.
+consapp="${tree}/apps/31-admin-bff-api.yaml"
+grep -q 'pg-r2dbc-url, value: "r2dbc:postgresql://my.rds.amazonaws.com:5432/adminbff"' "${consapp}" \
+    && ok "pg: consumer's OWN Application op (pg-r2dbc-url) repointed" || bad "pg: apps/31-admin-bff-api.yaml pg-r2dbc-url op NOT rewritten"
+grep -q 'pg-liquibase-url, value: "jdbc:postgresql://my.rds.amazonaws.com:5432/adminbff"' "${consapp}" \
+    && ok "pg: consumer's OWN Application op (pg-liquibase-url) repointed" || bad "pg: apps/31-admin-bff-api.yaml pg-liquibase-url op NOT rewritten"
+grep -q 'idp-issuer, value: "https://id.hugmesh.net"' "${consapp}" \
+    && ok "pg: unrelated idp-issuer op in the SAME Application left untouched" || bad "pg: clobbered the idp-issuer op"
 
 # ── 3b. Kafka: bootstrap repointed, own app+manifests pruned, discovery survives ─
 seed kafka
@@ -170,6 +184,10 @@ grep -q 'value: "b-1.msk:9098,b-2.msk:9098"' "${kdep}" \
 [ ! -d "${tree}/manifests/analytics/kafka" ]    && ok "kafka: analytics/kafka manifests pruned" || bad "kafka: manifests survived"
 [ -f "${tree}/apps/35-analytics-discovery.yaml" ] \
     && ok "kafka: unrelated analytics-discovery app SURVIVES (only kafka pruned)" || bad "kafka: over-pruned discovery"
+# ── 3b-op. THE #1070 FOLLOW-UP: admin-bff-api's OWN baked Application must ALSO
+# carry the repointed kafka-bootstrap op.
+grep -q 'kafka-bootstrap, value: "b-1.msk:9098,b-2.msk:9098"' "${tree}/apps/31-admin-bff-api.yaml" \
+    && ok "kafka: consumer's OWN Application op (kafka-bootstrap) repointed" || bad "kafka: apps/31-admin-bff-api.yaml kafka-bootstrap op NOT rewritten"
 
 # ── 3c. ClickHouse: CLICKHOUSE_URL + uptrace DSN host, clickhouse app pruned ────
 seed ch
@@ -179,6 +197,12 @@ grep -q 'value: "https://xyz.clickhouse.cloud:8443"' "${tree}/manifests/admin-bf
 grep -q 'clickhouse://snap:${CLICKHOUSE_PASSWORD}@xyz.clickhouse.cloud:8443/uptrace' "${tree}/manifests/observability/deployment.yaml" \
     && ok "clickhouse: uptrace ch.dsn host repointed (password ref + query preserved)" || bad "clickhouse: uptrace DSN not rewritten"
 [ ! -f "${tree}/apps/35-analytics-clickhouse.yaml" ] && ok "clickhouse: analytics-clickhouse app pruned" || bad "clickhouse: app survived"
+# ── 3c-op. THE #1070 FOLLOW-UP: admin-bff-api's + observability's OWN baked
+# Applications must ALSO carry the repointed clickhouse-url/clickhouse-dsn-line ops.
+grep -q 'clickhouse-url, value: "https://xyz.clickhouse.cloud:8443"' "${tree}/apps/31-admin-bff-api.yaml" \
+    && ok "clickhouse: consumer's OWN Application op (clickhouse-url) repointed" || bad "clickhouse: apps/31-admin-bff-api.yaml clickhouse-url op NOT rewritten"
+grep -q 'clickhouse-dsn-line, value:.*clickhouse://snap:\${CLICKHOUSE_PASSWORD}@xyz.clickhouse.cloud:8443/uptrace' "${tree}/apps/36-observability.yaml" \
+    && ok "clickhouse: observability's OWN Application op (clickhouse-dsn-line) repointed" || bad "clickhouse: apps/36-observability.yaml clickhouse-dsn-line op NOT rewritten"
 
 # ── 3d. Velero: BSL doc-0 bucket/region set + s3Url dropped; VSL doc-1 untouched ─
 seed velero
@@ -191,6 +215,15 @@ grep -q 'region: eu-west-1' "${bsl}"         && ok "velero: BSL region set" || b
 # further down legitimately still mentions s3Url.
 grep -qE '^[[:space:]]*s3Url:' "${bsl}" && bad "velero: active s3Url survived for real-AWS (should be dropped)" || ok "velero: active s3Url dropped for endpoint=aws (real S3)"
 grep -q 'region: hugmesh' "${bsl}" && ok "velero: the VSL doc-1 region left untouched (only doc-0 rewritten)" || bad "velero: clobbered the VSL region"
+# ── 3d-op. THE #1070 FOLLOW-UP: velero-config's OWN baked Application must ALSO
+# carry the repointed velero-bucket/velero-region/velero-s3-url ops.
+vcapp="${tree}/apps/56-velero-config.yaml"
+grep -q 'velero-bucket, value: "my-managed-bucket"' "${vcapp}" \
+    && ok "velero: consumer's OWN Application op (velero-bucket) repointed" || bad "velero: apps/56-velero-config.yaml velero-bucket op NOT rewritten"
+grep -q 'velero-region, value: "eu-west-1"' "${vcapp}" \
+    && ok "velero: consumer's OWN Application op (velero-region) repointed" || bad "velero: apps/56-velero-config.yaml velero-region op NOT rewritten"
+grep -q 'velero-s3-url, value: ""' "${vcapp}" \
+    && ok "velero: consumer's OWN Application op (velero-s3-url) emptied for endpoint=aws" || bad "velero: apps/56-velero-config.yaml velero-s3-url op NOT emptied"
 
 # ── 3e. Casdoor PG: DSN host+sslmode flipped, pg.yaml + kustomize line dropped ──
 seed casdoor
@@ -201,6 +234,13 @@ grep -q 'sslmode=require' "${cm}" && ok "casdoor: DSN sslmode flipped disable->r
 [ ! -f "${tree}/manifests/casdoor/pg.yaml" ] && ok "casdoor: bundled pg.yaml pruned" || bad "casdoor: pg.yaml survived"
 grep -q 'pg.yaml' "${tree}/manifests/casdoor/kustomization.yaml" && bad "casdoor: kustomize pg.yaml line survived" || ok "casdoor: kustomize pg.yaml line dropped"
 [ -d "${tree}/manifests/casdoor" ] && ok "casdoor: manifest dir kept (05-casdoor is the IdP, NOT pruned)" || bad "casdoor: over-pruned the IdP dir"
+# ── 3e-op. The consumer's OWN baked Application (apps/05-casdoor.yaml) must ALSO
+# carry the repointed pg-datasource op (same #1070 follow-up as 3a-op above).
+casapp="${tree}/apps/05-casdoor.yaml"
+grep -q 'pg-datasource, value: "postgres://__CASDOOR_DB_USER__:__CASDOOR_DB_PASSWORD__@pg.example.com:5432/casdoor?sslmode=require"' "${casapp}" \
+    && ok "casdoor: consumer's OWN Application op (pg-datasource) repointed" || bad "casdoor: apps/05-casdoor.yaml pg-datasource op NOT rewritten"
+grep -q 'idp-issuer, value: "https://id.hugmesh.net"' "${casapp}" \
+    && ok "casdoor: unrelated idp-issuer op in the SAME Application left untouched" || bad "casdoor: clobbered the idp-issuer op"
 
 # ── 3f. Federation bundles: storage flag flipped to s3 + S3 env injected ───────
 seed fed
