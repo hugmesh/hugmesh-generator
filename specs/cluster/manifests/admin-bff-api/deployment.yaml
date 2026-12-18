@@ -1003,9 +1003,15 @@ spec:
             # token under key `token` (masked-secret flow, never in git), fill in the two
             # repo names, and allow admin-bff's 443 egress to api.github.com in the MANUAL
             # egress overlay (08a). The page and values repos are per deployment.
-            - { name: APP_CONTENTEDIT_MODE,                    value: "none" }
-            - { name: APP_CONTENTEDIT_PAGES_REPO,              value: "hugmesh/hugmesh-host-shell-{domain}" }
-            - { name: APP_CONTENTEDIT_ATTRIBUTES_REPO,         value: "hugmesh/hugmesh-gitops" }
+            # The three settings come from the OPTIONAL ConfigMap `admin-bff-contentedit` (keys: mode,
+            # pages-repo, attributes-repo), so a deployment turns the editors on and points them at its
+            # own (private) repos WITHOUT a commit, and Argo's self-heal leaves it alone. Absent = dark.
+            - name: APP_CONTENTEDIT_MODE
+              valueFrom: { configMapKeyRef: { name: admin-bff-contentedit, key: mode, optional: true } }
+            - name: APP_CONTENTEDIT_PAGES_REPO
+              valueFrom: { configMapKeyRef: { name: admin-bff-contentedit, key: pages-repo, optional: true } }
+            - name: APP_CONTENTEDIT_ATTRIBUTES_REPO
+              valueFrom: { configMapKeyRef: { name: admin-bff-contentedit, key: attributes-repo, optional: true } }
             - name: APP_CONTENTEDIT_GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:

@@ -87,4 +87,39 @@ test.describe('Admin console: Argo CD tab', () => {
     expect((await user.put(`${BASE}/tuwunel/workloads/Deployment/tuwunel/resources`, { data: { containers: [{ container: 'tuwunel' }] } })).status()).toBe(403);
     await user.dispose();
   });
+  test('pods: live state and usage, logs, and the controls refuse an unconfirmed action', async ({ baseURL }) => {
+    const api = await request.newContext({ baseURL, ignoreHTTPSErrors: true });
+    await loginAs(api, 'e2e-admin');
+    const r = await api.get(`${BASE}/tuwunel/pods`);
+    expect(r.status(), 'pods').toBe(200);
+    const o = await r.json();
+    expect(o.unavailable).toBe(false);
+    expect(o.pods, 'tuwunel has pods').toBeGreaterThan(0);
+    const w = o.items.find((x: { name: string }) => x.name === 'tuwunel');
+    expect(w, 'the tuwunel workload').toBeTruthy();
+    expect(w.desired).toBeGreaterThan(0);
+    const pod = w.pods[0];
+    expect(pod.ready).toMatch(/^\d+\/\d+$/);
+    expect(pod.containers.length).toBeGreaterThan(0);
+    const log = await api.get(`${BASE}/tuwunel/pods/${pod.name}/logs?container=${pod.containers[0].name}&tail=20`);
+    expect(log.status(), 'log tail').toBe(200);
+    // none of these may act: the target name is not typed back
+    expect((await api.post(`${BASE}/tuwunel/workloads/Deployment/tuwunel/restart`, { data: { confirm: 'x' } })).status()).toBe(400);
+    expect((await api.post(`${BASE}/tuwunel/workloads/Deployment/tuwunel/scale`, { data: { replicas: 0, confirm: 'x' } })).status()).toBe(400);
+    expect((await api.delete(`${BASE}/tuwunel/pods/${pod.name}?confirm=x`)).status()).toBe(400);
+    // a pod of another application is not reachable through this one
+    expect((await api.get(`${BASE}/tuwunel/pods/hugmesh-admin-ui-nope/logs`)).status()).toBe(400);
+    await api.dispose();
+  });
+
+  test('a plain user cannot read pods, logs or act on them (403)', async ({ baseURL }) => {
+    const user = await request.newContext({ baseURL, ignoreHTTPSErrors: true });
+    await loginAs(user, 'e2e-user');
+    expect((await user.get(`${BASE}/tuwunel/pods`)).status()).toBe(403);
+    expect((await user.get(`${BASE}/tuwunel/pods/x/logs`)).status()).toBe(403);
+    expect((await user.post(`${BASE}/tuwunel/workloads/Deployment/tuwunel/restart`, { data: { confirm: 'tuwunel' } })).status()).toBe(403);
+    expect((await user.post(`${BASE}/tuwunel/workloads/Deployment/tuwunel/scale`, { data: { replicas: 0, confirm: 'tuwunel' } })).status()).toBe(403);
+    expect((await user.delete(`${BASE}/tuwunel/pods/x?confirm=x`)).status()).toBe(403);
+    await user.dispose();
+  });
 });
