@@ -933,6 +933,13 @@ fi
 kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge \
   -p '{"data":{"timeout.reconciliation":"30s","timeout.reconciliation.jitter":"10s"}}' >/dev/null
 
+# Resources edited from the admin console's Argo tab (cpu/memory requests and limits) must survive
+# self-heal: ignore differences on container resources for every Deployment and StatefulSet. An
+# Application that carries RespectIgnoreDifferences=true keeps the live value on sync as well.
+kubectl -n "${ARGOCD_NS}" patch configmap argocd-cm --type merge -p '{"data":{
+"resource.customizations.ignoreDifferences.apps_Deployment":"jqPathExpressions:\n- .spec.template.spec.containers[].resources\n",
+"resource.customizations.ignoreDifferences.apps_StatefulSet":"jqPathExpressions:\n- .spec.template.spec.containers[].resources\n"}}' >/dev/null
+
 # Git fetch headroom. The repo-server kills `git fetch` at ARGOCD_EXEC_TIMEOUT (90s) and the
 # controller gives up on a manifest request after 60s, and a killed fetch DELETES its partial
 # pack, so on a slow egress path (the first clone of this large repo through a VPN tunnel)

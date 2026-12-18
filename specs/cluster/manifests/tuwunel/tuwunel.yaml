@@ -247,6 +247,13 @@ spec:
           image: ghcr.io/matrix-construct/tuwunel:v1.7.0
           ports:
             - { name: http, containerPort: 8008 }
+          # Equal requests and limits (with the proxy below) make the pod QoS Guaranteed. A pod with
+          # no resources is BestEffort (oom_score_adj 1000), the FIRST process earlyoom or the kernel
+          # kills when the host runs short of RAM: the homeserver was SIGTERMed every ~20 s on a busy
+          # host and the whole Matrix door went down. 1536Mi is ~5x the observed use.
+          resources:
+            requests: { cpu: 100m, memory: 1536Mi }
+            limits: { cpu: "2", memory: 1536Mi }
           env:
             - { name: TUWUNEL_CONFIG, value: /etc/tuwunel/tuwunel.toml }
             # DARK/GATED TURN secret (optional service: coturn). Conduit-family
@@ -318,6 +325,9 @@ spec:
         - name: proxy
           image: nginxinc/nginx-unprivileged:1.27-alpine
           ports: [{ name: mtls, containerPort: 4443 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 64Mi }
           volumeMounts:
             - { name: proxy-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
             - { name: proxy-pki,  mountPath: /pki, readOnly: true }

@@ -1,0 +1,40 @@
+# What the admin console's Argo CD tab needs (hugmesh-admin-bff-api: net.hugmesh.adminbff.argocd):
+#  - read every Argo Application and ask for a sync (patch its `operation`) in the Argo namespace only;
+#  - read workloads and patch container resources (cpu/memory requests and limits) on Deployments and
+#    StatefulSets, the "adjust resource settings" control. Nothing else: no secrets, no delete, no create.
+# Bound to the ServiceAccount the admin-bff pod runs as.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: admin-bff-argocd-applications
+  namespace: devops
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: admin-bff-argocd-applications
+  namespace: devops
+subjects:
+  - { kind: ServiceAccount, name: backups-effector, namespace: hugmesh-backend }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: admin-bff-argocd-applications }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: admin-bff-workload-resources
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: admin-bff-workload-resources
+subjects:
+  - { kind: ServiceAccount, name: backups-effector, namespace: hugmesh-backend }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin-bff-workload-resources }

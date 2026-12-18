@@ -619,6 +619,9 @@ spec:
             # server, which is the same defect one layer up.
             - { name: TESTREPORTS_LAUNCH_NAMESPACE, value: "hugmesh-backend" }
             - { name: IMAGEGEN_LAUNCH_NAMESPACE,    value: "hugmesh-backend" }
+            # The Argo CD tab (list/sync Applications, edit workload cpu/memory). RBAC: argocd-admin-rbac.yaml.
+            - { name: APP_ARGOCD_ADMIN_ENABLED,     value: "true" }
+            - { name: APP_ARGOCD_ADMIN_NAMESPACE,   value: "devops" }
             # The Kaniko app-store build namespace — manifests/service-catalog-builder
             # creates hugmesh-service-catalog-builds (with its own default-deny netpol);
             # APPSTORE_BUILDER_REGISTRY above was already pinned, its namespace was not.
