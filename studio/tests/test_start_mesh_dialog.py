@@ -79,10 +79,23 @@ def test_a_domain_with_go_live_configured_starts_ticked_without_having_gone_live
     assert q.go_live_default is False
     # a missing tunnel token still blocks it, with its reason
     r = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=False)
-    assert r.go_live_default is False and "No tunnel token" in r.go_live_blocker
+    assert r.go_live_needs_token is True, "configured but no token: the dialog asks for it"
     # a test mesh is never published, configured or not
     t = sp.plan_for(_cfg(env="test", rows=rows), label="T", has_token=True)
     assert t.go_live_default is False
+
+
+def test_configured_go_live_without_a_saved_token_asks_for_it_instead_of_blocking():
+    rows = ({"name": "shop.example.org", "optional_services": [], "go_live": "cloudflare-tunnel"},)
+    p = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=False)
+    assert p.go_live_needs_token is True and p.go_live_blocker == ""
+    assert p.go_live_default is True
+    # saved already: nothing to ask
+    q = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=True)
+    assert q.go_live_needs_token is False
+    # not configured: the old blocker stays and nothing is asked for
+    r = sp.plan_for(_cfg(rows=ROWS), label="Shop", has_token=False)
+    assert r.go_live_needs_token is False and "No tunnel token" in r.go_live_blocker
 
 
 def test_live_now_is_said_with_its_names():
@@ -212,6 +225,22 @@ def test_going_live_after_the_start_needs_the_statement(qapp):
     assert dlg.go_live_domains() == ("shop.example.org", "blog.example.org")
     dlg.go_live_check.setChecked(False)
     assert dlg.start_btn.isEnabled() and dlg.go_live_domains() == ()
+
+
+def test_a_configured_go_live_with_no_saved_token_asks_for_it_in_the_dialog(qapp):
+    from hugmesh_studio.gui.pages._start_mesh_dialog import StartChoice, StartMeshDialog
+    rows = ({"name": "shop.example.org", "optional_services": [], "go_live": "cloudflare-tunnel"},)
+    plan = sp.plan_for(_cfg(rows=rows), label="Shop", has_token=False)
+    dlg = StartMeshDialog([StartChoice("form", "Shop", plan)], running_text="Running now: no mesh")
+    assert dlg.go_live_check.isEnabled() and dlg.go_live_check.isChecked()
+    assert not dlg.token_edit.isHidden(), "the token is asked for here, once"
+    assert not dlg.start_btn.isEnabled(), "no statement, no token yet"
+    dlg.statement.setChecked(True)
+    assert not dlg.start_btn.isEnabled(), "still needs the token"
+    dlg.token_edit.setText("tok-abc")
+    assert dlg.start_btn.isEnabled() and dlg.go_live_token() == "tok-abc"
+    dlg.go_live_check.setChecked(False)
+    assert dlg.go_live_token() == "" and dlg.start_btn.isEnabled()
 
 
 # ── the page ───────────────────────────────────────────────────────────────────────
