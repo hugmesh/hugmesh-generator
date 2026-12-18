@@ -103,3 +103,12 @@ check now. Both read only the node's own files, never a Studio session.
   domain the ingress serves. A domain that was **not** opted in gets no public DNS from
   this, but the public ingress does not yet refuse it by Host header. A per-host public
   gate at the ingress is the follow-up.
+
+## Starting the mesh locally
+
+A domain whose **Go live when ready** is set is also taken live by the local Start dialog
+by default: "Go live after it starts" opens ticked, with no extra field to fill in, because
+choosing the setting is the consent. The blockers are unchanged: a test mesh is never
+published, a mesh with no public domain has nothing to publish, and a tunnel cannot be
+opened without its saved token. A domain with no go-live set keeps the old behaviour
+(ticked only if it was live last time).
