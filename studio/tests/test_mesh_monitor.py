@@ -899,6 +899,7 @@ def test_domain_door_picks_the_first_openable_door_or_says_why():
 
 
 def test_domain_combo_lists_the_own_domain_and_configured_domains_without_rows():
+    pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding (PySide6/PyQt6) installed")
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from hugmesh_studio.gui.qt import QtWidgets
