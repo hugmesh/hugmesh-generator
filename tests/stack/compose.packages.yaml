@@ -13,58 +13,72 @@
 # environment: here (tests/stack/test-gateway-mfa-env.sh keeps overrides env-free).
 services:
   hugmesh-federation-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-admin-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-mod-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-user-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-forum-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-wiki-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-owncast-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-tube-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-character-forge-bff-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-pki-gateway:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-be-gateway:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-fe-gateway:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-api:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
   hugmesh-remote-fragment:
+    restart: unless-stopped
     build:
       secrets:
         - packages_read_token
