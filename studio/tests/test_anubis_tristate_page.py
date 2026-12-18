@@ -148,7 +148,6 @@ def test_the_choice_survives_leaving_the_page_and_coming_back(wiz):
 # --------------------------------------------------------- the whole-set presets lock it
 
 @pytest.mark.parametrize(("preset", "sentinel", "flag"), [
-    (_PRESET_ALL, SERVICES_ALL, "--all-services"),
     (_PRESET_NONE, SERVICES_NONE, "--optional-services"),
 ])
 def test_a_whole_set_preset_locks_the_row_at_default(wiz, preset, sentinel, flag):
@@ -174,14 +173,33 @@ def test_leaving_the_preset_gives_the_operators_choice_back(wiz):
     assert services_value(collect(wiz, page)) == DEFAULTS + " -anubis"
 
 
-def test_a_force_off_saved_beside_the_all_preset_reads_default_not_a_hidden_off(wiz):
-    """A config written headless with --all-services AND a force-off: the page locks the
-    row at Default and says so, instead of showing Default over a veto it still emits."""
+def test_the_all_preset_keeps_default_and_force_off(wiz):
+    """#384, operator decision B: every user-level service still lets anubis be forced
+    off, because both builders carry -anubis across the `all` expansion. Force on is
+    not offered there."""
+    page = net_page(wiz)
+    page.anubis_mode.setCurrentIndex(ON)
+    page.services_preset.setCurrentIndex(_PRESET_ALL)
+    assert page.anubis_mode.isEnabled()
+    assert page.anubis_mode.currentIndex() == DEFAULT, "a Force on cannot stand under ALL"
+    assert not page.anubis_mode.model().item(ON).isEnabled()
+    assert page.anubis_mode.model().item(OFF).isEnabled()
+    page.anubis_mode.setCurrentIndex(OFF)
+    argv = collect(wiz, page)
+    assert wiz.cfg.anubis == "off" and wiz.cfg.optional_services == [SERVICES_ALL]
+    assert services_value(argv) == f"{SERVICES_ALL} -anubis"
+    page.services_preset.setCurrentIndex(_PRESET_CUSTOM)
+    assert page.anubis_mode.model().item(ON).isEnabled()
+
+
+def test_a_force_off_saved_beside_the_all_preset_is_shown_and_kept(wiz):
+    """A config written headless with --all-services AND a force-off: the page shows the
+    veto it emits and keeps it."""
     page = net_page(wiz, optional_services=[SERVICES_ALL], anubis="off")
     assert page.services_preset.currentIndex() == _PRESET_ALL
-    assert page.anubis_mode.currentIndex() == DEFAULT and not page.anubis_mode.isEnabled()
+    assert page.anubis_mode.currentIndex() == OFF and page.anubis_mode.isEnabled()
     collect(wiz, page)
-    assert wiz.cfg.anubis == ""
+    assert wiz.cfg.anubis == "off"
 
 
 # ------------------------------------------------------ pre-existing spellings keep their argv
@@ -296,9 +314,15 @@ def test_look_the_anubis_dropdown_sits_whole_in_its_cell(qapp, style, pt):
             snap(w, "anubis-force-off", style, pt)
             page.services_preset.setCurrentIndex(_PRESET_ALL)
             settle(qapp)
+            # every user-level service keeps Force off (#384, decision B)
+            assert combo.isEnabled() and combo.currentText() == "Force off"
+            assert _cell_geometry(page)[0] == box, "the ALL preset moved the dropdown"
+            snap(w, "anubis-force-off-with-all", style, pt)
+            page.services_preset.setCurrentIndex(_PRESET_NONE)
+            settle(qapp)
             assert not combo.isEnabled() and combo.currentText() == "Default"
             assert _cell_geometry(page)[0] == box, "locking the row moved the dropdown"
-            snap(w, "anubis-locked-by-all", style, pt)
+            snap(w, "anubis-locked-by-none", style, pt)
         finally:
             w.close()
             w.deleteLater()

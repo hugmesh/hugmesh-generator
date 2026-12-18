@@ -92,9 +92,10 @@ def test_a_config_that_spelled_it_in_the_picker_shows_that_value():
 
 # ------------------------------------------------- the whole-set lock, same as the GUI
 
-@pytest.mark.parametrize("sentinel", [SERVICES_ALL, SERVICES_NONE])
-def test_a_whole_set_selection_locks_the_row_at_default(sentinel):
+def test_the_no_services_selection_locks_the_row_at_default():
+    sentinel = SERVICES_NONE
     assert anubis_locked([sentinel]) and not anubis_locked(["akkoma"])
+    assert not anubis_locked([SERVICES_ALL]), "#384 decision B: all-services is not locked"
     j = at_network(optional_services=[sentinel], anubis="off")
     body = text(j)
     assert "Default (locked" in body and "Force off (" not in body
@@ -104,6 +105,31 @@ def test_a_whole_set_selection_locks_the_row_at_default(sentinel):
     j.feed("")                       # Enter settles the field, as the GUI's collect does
     assert j.cfg.anubis == ""
     assert "anubis" not in " ".join(j.cfg._services_args())
+
+
+def test_every_user_level_service_still_lets_the_row_be_forced_off():
+    """#384, operator decision B: with --all-services the row keeps Default and Force off;
+    the builders carry -anubis across the `all` expansion. Force on is not offered."""
+    j = at_network(optional_services=[SERVICES_ALL])
+    assert "Default (" not in text(j)
+    j.feed("off")
+    assert j.cfg.anubis == "off" and "Force off" in text(j)
+    j.feed("on")
+    assert j.cfg.anubis == "off" and "not changed" in j.status
+    j.feed("1")                      # off -> default, skipping Force on
+    assert j.cfg.anubis == ""
+    j.feed("1")                      # default -> off
+    assert j.cfg.anubis == "off"
+    j.feed("")
+    assert j.cfg._services_args() == ["--optional-services", f"{SERVICES_ALL} -anubis"]
+
+
+def test_a_force_on_saved_beside_every_user_level_service_reads_default_and_settles():
+    j = at_network(optional_services=[SERVICES_ALL], anubis="on")
+    assert type(j.screen())._state(j.cfg) == ("", "")      # shown as Default, not locked
+    j.feed("")
+    assert j.cfg.anubis == ""
+    assert j.cfg._services_args() == ["--all-services"]
 
 
 # ------------------------------------------- where the row does not apply, nothing is set
