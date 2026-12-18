@@ -450,13 +450,14 @@ Why this is not negotiable, from `GatewayRouteAccessFilter`:
 | `POST /bff/mfa/recovery/regenerate` | new recovery set (**step-up gated**) |
 | `POST /bff/mfa/challenge` | produce the MFA stamp that satisfies the floor |
 
-Enrollment is reachable while the floor is on: `/bff/mfa/**` has **no**
-`gateway_route_access` row (neither in this seed nor in the gateway's baked
-`CanonicalSeed`), and `hugmesh-fe-gateway` has no `/bff/**` floor row, so `decide()`
-returns `NO_RULE` and the gateway forwards on the coarse `authenticated()` floor.
-⚠ **If anyone ever adds a `/bff/**` floor row to the seed, re-check this** — a
-`/bff/**` row would become the deciding rule for `/bff/mfa/**` and could make
-enrollment unreachable exactly when it is needed.
+Enrollment is reachable while the floor is on: `hugmesh-fe-gateway` carries an
+explicit row `('/bff/mfa/**', 'ROLE_USER', true)` in this seed, with `mfa_required`
+left false (one cannot require MFA to enrol it). Every principal floors to `ROLE_USER`,
+so a plain user, moderator or login session reaches it, and an anonymous caller is
+refused at the door. The row is pinned because the path used to be reachable only by
+the absence of a row; a later `/bff/**` floor row can no longer cut step-up off by
+accident. The owner of every factor is the authenticated subject, never a request field.
+The gateway's baked `CanonicalSeed` carries the same row (kept in step).
 
 ### 2.2 The WebAuthn-only recovery-code lockout hazard
 
