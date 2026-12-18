@@ -245,6 +245,20 @@ spec:
           # External client protocol surfaces (Matrix / Mastodon clients): before
           # the host-only vanity route and the /** catch-all, both of which would
           # otherwise swallow them.
+          # Matrix single sign-on hops: anonymous to the homeserver, so the session-derived
+          # Authorization header goes off. Before matrix-cs-api (first match wins).
+          - id: matrix-sso-hops
+            uri: https://tuwunel-proxy.{{BRAND}}-backend.svc.cluster.local:4443
+            path: /_matrix/client/v3/login/sso/**,/_matrix/client/r0/login/sso/**,/_matrix/client/unstable/login/sso/**,/_matrix/client/unstable/org.matrix.msc2858/login/sso/**
+            filters:
+              - RemoveRequestHeader=Authorization
+          # The browser lands here from the homeserver; user-bff checks the site session and the
+          # Matrix external-client right and sends it back with a code. Before mastodon-oauth.
+          - id: matrix-sso-authorize
+            uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /oauth/matrix/authorize
+            filters:
+              - SetPath=/bff/user/matrix-sso/authorize
           - id: matrix-cs-api
             uri: https://tuwunel-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /_matrix/**
