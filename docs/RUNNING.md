@@ -21,7 +21,7 @@ flowchart TB
   a["🧰 prereqs"] --> b["⌨️ clone"] --> c["⚙️ brand.conf + knobs"] --> d["📦 BUILD images<br/>(Pi 5 aarch64 / x86 amd64)"]
   d --> e["🔑 gen-cluster-secrets"] --> f["🔑 gen-provision-keys"] --> g["🔌 make-keys-usb<br/>(one KEYS stick per node)"]
   g --> h["💾 flash-disk<br/>(.img/.iso to SD/USB/NVMe)"] --> i["⚡ insert KEYS, BOOT<br/>(self-provisions)"]
-  i --> j["🖥️ pki node first"] --> k["🤖 ArgoCD app-of-apps"] --> l["🖥️ workers join"] --> m["🧩 platform converges"]
+  i --> j["🖥️ pki node first"] --> k["🪄 ArgoCD app-of-apps"] --> l["🖥️ workers join"] --> m["🧩 platform converges"]
 ```
 
 There are **two front doors** to every build step:
@@ -781,10 +781,10 @@ flowchart TB
   q1 -->|true| init["☸️ kubeadm init:<br/>the cluster exists"]
   staged -. "after kubeadm init" .-> q2
   init --> q2{"❓ hugmesh.gitops.enabled?"}
-  q2 -->|"true (the template)"| argo["🤖 Install ArgoCD and the root app-of-apps"]
+  q2 -->|"true (the template)"| argo["🪄 Install ArgoCD and the root app-of-apps"]
   q2 -->|false| none["🧩 No services installed"]
   argo --> join["🖥️ backend, frontend and host nodes join<br/>with the token on their own sticks"]
-  join --> converge["🤖 ArgoCD installs every service"]
+  join --> converge["🪄 ArgoCD installs every service"]
 ```
 
 1. **`kubernetes.bootstrap`** decides whether it runs `kubeadm init` (on the first
