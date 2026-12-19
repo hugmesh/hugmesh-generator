@@ -20,7 +20,10 @@ set -u
 # false "not started" for services that were running (NetworkManager, hugmesh-firewall-reconcile, snort,
 # tailscaled on the 2026-12-18 backend-gpu run). rc-status only reads /run/openrc, so it needs no auth.
 _rc_started() { # NAME
-    local _o; _o="$(rc-status -a 2>/dev/null)" || _o=""
+    local _o
+    # No rc-status (a hermetic fixture run with a stubbed rc-service): ask rc-service, as before.
+    command -v rc-status >/dev/null 2>&1 || { rc-service "$1" status >/dev/null 2>&1; return; }
+    _o="$(rc-status -a 2>/dev/null)" || _o=""
     grep -Eq "^[[:space:]]*${1}[[:space:]]+\[[[:space:]]*started" <<<"${_o}"
 }
 
@@ -201,7 +204,7 @@ if [ "${_ts_want}" = unknown ] && [ -f /var/log/keys-provision.log ]; then
     esac
 fi
 if [ "${_hs_want}" = true ]; then
-    check "headscale service started (asked for by ${_hs_src})"       'rc-service headscale status'
+    check "headscale service started (asked for by ${_hs_src})"       '_rc_started headscale'
     check "headscale listening on :8080 (asked for by ${_hs_src})"    'ss -ltn 2>/dev/null | grep -q ":8080"'
 elif [ "${_hs_want}" = false ]; then
     skip "headscale service — not wanted on this node (${_hs_src})"
