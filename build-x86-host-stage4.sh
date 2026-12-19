@@ -6574,6 +6574,22 @@ if [ -n "${PACKAGES_DROP}" ]; then
     info "Dropped packages (--packages-drop): ${PACKAGES_DROP}"
 fi
 
+# NVIDIA proprietary kmod + its GPU container toolkit are merged AFTER the kernel build (see
+# "NVIDIA proprietary driver, AFTER the kernel" below): nvidia-drivers' pkg_setup dies without a
+# configured /usr/src/linux, which does not exist during this payload emerge. Taking them out of
+# ${PKGS} keeps the payload emerge from failing on them and keeps the completeness gate from
+# aborting the build for packages that are installed later on purpose.
+NV_DEFER_ATOMS=""
+if ${NVIDIA_PROPRIETARY}; then
+    for _nva in x11-drivers/nvidia-drivers app-containers/nvidia-container-toolkit; do
+        case " ${PKGS} " in
+            *" ${_nva} "*) NV_DEFER_ATOMS="${NV_DEFER_ATOMS} ${_nva}"
+                           PKGS=$(printf '%s\n' ${PKGS} | grep -vxF "${_nva}" | tr '\n' ' ') ;;
+        esac
+    done
+    [ -n "${NV_DEFER_ATOMS}" ] && info "NVIDIA proprietary: deferring${NV_DEFER_ATOMS} until after the kernel build"
+fi
+
 # A stage4 keeps the (already-built, hardened) seed toolchain — we do NOT want
 # @world to drag in a brand-new gcc/glibc/binutils (e.g. a bleeding-edge
 # gcc-16.x that may not even compile). Exclude the toolchain by default; opt in
@@ -7867,6 +7883,26 @@ CHROOT
     rm -f "${SYSROOT}/tmp/k.config" "${SYSROOT}/tmp/k.cache-inputs" \
           "${SYSROOT}/tmp/hm-x86-kernel-asserts.sh" "${SYSROOT}/tmp/hm-x86-kernel-install.sh"
     info "Gentoo hardened kernel + disk-boot initramfs installed to ${SYSROOT}/boot"
+fi
+
+# ── NVIDIA proprietary driver, AFTER the kernel ───────────────────────────────
+# x11-drivers/nvidia-drivers builds an out-of-tree kmod, and its pkg_setup dies with
+# "Kernel not configured; no .config found in /usr/src/linux" when the payload emerge
+# runs BEFORE this kernel build (there is no configured tree yet). Under --keep-going that
+# silently dropped the driver AND its reverse deps (sys-libs/libnvidia-container,
+# app-containers/nvidia-container-toolkit), so an edge-ai / --nvidia image shipped with no
+# NVIDIA driver and no GPU container runtime although the build exited 0. The kernel is
+# configured and built in /usr/src/linux now, so merge them here (no-op when the payload
+# emerge already installed them, e.g. a --resume with a warm sysroot).
+if [ -n "${NV_DEFER_ATOMS:-}" ]; then
+    if [ -e "${SYSROOT}/usr/src/linux/.config" ]; then
+        info "NVIDIA proprietary driver: merging after the kernel build (${NV_DEFER_ATOMS# })"
+        chroot "${SYSROOT}" /bin/bash -eo pipefail <<NVCHROOT || warn "NVIDIA driver merge after the kernel FAILED: the image has no proprietary NVIDIA kmod/userland (see the emerge output above)"
+emerge --noreplace --keep-going --quiet-build ${NV_DEFER_ATOMS}
+NVCHROOT
+    else
+        warn "NVIDIA proprietary driver NOT installed: no configured kernel tree (/usr/src/linux/.config) to build the kmod against (--skip-kernel?)"
+    fi
 fi
 
 # ── DISK-INITRAMFS GATE (a disk-boot artifact must never seal without one) ─────
