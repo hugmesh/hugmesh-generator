@@ -5287,6 +5287,22 @@ cp "${SHARED_SPECS}/etc/ssh/sshd_config.d/device-registry.conf" "${SYSROOT}/etc/
 cp "${SHARED_SPECS}/etc/ssh/sshd_config.d/break-glass.conf"     "${SYSROOT}/etc/hugmesh/registry/break-glass.conf"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-device-registry-sync" "${SYSROOT}/etc/hugmesh/registry/cron-device-registry-sync"
 
+# ── Egress VPN plumbing (split-tunnel, fail-closed) — DEFAULT-OFF, parity with the Pi/frite builders ──
+# The Pi5, frite and orangepi builders bake the egress-vpn service, the split-tunnel runner and the
+# signed-assignment reconcile agent into every mesh node; this x86 builder baked none of it, so an
+# x86 node could never be given an egress-vpn assignment ("hugmesh-vpn-reconcile / hugmesh-egress-vpn
+# init script NOT baked", tests/qemu/assertions.sh). INERT until enabled: hugmesh-egress-vpn is never
+# linked into a runlevel here (its reconcile agent adds it once a verified assignment lands) and with
+# no active.conf the runner is a no-op. REUSES the baked registry-pub.ed25519; the cron is only staged.
+cp "${SHARED_SPECS}/etc/init.d/hugmesh-egress-vpn"    "${SYSROOT}/etc/init.d/hugmesh-egress-vpn";    chmod +x "${SYSROOT}/etc/init.d/hugmesh-egress-vpn"
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-vpn-runner"      "${SYSROOT}/usr/sbin/hugmesh-vpn-runner";      chmod +x "${SYSROOT}/usr/sbin/hugmesh-vpn-runner"
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-vpn-mark"        "${SYSROOT}/usr/sbin/hugmesh-vpn-mark";        chmod +x "${SYSROOT}/usr/sbin/hugmesh-vpn-mark"
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-vpn-reconcile"   "${SYSROOT}/usr/sbin/hugmesh-vpn-reconcile";   chmod +x "${SYSROOT}/usr/sbin/hugmesh-vpn-reconcile"
+cp "${SHARED_SPECS}/usr/lib/hugmesh/vpn-verify.sh"    "${SYSROOT}/usr/lib/hugmesh/vpn-verify.sh"
+cp "${SHARED_SPECS}/etc/init.d/hugmesh-vpn-reconcile" "${SYSROOT}/etc/init.d/hugmesh-vpn-reconcile"; chmod +x "${SYSROOT}/etc/init.d/hugmesh-vpn-reconcile"
+cp "${SHARED_SPECS}/etc/cron.d/hugmesh-vpn-reconcile" "${SYSROOT}/etc/hugmesh/registry/cron-vpn-reconcile"
+mkdir -p "${SYSROOT}/etc/hugmesh/vpn"; chmod 0700 "${SYSROOT}/etc/hugmesh/vpn"
+
 # ── Layer-A device-license-registry headscale policy (CONTROL/pki node only) ────
 # CENTRALIZED: provision_headscale_policy_sync() ACTIVATES these only when
 # headscale.enabled==true (the control node). The renderer + forced-tag pass + the
