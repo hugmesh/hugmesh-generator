@@ -23,85 +23,113 @@ plane. The backend and frontend Pis and the x86_64 host join it as workers and a
 labelled (`hugmesh.net/role`, `…/compute=gpu`) so workloads land on the right
 hardware.
 
+**How traffic reaches each tier.** The public names `hugmesh.net` and `hugmesh.games`
+come in through Cloudflare. Two gateways take it from there: `hugmesh-fe-gateway` serves
+the web pages, and `hugmesh-be-gateway` serves the API hosts. The games and ArgoCD
+namespaces are scheduled on the x86_64 GPU worker.
+
 ```mermaid
-flowchart TD
-    CF["Cloudflare edge<br/>hugmesh.net / hugmesh.games"]
-    CF --> FEGW["hugmesh-fe-gateway<br/>(hugmesh.net)"]
-    CF --> BEGW["hugmesh-be-gateway<br/>(api / matrix / mastodon .*)"]
+flowchart TB
+  net["🌐 The internet<br/>hugmesh.net · hugmesh.games"] --> cf["☁️ Cloudflare edge<br/>a Tunnel (cloudflared),<br/>prod images only"]
+  cf -->|"hugmesh.net"| fegw["🚪 hugmesh-fe-gateway"] --> fe["🖥️ frontend Pis<br/>the Angular host"]
+  cf -->|"api, matrix,<br/>mastodon"| begw["🚪 hugmesh-be-gateway"] --> be["🖥️ backend Pis<br/>Matrix, fediverse,<br/>APIs, databases"]
+  be -. "games + argocd<br/>namespaces run here" .-> x86["🖥️ x86_64 GPU worker<br/>ArgoCD, GitLab, games,<br/>video, big datastores"]
+```
 
-    subgraph FE["hugmesh-frontend (frontend Pis)"]
-        HOST["hugmesh.net Angular host shell"]
-        HOST --> MUI["hugmesh-matrix-ui"]
-        HOST --> MASTUI["hugmesh-mastodon-ui"]
-        HOST --> LOGINUI["hugmesh-login-ui"]
-        HOST --> ADMINUI["hugmesh-admin-ui / mod-ui / user-ui / forum-ui / wiki-ui"]
-    end
+**What is reachable only over the tailnet.** Two paths are deliberately kept off the
+public fan-out. The `ai.hugmesh.net` route goes to the GPU inference node, and the
+`scale.hugmesh.net` route (`headscale-forward` only) goes to the pki node through its
+internal ingress. The pki node is not internet-facing.
 
-    subgraph BE["hugmesh-backend (backend Pis)"]
-        TUW["tuwunel (Matrix homeserver)"]
-        AKK["Akkoma (Mastodon-API fediverse)"]
-        APIS["Spring APIs + DBs"]
-        FEDAPI["federation-api"]
-        BFFS["admin / mod / user / forum / wiki / mesh BFFs"]
-        PHPBB["phpBB (optional)"]
-    end
+```mermaid
+flowchart TB
+  begw["🚪 hugmesh-be-gateway"] -. "ai.hugmesh.net<br/>tailnet only, not on<br/>the public fan-out" .-> inf["🖥️ edge-ai GPU node<br/>Ollama (/v1)"]
+  begw -. "scale.hugmesh.net<br/>headscale-forward ONLY" .-> pkigw["🚪 hugmesh-pki-gateway<br/>internal ingress,<br/>pki node only"]
+  pkigw --> pki["🖥️ pki Pi, control plane<br/>NOT internet-facing"]
+```
 
-    subgraph PKI["hugmesh-pki (pki Pi — control plane)"]
-        CAS["Casdoor (IdP)"]
-        CASS["Cassandra"]
-        HS["headscale (mesh control)"]
-    end
+**What runs on each node.** First the two Pi roles that face your people:
 
-    subgraph INFER["hugmesh-inference (edge-ai GPU node — x86_64 or Jetson)"]
-        EDGEAI["edge-ai (Ollama /v1)"]
-        EDGEAIAN["edge-ai-analysis"]
-    end
+```mermaid
+flowchart TB
+  subgraph FE["🖥️ frontend Pis"]
+    HOST["🧩 hugmesh.net<br/>Angular host shell"] --> UIS["🧩 remotes: matrix-ui, mastodon-ui,<br/>login-ui, admin-ui, mod-ui,<br/>user-ui, forum-ui, wiki-ui"]
+  end
+  subgraph BE["🖥️ backend Pis"]
+    TUW["💬 tuwunel<br/>Matrix homeserver"]
+    AKK["💬 Akkoma<br/>Mastodon-API fediverse"]
+    APIS["🧩 Spring APIs<br/>and their databases"]
+    BFFS["🧩 BFFs: admin, mod, user,<br/>forum, wiki, mesh"]
+    FEDAPI["🧩 federation-api"]
+    PHPBB["💬 phpBB (optional)"]
+  end
+  FE ~~~ BE
+```
 
-    subgraph X86["x86_64 GPU worker"]
-        ARGO["ArgoCD"]
-        DEVOPS["GitLab / Runner / binhost (devops)"]
-        GAMES["hugmesh.games studio"]
-        VIDEO["owncast + tube (GPU-dependent video)"]
-        HEAVY["heavy datastores: Kafka / ClickHouse / Uptrace"]
-        STORE["local-path / node-storage default"]
-    end
+Then the control plane, the GPU inference node and the GPU worker:
 
-    FEGW --> FE
-    BEGW --> BE
-    BE -. "games ns + argocd ns scheduled here" .-> X86
-    BEGW -. "ai.hugmesh.net (tailnet-only, not on the public CF fan-out)" .-> INFER
-    BEGW -. "headscale-forward ONLY (scale.hugmesh.net) — pki is NOT internet-facing" .-> PKIGW["hugmesh-pki-gateway<br/>(internal ingress on the pki node only)"]
-    PKIGW --> PKI
+```mermaid
+flowchart TB
+  subgraph PKI["🖥️ pki Pi: control plane"]
+    CAS["🛡️ Casdoor<br/>the IdP"]
+    CASS["🗄️ Cassandra"]
+    HS["🔗 headscale<br/>mesh control"]
+  end
+  subgraph INFER["🖥️ edge-ai GPU node: x86_64 or Jetson"]
+    EDGEAI["🧩 edge-ai<br/>Ollama (/v1)"]
+    EDGEAIAN["🧩 edge-ai-analysis"]
+  end
+  subgraph X86["🖥️ x86_64 GPU worker"]
+    ARGO["🪄 ArgoCD"]
+    DEVOPS["🧰 GitLab, Runner,<br/>binhost (devops)"]
+    GAMES["🧩 hugmesh.games studio"]
+    VIDEO["🧩 owncast + tube<br/>GPU-dependent video"]
+    HEAVY["🗄️ heavy datastores:<br/>Kafka, ClickHouse, Uptrace"]
+    STORE["💾 local-path / node-storage<br/>default"]
+  end
+  PKI ~~~ INFER ~~~ X86
+```
 
-    subgraph SSO["SSO / native login — shipped, lit by default"]
-        AUTHCORE["auth-core: account/session/MFA + custody seams (2.5.1; 2.4.2 / 2.5.0 until consumers bump)"]
-        GWEXCH["gateway bff_-exchange filter"]
-        LOGINOIDC["login-ui native login form -> POST /bff/login"]
-        UBRELOC["user-bff native login + server-side Casdoor exchange"]
-        CUSTKEY["SSO custody-key + internal-token bootstrap"]
-    end
+**SSO and native login: shipped, lit by default.** The pieces behind the sign-in
+described [below](#authentication--sso-bff-jwt-custody):
 
-    subgraph DARK["Shipped, SHIPS DARK — on main, inert behind a default-off flag"]
-        WC["Workload Console: admin-bff module + hidden-tier admin-ui remote + 2-SA RBAC"]
-        MFAFLOOR["MFA privileged floor: mfa_required seeds + gateway env + CI gates"]
-        DESKGOV["Desktop app governance: polkit sudo mapper + curated Discover"]
-        BACKUPS["Encrypted versioned backups: Velero + Kopia (apps 55/56)"]
-        TURN["coturn TURN/STUN relay (public reachability = opt-in overlay)"]
-        EGRESS["Egress-VPN drop-in + per-node attached storage"]
-    end
+```mermaid
+flowchart TB
+  LOGIN["🧩 login-ui<br/>native form"] -->|"POST<br/>/bff/login"| UB["🧩 user-bff<br/>native login,<br/>Casdoor exchange"]
+  UB --> CORE["🧩 auth-core<br/>account, session,<br/>MFA, custody seams"]
+  GWX["🚪 gateway<br/>bff_ exchange"] -->|"cookie<br/>to JWT"| CORE
+  KEY["🔑 custody key +<br/>internal token<br/>bootstrap"] -->|"seeds"| CORE
+```
 
-    subgraph ROADMAP["Roadmap — genuinely NOT done"]
-        KINDE2E["kind SSO e2e: harness shipped, blockers 1-16 and the JWKS fix (#693) merged, live proof not run"]
-        MFAFLIP["MFA: the live-cluster operator flip (MFA-ROLLOUT.md)"]
-        ENFORCE["SELinux enforcing (nodes boot permissive)"]
-        SFU["Group-call SFU: client half dark, server half not built"]
-        NOTIFY["Notifications: external channels"]
-    end
+**Shipped, ships dark.** On `main`, but inert behind a default-off flag (dashed green):
 
-    classDef dark stroke-dasharray:2,stroke:#4a7,color:#3a6;
-    classDef planned stroke-dasharray:4,stroke:#888,color:#555;
-    class DARK,WC,MFAFLOOR,DESKGOV,BACKUPS,TURN,EGRESS dark;
-    class ROADMAP,KINDE2E,MFAFLIP,ENFORCE,SFU,NOTIFY planned;
+```mermaid
+flowchart TB
+  subgraph DARK["🔒 Shipped, ships dark: on main, inert behind a default-off flag"]
+    WC["🧩 Workload Console<br/>admin-bff module, hidden-tier<br/>admin-ui remote, 2-SA RBAC"]
+    MFAFLOOR["🔑 MFA privileged floor<br/>mfa_required seeds,<br/>gateway env, CI gates"]
+    DESKGOV["💻 Desktop app governance<br/>polkit sudo mapper,<br/>curated Discover"]
+    BACKUPS["💾 Encrypted versioned backups<br/>Velero + Kopia (apps 55/56)"]
+    TURN["📡 coturn TURN/STUN relay<br/>public reachability is<br/>an opt-in overlay"]
+    EGRESS["🔗 Egress-VPN drop-in +<br/>per-node attached storage"]
+  end
+  classDef dark stroke-dasharray:2,stroke:#4a7,color:#3a6;
+  class DARK,WC,MFAFLOOR,DESKGOV,BACKUPS,TURN,EGRESS dark;
+```
+
+**Roadmap: genuinely not done** (dashed grey):
+
+```mermaid
+flowchart TB
+  subgraph ROADMAP["🔭 Roadmap: genuinely NOT done"]
+    KINDE2E["🧪 kind SSO e2e<br/>harness shipped, blockers 1-16<br/>and the JWKS fix (#693) merged,<br/>live proof not run"]
+    MFAFLIP["🔑 MFA<br/>the live-cluster operator flip<br/>(MFA-ROLLOUT.md)"]
+    ENFORCE["🛡️ SELinux enforcing<br/>nodes boot permissive"]
+    SFU["📡 Group-call SFU<br/>client half dark,<br/>server half not built"]
+    NOTIFY["💬 Notifications<br/>external channels"]
+  end
+  classDef planned stroke-dasharray:4,stroke:#888,color:#555;
+  class ROADMAP,KINDE2E,MFAFLIP,ENFORCE,SFU,NOTIFY planned;
 ```
 
 > The **superadmin Service Catalog** surface (tailnet-only `hugmesh-superadmin-gateway`
@@ -197,31 +225,52 @@ needs no public ingress at all**.
   client (authorization_code grant + internal redirect-uri) and the permitAll
   `/bff/login` route-access seed (#156).
 
+The sign-in is three short exchanges. First, the form's credentials turn into Casdoor's
+tokens, all inside the cluster:
+
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant B as Browser (login-ui native form)
-    participant C as Casdoor (IdP, internal-only)
-    participant GW as hugmesh-gateway
-    participant UB as user-bff
-    participant AB as admin-bff (+ admin-bff-db)
-    Note over B: native form - user types username/password (+ MFA passcode if challenged)
-    B->>GW: POST /bff/login {username, password} [permitAll route]
-    GW->>UB: forward
-    Note over UB: generate PKCE verifier + S256 challenge + state SERVER-SIDE
-    UB->>C: POST /api/login (OIDC/PKCE query + {username,password,type:code,signinMethod:Password}) [INTERNAL]
-    C-->>UB: status:ok + data=code  (or data=NextMfa -> 200 {mfaRequired:true}, or status:error -> 401)
-    UB->>C: OidcExchangeClient.exchangeCode(code, verifier, redirectUri) [INTERNAL]
-    C-->>UB: Casdoor JWTs [access + refresh]
-    UB->>AB: /bff/internal ensureAccount, createSession - opaque bff_
-    UB->>AB: /bff/internal custody/stamp [BffCustodyCipher.encrypt] - stored in bff_session.*_enc
-    UB-->>B: Set-Cookie bff_ [opaque] - browser NEVER sees a JWT, verifier, state, or Casdoor URL
-    Note over B,GW: subsequent requests carry the opaque bff_
-    B->>GW: Authorization: Bearer bff_... [any /api or /bff route]
-    GW->>AB: /bff/internal/session/exchange [mTLS + X-Internal-Token]
-    AB-->>GW: custody JWT [lazy-refresh near expiry, fail-closed]
-    Note over GW: rewrite Authorization: Bearer custody-jwt, THEN resource-server JWT validation + route-access/revocation/MFA
-    GW->>UB: forward [downstream sees a normal Casdoor JWT]
+  autonumber
+  participant B as 💻 Browser
+  participant U as 🧩 user-bff
+  participant C as 🛡️ Casdoor
+  Note over B: login-ui form: name + password<br/>(+ MFA passcode if asked)
+  B->>U: POST /bff/login<br/>name + password<br/>via the gateway<br/>(permitAll route)
+  Note over U: PKCE verifier,<br/>S256 challenge, state:<br/>all made server-side
+  U->>C: POST /api/login<br/>OIDC/PKCE query,<br/>credentials, type=code
+  C-->>U: ok + code,<br/>NextMfa: 200 mfaRequired,<br/>or error: 401
+  U->>C: exchangeCode(code,<br/>verifier, redirectUri)
+  C-->>U: Casdoor JWTs<br/>access + refresh
+```
+
+Then user-bff stores those tokens encrypted and hands the browser only an opaque
+cookie:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as 💻 Browser
+  participant U as 🧩 user-bff
+  participant A as 🧩 admin-bff
+  U->>A: /bff/internal:<br/>ensureAccount,<br/>createSession
+  U->>A: /bff/internal<br/>custody/stamp: JWTs<br/>encrypted into<br/>bff_session.*_enc
+  U-->>B: Set-Cookie bff_<br/>(opaque)
+  Note over B: never sees a JWT,<br/>verifier, state<br/>or Casdoor URL
+```
+
+Every later request carries that cookie. The gateway swaps it for the custody JWT
+before any security check runs:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as 💻 Browser
+  participant G as 🚪 Gateway
+  participant A as 🧩 admin-bff
+  B->>G: Bearer bff_...<br/>on any /api or<br/>/bff route
+  G->>A: session/exchange<br/>over mTLS, with<br/>X-Internal-Token
+  A-->>G: custody JWT<br/>(refreshed near expiry,<br/>fail-closed)
+  Note over G: swaps in the JWT, THEN checks it:<br/>route-access, revocation, MFA<br/>downstream sees a normal<br/>Casdoor JWT
 ```
 
 **Invariants** (the security contract; it must hold in every deployment):
