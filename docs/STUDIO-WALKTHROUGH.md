@@ -8,6 +8,27 @@ know what to click. To learn why the pages are grouped as they are, and what par
 other front-ends owe them, read [STUDIO-WIZARD-FLOW.md](STUDIO-WIZARD-FLOW.md). To install
 or run the Studio, read [../studio/README.md](../studio/README.md).
 
+## This page in one picture
+
+The Studio is a wizard: a series of pages with **Back** and **Next**. Which pages you see
+depends on the card you pick on the build menu, so it can look different each time. This
+picture shows the shape; the rest of the page explains each page in the order you meet it.
+
+```mermaid
+flowchart TB
+  welcome["🧰 Welcome<br/>points the Studio at the build scripts"] --> prior["Prior sessions<br/>(only if you asked for it)"]
+  prior --> menu{"❓ The build menu<br/>(ten cards)"}
+  menu -->|"Mesh node · Standalone · Cloud"| shape["🖥️ Shaping the mesh<br/>machines, branding, domains, services"]
+  shape --> finish["⚙️ Building and finishing<br/>users, identity, secrets, desktop"]
+  finish --> review["👀 Review<br/>the exact command, before it runs"]
+  review --> build["📦 Build<br/>live output, Cancel stops everything"]
+  menu -->|"the other seven cards"| side["🐳 A side-flow with its own page<br/>(local Docker mesh, MDM, cloud deploy,<br/>tests, emulation, identity provider…)"]
+```
+
+Only three of the ten cards build an image (`standalone`, `cloud` and `mesh`). The other
+seven start a task of their own, like running a test mesh in Docker or setting up phones,
+and most of them finish on their own page.
+
 ## The one thing to understand first
 
 **The Studio is not a fixed sequence of screens**, whatever the wizard frame suggests.
@@ -732,6 +753,19 @@ After an all-ok run, any flash plan you set on the Review page runs in sequence,
 Two things to know about arriving here directly. The preflight runs again on entry, and a failure means nothing is dispatched and the page says so. And a **Restart** from the sessions screen lands straight on this page, reusing that session's recorded config and workdir. If the original run consumed a signing key held only in memory, you are prompted to re-select it, and declining aborts honestly; it does not fall back to the recorded path.
 
 ---
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| wizard | A series of pages you step through with Back and Next. |
+| build menu | The page with ten cards, where you choose what to do. |
+| build mode | What kind of image to build: `standalone` (one computer), `cloud` or `mesh`. |
+| side-flow | A card that runs its own task instead of building an image. |
+| Studio panel | The strip at the bottom of every page: the assistant, running work, and the local mesh. |
+| Review | The last page before building. It shows the exact command. |
+| domain | One community on the mesh, with its own address, members and services. |
+| key-zip | A file holding an admin's saved settings and keys, which a later run can load. |
 
 ## Keeping this document true
 

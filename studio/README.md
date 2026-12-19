@@ -4,6 +4,24 @@ A desktop app for Linux **and Windows**. A Calamares-style wizard builds HugMesh
 you do not have to remember `build-x86-host-stage4.sh` flags. The app also runs a **local
 mesh node** from the system tray.
 
+## This page in one picture
+
+The Studio is a desktop app for building HugMesh. It does three jobs, all from one window:
+
+```mermaid
+flowchart LR
+  studio["🧰 HugMesh<br/>Studio"] --> build["📦 Build images<br/>for your machines"]
+  studio --> local["🐳 Run a mesh<br/>on this computer<br/>(Docker or VMs)"]
+  studio --> manage["⚙️ Look after a<br/>running mesh (the<br/>panel at the bottom)"]
+  build --> flash["💾 Flash them to<br/>cards or disks"]
+  local --> try["👤 Sign in<br/>and try it"]
+  manage --> watch["👀 See what runs,<br/>scale it, find<br/>its addresses"]
+```
+
+You can drive the same jobs three ways: the windowed app, a terminal UI, or headless
+commands for scripts. They share one set of building blocks, so a choice made in one is
+understood by the others.
+
 ## What it does
 
 - **Three image modes.** A hardened **standalone desktop** (`standalone`; LUKS + SELinux).
@@ -981,3 +999,16 @@ save/load round-trip, the `BuildDriver` native/docker command assembly, and the
 headless `--print-command` CLI path. The repo-level build-matrix harness
 (`tests/build-matrix/check.sh`) additionally exercises the Studio as the GUI
 channel for every canonical matrix cell.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| Studio | This desktop app. |
+| generator | The build scripts the Studio runs (`hugmesh-generator`). |
+| local mesh | A complete mesh running on this computer, in Docker or as virtual machines. |
+| saved mesh | A local mesh you have stopped and can start again later, with its data. |
+| Studio panel | The strip at the bottom of every page, with tabs for the assistant and running work. |
+| headless verbs | Studio commands you can run in a terminal or a script, without the window. |
+| TUI | The terminal user interface: the Studio in a text terminal. |
+| memory and free-space guards | Checks that stop a build before it runs the computer out of memory or disk. |

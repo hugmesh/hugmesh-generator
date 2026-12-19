@@ -16,6 +16,33 @@ compose topology translates those manifests faithfully to compose DNS.
 
 ---
 
+## This page in one picture
+
+This is the "everything on my laptop" way to run HugMesh. Every service runs in Docker on
+one x86_64 computer. There are no images to build for real machines and nothing to flash.
+It is for trying HugMesh out and for developing it; a real mesh runs on a cluster instead.
+
+```mermaid
+flowchart TB
+  pre["✅ Check the prerequisites<br/>(Docker, Compose v2, buildx)"] --> boot["🐳 First time only:<br/>make stack-m2-bootstrap"]
+  boot --> up["🐳 make stack-up<br/>builds and starts every service"]
+  up --> seed["🐳 make stack-seed<br/>creates sign-in, roles<br/>and test accounts"]
+  seed --> open["👤 Open http://localhost:8088<br/>and sign in"]
+```
+
+What `make stack-up` starts, grouped by job:
+
+```mermaid
+flowchart LR
+  door["🚪 Front door:<br/>gateways"] --> uis["🧩 Web pages<br/>(host shell, every<br/>service's screens)"]
+  door --> bffs["🧩 Each service's<br/>server (BFF): admin,<br/>moderator, user, forum,<br/>wiki, video…"]
+  bffs --> data["🗄️ Data: 9 Postgres<br/>databases and<br/>Cassandra"]
+  door --> signin["👤 Sign-in (Casdoor)"]
+```
+
+The first `stack-up` builds every service from its source, which takes a while. Later
+runs reuse what was built.
+
 ## Prerequisites
 
 - **Docker** with **Compose v2** (`docker compose version` ≥ v2). Docker Desktop
@@ -895,3 +922,17 @@ paths, not a 404).
   There is likewise no separate "superadmin-appstore" service/repo to wire:
   that name is the design doc's project codename for this same
   service-catalog feature, not a distinct deliverable.
+
+## Words on this page
+
+| Word | What it means |
+|---|---|
+| docker-compose / Compose | Docker's way of starting many containers together from one file. |
+| container | One service running in its own sealed box. |
+| BuildKit / buildx | Docker's modern build engine. Some services need it to build. |
+| cold build | A first build on a computer that has none of the images yet. |
+| `stack-m2-bootstrap` | Builds the shared Java libraries the services need, before the first cold build. |
+| `stack-seed` | Creates the sign-in setup, roles and test accounts so you can log in. |
+| gateway | The front door every request passes; it checks who may do what. |
+| BFF | The small server behind one service's screens. |
+| `ENV=test` / `ENV=prod` | Private-network build, or a build for a real public domain. |
