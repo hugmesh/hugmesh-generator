@@ -140,6 +140,9 @@ for _l in $(sed -n 's/^CONFIG_LSM="\(.*\)"$/\1/p' .config | tr ',' ' '); do
     esac
     grep -q "^${_sym}=y$" .config || { echo "[build-x86] ERROR: CONFIG_LSM names '${_l}' but ${_sym} is not =y after olddefconfig — the kernel would SILENTLY DROP it from the LSM stack"; exit 1; }
 done
+# securityfs is where the lockdown LSM (and /sys/kernel/security/lsm) live: without it the lockdown
+# initcall fails with -ENODEV and the LSM stack is unreadable at runtime. It is default-n, so assert it.
+grep -q '^CONFIG_SECURITYFS=y$' .config || { echo "[build-x86] ERROR: CONFIG_SECURITYFS is not =y after olddefconfig — the lockdown LSM cannot register (LSM: failed LSM lockdown core initcall with errno -19) and /sys/kernel/security/lsm would not exist"; exit 1; }
 # BTF is what lets a BPF_PROG_TYPE_LSM program attach to the bpf LSM that CONFIG_LSM
 # names. olddefconfig drops CONFIG_DEBUG_INFO_BTF silently when dev-util/pahole is
 # missing at configure time or when a struct-randomisation choice is on, so assert it
