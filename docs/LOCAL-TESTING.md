@@ -8,32 +8,6 @@ login (the first-party form → `POST /bff/login` → user-bff → internal Casd
 Casdoor itself is never browser-facing), the internal cluster CA, and an in-cluster
 wildcard DNS resolver.
 
-## This page in one picture
-
-A `test` build is a mesh that works completely on your own network: no public web
-address, no Cloudflare, no email server and no outside sign-in provider. It is the
-default, and the best way to check everything works before you go public.
-
-```mermaid
-flowchart TB
-  build["📦 make local<br/>builds every image for hugmesh.test"] --> boot["⚡ Start the machines<br/>on your network"]
-  boot --> dns["📡 Point your computer's DNS<br/>at the cluster (once)"]
-  dns --> browse["💻 Open https://hugmesh.test<br/>from any device on the network"]
-```
-
-Why the DNS step? Names ending in `.test` are not on the public internet. The cluster runs
-a small name server that answers for them, and your devices need to ask it. You set that
-up once, and it is explained below.
-
-What changes between `test` and `prod`, at a glance:
-
-```mermaid
-flowchart TB
-  env{"❓ --env"}
-  env -->|"test (default)"| t["🔒 Name: hugmesh.test<br/>Names answered inside the cluster<br/>Certificates from the cluster's own authority<br/>No Cloudflare, OAuth or email needed"]
-  env -->|prod| p["🌐 Name: your real domain<br/>Public DNS or Cloudflare<br/>Cluster certificates plus public ones<br/>OAuth and email from the KEYS stick"]
-```
-
 ## TL;DR
 
 ```bash
@@ -266,15 +240,3 @@ go-live app instead of lan-dns. Drop the tunnel token on the keys USB
 It is read if present, so an absent token just leaves the tunnel down. The internal
 cluster CA keeps working offline in **both** envs: prod only **adds** the public
 edge and never replaces the offline CA.
-
-## Words on this page
-
-| Word | What it means |
-|---|---|
-| `ENV=test` / `--env test` | A build meant for your own network only. It is the default. |
-| `.test` | A name ending reserved for private use; it never exists on the public internet. |
-| resolver / DNS | The service that turns a name like `hugmesh.test` into an address. |
-| wildcard DNS | A name server that answers for every name under a domain, like `anything.hugmesh.test`. |
-| cluster CA | The cluster's own certificate authority, which signs its HTTPS certificates. |
-| front door | The address people open: the sign-in page and everything behind it. |
-| Casdoor | The sign-in service. It is never opened directly; the front door's login form talks to it. |

@@ -33,23 +33,6 @@ The launcher's flags mirror the Windows `.bat`:
 
 ---
 
-## This page in one picture
-
-The Studio runs on Linux distributions that do things their own way: NixOS, SteamOS on a
-Steam Deck, and the usual gaming and desktop distributions. The launcher works out what
-your system has and fills the gaps, so the steps are short.
-
-```mermaid
-flowchart TB
-  you{"❓ Your system"}
-  you -->|NixOS| nix["⌨️ nix develop<br/>(or nix-shell)"]
-  you -->|SteamOS| steam["🧰 Desktop Mode,<br/>then the launcher<br/>(no pacman)"]
-  you -->|"Debian, Ubuntu,<br/>Fedora, Arch"| distro["📦 Your distro's<br/>Qt package,<br/>or a venv"]
-  nix --> run["⚡ The Studio starts"]
-  steam --> run
-  distro --> run
-```
-
 ## NixOS
 
 A pip venv of manylinux wheels will not link against the non-FHS `/nix` interpreter,
@@ -185,13 +168,3 @@ DETECT make=missing
 DETECT whiptail=found
 DETECT nix=missing
 ```
-
-## Words on this page
-
-| Word | What it means |
-|---|---|
-| launcher | The `hugmesh-studio` script that finds a suitable Python and starts the Studio. |
-| venv | A private Python folder for one app's libraries, so nothing is installed system-wide. |
-| flake / `nix develop` | NixOS's way of giving you exactly the right tools for a project. |
-| Desktop Mode | The Steam Deck's normal desktop, where you can run ordinary apps. |
-| Qt (PySide6, PyQt6) | The toolkit the Studio's windows are built with. |
