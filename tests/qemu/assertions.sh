@@ -13,17 +13,6 @@
 # rather than to a restated second copy of the vocabulary.
 set -u
 
-# Service state is read from `rc-status -a`, NOT `rc-service NAME status`: on an SELinux image rc-service
-# re-executes through run_init, which asks the calling user for a PASSWORD. A harness (or an operator over
-# ssh) cannot answer, so the status call failed ("Authentication failed for tester") and three failed
-# attempts locked the account with pam_faillock, which then turned every remaining service check into a
-# false "not started" for services that were running (NetworkManager, hugmesh-firewall-reconcile, snort,
-# tailscaled on the 2026-12-18 backend-gpu run). rc-status only reads /run/openrc, so it needs no auth.
-_rc_started() { # NAME
-    local _o; _o="$(rc-status -a 2>/dev/null)" || _o=""
-    grep -Eq "^[[:space:]]*${1}[[:space:]]+\[[[:space:]]*started" <<<"${_o}"
-}
-
 if ! declare -F hugmesh_role_canonicalize >/dev/null 2>&1; then
     hugmesh_role_canonicalize() { printf '%s\n' "$1"; }
     HUGMESH_ROLES_CANONICAL="${HUGMESH_ROLES_CANONICAL:-<role vocabulary not prepended>}"
@@ -248,7 +237,7 @@ echo "-- network --"
 # reconcile, hugmesh-tor-reconcile — while nmcli itself reports the link up. Seen
 # on the 2026-11-04 QEMU rpi5 runs; the builders now give cluster nodes 60s.
 if [ -e /etc/runlevels/default/NetworkManager ] || [ -L /etc/runlevels/default/NetworkManager ]; then
-    _nm_st="$(rc-status -a 2>/dev/null | grep -E '^[[:space:]]*NetworkManager[[:space:]]' || true)"
+    _nm_st="$(rc-service NetworkManager status 2>&1)"
     case "${_nm_st}" in
         *started*)  ok "NetworkManager service is started (provides net to every need-net service)" ;;
         *inactive*) bad "NetworkManager is INACTIVE although it is running — every need-net service (containerd, kubelet, host firewall, tor) was deferred this boot ($(nmcli -t -f STATE general 2>/dev/null | head -1))" ;;
@@ -570,7 +559,7 @@ assert_mesh_client() {  # $1 = root prefix ("" on the live guest)
     elif [ "${_ts_want}" != true ]; then
         skip "mesh client — not asked for (tailscale.enabled=${_ts_want}, ${_ts_src:-no source})"
     else
-        if _rc_started tailscaled; then
+        if rc-service tailscaled status >/dev/null 2>&1; then
             ok "tailscaled service started (asked for by ${_ts_src})"
         else
             bad "tailscaled service NOT started although ${_ts_src} asked for the mesh client"
@@ -1043,10 +1032,10 @@ check "sshd PermitRootLogin disabled" \
 # nothing but this). Keying on the runlevel/running state describes the actual intent, so
 # a node that really is meant to run firewalld still gets asserted properly.
 if ls /etc/runlevels/*/firewalld >/dev/null 2>&1 \
-   || _rc_started firewalld \
+   || rc-service firewalld status >/dev/null 2>&1 \
    || pgrep -x firewalld >/dev/null 2>&1; then
     check "firewalld running" \
-        '_rc_started firewalld || systemctl is-active firewalld 2>/dev/null | grep -q active || pgrep firewalld'
+        'rc-service firewalld status 2>/dev/null | grep -qi started || systemctl is-active firewalld 2>/dev/null | grep -q active || pgrep firewalld'
     check "firewalld default zone is drop or trusted" \
         'firewall-cmd --get-default-zone 2>/dev/null | grep -qE "^(drop|trusted)$"'
 else
@@ -1056,7 +1045,7 @@ else
     check "nftables present (firewalld replacement)" \
         'command -v nft'
     check "hugmesh-firewall-reconcile service started (nftables backstop reconciled)" \
-        '_rc_started hugmesh-firewall-reconcile'
+        'rc-service hugmesh-firewall-reconcile status 2>/dev/null | grep -qi started'
     # "started" is not "enforcing". Until 2026-10-30 the reconcilers exited 0 when nft
     # refused every ruleset, so the oneshot read "started" on x86 images whose kernel
     # lacked CONFIG_NF_TABLES_INET and had NO host firewall at all. Ask the kernel.
@@ -1073,7 +1062,7 @@ fi
 # binary could not load without net-libs/daq. A runlevel link is a promise to run.
 if ls /etc/runlevels/*/snort >/dev/null 2>&1; then
     check "snort (default-on IDS) is started — on the node's uplink, not the stock eth1" \
-        '_rc_started snort'
+        'rc-service snort status 2>/dev/null | grep -qi started'
 else
     skip "snort — not in any runlevel on this image"
 fi
