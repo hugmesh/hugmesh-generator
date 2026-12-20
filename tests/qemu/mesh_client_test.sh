@@ -175,6 +175,7 @@ printf '%s' "${o}" | grep -F 'FAIL' | grep -F 'MISSING from the default runlevel
 echo "══ C. assert_mesh_client against stubbed tailscale / rc-service ══"
 MLIB="${WORK}/mesh.sh"
 head -4 "${LIB}" > "${MLIB}"
+extract "${ASSERT}" _rc_started "${MLIB}"   # #1514: service state comes from rc-status now
 extract "${ASSERT}" assert_mesh_client "${MLIB}"
 echo 'assert_mesh_client "${FIXTURE_ROOT}"; echo "RESULT: ${PASS} passed, ${FAIL} failed"' >> "${MLIB}"
 STUB="${WORK}/stub"; mkdir -p "${STUB}"
@@ -196,6 +197,14 @@ case "$1" in
 esac
 EOF
 printf '#!/bin/bash\nexit "${RC_TS:-0}"\n' > "${STUB}/rc-service"
+# rc-status -a (what assertions.sh reads since #1514, so no run_init password prompt): tailscaled
+# is started when RC_TS is 0, and NetworkManager is listed in state $NM_STATE when that is set.
+cat > "${STUB}/rc-status" <<'EOF'
+#!/bin/bash
+if [ "${RC_TS:-0}" = 0 ]; then echo " tailscaled                [  started  ]"; else echo " tailscaled                [  stopped  ]"; fi
+[ -n "${NM_STATE:-}" ] && echo " NetworkManager            [  ${NM_STATE}  ]"
+exit 0
+EOF
 printf '#!/bin/bash\n[ -n "${SLEEP_LOG:-}" ] && echo "sleep $*" >> "${SLEEP_LOG}"\n:\n' > "${STUB}/sleep"
 printf '#!/bin/bash\nprintf "%%s\\n" "${HS_JSON:-[]}"\n' > "${STUB}/headscale"
 chmod +x "${STUB}"/*
