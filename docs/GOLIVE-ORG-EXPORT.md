@@ -1,8 +1,8 @@
 # Go-Live: export a domain's repositories to a GitHub organisation
 
-An **optional** step of the Go-Live wizard. The step is hidden until a domain names a
-GitHub organisation; every mesh built before the field existed sees exactly the pages it
-always did.
+A window of its own, **Export to GitHub org…** on the Studio's Local mesh page (beside
+Go live, and separate from it). Until 2026-12-20 it was an optional step of the Go-Live
+wizard, between Generate and Verify; going live now needs only the tunnel and its token.
 
 The ask it answers: *"export the needed repositories in a domain to a given github org
 that can be configured as part of the domain in studio; the github org will have a
@@ -45,9 +45,8 @@ the cell for you to fix, and never reaches the state or a record.
 
 ## 2. Plan
 
-Open the Go-Live wizard (`python -m hugmesh_studio --go-live`, or the Studio's menu).
-After **Generate** the step **Export to GitHub org** appears when at least one saved
-mesh on this machine names an org, or when you add a config file on the step itself
+Press **Export to GitHub org…** on the Local mesh page. The window lists every saved
+mesh on this machine whose domain names an org, and takes a config file added on it
 (an export config, an image config or a saved-mesh record).
 
 **Plan** is the default and the only thing that runs without a confirmation. It:

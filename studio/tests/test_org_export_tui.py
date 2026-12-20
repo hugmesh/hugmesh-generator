@@ -397,7 +397,7 @@ def test_the_gui_step_and_the_tui_stage_show_the_same_plan_text(world, tmp_path)
     j, screen = _golive_at_plan(world)
     j.feed("x")
     j.feed("p")
-    w = gui_golive.GoLiveWizard(GENERATOR_DIR)
+    w = gui_golive.OrgExportWizard(GENERATOR_DIR)
     w.export_runner = world["runner"]
     w.export_remote_base = f"file://{world['gh_root']}/"
     page = w.page(w._page_ids["org-export"])

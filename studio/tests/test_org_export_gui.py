@@ -82,7 +82,8 @@ def wiz(qapp):
 
 @pytest.fixture
 def golive(qapp):
-    w = golive_mod.GoLiveWizard(GENERATOR_DIR)
+    # the export's own window (2026-12-20: no longer a go-live step)
+    w = golive_mod.OrgExportWizard(GENERATOR_DIR)
     w.show()
     yield w
     w.close()
@@ -406,27 +407,36 @@ def test_a_reopened_saved_mesh_shows_every_org_and_records_them_again(wiz, qapp)
 
 # ── the Go-Live export step ─────────────────────────────────────────────────────────
 def _at_generate(golive):
-    golive.setStartId(golive._page_ids["generate"])
+    """(The name is historic: the export followed Generate when it was a go-live step.)
+    Open the export window afresh, so its one page initialises from the world now."""
     golive.restart()
-    assert isinstance(golive.currentPage(), golive_mod.GoLiveGeneratePage)
+    assert isinstance(golive.currentPage(), golive_mod.GoLiveOrgExportPage)
     return golive.currentPage()
 
 
-def test_the_export_step_is_skipped_when_no_domain_names_an_org(golive):
+def test_going_live_has_no_github_step(qapp):
+    """Going live is the tunnel and its token; the GitHub export has its own window."""
+    w = golive_mod.GoLiveWizard(GENERATOR_DIR)
+    try:
+        assert "org-export" not in w._page_ids
+        assert not any(isinstance(w.page(i), golive_mod.GoLiveOrgExportPage)
+                       for i in w.pageIds())
+    finally:
+        w.deleteLater()
+
+
+def test_the_export_window_says_when_no_domain_names_an_org(golive):
     _at_generate(golive)
     export_id = golive._page_ids["org-export"]
-    assert golive.nextId() == golive._page_ids["verify"] != export_id
     page = golive.page(export_id)
     assert page.applies() is False
     page.initializePage()
     assert not page.status.isHidden() and "No domain" in page.status.text()
 
 
-def test_the_export_step_appears_when_a_saved_mesh_names_an_org(golive, world):
+def test_the_export_window_lists_a_saved_mesh_that_names_an_org(golive, world):
     saved_mesh_naming_the_org(world)
     _at_generate(golive)
-    export_id = golive._page_ids["org-export"]
-    assert golive.nextId() == export_id
     golive.next()
     page = golive.currentPage()
     assert isinstance(page, golive_mod.GoLiveOrgExportPage)
@@ -439,8 +449,7 @@ def test_the_export_step_appears_when_a_saved_mesh_names_an_org(golive, world):
     else:
         assert "-m hugmesh_studio --org-export PLAN" in page.cmd.text()
     assert not page.apply_btn.isEnabled()
-    # Next from here is the verify step, as before the step existed
-    assert golive.nextId() == golive._page_ids["verify"]
+    assert golive.nextId() == -1, "one page: nothing after it"
 
 
 @_FAKE_GH_IS_BASH
@@ -679,7 +688,6 @@ def test_a_config_file_can_be_added_as_a_source(golive, world, tmp_path):
     page._add_config()
     assert page.applies() and page.source.count() == 1
     assert "config file export.json" in page.source.currentText()
-    assert golive.nextId() == golive._page_ids["org-export"]
     page.config_path.setText(str(tmp_path / "missing.json"))
     page._add_config()
     # the page is not the current one here, so isVisible() is False for every child;

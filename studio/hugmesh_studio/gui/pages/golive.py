@@ -68,10 +68,12 @@ from ...tui import brand_step
 from ...tui.golive import THIS_HOST, target_title  # noqa: F401 — THIS_HOST re-exported
 
 # exactly one page per slug, same order — mirrors WIZARD_PAGE_SLUGS' role for the
-# build wizard (tests pin each slug to its page class). "org-export" is the optional
-# step: GoLiveWizard.nextId skips it unless some domain names a GitHub org.
+# build wizard (tests pin each slug to its page class). The GitHub org export is NOT a
+# go-live step any more (operator, 2026-12-20: "The github config is different and should
+# be part of a different local mesh setup page"): it has its own window,
+# OrgExportWizard, opened from the Local mesh page's "Export to GitHub org…".
 GOLIVE_PAGE_SLUGS = ("preflight", "exposure", "provider", "inputs",
-                     "generate", "org-export", "verify", "flip")
+                     "generate", "verify", "flip")
 
 # labels/blurbs for the exposure-model radios; the model LIST itself comes from
 # the driver's provider registry (mechanism -> model), so a registry-only provider
@@ -1751,7 +1753,7 @@ class GoLiveWizard(QtWidgets.QWizard):
         self.resize(820, 640)
         self._pages = [
             GoLivePreflightPage(self), GoLiveExposurePage(self), GoLiveProviderPage(self),
-            GoLiveInputsPage(self), GoLiveGeneratePage(self), GoLiveOrgExportPage(self),
+            GoLiveInputsPage(self), GoLiveGeneratePage(self),
             GoLiveVerifyPage(self), GoLiveFlipPage(self),
         ]
         assert len(self._pages) == len(GOLIVE_PAGE_SLUGS), (
@@ -1952,20 +1954,6 @@ class GoLiveWizard(QtWidgets.QWizard):
         return golive_target.device_report(self.work_dir, t,
                                            golive_target.read_posture(t))
 
-    def nextId(self):
-        """The default order, except that the export step is SKIPPED when no domain
-        names a GitHub org — so a flow with none sees exactly the pages it always
-        did (the build wizard's applies_to idiom, for one page)."""
-        nid = super().nextId()
-        export_id = self._page_ids.get("org-export")
-        if nid == export_id and export_id is not None:
-            page = self.page(export_id)
-            if not page.applies():
-                ids = list(self.pageIds())
-                i = ids.index(export_id)
-                return ids[i + 1] if i + 1 < len(ids) else -1
-        return nid
-
     # ── opened from a brand's Ways tab ─────────────────────────────────────────────
     def preselect_domain(self, name: str) -> None:
         """Fill the Inputs step's Public domain with ``name`` (the brand whose Ways tab
@@ -1995,6 +1983,48 @@ class GoLiveWizard(QtWidgets.QWizard):
 #: brand_step.SECTIONS' — spelled once there, read here (B-WORDS: no screen module
 #: writes the brand words itself).
 FROM_WAYS_TAB_HINT = f"filled in from the brand's ‘{brand_step.SECTIONS[-1][1]}’ tab"
+
+
+ORG_EXPORT_WINDOW_TITLE = "Export to GitHub org"
+
+
+class OrgExportWizard(QtWidgets.QWizard):
+    """The GitHub org export in a window of its own: the one page it always was
+    (:class:`GoLiveOrgExportPage`, unchanged), no longer a step between Generate and
+    Verify of going live. Carries what that page reads from its wizard: the generator
+    folder, the config files added on it, and the two test seams (a runner standing in
+    for git/gh, and a remote prefix other than github.com)."""
+
+    def __init__(self, generator_dir: str, parent=None):
+        super().__init__(parent)
+        self.generator_dir = os.path.abspath(generator_dir)
+        self.export_config_files: list[str] = []
+        self.export_runner = None
+        self.export_remote_base = ""
+        self.setWindowTitle(ORG_EXPORT_WINDOW_TITLE)
+        self.setWindowIcon(brand_icon())
+        self.setWizardStyle(QtWidgets.QWizard.WizardStyle.ModernStyle)
+        self.setOption(QtWidgets.QWizard.WizardOption.NoBackButtonOnStartPage, True)
+        self.resize(820, 640)
+        self.export_page = GoLiveOrgExportPage(self)
+        self._page_ids = {"org-export": self.addPage(self.export_page)}
+
+
+def open_org_export(generator_dir: str, current=None):
+    """Show the export window (reusing ``current`` while it is still open) and return it;
+    the caller keeps it, as with :func:`open_go_live`. Shown, never exec()'d."""
+    wiz = current
+    try:
+        reuse = wiz is not None and wiz.isVisible() and \
+            os.path.abspath(generator_dir) == wiz.generator_dir
+    except RuntimeError:                         # its C++ side was deleted
+        reuse = False
+    if not reuse:
+        wiz = OrgExportWizard(generator_dir)
+    wiz.show()
+    wiz.raise_()
+    wiz.activateWindow()
+    return wiz
 
 
 def open_go_live(generator_dir: str, domain: str = "", current=None, target=None,

@@ -96,12 +96,65 @@ def qapp():
             or QtWidgets.QApplication(["hugmesh-studio-docker-golive-tests"]))
 
 
+def _fake_token(tunnel="0f9a8b7c-1234-4abc-9def-0123456789ab"):
+    """A token SHAPED like Cloudflare's (base64 of {a, t, s}); every value is made up."""
+    import base64
+    import json
+    return base64.b64encode(json.dumps(
+        {"a": "f" * 32, "t": tunnel, "s": base64.b64encode(b"x" * 32).decode()}).encode()).decode()
+
+
+def test_check_token_reads_the_tunnel_and_never_the_secret():
+    ok, msg = dg.check_token("  " + _fake_token() + "\n")
+    assert ok and "0f9a8b7c" in msg and "xxxx" not in msg and "eHh4" not in msg
+    for bad in ("", "two words", "not-base64-at-all!!", "eyJhIjoiYiJ9"):
+        ok, msg = dg.check_token(bad)
+        assert not ok and msg
+
+
+def test_the_kind_lane_gets_its_own_variables_and_shares_the_one_token(tmp_path):
+    argv, env = dg.up_command(tmp_path, ["shop.example"], access_confirmed=True,
+                              https_port=8488, lane="kind")
+    assert argv == ["bash", "scripts/kind-tunnel.sh", "up"] and env["TUNNEL_LANE"] == "kind"
+    assert env["KIND_TUNNEL_DOMAINS"] == "shop.example"
+    assert env["KIND_TUNNEL_ACCESS_CONFIRMED"] == "1"
+    assert env["KIND_TUNNEL_TOKEN_FILE"] == str(dg.token_path(tmp_path))
+    assert "STACK_TUNNEL_DOMAINS" not in env and "PUBLIC_HTTPS_PORT" not in env
+    assert dg.down_command(tmp_path, lane="kind")[1]["TUNNEL_LANE"] == "kind"
+    seen = []
+    dg.read_state(_gen(tmp_path), runner=_runner(0, "", seen), lane="kind")
+    assert seen[0][1]["env"]["TUNNEL_LANE"] == "kind"
+    with pytest.raises(ValueError):
+        dg.up_command(tmp_path, ["a.b"], access_confirmed=True, lane="qemu")
+
+
+def test_test_token_says_ok_or_why_and_a_bad_token_is_never_saved(qapp, tmp_path):
+    from hugmesh_studio.gui.pages._docker_golive_dialog import DockerGoLiveDialog
+    dlg = DockerGoLiveDialog(tmp_path, ["shop.example"], is_prod=True, lane="kind")
+    assert "8443" in dlg.findChildren(type(dlg.token_note))[0].text()
+    dlg.token.setText("not a token")
+    dlg.test_btn.click()
+    assert not dlg.token_result.isHidden() and "not a tunnel token" in dlg.token_result.text()
+    dlg.token.setText("eyJhIjoiYiJ9")
+    dlg.statement.setChecked(True)
+    dlg.go_btn.click()
+    assert dlg.result() != dlg.DialogCode.Accepted and not dg.has_token(tmp_path)
+    dlg.token.setText(_fake_token())
+    assert dlg.token_result.isHidden(), "a changed token hides the old answer"
+    dlg.test_btn.click()
+    assert "Token OK" in dlg.token_result.text()
+    _shot(dlg, "docker-golive-dialog-tested")
+    dlg.go_btn.click()
+    assert dlg.result() == dlg.DialogCode.Accepted and dg.has_token(tmp_path)
+
+
 def test_the_dialog_needs_a_name_a_token_and_the_statement(qapp, tmp_path):
     from hugmesh_studio.gui.pages._docker_golive_dialog import DockerGoLiveDialog
     dlg = DockerGoLiveDialog(tmp_path, ["shop.example", "www.shop.example"], is_prod=True)
     assert list(dlg.domain_boxes) == ["shop.example", "www.shop.example"]
     assert not dlg.go_btn.isEnabled()
-    dlg.token.setText("eyJ-token")
+    tok = _fake_token()
+    dlg.token.setText(tok)
     assert not dlg.go_btn.isEnabled(), "the statement is the operator's to tick"
     dlg.statement.setChecked(True)
     assert dlg.go_btn.isEnabled()
@@ -112,7 +165,7 @@ def test_the_dialog_needs_a_name_a_token_and_the_statement(qapp, tmp_path):
     dlg.go_btn.click()
     assert dlg.result() == dlg.DialogCode.Accepted
     assert dlg.chosen_domains() == ("www.shop.example",)
-    assert dg.token_path(tmp_path).read_text() == "eyJ-token\n" and dlg.token.text() == ""
+    assert dg.token_path(tmp_path).read_text() == tok + "\n" and dlg.token.text() == ""
     # a second visit knows a token is saved and does not ask for it again
     again = DockerGoLiveDialog(tmp_path, ["shop.example"], is_prod=True)
     again.statement.setChecked(True)
@@ -200,8 +253,9 @@ def test_go_live_runs_the_stack_tunnel_and_shows_a_refusal_in_its_own_words(
         DialogCode = localmesh_mod.QtWidgets.QDialog.DialogCode
         statement = types.SimpleNamespace(isChecked=lambda: True)
 
-        def __init__(self, gen, domains, *, is_prod, parent=None):
+        def __init__(self, gen, domains, *, is_prod, parent=None, **kw):
             _Dlg.offered = domains
+            _Dlg.kw = kw
 
         def exec(self):
             return self.DialogCode.Accepted
@@ -233,3 +287,71 @@ def test_go_live_runs_the_stack_tunnel_and_shows_a_refusal_in_its_own_words(
     assert env["STACK_TUNNEL_ACCESS_CONFIRMED"] == "1" and env["PUBLIC_HTTPS_PORT"] == "8488"
     text = lm_page._public_label.text()
     assert "not changed" in text and "make stack-seed" in text
+
+
+def test_go_live_publishes_the_kind_lane_when_only_it_runs(lm_page, monkeypatch):
+    """On the DevOps lane the Docker mesh is down: Go live used to stay grey there."""
+    from hugmesh_studio.gui.pages import localmesh as localmesh_mod
+    seen_lanes = []
+    monkeypatch.setattr(dg, "read_state", lambda *a, **k: (
+        seen_lanes.append(k.get("lane")) or dg.LiveState(False, "No tunnel.")))
+    lm_page._running = False
+    lm_page._on_mesh_state(False, "not started")
+    lm_page.settle()
+    assert not lm_page.go_live_btn.isEnabled()
+    # the monitor's kind answer, pinned (a real monitor probe may land during settle)
+    monkeypatch.setattr(lm_page, "_kind_lane_running", lambda: True)
+    assert lm_page._tunnel_lane() == "kind"
+    lm_page._probe_public()
+    lm_page.settle()
+    assert lm_page.go_live_btn.isEnabled() and seen_lanes[-1] == "kind"
+
+    class _Dlg:
+        DialogCode = localmesh_mod.QtWidgets.QDialog.DialogCode
+        statement = types.SimpleNamespace(isChecked=lambda: True)
+
+        def __init__(self, gen, domains, *, is_prod, parent=None, **kw):
+            _Dlg.kw = kw
+
+        def exec(self):
+            return self.DialogCode.Accepted
+
+        def chosen_domains(self):
+            return ("shop.example",)
+    monkeypatch.setattr(localmesh_mod, "DockerGoLiveDialog", _Dlg)
+    ran = []
+
+    class _Worker(localmesh_mod.QtCore.QObject):
+        done = localmesh_mod.Signal(int, str)
+
+        def __init__(self, gen, argv, env, parent=None):
+            super().__init__(parent)
+            ran.append((argv, env))
+
+        def start(self):
+            self.done.emit(0, "")
+
+        def wait(self, *_a):
+            return True
+    monkeypatch.setattr(localmesh_mod, "TunnelWorker", _Worker)
+    lm_page.go_live_btn.click()
+    assert _Dlg.kw.get("lane") == "kind"
+    argv, env = ran[0]
+    assert env["TUNNEL_LANE"] == "kind" and env["KIND_TUNNEL_DOMAINS"] == "shop.example"
+
+
+def test_the_github_export_has_its_own_button_beside_go_live(lm_page, monkeypatch):
+    """Operator 2026-12-20: the GitHub config is separate from going live."""
+    from hugmesh_studio.gui.pages import golive as golive_mod
+    opened = []
+    monkeypatch.setattr(golive_mod, "open_org_export",
+                        lambda gen, current=None: opened.append(gen) or "wiz")
+    assert lm_page.org_export_btn.text() == "Export to GitHub org…"
+    lm_page.org_export_btn.click()
+    assert opened == [lm_page.generator_dir] and lm_page._org_export_wiz == "wiz"
+    # beside Go live, not inside it, and on screen at the page's width
+    assert lm_page.org_export_btn.parentWidget() is lm_page.go_live_btn.parentWidget()
+    d = os.environ.get("HUGMESH_DOCKER_GOLIVE_SHOT")
+    if d:
+        lm_page.resize(1000, 900)
+        lm_page.go_live_btn.parentWidget().grab().save(os.path.join(d, "localmesh-public-rows.png"))

@@ -190,14 +190,14 @@ def scenario_no_org(args, app, result: dict) -> None:
     wiz.resize(1040, 706)
     wiz.show()
     app.processEvents()
-    export_id = wiz._page_ids["org-export"]
-    page = wiz.page(export_id)
+    # the export is its own window now (2026-12-20), never a go-live step
+    page = gl.OrgExportWizard(args.generator_dir).export_page
     seen = _walk_golive_to_after_generate(wiz, app, "mesh.example")
     result.update({
         "pagesSeen": seen,
         "exportStepApplies": bool(page.applies()),
         "pageAfterGenerate": seen[-1],
-        "exportStepId": export_id, "verifyStepId": wiz._page_ids["verify"],
+        "exportStepId": None, "verifyStepId": wiz._page_ids["verify"],
         "savedMeshCandidates": [],
         "dialogsOpen": _dialogs(app, wiz),
     })
@@ -435,9 +435,19 @@ def scenario_export(args, app, result: dict, scratch: str, bindir: str, git_log:
     wiz.show()
     app.processEvents()
     seen = _walk_golive_to_after_generate(wiz, app, "mesh.example")
+    if seen[-1] != "verify":
+        _fail(4, "going live showed a step other than Verify after Generate: %s" % seen)
+    # the export's own window, as the Local mesh page's "Export to GitHub org…" opens it
+    golive_wiz, wiz = wiz, gl.OrgExportWizard(args.generator_dir)
+    wiz.export_remote_base = golive_wiz.export_remote_base
+    golive_wiz.close()
+    wiz.resize(1040, 706)
+    wiz.show()
+    app.processEvents()
     page = wiz.currentPage()
     if not isinstance(page, gl.GoLiveOrgExportPage):
-        _fail(4, "the export step did not appear after Generate; pages: %s" % seen)
+        _fail(4, "the export window did not open on its page")
+    seen.append("org-export")
     result.update({"pagesSeen": seen, "exportStepApplies": True,
                    "candidates": [page.source.itemText(i) for i in range(page.source.count())],
                    "sourceFolder": page.source_dir.text(), "worldSrc": world["src"]})
