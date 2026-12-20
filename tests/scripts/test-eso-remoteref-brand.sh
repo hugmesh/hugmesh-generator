@@ -415,6 +415,8 @@ GAMES_REALM_JWKS="http://casdoor-games.hugmesh-games.svc.cluster.local:8000/.wel
 # mesh issuer or an in-cluster Casdoor JWKS pin in a load-bearing served directory.
 IDP_ROWS=(
   "31-admin-bff-api.yaml|admin-bff-api|Deployment/hugmesh-admin-bff-api/hugmesh-admin-bff-api/CASDOOR_ISSUER_URI|issuer"
+  "30-akkoma.yaml|akkoma|Deployment/akkoma/akkoma/AKKOMA_OIDC_ISSUER|issuer"
+  "30-akkoma.yaml|akkoma|Deployment/akkoma/migrate/AKKOMA_OIDC_ISSUER|issuer"
   "31-admin-bff-api.yaml|admin-bff-api|Deployment/hugmesh-admin-bff-api/hugmesh-admin-bff-api/CASDOOR_JWKS_URI|jwks"
   "39b-character-forge-bff-api.yaml|character-forge-bff-api|Deployment/hugmesh-character-forge-bff-api/hugmesh-character-forge-bff-api/CASDOOR_ISSUER_URI|issuer"
   "39b-character-forge-bff-api.yaml|character-forge-bff-api|Deployment/hugmesh-character-forge-bff-api/hugmesh-character-forge-bff-api/CASDOOR_JWKS_URI|jwks"
@@ -461,7 +463,7 @@ ORIGIN_RE='origin = "([^"]*)"'
 #              else, so it is carried too and checked for agreement in (7e)
 IDP_CENSUS=(
   "admin-bff-api/deployment.yaml|moved"
-  "akkoma/akkoma.yaml|held"
+  "akkoma/akkoma.yaml|moved"
   "casdoor/app-conf-configmap.yaml|minter"
   "casdoor-games/app-conf-configmap.yaml|off-path"
   "casdoor-domain/app-conf-configmap.yaml|prose"
@@ -487,6 +489,7 @@ IDP_CENSUS=(
   "user-bff-api/deployment.yaml|moved"
   "wiki-bff-api/deployment.yaml|moved"
   "admin-bff-api/kustomization.yaml|carrier"
+  "akkoma/kustomization.yaml|carrier"
   "character-forge-bff-api/kustomization.yaml|carrier"
   "federation-api/kustomization.yaml|carrier"
   "forum-bff-api/kustomization.yaml|carrier"
@@ -748,8 +751,8 @@ fi
 echo "-- (7e) a custom-domain CASDOOR mesh: the minter and every validator agree on \`iss\`"
 # rebrand_sysroot rewrites the baked ops above to https://id.<CLUSTER_DOMAIN> on any
 # non-default domain, external IdP or not. On a casdoor mesh the tokens' `iss` is
-# Casdoor's app.conf origin, so it must move with them. akkoma is the one validator
-# left behind (its directory is held by another open PR): a named follow-up.
+# Casdoor's app.conf origin, so it must move with them. Akkoma's OIDC issuer is
+# carried too since it left the "held" list (AKKOMA_OIDC_ISSUER, apps/30-akkoma.yaml).
 origin_of() { jget "$(python3 "${IDP_RENDER}" match "$1" "$2" "${ORIGIN_RE}")" matches; }
 for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
   unset -f _sed_rep_escape rebrand_sysroot rewrite_idp_sysroot

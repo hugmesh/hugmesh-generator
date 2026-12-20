@@ -11,3 +11,30 @@ resources:
   # that exists (they do not yet: images/akkoma/README.md, "The MRF"). Uncomment the
   # line below ONLY after both. See docs/DOMAIN-LOCK.md.
   # - domainlock-sync-job.yaml
+# ── THE IDENTITY PROVIDER THIS SERVICE TRUSTS (issue #530) ──────────────────────
+# ArgoCD serves this directory from GIT, never from the device's baked tree, so
+# rewrite_idp_sysroot()'s sed over the baked manifests/ copy cannot reach it. The
+# issuer moves HERE, at render time, the way the other services' do. The idp-trust
+# ConfigMap is local-config: kustomize never emits it, it is only the value
+# surface. Its platform.hugmesh.net/idp-issuer annotation is set by a one-line
+# JSON-6902 op in apps/30-akkoma.yaml, which IS baked, so rewrite_idp_sysroot()
+# (--idp != casdoor) and rebrand_sysroot() (a custom domain) re-point that op, and
+# `replacements` copies it onto AKKOMA_OIDC_ISSUER (on the akkoma container and the
+# migrate init container), which config.exs reads. Akkoma
+# discovers the JWKS from the issuer, so there is no JWKS value. At the casdoor
+# defaults this block is a byte no-op. Pinned by
+# tests/scripts/test-eso-remoteref-brand.sh (7).
+configMapGenerator:
+  - name: idp-trust
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: akkoma }
+        fieldPaths:
+          - spec.template.spec.containers.[name=akkoma].env.[name=AKKOMA_OIDC_ISSUER].value
+          - spec.template.spec.initContainers.[name=migrate].env.[name=AKKOMA_OIDC_ISSUER].value
