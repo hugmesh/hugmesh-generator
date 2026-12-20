@@ -776,6 +776,13 @@ assert_tor_node_contract() {  # $1 = root prefix ("" on the live guest); $2 = "l
     else
         bad "role ${_role}: tor selected but no executable /usr/sbin/hugmesh-tor-ingress-admit — the cron cannot admit the onion as an Ingress host (the edge answers 404)"
     fi
+    # The cron's every-minute entry runs the signed-export sync (hugmesh-generator#629,
+    # #752): without it nothing applies admin-bff's export or reports the onions back.
+    if [ -x "${_R}/usr/sbin/hugmesh-tor-export-sync" ]; then
+        ok "role ${_role}: tor selected — an executable /usr/sbin/hugmesh-tor-export-sync is baked (the cron applies the signed export and reports the onions)"
+    else
+        bad "role ${_role}: tor selected but no executable /usr/sbin/hugmesh-tor-export-sync — the cron cannot apply admin-bff's signed export or report this node's onions"
+    fi
 
     if [ "${_live}" != live ]; then
         skip "role ${_role}: tor runtime (service state, daemon count, torrc, exported hostname) — not a live guest"

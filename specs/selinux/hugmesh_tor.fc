@@ -24,6 +24,12 @@
 /usr/sbin/hugmesh-tor-ingress-admit    --    gen_context(system_u:object_r:bin_t,s0)
 /usr/bin/hugmesh-tor-ingress-admit    --    gen_context(system_u:object_r:bin_t,s0)
 
+# The signed-export sync (hugmesh-generator#629) runs from the same cron drop-in, calls
+# admin-bff over mTLS and writes /etc/hugmesh/tor and /var/lib/hugmesh/tor-export —
+# again more than the reconcile domain grants, so it is a plain bin_t helper too (#752).
+/usr/sbin/hugmesh-tor-export-sync    --    gen_context(system_u:object_r:bin_t,s0)
+/usr/bin/hugmesh-tor-export-sync    --    gen_context(system_u:object_r:bin_t,s0)
+
 /etc/hugmesh/tor(/.*)?                   gen_context(system_u:object_r:hugmesh_tor_etc_t,s0)
 
 /var/lib/hugmesh/tor(/.*)?               gen_context(system_u:object_r:hugmesh_tor_var_lib_t,s0)
