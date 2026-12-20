@@ -1,24 +1,25 @@
 """#588 — where a Mesh desktop client (cloud mode) gets its certificate authorities.
 
 The issue offered two fixes: stop skipping the Secrets store (VaultPage) in cloud mode,
-or keep skipping it and say on the Domains step where a client inherits its CA. This
-round picked the second, and the reason is two facts in the builders, not a preference:
-
-* ``bake_vault_conf`` (build-x86-host-stage4.sh) warns and RETURNS on a client role, so
-  a Vault address offered to a client build is discarded;
-* the per-domain Base CA is recorded-only (no builder parses a CA flag), while the
-  thing that really decides a client's trust is keys-provision's bulk import of the
-  KEYS stick's ``certs/`` folder into the system trust store — mesh-wide, not per domain.
+or keep skipping it and say on the Domains step where a client inherits its CA. The
+first round (2026-09-24) picked the second, because no builder could take a CA. On
+2026-12-20 the operator picked the first ("Bake in the CA"): the x86 and rpi5 builders
+now take ``--trust-ca FILE`` (scripts/_trust-ca-lib.sh) and bake each file into the
+image's trust store, and a cloud build emits it for every certificate on the Secrets
+store step's list. The step's Vault address half stays hidden in cloud, because
+``bake_vault_conf`` still discards an address on a client role.
 
 So this file pins, in order:
 
-1. those three facts against the SCRIPTS (so ``CLIENT_CA_INHERITANCE_NOTE`` goes red the
-   day one of them stops being true, instead of quietly becoming a lie);
-2. that cloud mode keeps skipping the step and keeps the column hidden, and the Domains
-   step SAYS where the trust comes from — on both faces, the same string;
-3. that the hidden column no longer erases a loaded config's ``domain_ca`` record (a
-   cloud walk used to rebuild it from pickers the skipped step never filled), pruned to
-   the domains still in the table so the stranded-entry rule holds.
+1. the facts the Domains-step note rests on, against the SCRIPTS (so
+   ``CLIENT_CA_INHERITANCE_NOTE`` goes red the day one of them stops being true);
+2. that a cloud build emits --trust-ca from exactly the builders that parse it, and
+   that the platforms both faces name as baking are those builders;
+3. that cloud mode visits the step, shows only its certificate list, keeps the Domains
+   column hidden, and the Domains step SAYS where the trust comes from — on both
+   faces, the same string;
+4. that the hidden column does not erase a loaded config's ``domain_ca`` record, pruned
+   to the domains still in the table so the stranded-entry rule holds.
 """
 import os
 import re
@@ -28,7 +29,8 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from hugmesh_studio.core.config import (                               # noqa: E402
-    CLIENT_CA_INHERITANCE_NOTE, MODE_SKIPPED_PAGES, Domain, ImageConfig)
+    BUILDER_SCRIPTS, CLIENT_CA_INHERITANCE_NOTE, MODE_SKIPPED_PAGES, TRUST_CA_PLATFORMS,
+    Domain, ImageConfig)
 from hugmesh_studio.tui import journey                                  # noqa: E402
 
 STUDIO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,18 +53,18 @@ def _function_body(src, name):
 
 # ── 1. the facts the note rests on, measured against the scripts ─────────────────────
 def test_the_builder_discards_a_vault_address_on_a_client_role():
-    """Un-skipping VaultPage for cloud would offer this knob; the builder throws it
-    away. Pinned by ORDER inside bake_vault_conf: the client arm returns before the
-    vault.conf write."""
+    """Why VaultPage hides its Vault address group in cloud: the builder throws the
+    address away. Pinned by ORDER inside bake_vault_conf: the client arm returns before
+    the vault.conf write."""
     body = _function_body(_read(BUILDER_X86), "bake_vault_conf")
     client = body.find("if ${ROLE_CLIENT}; then")
     ret = body.find("return 0", client)
     write = body.find('> "${SYSROOT}/etc/hugmesh/vault.conf"')
     assert -1 < client < ret < write, (
         "bake_vault_conf no longer returns on a client role before writing vault.conf "
-        "— a client build may now honour --vault-addr, so #588's decision to keep the "
-        "Secrets store skipped in cloud (config.CLIENT_CA_INHERITANCE_NOTE) must be "
-        "re-made")
+        "— a client build may now honour --vault-addr, so the cloud Secrets store "
+        "step's hidden address group (VaultPage._apply_mode, and the last sentence "
+        "of config.CLIENT_CA_INHERITANCE_NOTE) must be re-made")
     assert "ignoring" in body[client:ret]
 
 
@@ -76,23 +78,44 @@ def test_keys_provision_imports_every_stick_certificate_into_the_trust_store():
             "cloud Domains step describes (CLIENT_CA_INHERITANCE_NOTE) has changed")
 
 
-def test_no_builder_parses_a_ca_flag():
-    """The per-domain Base CA stays recorded-only: nothing a builder reads carries it,
-    so a client-facing picker would be a dead knob."""
-    args = ImageConfig(mode="cloud", role="laptop", cluster_domain="mesh.example",
-                       domains=[Domain(name="mesh.example")],
-                       base_ca_certs=["/ca/root.pem"],
-                       domain_ca={"mesh.example": "/ca/root.pem"}).to_cli_args()
-    ca_flags = [a for a in args if a.startswith("--")
-                and re.search(r"(^|-)(ca|cert|certs)(-|$)", a[2:].lower())]
-    assert not ca_flags, args
-    assert "/ca/root.pem" not in args
+def _trust_ca(args):
+    return [args[k + 1] for k in range(len(args) - 1) if args[k] == "--trust-ca"]
+
+
+def test_a_cloud_build_bakes_every_listed_certificate_and_a_mesh_build_none():
+    certs = ["/ca/root.pem", "/ca/second.crt"]
+    for role, platform in (("laptop", "x86"), ("desktop", "x86"),
+                           ("rpi5-desktop", "rpi5")):
+        args = ImageConfig(mode="cloud", role=role, platform=platform,
+                           cluster_domain="mesh.example",
+                           domains=[Domain(name="mesh.example")],
+                           base_ca_certs=certs,
+                           domain_ca={"mesh.example": "/ca/root.pem"}).to_cli_args()
+        assert _trust_ca(args) == certs, (role, platform, args)
+    # mesh: the same list is the recorded per-domain palette — no node bakes it
+    mesh = ImageConfig(mode="mesh", role="omnibus", platform="x86", tailscale=True,
+                       base_ca_certs=certs).to_cli_args()
+    assert "--trust-ca" not in mesh
+    # a board whose builder takes no such flag emits none (it would be "Unknown option")
+    opi = ImageConfig(mode="cloud", role="orangepi5", platform="orangepi5",
+                      base_ca_certs=certs).to_cli_args()
+    assert "--trust-ca" not in opi
+    # the empty default keeps the argv byte-identical
+    assert ImageConfig(mode="cloud", role="laptop").to_cli_args() == ImageConfig(
+        mode="cloud", role="laptop", base_ca_certs=[]).to_cli_args()
+
+
+def test_the_platforms_named_as_baking_are_the_builders_that_parse_the_flag():
+    parses = {plat for plat, script in BUILDER_SCRIPTS.items()
+              if re.search(r"^\s*--trust-ca\)", _read(os.path.join(GENERATOR_DIR, script)),
+                           re.M)}
+    assert parses == set(TRUST_CA_PLATFORMS)
 
 
 def test_the_note_names_the_mechanism_it_describes():
     for needle in ("KEYS", "certs/", "*.crt", "*.pem", "trust store",
-                   "--vault-addr", "Secrets store step is skipped",
-                   "trusts exactly the certificate authorities"):
+                   "--vault-addr", "Base CA certificates list", "baked",
+                   "x86 and Raspberry Pi"):
         assert needle in CLIENT_CA_INHERITANCE_NOTE, needle
 
 
@@ -131,10 +154,25 @@ def test_the_note_is_right_that_gen_provision_keys_tells_the_operator_to_copy_th
     assert "writes there when it is given the CA certificate" in CLIENT_CA_INHERITANCE_NOTE
 
 
-# ── 2. the decision, on both faces ───────────────────────────────────────────────────
-def test_cloud_mode_keeps_skipping_the_secrets_store_step():
-    assert "vault" in MODE_SKIPPED_PAGES["cloud"]
+# ── 3. the decision, on both faces ───────────────────────────────────────────────────
+def test_cloud_mode_visits_the_secrets_store_step():
+    assert "vault" not in MODE_SKIPPED_PAGES["cloud"]
     assert "vault" not in MODE_SKIPPED_PAGES["mesh"]
+    assert "vault" in MODE_SKIPPED_PAGES["standalone"]
+
+
+def test_the_tui_secrets_store_step_in_cloud_is_the_certificate_list_only():
+    j = journey.Journey(".")
+    j.cfg.mode = "cloud"
+    j.cfg.role, j.cfg.platform = "laptop", "x86"
+    j.goto("vault")
+    text = "\n".join(j.lines())
+    assert "BAKED INTO THE IMAGE" in text and "--trust-ca" in text
+    assert "a URL|-" not in text                       # no address command offered
+    j.feed("a https://vault.example:8200")
+    assert j.cfg.vault_addr == "" and "takes no Vault address" in j.status
+    j.cfg.platform, j.cfg.role = "orangepi5", "orangepi5"
+    assert "cannot bake a CA certificate" in "\n".join(j.lines())
 
 
 def _tui_domains(mode):
@@ -208,8 +246,11 @@ def test_the_cloud_domains_step_shows_the_note_and_keeps_the_column_hidden(wiz):
     assert dom.client_ca_note.text() == CLIENT_CA_INHERITANCE_NOTE
     walked = _walk_to_build(wiz)
     assert isinstance(walked[-1], wizard_mod.BuildPage), (
-        f"the walk stalled at {type(walked[-1]).__name__} — the skip below is vacuous")
-    assert not any(isinstance(p, wizard_mod.VaultPage) for p in walked)
+        f"the walk stalled at {type(walked[-1]).__name__} — the visit below is vacuous")
+    vault = [p for p in walked if isinstance(p, wizard_mod.VaultPage)]
+    assert vault, "a cloud walk no longer visits the Secrets store step"
+    assert vault[0].box.isHidden() and vault[0].limits.isHidden()
+    assert not vault[0].ca_box.isHidden()
 
 
 @needs_qt

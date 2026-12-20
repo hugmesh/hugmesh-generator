@@ -53,6 +53,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_trust-ca-lib.sh
+source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-golive-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
@@ -999,6 +1001,14 @@ OPTIONS
         --vault-addr and reads no such key. Empty (DEFAULT) writes no line.
         (env/brand.conf: VAULT_EXTERNAL_ADDR)
 
+    --trust-ca FILE
+        (repeatable) A PEM file of one or more CA certificates this image must
+        trust. Copied to /usr/local/share/ca-certificates/hugmesh-trust-NN-
+        <name>.crt and added to /etc/ssl/certs/ca-certificates.crt, so the image
+        trusts it from first boot with or without a KEYS stick. Any role; the
+        Studio emits it for desktop client builds (#588). A file holding a
+        private key is refused.
+
 
   Phases
     --skip-kernel
@@ -1322,6 +1332,7 @@ while [[ $# -gt 0 ]]; do
         # fail-closed below (_validate_vault), baked by bake_vault_conf on node roles.
         --vault-addr)         VAULT_ADDR="$2";        shift 2 ;;
         --vault-external-addr) VAULT_EXTERNAL_ADDR="$2"; shift 2 ;;
+        --trust-ca)           trust_ca_add "${2:-}"; shift 2 ;;   # repeatable PEM file (#588)
         --skip-mesh)          SKIP_MESH=true; MESH_FORCED=off; shift   ;;
         --skip-tailscale)     SKIP_TAILSCALE=true;     shift   ;;
         --with-tailscale)     SKIP_MESH=false; SKIP_TAILSCALE=false; MESH_FORCED=on; shift ;;
@@ -1763,6 +1774,7 @@ _require_match "--cluster-domain" "${CLUSTER_DOMAIN}" "${_RE_DNS}"
 # the cross-check against --cluster-domain.
 domain_idp_check "${CLUSTER_DOMAIN}" ""
 domain_golive_check "${ROLE}" "${ROLE_CLIENT}"   # #1201: node images only
+trust_ca_check   # --trust-ca (#588): every file is a CA certificate PEM, no private key
 _require_match "--games-domain"  "${GAMES_DOMAIN}"   "${_RE_DNS}"
 _require_match "--hostname"      "${HOSTNAME}"       "${_RE_DNS}"
 _require_match "--user"          "${DEFAULT_USER}"   "${_RE_USER}"
@@ -3130,6 +3142,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
+    trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME}"
     _plan K8S                "$(${ROLE_CLIENT} && echo none || node_role_k8s_topology "${ROLE}")"
     # Additive keys, printed only when --ram-gb was given (every pre-existing plan
@@ -4322,6 +4335,8 @@ fi
 domain_idp_bake "${SYSROOT}/etc/hugmesh"
 # Go live when ready (#1201): /etc/hugmesh/domain-go-live; absent without --domain-go-live.
 domain_golive_bake "${SYSROOT}/etc/hugmesh"
+# Extra trust anchors (#588): /usr/local/share/ca-certificates + the current bundle.
+trust_ca_bake "${SYSROOT}"
 # Runtime ENV marker (test|prod). Read by bootstrap/provision; also documents
 # the image's posture. test => LAN wildcard DNS authoritative; prod => public.
 echo "${ENV}"            > "${SYSROOT}/etc/hugmesh/env"

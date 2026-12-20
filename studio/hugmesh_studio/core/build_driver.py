@@ -183,6 +183,23 @@ def _emitted_path_fields(cfg: ImageConfig) -> set[str] | None:
     return out
 
 
+def _emitted_trust_ca(cfg: ImageConfig) -> list[str]:
+    """The base CA certificate paths this config's argv really carries as
+    ``--trust-ca PATH`` (#588: a cloud build on x86 / rpi5), in order; [] when none,
+    or when the argv cannot be built (preflight reports that separately).
+
+    A LIST field, so it is not in DOCKER_ASSET_FIELDS (one scalar path per field):
+    preflight checks each path, and _remap_assets_for_docker mounts each one."""
+    import copy
+    try:
+        probe = copy.copy(cfg)
+        probe.extra_flags = ""
+        argv = probe.to_cli_args()
+    except Exception:  # noqa: BLE001 — "cannot tell" is the answer, not a crash
+        return []
+    return [argv[k + 1] for k in range(len(argv) - 1) if argv[k] == "--trust-ca"]
+
+
 def _path_emitted(field: str, cfg: ImageConfig, emitted: set[str] | None) -> bool:
     """Does the builder receive ``field`` for this cfg? keyzip is host-side, so always.
     When the argv could not be built, fall back to the platform table plus the one rule
@@ -1128,7 +1145,7 @@ class BuildDriver:
         return ["--mount", ",".join(("type=bind", csv_field(f"source={src}"),
                                      csv_field(f"target={dst}"), "readonly"))]
 
-    def _docker_path(self, value: str, index: int) -> tuple[list[str], str | None]:
+    def _docker_path(self, value: str, index: int | str) -> tuple[list[str], str | None]:
         """One host path value -> (extra docker args, its in-container value), or
         ``([], None)`` when it must be left exactly as it is.
 
@@ -1188,6 +1205,19 @@ class BuildDriver:
                 continue
             mounts += extra
             setattr(dcfg, field, cval)
+        # --trust-ca (#588): one mount per listed certificate the argv carries, under its
+        # own /assets/trust-ca-<n>/ dir. domain_ca names the same paths, so it is
+        # rewritten with them — validate_identity refuses a choice the list lacks.
+        moved: dict[str, str] = {}
+        for n, p in enumerate(_emitted_trust_ca(cfg)):
+            extra, cval = self._docker_path(p, f"trust-ca-{n}")
+            if cval is None:
+                continue
+            mounts += extra
+            moved[p] = cval
+        if moved:
+            dcfg.base_ca_certs = [moved.get(p, p) for p in dcfg.base_ca_certs]
+            dcfg.domain_ca = {d: moved.get(p, p) for d, p in (dcfg.domain_ca or {}).items()}
         return mounts, dcfg
 
     def command_string(self, cfg: ImageConfig, backend: str | None = None) -> str:
@@ -1597,6 +1627,13 @@ class BuildDriver:
                     continue
             if not os.path.exists(self._host_path(path)):
                 problems.append(f"{_path_label(field)} path does not exist: {path}")
+        # A cloud build bakes every listed base CA certificate (--trust-ca, #588); the
+        # builder refuses a missing one at second 0, and this says so before dispatch.
+        for path in _emitted_trust_ca(cfg):
+            if not os.path.exists(self._host_path(path)):
+                problems.append(
+                    f"base CA certificate does not exist: {path} (the Secrets store "
+                    "step lists it; restore the file or remove it from the list)")
         # Out-of-scope values the BUILDER ITSELF hard-errors on (today: rpi5 + --standalone
         # + a node role). Catching them here turns a post-dispatch dead-end into a second-0
         # message; the accepted-but-wrong shapes warn instead (see _config_warnings).

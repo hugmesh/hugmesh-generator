@@ -209,14 +209,14 @@ MODE_SKIPPED_PAGES = {
     # "domain_services" (#495) is NOT skipped in cloud: a cloud client image IS built
     # around its --domains tie, its Domains table is unconditional, and the domain it
     # carries is exactly the one whose services the operator must answer for.
-    # "vault" STAYS skipped in cloud (#588, decided 2026-09-24): the builder ignores
-    # --vault-addr on a client role and the per-domain CA is recorded-only, so the
-    # step would offer knobs a client build discards. The Domains step says where a
-    # client's trust really comes from instead (CLIENT_CA_INHERITANCE_NOTE).
-    # "domain_ca_keys" is skipped in cloud too: a client image gets no KEYS folder
-    # from the Studio and takes trust from its stick's certs/ (CLIENT_CA_INHERITANCE_NOTE).
+    # "vault" is NOT skipped in cloud (#588, decided 2026-12-20, reversing 2026-09-24):
+    # the step's Base CA certificates list is what a client build bakes into its trust
+    # store (--trust-ca, _trust_ca_args — x86 and rpi5). Its Vault address half is a
+    # cluster-node fact the client builder ignores, so VaultPage hides it in cloud.
+    # "domain_ca_keys" stays skipped in cloud: a client image gets no KEYS folder from
+    # the Studio; its stick's certs/ are imported at first boot (CLIENT_CA_INHERITANCE_NOTE).
     "cloud": ("idp", "worklist", "domains_choice", "users_choice",
-              "vault", "domain_ca_keys"),                     # single image, admin plane via key-zip
+              "domain_ca_keys"),                              # single image, admin plane via key-zip
     # mesh USED to skip "branding" outright; it no longer can: the page now also hosts
     # the WEB login theme (login_* — NON_ARGV_FIELDS), which themes the login-ui the
     # MESH serves to browsers. The DESKTOP-theme half shows in mesh too whenever the
@@ -1151,14 +1151,16 @@ def vault_field_error(addr: str, external_addr: str = "") -> str:
     return ""
 
 
-# ── base CA certificates (issue #335) ────────────────────────────────────────────
+# ── base CA certificates (issues #335, #588) ─────────────────────────────────────
 # The operator's own certificate authorities, added as PEM FILES on the Vault step
-# and offered per domain on the Domains step (``ImageConfig.domain_ca``). These are
-# RECORDED ONLY: no builder script parses a CA flag, nothing copies a PEM into an
-# image, a trust store or a KEYS stick, and no manifest emitter carries the per-domain
-# choice yet. Both faces say exactly that (the "recorded, not yet consumed" label the
-# KV mount / base path already wear) rather than implying a wiring that does not
-# exist — a GUI knob that silently does nothing is this repo's named failure mode.
+# and offered per domain on the Domains step (``ImageConfig.domain_ca``). A CLOUD
+# build on x86 or rpi5 bakes every listed file into the client image's trust store
+# (--trust-ca, ImageConfig._trust_ca_args, #588). In MESH they are RECORDED ONLY: no
+# node build reads them, nothing copies a PEM onto a node or a KEYS stick, and no
+# manifest emitter carries the per-domain choice yet. Both faces say which of the two
+# applies (the "recorded, not yet consumed" label the KV mount / base path wear in
+# mesh) rather than implying a wiring that does not exist — a GUI knob that silently
+# does nothing is this repo's named failure mode.
 #
 # What IS real here is the CHECK: a file added to the list is parsed as a PEM
 # certificate before it can be added, so the list cannot fill with files that are not
@@ -1168,47 +1170,43 @@ def vault_field_error(addr: str, external_addr: str = "") -> str:
 # (it is NOT a studio requirement — the urwid/TUI precedent: degrade, never hard-fail).
 CA_CERT_MAX_BYTES = 1 << 20             # 1 MiB: a CA bundle is kilobytes; refuse a blob
 
-#: WHERE A MESH DESKTOP CLIENT GETS ITS CERTIFICATE AUTHORITIES (#588). Cloud mode
-#: keeps skipping the Secrets store step and keeps the Domains table's Base CA column
-#: hidden, and says THIS on its Domains step instead (both faces render this one
-#: string, parity-pinned), because the two alternatives were dead knobs measured on
-#: the builders, not guessed:
+#: The builders that parse --trust-ca (scripts/_trust-ca-lib.sh): the only two whose
+#: arg builders call ImageConfig._trust_ca_args. Both faces read it to say whether a
+#: cloud build bakes its CA list or only records it.
+TRUST_CA_PLATFORMS = ("x86", "rpi5")
+
+#: WHERE A MESH DESKTOP CLIENT GETS ITS CERTIFICATE AUTHORITIES (#588). Shown on the
+#: cloud Domains step (both faces render this one string, parity-pinned). Two sources,
+#: both measured on the scripts by studio/tests/test_client_ca_inheritance.py:
 #:
-#: * ``bake_vault_conf`` (build-x86-host-stage4.sh) warns and RETURNS on a client role
-#:   — "--vault-addr given for a client role ... ignoring" — so a Vault address offered
-#:   to a client build is discarded by the builder;
-#: * the per-domain Base CA is recorded-only everywhere (no builder parses a CA flag).
+#: * the build: the Secrets store step's Base CA certificates list rides --trust-ca
+#:   (ImageConfig._trust_ca_args) and the x86 / rpi5 builders bake each file into
+#:   /usr/local/share/ca-certificates and the image's CA bundle (scripts/
+#:   _trust-ca-lib.sh). Decided 2026-12-20 on #588, which reversed the 2026-09-24
+#:   choice to keep that step skipped in cloud. The other boards' builders take no
+#:   such flag, and the note says so;
+#: * first boot: keys-provision's certificate import (specs/etc/keys-provision/
+#:   provision.sh provision_certs: every KEYS/certs/*.crt and *.pem copied to
+#:   /usr/local/share/ca-certificates, then update-ca-certificates), called from
+#:   main() for every manifest (test_keys_provision_certs.py executes it).
+#:   gen-provision-keys.sh does not mint the CA for a client: given the CA certificate
+#:   (--ca-cert) it writes certs/cluster-ca.crt, and otherwise it tells the operator to
+#:   copy it from the pki node.
 #:
-#: What really decides a client's trust is keys-provision's certificate import
-#: (specs/etc/keys-provision/provision.sh: every KEYS/certs/*.crt and *.pem copied to
-#: /usr/local/share/ca-certificates, then update-ca-certificates) — mesh-wide, from
-#: the stick, never per domain. THE ENGINE'S SIDE OF THIS SENTENCE IS ISSUE #588: as
-#: merged in #645 the import was the tail of provision_files(), below that function's
-#: `jqe '.files' || return 0`, so a client stick (KEYS profile `host`, whose manifest
-#: has no `files` key) imported nothing and the note promised an import that did not
-#: run. The engine fix — the import as its own step, provision_certs, called from
-#: main() for every manifest, with executing pins (studio/tests/
-#: test_keys_provision_certs.py) and the container and client-image proofs — lands in
-#: the same change as this wording: the note is true of the engine only WITH that
-#: change, so the two must not be separated. gen-provision-keys.sh does not mint the CA
-#: for a client: given the CA certificate (--ca-cert, which the Domain CA keys step
-#: passes for every mesh node stick) it writes certs/cluster-ca.crt, and otherwise it
-#: tells the operator to copy it from the pki node, which is why the note says "the
-#: certificates you put there".
-#: studio/tests/test_client_ca_inheritance.py pins the text facts against the
-#: scripts, so this sentence goes red the day one of them changes.
+#: The Vault address half of the step stays hidden in cloud: bake_vault_conf warns and
+#: returns on a client role, so the client builder discards it.
 CLIENT_CA_INHERITANCE_NOTE = (
-    "Certificate authorities on a Mesh desktop client: the image carries none of its "
-    "own, so there is no per-domain CA to pick here and the Secrets store step is "
-    "skipped. At first boot keys-provision imports every certificate you put in the "
-    "KEYS stick's certs/ folder (*.crt and *.pem — the mesh's cluster-ca.crt, which "
-    "gen-provision-keys.sh writes there when it is given the CA certificate (the "
-    "mesh's Domain CA keys step gives it to every node stick) and otherwise "
-    "gen-provision-keys.sh tells you to copy there from the pki node, and any other "
-    "CA) into the system trust store, so this client trusts exactly the certificate "
-    "authorities on the stick you provision it with, for every domain it is tied to. "
-    "(A Vault address would be ignored too: the builder drops --vault-addr on a "
-    "client role — Vault/ESO seeding is a cluster-node first-boot step.)")
+    "Certificate authorities on a Mesh desktop client come from two places. At build "
+    "time, every certificate on the Secrets store step's Base CA certificates list is "
+    "baked into the image's system trust store (x86 and Raspberry Pi builds; the other "
+    "boards' builders cannot bake one yet). At first boot keys-provision also imports "
+    "every certificate you put in the KEYS stick's certs/ folder (*.crt and *.pem — the "
+    "mesh's cluster-ca.crt, which gen-provision-keys.sh writes there when it is given "
+    "the CA certificate and otherwise gen-provision-keys.sh tells you to copy there "
+    "from the pki node, and any other CA) into the same trust store. The trust store "
+    "is the whole device's, so there is no per-domain CA to pick here. (The Secrets "
+    "store step shows no Vault address for a client: the builder drops --vault-addr on "
+    "a client role — Vault/ESO seeding is a cluster-node first-boot step.)")
 _PEM_CERT_RE = re.compile(
     r"-----BEGIN CERTIFICATE-----\s*(?P<body>[A-Za-z0-9+/=\s]+?)\s*"
     r"-----END CERTIFICATE-----")
@@ -1513,8 +1511,13 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # mesh secrets store (#224) — the two node builders bake /etc/hugmesh/vault.conf;
     # the empty address emits nothing (byte-identity), so the probe supplies one.
     # vault_external_addr (#335) rides the same two builders and the same rule.
-    # base_ca_certs / domain_ca are ABSENT on purpose: they emit no flag anywhere, so
-    # a capability-table entry would claim a builder surface that does not exist.
+    # base_ca_certs / domain_ca are ABSENT on purpose. domain_ca emits nothing. The
+    # base_ca_certs list DOES emit --trust-ca (#588), but only for a CLOUD build on x86
+    # or rpi5 (_trust_ca_args); in mesh it stays the recorded per-domain palette. An
+    # entry here would make strip_platform_unsupported erase that palette from every
+    # mesh worklist row on another board, after which domain_ca_error refuses the
+    # row's per-domain choices. tests/build-matrix/flag-coverage.sh allowlists the
+    # flag with this reason, and test_trust_ca.py pins the emission instead.
     "vault_addr": _X86_RPI5_OPI, "vault_external_addr": _X86_RPI5_OPI,
     # tor / character-studio / character-forge / services.
     "tor_onion_service": _X86, "character_studio": _X86_RPI5,
@@ -3960,13 +3963,15 @@ class ImageConfig:
     # (#285, decision 22), and the two flags that used to carry them are gone.
     vault_addr: str = ""               # --vault-addr https://… INTERNAL (VAULT_FIELDS)
     vault_external_addr: str = ""      # --vault-external-addr https://… (#335; "" = no such line in vault.conf)
-    # ── base CA certificates (#335) — RECORDED ONLY, and labelled so on both faces.
+    # ── base CA certificates (#335, #588).
     # ``base_ca_certs`` is the operator's list of PEM files (absolute paths, checked
     # by ca_cert_error before anything can add one); ``domain_ca`` maps a domain NAME
-    # to one of those paths ("" / absent = whatever the mesh already trusts). Neither
-    # reaches to_cli_args, any builder or any manifest: NO builder script parses a CA
-    # flag, so emitting one would be a knob that silently does nothing. Empty
-    # list + empty dict are the native defaults and keep argv byte-identical.
+    # to one of those paths ("" / absent = whatever the mesh already trusts).
+    # A CLOUD build on x86 or rpi5 bakes every listed file into the client image's
+    # trust store (--trust-ca, _trust_ca_args, #588). In mesh both stay RECORDED ONLY
+    # (no node build reads them, and both faces say so). domain_ca reaches no argv in
+    # any mode. Empty list + empty dict are the native defaults and keep argv
+    # byte-identical.
     base_ca_certs: list[str] = field(default_factory=list)
     domain_ca: dict[str, str] = field(default_factory=dict)
     # ── per-domain service configuration, the GATE's bookkeeping (#494/#495) ──
@@ -5249,14 +5254,31 @@ class ImageConfig:
         builders no longer parse them, so emitting either would be an "Unknown option"
         abort rather than a dead knob.
 
-        NOTHING is emitted for base_ca_certs / domain_ca: no builder parses a CA flag.
-        They are recorded in the saved config and read by the two GUI/TUI faces, and
-        the copy on both says so."""
+        NOTHING is emitted here for base_ca_certs / domain_ca: a cloud build's CA list
+        rides --trust-ca (_trust_ca_args, #588), and domain_ca reaches no argv."""
         if not self.vault_addr:
             return []
         a = ["--vault-addr", self.vault_addr]
         if self.vault_external_addr:
             a += ["--vault-external-addr", self.vault_external_addr]
+        return a
+
+    def _trust_ca_args(self) -> list[str]:
+        """--trust-ca FILE per listed base CA certificate (#588; parsed by the x86 and
+        rpi5 builders, which bake each file into the image's system trust store).
+
+        CLOUD MODE ONLY. A Mesh desktop client's Secrets store step lists the CAs it
+        must trust, and this is what makes that list reach the image. In mesh the same
+        list is the per-domain Base CA palette and stays recorded only, so a node build
+        emits nothing for it. Empty list = ZERO emission (byte-identity). Readability is
+        not checked here (to_cli_args must stay portable for --print-command); the
+        builder refuses a missing or non-PEM file at second 0, and BuildDriver.preflight
+        reports a missing one before dispatch."""
+        if self.mode != "cloud":
+            return []
+        a: list[str] = []
+        for path in self.base_ca_certs or ():
+            a += ["--trust-ca", path]
         return a
 
     def _character_studio_args(self) -> list[str]:
@@ -5497,6 +5519,8 @@ class ImageConfig:
         # mesh secrets store (#224) — same two-node-builder surface, same
         # empty-default-emits-nothing rule.
         a += self._vault_args()
+        # client trust anchors (#588) — cloud desktop builds only; empty emits nothing.
+        a += self._trust_ca_args()
         a += self._rpi5_artifact_args()
         return a
 
@@ -6046,6 +6070,10 @@ class ImageConfig:
         # mesh secrets store (#224). Empty address = ZERO emission (byte-identity);
         # a set one threads the vault trio the builder bakes into vault.conf.
         a += self._vault_args()
+
+        # client trust anchors (#588): a cloud build's listed base CA certificates,
+        # baked into the image's trust store. Empty / mesh = ZERO emission.
+        a += self._trust_ca_args()
 
         # cluster optional services (+ explicit-none / all sentinels + the subtractive
         # exclude list) and the games stack (--enable-games folds 'games' in).

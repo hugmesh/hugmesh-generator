@@ -63,11 +63,13 @@ def test_the_pair_is_the_capability_table_entry_on_the_two_node_builders():
         assert gone not in ImageConfig.__dataclass_fields__, gone
 
 
-def test_the_ca_fields_declare_no_builder_surface():
-    """base_ca_certs / domain_ca (#335) are RECORDED ONLY. A capability-table entry
-    would claim a builder flag that does not exist, and flag-coverage's REVERSE check
-    would then demand a parser arm for it — the "knob that silently does nothing"
-    failure mode caught one layer down. Absence here is the honest declaration."""
+def test_the_ca_fields_stay_out_of_the_capability_table():
+    """domain_ca reaches no builder. base_ca_certs rides --trust-ca for a CLOUD build
+    only (#588), and is kept out of the table on purpose: the table's per-platform strip
+    would erase a mesh worklist row's recorded palette on a board that cannot bake it,
+    after which domain_ca_error refuses that row. flag-coverage.sh allowlists the flag
+    with that reason; test_client_ca_inheritance.py and test_trust_ca.py pin the
+    emission."""
     assert "base_ca_certs" not in PLATFORM_FIELD_SUPPORT
     assert "domain_ca" not in PLATFORM_FIELD_SUPPORT
 
@@ -143,11 +145,12 @@ def test_the_external_address_is_omit_when_empty_on_the_argv():
         assert both.index("--vault-external-addr") == both.index("--vault-addr") + 2
 
 
-def test_the_ca_list_and_the_per_domain_choice_emit_nothing_anywhere():
-    """The honest half of #335: no builder parses a CA flag, so the Studio emits
-    none. A config carrying a full certificate list and a per-domain choice produces
-    the SAME argv as one carrying neither — and both faces' copy says so instead of
-    implying an image change."""
+def test_the_ca_list_and_the_per_domain_choice_emit_nothing_for_a_node():
+    """The honest half of #335, in a mesh flow: no node build reads either, so the
+    Studio emits nothing for them. A node config carrying a full certificate list and a
+    per-domain choice produces the SAME argv as one carrying neither — and both faces'
+    copy says so instead of implying an image change. (A cloud client build bakes the
+    list as --trust-ca, #588: test_client_ca_inheritance.py.)"""
     for platform in ("x86", "rpi5"):
         plain = _mesh(platform, vault_addr=ADDR).to_cli_args()
         loaded = _mesh(platform, vault_addr=ADDR, base_ca_certs=[CA_ROOT],

@@ -44,7 +44,7 @@ import os
 from ..core.config import (
     SECRET_FIELDS, SIGNIN_HANDLES_NOT_APPLIED, scope_violations, user_signin_handle_warnings,
     IDP_CHOICES, IDP_LABELS, MODE_DEFAULT_ROLE, MODE_SKIPPED_PAGES, PERSON_ROLE_CHOICES,
-    ROLE_CHOICES, USER_GRANT_CHOICES, USER_ROLE_CHOICES, VAULT_FIELDS,
+    ROLE_CHOICES, TRUST_CA_PLATFORMS, USER_GRANT_CHOICES, USER_ROLE_CHOICES, VAULT_FIELDS,
     WIZARD_PAGE_SLUGS,
     ImageConfig, ca_cert_error, derive_hostname, describe_ca_cert,
     enter_mesh_defaults, normalize_user_roles, vault_field_error,
@@ -469,8 +469,54 @@ class VaultScreen:
     def enter(self, j: "Journey") -> None:  # noqa: ARG002
         return None
 
+    @staticmethod
+    def _certificate_lines(cfg) -> list[str]:
+        out = ["  base CA certificates:"]
+        if cfg.base_ca_certs:
+            for i, path in enumerate(cfg.base_ca_certs, 1):
+                out.append(f"    {i}. {os.path.basename(path)} — "
+                           f"{describe_ca_cert(path)}")
+        else:
+            out.append("    (none)")
+        return out
+
+    def _cloud_lines(self, cfg) -> list[str]:
+        """A Mesh desktop client (#588): the certificate list only. It is baked into
+        the image's trust store on x86 / rpi5; a client takes no Vault address."""
+        bakes = (cfg.platform or "x86") in TRUST_CA_PLATFORMS
+        out = ["The certificate authorities this client image must trust.", ""]
+        out += self._certificate_lines(cfg)
+        out += [
+            "",
+            "commands:",
+            "  c PATH      add a CA certificate (a PEM file; it is parsed before it "
+            "is added)",
+            "  r NUMBER    remove that certificate",
+            "  Enter       keep these and continue",
+            "",
+        ]
+        if bakes:
+            out.append(
+                "BAKED INTO THE IMAGE: every file on this list goes to the builder as "
+                "--trust-ca, is copied to /usr/local/share/ca-certificates and added "
+                "to the image's CA bundle, so this client trusts it from its first "
+                "boot, with or without a KEYS stick. Certificates in the KEYS stick's "
+                "certs/ folder are still imported at first boot as well.")
+        else:
+            out.append(
+                "This board's builder cannot bake a CA certificate into its image yet "
+                "(only the x86 and Raspberry Pi builders can), so for this build the "
+                "list is recorded and nothing more. Put the certificates in the KEYS "
+                "stick's certs/ folder: keys-provision imports them at first boot.")
+        out.append(
+            "A client takes no Vault address: fetching cluster secrets is a node's "
+            "job, and the builder drops --vault-addr on a client role.")
+        return out
+
     def lines(self, j: "Journey") -> list[str]:
         cfg = j.cfg
+        if cfg.mode == "cloud":
+            return self._cloud_lines(cfg)
         out = ["Where this mesh's nodes fetch cluster secrets from at first boot.",
                "Empty address = no flag; the builder bakes nothing unless brand.conf "
                "sets VAULT_ADDR (then secrets come off the KEYS stick).",
@@ -528,10 +574,11 @@ class VaultScreen:
             "base-path commands: the mount and the literal hugmesh/<service> read "
             "prefix are both pinned by the shipped ClusterSecretStore, so those two "
             "fields and their build flags were removed (#285).",
-            "The base CA list is RECORDED ONLY: no builder parses a CA flag and no "
-            "manifest carries the per-domain choice, so nothing here copies a PEM "
-            "into an image or a trust store. It records which authority each domain "
-            "is meant to chain to.",
+            "In a mesh flow the base CA list is RECORDED ONLY: no node build reads it "
+            "and no manifest carries the per-domain choice, so nothing here copies a "
+            "PEM onto a node or into its trust store. It records which authority each "
+            "domain is meant to chain to. (A Mesh desktop client build bakes the list "
+            "into its image instead.)",
         ]
         return out
 
@@ -548,6 +595,10 @@ class VaultScreen:
         cfg = j.cfg
         if cmd in ("c", "r"):
             self._feed_certificate(j, cmd, arg)
+            return
+        if cfg.mode == "cloud" and cmd in VAULT_COMMANDS:
+            j.status = ("a desktop client takes no Vault address (the builder drops "
+                        "--vault-addr on a client role); c/r edit the CA list")
             return
         field = VAULT_COMMANDS.get(cmd)
         if field is None:

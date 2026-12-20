@@ -159,8 +159,8 @@ TITLE_ALIASES: dict[str, str] = {
     "users_choice": "Users — generated accounts, or your own",
     "users": "Superusers & domain users",
     "system": "System identity",
-    "vault": "Secrets store — mesh only",
-    "Secrets store": "Secrets store — mesh only",
+    "vault": "Secrets store — mesh, and the CA list for a Mesh desktop client",
+    "Secrets store": "Secrets store — mesh, and the CA list for a Mesh desktop client",
     "home": "Home folder, encryption & login",
     "build": "Review",                       # gui/pages/build.py's title is "Review"
     "launch": "Build",                       # gui/pages/launch.py's title is "Build"
