@@ -50,29 +50,29 @@ want="$(printf '%s\n' \
 echo "-- 2) PINS wins: a pinned coordinate is not followed --"
 PINLINES="hugmesh-parent|deadbeef|hugmesh-parent|3.0.0-beta.2|pom|net/hugmesh"$'\n'
 out="$(run)"; rc=$?
-printf '%s\n' "${out}" | grep -q '|hugmesh-parent|' && bad "pinned parent was followed: ${out}" || ok "pinned parent left to PINS"
+printf '%s\n' "${out}" | grep '|hugmesh-parent|' >/dev/null && bad "pinned parent was followed: ${out}" || ok "pinned parent left to PINS"
 unset PINLINES
 
 echo "-- 3) a cached coordinate is not followed --"
 mkdir -p "${T}/m2/net/hugmesh/hugmesh-commons/4.0.0"
 touch "${T}/m2/net/hugmesh/hugmesh-commons/4.0.0/hugmesh-commons-4.0.0."{pom,jar} "${T}/m2/net/hugmesh/hugmesh-commons/4.0.0/hugmesh-commons-4.0.0-tests.jar"
-out="$(run)"; printf '%s\n' "${out}" | grep -q '|hugmesh-commons|' && bad "cached commons was followed" || ok "cached commons skipped"
+out="$(run)"; printf '%s\n' "${out}" | grep '|hugmesh-commons|' >/dev/null && bad "cached commons was followed" || ok "cached commons skipped"
 rm -rf "${T}/m2/net"
 
 echo "-- 4) a version with no release tag is refused by name (exit 3) --"
 corpus "${T}/src" 9.9.9
 out="$(run 2>&1)"; rc=$?
-[ "${rc}" = 3 ] && printf '%s' "${out}" | grep -q 'hugmesh-parent:9.9.9' && ok "exit 3 naming 9.9.9" || bad "rc=${rc}: ${out}"
+[ "${rc}" = 3 ] && printf '%s' "${out}" | grep 'hugmesh-parent:9.9.9' >/dev/null && ok "exit 3 naming 9.9.9" || bad "rc=${rc}: ${out}"
 
 echo "-- 5) --check is offline and names the unpinned, uncached coordinate --"
 corpus "${T}/src" 3.0.0-beta.2
 out="$(run --check --git-base file:///nonexistent)"; rc=$?
-[ "${rc}" = 1 ] && printf '%s' "${out}" | grep -q 'hugmesh-parent:3.0.0-beta.2' && ok "check exit 1, names the parent" || bad "rc=${rc}: ${out}"
+[ "${rc}" = 1 ] && printf '%s' "${out}" | grep 'hugmesh-parent:3.0.0-beta.2' >/dev/null && ok "check exit 1, names the parent" || bad "rc=${rc}: ${out}"
 
 echo "-- 6) m2-bootstrap.sh's check mode (stack-m2-check) sees it, so the Docker lane re-bootstraps --"
 out="$(M2_CHECK_PINS=1 M2_CACHE="${T}/mc" STACK_SRC="${T}/src" bash "${BOOT}" 2>&1)"; rc=$?
-[ "${rc}" != 0 ] && printf '%s' "${out}" | grep -q 'hugmesh-parent:3.0.0-beta.2' && ok "check mode fails and names it" || bad "rc=${rc}: ${out}"
+[ "${rc}" != 0 ] && printf '%s' "${out}" | grep 'hugmesh-parent:3.0.0-beta.2' >/dev/null && ok "check mode fails and names it" || bad "rc=${rc}: ${out}"
 out="$(M2_FOLLOW_TAGS=0 M2_CHECK_PINS=1 M2_CACHE="${T}/mc" STACK_SRC="${T}/src" bash "${BOOT}" 2>&1)"
-printf '%s' "${out}" | grep -q 'hugmesh-parent:3.0.0-beta.2' && bad "M2_FOLLOW_TAGS=0 still followed" || ok "M2_FOLLOW_TAGS=0 turns it off"
+printf '%s' "${out}" | grep 'hugmesh-parent:3.0.0-beta.2' >/dev/null && bad "M2_FOLLOW_TAGS=0 still followed" || ok "M2_FOLLOW_TAGS=0 turns it off"
 
 [ "${fails}" -eq 0 ] && echo "PASS m2-follow-tags" || { echo "FAIL m2-follow-tags (${fails})"; exit 1; }
