@@ -1764,6 +1764,15 @@ cp "${SHARED_SPECS}/etc/headscale/policy.bootstrap.hujson"     "${SYSROOT}/etc/h
 cp "${SHARED_SPECS}/etc/headscale/policy.hujson.tmpl"          "${SYSROOT}/etc/headscale/policy.hujson.tmpl"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-policy-sync"         "${SYSROOT}/etc/hugmesh/registry/cron-policy-sync"
 
+# ── Node-agent log rotation (#752) ─────────────────────────────────────────────
+# The cron-run agents append to /var/log/hugmesh-<agent>.log, several every minute.
+# app-admin/logrotate is in this platform's packages.list; this installs its config for
+# those logs and the hourly cron that runs it (own state file, own config only).
+# tests/scripts/test-node-agent-logrotate.sh executes these lines.
+mkdir -p "${SYSROOT}/etc/logrotate.d" "${SYSROOT}/etc/cron.d" "${SYSROOT}/var/lib/hugmesh"
+cp "${SHARED_SPECS}/etc/logrotate.d/hugmesh-node-agents" "${SYSROOT}/etc/logrotate.d/hugmesh-node-agents"; chmod 0644 "${SYSROOT}/etc/logrotate.d/hugmesh-node-agents"
+cp "${SHARED_SPECS}/etc/cron.d/hugmesh-logrotate" "${SYSROOT}/etc/cron.d/hugmesh-logrotate"; chmod 0644 "${SYSROOT}/etc/cron.d/hugmesh-logrotate"
+
 # ── NODE-STORAGE reconcile (signed per-node export consumer) — enabled by keys-provision ──
 # The pull-half twin of hugmesh-device-registry-sync (boot oneshot + 60s cron
 # convergence floor). storage-verify.sh SOURCES Layer-B's registry-verify.sh (the

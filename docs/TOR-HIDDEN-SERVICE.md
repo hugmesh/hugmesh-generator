@@ -370,9 +370,11 @@ scratch files in the cache dir, including a token header file), and logs how man
 minted per-domain onion, the sync's report for that pass does not include it yet. The next
 minute's run reports it. Nothing is lost; the operator console just shows it a minute later.
 
-**Open: log size.** Neither image ships logrotate, and this agent, the reconcile and the
-ingress admission each append to a file under `/var/log` from cron (the sync about 1 MB a
-day). On a Pi SD card that adds up over months; a rotation policy is not decided yet (#752).
+**Log size.** This agent, the reconcile and the ingress admission each append to a file
+under `/var/log` from cron (the sync about 1 MB a day), like every other cron-run node
+agent. Every image ships `app-admin/logrotate`, and `/etc/cron.d/hugmesh-logrotate` runs
+it hourly on `/etc/logrotate.d/hugmesh-node-agents`, which covers every
+`/var/log/hugmesh-*.log`: rotated daily or past 5 MB, seven kept, compressed (#752).
 
 **What is proven offline.** `tests/scripts/test-tor-export-sync.sh` drives the real agent
 against a sandbox root with curl stubbed and the export signed by a throwaway Ed25519 key

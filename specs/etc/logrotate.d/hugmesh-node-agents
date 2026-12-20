@@ -1,0 +1,25 @@
+# hugmesh-node-agents — log rotation for the node agents' cron logs (#752).
+#
+# Every hugmesh agent that cron runs appends its output to its own
+# /var/log/hugmesh-<agent>.log (see specs/etc/cron.d/*). Several run every
+# minute (the Tor export sync alone writes about 1 MB a day), and nothing rotated
+# them, which on a Pi's SD card adds up over months.
+#
+# Run HOURLY by /etc/cron.d/hugmesh-logrotate with its own state file, so a log
+# is rotated as soon as it passes maxsize, and at least once a day otherwise.
+# copytruncate, not rename: a long-running writer that keeps the file open (a
+# boot oneshot's waiter, a by-hand run piped into the log) keeps writing to the
+# same path instead of into the rotated copy. The few lines written during the
+# copy can be lost; for these logs that is acceptable.
+# tests/scripts/test-node-agent-logrotate.sh pins this file and its wiring.
+/var/log/hugmesh-*.log {
+    daily
+    maxsize 5M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su root root
+}
