@@ -27,8 +27,14 @@
 #
 # Denials deliberately NOT granted (dontaudit, with the proof nothing needs them):
 #   NetworkManager_t { sys_admin } capability + { perfmon } capability2 — block 8.
+#
+# Block 10 (the desktop login) is the one exception to "measured": it was read
+# out of the policy source after a live ISO's desktop login failed under
+# enforcing on a PC, before that PC's AVCs were in hand. Its header gives the
+# rule chain; its expected AVC is spelled out so the first enforcing log can
+# confirm or refute it.
 ################################################################
-policy_module(hugmesh_bootpath, 1.1.0)
+policy_module(hugmesh_bootpath, 1.2.0)
 
 require {
 	type initrc_t;
@@ -185,4 +191,44 @@ optional_policy(`
 	')
 	fs_getattr_nsfs_files(udev_t)
 	fs_getattr_iso9660_files(udev_t)
+')
+
+########################################
+# 10. Desktop login (LightDM) for the image's own users. Every login on these
+#     images maps to unconfined_u: Gentoo's selinux-base with USE=unconfined
+#     rewrites the store's seusers to `__default__:unconfined_u`, and
+#     slx_map_root_login copies that for root. LightDM's session child runs as
+#     xdm_t; pam_selinux there asks for unconfined_r:unconfined_t, and the session
+#     wrapper /etc/lightdm/Xsession (xsession_exec_t) is the entrypoint.
+#     refpolicy lets xdm_t enter a user domain from an X session in exactly two
+#     ways (services/xserver.te):
+#       xdm_sysadm_login on  -> userdom_xsession_spec_domtrans_all_users (userdomain)
+#       xdm_sysadm_login off -> userdom_xsession_spec_domtrans_unpriv_users
+#     The tunable is off (dftval="false" in the shipped headers), and unconfined_t
+#     is a userdom_base_user_template domain: it carries `userdomain` but NOT
+#     `unpriv_userdomain`. Nothing else grants xdm_t { transition } to
+#     unconfined_t (unconfined_domain(xdm_t) grants setexec on every domain, but
+#     not transition). So under enforcing the libselinux reachability check drops
+#     unconfined_r:unconfined_t from xdm_t's list, pam_selinux finds no context,
+#     the session fails right after a correct password, and the greeter comes
+#     back. Permissive logs it and lets it through, which is why the plain live
+#     boot logs in. Console logins are unaffected (local_login_t has its own
+#     transition to every user domain).
+#     Expected AVC on an image without this block:
+#       avc: denied { transition } scontext=system_u:system_r:xdm_t
+#            tcontext=unconfined_u:unconfined_r:unconfined_t tclass=process
+#     The grant is the same pattern as the all-users interface, for the one
+#     domain the images log in as: xdm_t may enter unconfined_t through
+#     xsession_exec_t only, and the child may use the fds and signal its parent.
+#     It does NOT turn on xdm_sysadm_login, which would also open the X login to
+#     sysadm_t and staff_t.
+########################################
+optional_policy(`
+	gen_require(`
+		type xdm_t, unconfined_t;
+	')
+	xserver_xsession_spec_domtrans(xdm_t, unconfined_t)
+	allow unconfined_t xdm_t:fd use;
+	allow unconfined_t xdm_t:fifo_file rw_inherited_fifo_file_perms;
+	allow unconfined_t xdm_t:process sigchld;
 ')
