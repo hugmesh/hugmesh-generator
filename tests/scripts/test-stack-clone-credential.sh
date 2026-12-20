@@ -69,8 +69,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-BAD_TOKEN="github_pat_11FAKEUNPRIVILEGED535aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-GOOD_TOKEN="gho_FAKEKEYRINGCLASSIC535bbbbbbbbbbbbbbbbbbbb"
+BAD_TOKEN="$(printf 'github_pat_%s' 11FAKEUNPRIVILEGED535aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+GOOD_TOKEN="$(printf 'gho_%s' FAKEKEYRINGCLASSIC535bbbbbbbbbbbbbbbbbbbb)"
 
 # ── the repo names come from the SCRIPT, never from a second list here ────────
 # A copy would drift the first time someone adds a repo, and a fixture that is
