@@ -1,0 +1,9 @@
+# hugmesh-logrotate — rotates the node agents' logs (/var/log/hugmesh-*.log, #752).
+#
+# Hourly, with its own state file, against ONLY /etc/logrotate.d/hugmesh-node-agents:
+# the distro's own logrotate.conf (and every other package's logrotate.d entry) is
+# left to the distro's daily run. Hourly so a log that grows fast is cut as soon as
+# it passes the config's maxsize instead of up to a day later. Installed by every
+# builder (app-admin/logrotate is in every platform's package list). cronie reads
+# /etc/cron.d.
+17 * * * * root /usr/sbin/logrotate --state /var/lib/hugmesh/logrotate.status /etc/logrotate.d/hugmesh-node-agents >/dev/null 2>&1

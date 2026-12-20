@@ -72,6 +72,9 @@ net-wireless/wpa_supplicant
 # ── System ──────────────────────────────────────────────────────────────────
 app-admin/sudo
 sys-process/cronie
+# logrotate: rotates the node agents' cron logs (/var/log/hugmesh-*.log, #752) from
+# /etc/cron.d/hugmesh-logrotate; specs/etc/logrotate.d/hugmesh-node-agents is the config.
+app-admin/logrotate
 sys-apps/haveged
 app-editors/nano
 app-misc/screen
