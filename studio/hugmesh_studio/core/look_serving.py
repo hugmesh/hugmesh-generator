@@ -184,6 +184,38 @@ def served_brands(domains: Iterable[Any] | None, own_name: str = "") -> list[Ser
     return out
 
 
+#: The kind lane's manifests are written for this name, so it needs no door of its own there.
+KIND_BUILTIN_NAME = "hugmesh.net"
+
+
+def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
+                    mesh_look: Mapping[str, Any] | None) -> list[ServedBrand]:
+    """``brands`` plus the mesh's OWN domain, carrying the mesh's whole look, for the kind
+    lane's look door.
+
+    On the Docker lane the mesh's own name needs no door: its sign-in page takes the
+    mesh's look from HUG_THEME_CSS. The kind lane's sign-in page is the shipped one on
+    ``hugmesh.net`` and takes no theme, so a mesh set up as snapdragon.systems came up
+    looking like hugmesh (operator report 2026-12-20). Served through the door like an
+    added domain, the own name answers with the mesh's look. Nothing is added for an
+    empty or invalid name, for the kind lane's built-in ``hugmesh.net``, or for a name a
+    recorded domain already serves."""
+    out = list(brands)
+    own = (own_name or "").strip().lower()
+    if (not own or own == KIND_BUILTIN_NAME or not _DNS_NAME_RE.fullmatch(own)
+            or any(b.name == own for b in out)):
+        return out
+    taken = {b.bid for b in out} | {"default", HOSTS_DIRNAME}
+    base = default_brand_id(own)
+    bid, n = base, 2
+    while bid in taken or not _ID_RE.fullmatch(bid):
+        bid = f"{base[:50]}-{n}"
+        n += 1
+    look = dict(mesh_look) if isinstance(mesh_look, Mapping) else {}
+    out.append(ServedBrand(name=own, bid=bid, look=look, port=VIEW_PORT_BASE + len(out)))
+    return out
+
+
 def _served_pages(raw) -> tuple:
     """The pages the door may serve: only rows the one definition accepts, once each, up to the
     shell's limit (a slug is a file name here, so nothing else gets near the disk)."""

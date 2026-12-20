@@ -331,3 +331,20 @@ if [ -z "${ONLY:-}" ] || [ -n "${GENERATOR_IMAGES:-}" ]; then
 fi
 
 echo "==> All SSO-slice images loaded into kind cluster '${CLUSTER_NAME}'"
+
+# Pods that were created before their image was loaded sit in ImagePullBackOff, and the
+# kubelet's back-off can keep them there for minutes after the image arrives. Delete
+# exactly those (their controllers recreate them at once, now finding the image).
+# Best effort: a cluster this cannot read is reported, never a failure of the load.
+if command -v kubectl >/dev/null 2>&1; then
+  KCTX="kind-${CLUSTER_NAME}"
+  stuck="$(kubectl --context "${KCTX}" get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{" "}{range .status.initContainerStatuses[*]}{.state.waiting.reason}{" "}{end}{range .status.containerStatuses[*]}{.state.waiting.reason}{" "}{end}{"\n"}{end}' 2>/dev/null \
+    | awk '/ErrImagePull|ImagePullBackOff/ {print $1" "$2}')" || stuck=""
+  if [ -n "${stuck}" ]; then
+    echo "==> Restarting $(printf '%s\n' "${stuck}" | wc -l | tr -d ' ') pod(s) that were waiting for an image"
+    printf '%s\n' "${stuck}" | while read -r ns pod; do
+      kubectl --context "${KCTX}" -n "${ns}" delete pod "${pod}" --wait=false >/dev/null 2>&1 \
+        || echo "    could not restart ${ns}/${pod} (it retries on its own)"
+    done
+  fi
+fi

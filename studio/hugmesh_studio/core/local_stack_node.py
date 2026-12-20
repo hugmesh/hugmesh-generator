@@ -1447,7 +1447,16 @@ class LocalStackNode:
         return any(not self._image_present(f"{self.project}-{s}")
                    for s in PRIVATE_ARTIFACT_SERVICES)
 
-    def _write_looks(self) -> None:
+    def kind_look_brands(self):
+        """What the kind lane's look door serves: the added domains plus the mesh's OWN
+        domain (prod) with the mesh's look (look_serving.with_own_domain). None when this
+        node was told nothing about domains, like :attr:`look_brands`."""
+        if self.look_brands is None:
+            return None
+        return look_serving.with_own_domain(self.look_brands, self.domain,
+                                            self.superbrand_look)
+
+    def _write_looks(self, brands=None) -> None:
         """A DOMAIN'S OWN LOOK (core/look_serving.py): write tests/stack/.looks/ for
         THIS bring-up, best-effort like .theme.css (a failure never blocks the start;
         it is kept in ``looks_error`` and :meth:`_make` prints it at the top of the
@@ -1461,11 +1470,13 @@ class LocalStackNode:
         looks the last start wrote. And only a node that was TOLD the domains
         (``look_brands`` not None) touches the folder: "knows nothing about domains"
         (the tray's bare node) is not "configured zero domains"."""
-        if self.look_brands is None:
+        if brands is None:
+            brands = self.look_brands
+        if brands is None:
             return
         self.looks_error = ""
         try:
-            look_serving.write(self.generator_dir, self.superbrand_look, self.look_brands)
+            look_serving.write(self.generator_dir, self.superbrand_look, brands)
         except brand_look.LookError as exc:
             # write() has cleared the folder: no look from an earlier start is
             # served under this record
@@ -2014,12 +2025,39 @@ class LocalStackNode:
                        if KIND_ADDONS_ENV in addon_env else
                        "%s (lane default)" % (",".join(kind_addon_default_selection())
                                               or KIND_ADDONS_NONE)))
+        # The mesh's domains, as `start()` gives the Docker lane: without this the kind
+        # lane's look door had nothing recorded to serve (the Studio switches the sample
+        # domains off), `scripts/kind-local-domains.sh` stopped at "nothing to serve",
+        # and a mesh set up as its own domain came up as plain hugmesh.net.
+        self._write_looks(self.kind_look_brands())
+        env = dict(addon_env)
+        if self.domain and self.domain.strip().lower() != look_serving.KIND_BUILTIN_NAME:
+            # bootstrap-kind.sh's KIND_DOMAIN: the Matrix server name, the Akkoma host and
+            # user-bff's mail domain follow the mesh's domain instead of hugmesh.net.
+            env["KIND_DOMAIN"] = self.domain.strip().lower()
+            if on_line:
+                on_line(f"[devops] the mesh's domain: {env['KIND_DOMAIN']} (its look is served "
+                        f"at https://{env['KIND_DOMAIN']}:8443 once that name points at this "
+                        f"machine or a tunnel)")
         # extra_env is the wire that was missing: _make has always ACCEPTED it and
         # this call has always passed None, so nothing the Studio knew about a kind
         # bring-up could reach bootstrap-kind.sh.
-        return self._make("kind-up", timeout=DEVOPS_UP_TIMEOUT_S,
-                          extra_env=addon_env,
-                          on_line=on_line, cancel=cancel)
+        ok, msg = self._make("kind-up", timeout=DEVOPS_UP_TIMEOUT_S,
+                             extra_env=env,
+                             on_line=on_line, cancel=cancel)
+        if not ok or (cancel is not None and cancel.is_set()):
+            return ok, msg
+        # The mesh's OWN images. kind-up deploys manifests that pull
+        # registry.hugmesh.net/hugmesh/*:main, which no registry serves to a local
+        # cluster, so without this step every first-party pod sat in ImagePullBackOff
+        # (kind-doctor: 28 images never loaded) until someone typed `make kind-images`.
+        if on_line:
+            on_line("[devops] building the mesh's own images and loading them into the "
+                    "cluster (make kind-images). The first run compiles every service and "
+                    "can take well over an hour; later runs reuse the build cache …")
+        ok2, msg2 = self._make("kind-images", timeout=COLD_STACK_UP_TIMEOUT_S,
+                               on_line=on_line, cancel=cancel)
+        return ok2, f"{msg}\n{msg2}"
 
     def devops_running(self) -> bool:
         """Does this mesh's kind cluster exist RIGHT NOW? Read-only (`kind get
