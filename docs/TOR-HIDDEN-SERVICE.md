@@ -357,6 +357,23 @@ export is accepted once it **verifies**, whatever its generation. A lower genera
 accepted silently. Everything else about the agent is fail-soft like its sibling: a missing
 input, an unreachable BFF or a refused export keeps the files and exits 0.
 
+**One run at a time.** The agent takes an `flock` on `/var/lib/hugmesh/tor-export/.lock`
+before it fetches. The reconcile it runs after a write can wait up to 20 s for tor to
+publish a hostname, and each of the two calls has a 15 s limit, so a slow pass can outlast
+the minute; the next cron run then logs "another sync is still running" and touches
+nothing. `--reset-generation` waits up to 60 s for a running sync, so it never lands in the
+middle of one. Under the lock the agent also removes temp files that a run killed between
+its write and its rename left behind (next to `upstream`, `domains` and `rotations`, and its
+scratch files in the cache dir, including a token header file), and logs how many.
+
+**A slow first publish.** When tor takes longer than that 20 s wait to publish a freshly
+minted per-domain onion, the sync's report for that pass does not include it yet. The next
+minute's run reports it. Nothing is lost; the operator console just shows it a minute later.
+
+**Open: log size.** Neither image ships logrotate, and this agent, the reconcile and the
+ingress admission each append to a file under `/var/log` from cron (the sync about 1 MB a
+day). On a Pi SD card that adds up over months; a rotation policy is not decided yet (#752).
+
 **What is proven offline.** `tests/scripts/test-tor-export-sync.sh` drives the real agent
 against a sandbox root with curl stubbed and the export signed by a throwaway Ed25519 key
 whose public half is baked into the sandbox: the canonical bytes against a reference string,

@@ -674,11 +674,11 @@ grep -qx hugmesh_vpn "${S}/usr/share/hugmesh/selinux-modules.list" 2>/dev/null \
     && ok "C-role L: an entrypoint that is an absolute in-image symlink (dangling from the host) still counts as shipped" \
     || bad "C-role L: a dangling in-image symlink entrypoint was treated as absent: [$(man_mods "${S}")]"
 S="${TMP}/crole-b/sysroot"; SP="${TMP}/crole-b/specs"; mk_sysroot "${S}" stub no-container; mk_specs "${SP}"
-rm -rf "${S}/usr/sbin"; ship_entrypoints "${S}" /usr/sbin/hugmesh-vpn-mark /usr/sbin/hugmesh-tor-ingress-admit
+rm -rf "${S}/usr/sbin"; ship_entrypoints "${S}" /usr/sbin/hugmesh-vpn-mark /usr/sbin/hugmesh-tor-ingress-admit /usr/sbin/hugmesh-tor-export-sync
 run_lib "${S}" "${SP}" >/dev/null
 grep -qx hugmesh_vpn "${S}/usr/share/hugmesh/selinux-modules.list" 2>/dev/null \
     && bad "C-role B: a bin_t helper (hugmesh-vpn-mark) counted as an entrypoint and kept hugmesh_vpn" \
-    || ok "C-role B: bin_t helpers (hugmesh-vpn-mark, hugmesh-tor-ingress-admit) are not entrypoints"
+    || ok "C-role B: bin_t helpers (hugmesh-vpn-mark, hugmesh-tor-ingress-admit, hugmesh-tor-export-sync) are not entrypoints"
 
 # C3c: USRMERGE — a /usr/sbin .fc rule can never match on these images.
 # Measured in the booted guest: /usr/sbin is a symlink to bin (and /sbin to

@@ -55,7 +55,8 @@
 #     _UPSTREAM_RE and slug pattern, pinned equal by tests/scripts/test-tor-node-contract.sh)
 #     before anything is written; admin-bff already checked them, this is depth.
 #   * Every write is ATOMIC: a temp file in the SAME directory, then rename over the
-#     target. A crash between write and rename leaves the old file in place.
+#     target. A crash between write and rename leaves the old file in place, and the
+#     next run removes the stray temp file (under its lock, so no live run owns it).
 #   * The last-applied generation advances ONLY after every write succeeded, so a partly
 #     applied export is retried next cycle (idempotent: same bytes => no change).
 #   * After a write, hugmesh-tor-reconcile is run so the torrc changes in the same pass
@@ -440,10 +441,44 @@ report_step() {
     return 0
 }
 
+# One sync at a time on this node (#752). The reconcile's hostname wait (up to 10 x 2 s)
+# and two 15 s curls can outlast the minute, so the next cron run could overlap this one.
+# A second sync skips (exit 0, nothing touched); an operator --reset-generation WAITS up
+# to 60 s, so it can never interleave with a sync that is about to store a generation.
+# Without flock (it ships with util-linux on every image) the agent runs unlocked, as
+# before. The lock file sits in the 0700 cache dir.
+take_lock() {  # $1 = -n (skip if held) or -wSECONDS (wait; the suite sets HUGMESH_TOR_LOCK_WAIT)
+    have flock || return 0
+    mkdir -p "${CACHE_DIR}" 2>/dev/null && chmod 0700 "${CACHE_DIR}" 2>/dev/null
+    { exec 9>"${CACHE_DIR}/.lock"; } 2>/dev/null || return 0
+    flock "$1" 9
+}
+
+# Leftovers of a run that died between mktemp and rename (#752): the atomic writes'
+# temp files next to each target, and the agent's own scratch files in the cache dir
+# (a stray .hdr would hold the internal token).
+# Only called under the lock, so no live run owns any of them.
+sweep_stale_temps() {
+    local f n
+    n=0
+    for f in "${UPSTREAM_FILE}".hugmesh.?????? "${DOMAINS_FILE}".hugmesh.?????? \
+             "${ROTATIONS_FILE}".hugmesh.?????? "${LAST_GOOD}".hugmesh.?????? \
+             "${CACHE_DIR}"/export.fetch.?????? "${CACHE_DIR}"/cand.?????? \
+             "${CACHE_DIR}"/report.?????? "${CACHE_DIR}"/report.??????.resp \
+             "${CACHE_DIR}"/report.??????.hdr; do
+        [ -f "${f}" ] || continue
+        rm -f "${f}" 2>/dev/null && n=$((n + 1))
+    done
+    [ "${n}" -eq 0 ] || log "removed ${n} temp file(s) left by an interrupted run"
+    return 0
+}
+
 main() {
     case "${1:-}" in
         '') ;;
-        --reset-generation) reset_generation; exit $? ;;
+        --reset-generation)
+            take_lock "-w${HUGMESH_TOR_LOCK_WAIT:-60}" || { warn "a sync is still running after ${HUGMESH_TOR_LOCK_WAIT:-60} s — generation NOT reset; try again"; exit 1; }
+            reset_generation; exit $? ;;
         *) echo "usage: hugmesh-tor-export-sync [--reset-generation]" >&2; exit 2 ;;
     esac
     # ── pre-flight (every miss => keep the files, exit 0) ─────────────────────────
@@ -470,6 +505,8 @@ main() {
     esac
     EXPORT_URL="${BFF_ORIGIN}/bff/admin/tor/export"
 
+    take_lock -n || { log "another sync is still running — skipped this cycle"; exit 0; }
+    sweep_stale_temps
     export_step
     report_step
     log "sync complete (export: ${EXPORT_RESULT})"

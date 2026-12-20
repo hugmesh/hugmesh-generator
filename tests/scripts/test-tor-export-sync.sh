@@ -25,6 +25,7 @@
 #      only when a token file exists, a 422 logged and never fatal, the fingerprint
 #      URL-encoded on the GET.
 #   O. offline / missing-input fail-soft, --reset-generation (the reseed recovery).
+#   L. one sync at a time (flock) and the sweep of temp files an interrupted run left.
 #   E. the real hugmesh-tor-reconcile renders a stanza for a domain the sync wrote.
 #
 # WHAT IT CANNOT PROVE: a booted node talking to a live admin-bff (the live checks of
@@ -460,6 +461,43 @@ has "${torrc}" "HiddenServiceDir /var/lib/tor/hugmesh-onion.d/games" && has "${t
 has "$(cat "${STATE_DIR}/rc.log" 2>/dev/null)" "tor reload" && ok "E1 a running tor is reloaded for the new stanza" || bad "E1 rc calls: $(cat "${STATE_DIR}/rc.log" 2>/dev/null | tr '\n' ';')"
 has "$(out)" "re-rendered the torrc" && ok "E1 the sync logs the re-render" || bad "E1 log: $(out | tail -3 | tr '\n' ';')"
 [ -s "${R}/var/log/hugmesh-tor-reconcile.log" ] && ok "E1 the reconcile wrote its own log under the same root" || bad "E1 no reconcile log"
+
+# ═══════════════════════ L. one sync at a time; stray temp files (#752 part 3) ════════
+echo "== L. the lock and the stray-temp sweep =="
+fresh l
+make_export "${STATE_DIR}/export.json" "${PRIV}" 3 true "10.0.0.7:443" true '["games"]'
+run_sync
+[ "$(last_good)" = 3 ] && ok "L0 baseline: gen=3 applied" || bad "L0 baseline last-good '$(last_good)'"
+LOCK="${R}/var/lib/hugmesh/tor-export/.lock"
+run_reset() { env HUGMESH_TOR_ROOT="${R}" HUGMESH_TOR_LOCK_WAIT=1 PATH="${STUB}:${PATH}" /bin/bash "${AGENT}" --reset-generation > "${STATE_DIR}/out.log" 2>&1; RC=$?; }
+[ -f "${LOCK}" ] && [ "$(mode_of "${R}/var/lib/hugmesh/tor-export")" = 700 ] && ok "L0 the lock file sits in the 0700 cache dir" || bad "L0 lock '${LOCK}' / cache mode $(mode_of "${R}/var/lib/hugmesh/tor-export")"
+: > "${R}/etc/hugmesh/tor/upstream.hugmesh.AbC123"
+: > "${R}/etc/hugmesh/tor/domains.hugmesh.dEf456"
+: > "${R}/var/lib/hugmesh/tor-export/last-good-generation.hugmesh.gHi789"
+: > "${R}/var/lib/hugmesh/tor-export/cand.JkL012"
+: > "${R}/var/lib/hugmesh/tor-export/report.MnO345.hdr"
+: > "${R}/etc/hugmesh/tor/upstream.bak"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 4 true "10.0.0.8:443" true '["games"]'
+: > "${STATE_DIR}/curl.log"
+exec 8>"${LOCK}"; flock 8
+run_sync
+[ "${RC}" -eq 0 ] && has "$(out)" "another sync is still running" && [ "$(gets)" -eq 0 ] && [ "$(posts)" -eq 0 ] && [ "$(upstream)" = "10.0.0.7:443" ] && [ "$(last_good)" = 3 ] \
+    && ok "L1 a second sync while one holds the lock -> exit 0, skipped, no GET, no POST, nothing written" || { bad "L1 overlapping sync ran (rc=${RC} gets=$(gets) up='$(upstream)' lg=$(last_good))"; out | tail -4 | sed 's/^/      | /'; }
+[ -e "${R}/etc/hugmesh/tor/upstream.hugmesh.AbC123" ] && ok "L1 the skipped run sweeps nothing (a live run may own those temp files)" || bad "L1 a skipped run removed a temp file"
+run_reset
+[ "${RC}" -eq 1 ] && [ "$(last_good)" = 3 ] && has "$(out)" "generation NOT reset" \
+    && ok "L2 --reset-generation while a sync holds the lock -> waits, then exit 1 with the generation kept" || { bad "L2 reset under a held lock (rc=${RC} lg=$(last_good))"; out | tail -3 | sed 's/^/      | /'; }
+exec 8>&-
+run_sync
+[ "$(upstream)" = "10.0.0.8:443" ] && [ "$(last_good)" = 4 ] && ok "L3 the lock released -> the next sync applies gen=4" || { bad "L3 after release (up='$(upstream)' lg=$(last_good))"; out | tail -4 | sed 's/^/      | /'; }
+left="$( { ls "${R}/etc/hugmesh/tor"; ls "${R}/var/lib/hugmesh/tor-export"; } | grep -E '\.hugmesh\.|^cand\.|^report\.|^export\.fetch\.' || true)"
+[ -z "${left}" ] && has "$(out)" "removed 5 temp file(s) left by an interrupted run" \
+    && ok "L3 every temp file an interrupted run left (both targets, last-good, a candidate, a token header) is removed and counted" || { bad "L3 left: '${left}'"; out | grep -i temp | sed 's/^/      | /'; }
+[ -e "${R}/etc/hugmesh/tor/upstream.bak" ] && ok "L3 a file that is not the agent's temp pattern is left alone" || bad "L3 the sweep removed upstream.bak"
+run_sync
+hasnt "$(out)" "temp file" && ok "L4 a clean run logs no sweep line" || bad "L4 sweep line on a clean run: $(out | grep 'temp file')"
+run_reset
+[ "${RC}" -eq 0 ] && [ -z "$(last_good)" ] && ok "L5 --reset-generation with the lock free -> the generation is forgotten" || bad "L5 reset (rc=${RC} lg='$(last_good)')"
 
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="

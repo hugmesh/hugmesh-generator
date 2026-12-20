@@ -666,6 +666,8 @@ fx() {  # NAME ROLE ARTEFACTS... -> fixture root in FX
             initd)     : > "${FX}/etc/init.d/tor" ;;
             agent)     mkdir -p "${FX}/usr/sbin"; printf '#!/bin/sh\n' > "${FX}/usr/sbin/hugmesh-tor-reconcile"; chmod +x "${FX}/usr/sbin/hugmesh-tor-reconcile" ;;
             admit)     mkdir -p "${FX}/usr/sbin"; printf '#!/bin/sh\n' > "${FX}/usr/sbin/hugmesh-tor-ingress-admit"; chmod +x "${FX}/usr/sbin/hugmesh-tor-ingress-admit" ;;
+            sync)      mkdir -p "${FX}/usr/sbin"; printf '#!/bin/sh\n' > "${FX}/usr/sbin/hugmesh-tor-export-sync"; chmod +x "${FX}/usr/sbin/hugmesh-tor-export-sync" ;;
+            sync-noexec) mkdir -p "${FX}/usr/sbin"; printf '#!/bin/sh\n' > "${FX}/usr/sbin/hugmesh-tor-export-sync"; chmod 0644 "${FX}/usr/sbin/hugmesh-tor-export-sync" ;;
             tor-linked) ln -s /etc/init.d/tor "${FX}/etc/runlevels/default/tor" ;;
             reconcile-linked) ln -s /etc/init.d/hugmesh-tor-reconcile "${FX}/etc/runlevels/default/hugmesh-tor-reconcile" ;;
             cron)      mkdir -p "${FX}/etc/cron.d"; : > "${FX}/etc/cron.d/hugmesh-tor-reconcile" ;;
@@ -693,7 +695,7 @@ run_fx() {  # [live] [status-rc]
     TOR_STATUS_FILE="${WORK}/tor-status" DSLEEP_LOG="${DSLEEP_LOG}" PATH="${DSTUB}:${PATH}" bash -c '
         set -u; source "$1/scripts/_roles-lib.sh"; source "$2"; assert_tor_node_contract "$3" "$4"' _ "${REPO}" "${EXT}" "${FX}" "${1:-}" 2>&1
 }
-FULL=(package initd agent admit tor-linked reconcile-linked cron)
+FULL=(package initd agent admit sync tor-linked reconcile-linked cron)
 LIVE_OK=("${FULL[@]}" proc1 procother torrc hostname)
 
 fx none backend; o="$(run_fx)"
@@ -730,6 +732,11 @@ fx no-admit pki package initd agent tor-linked reconcile-linked cron; o="$(run_f
 has_v "${o}" FAIL "no executable /usr/sbin/hugmesh-tor-ingress-admit" && ok "D tor selected with no ingress-admit agent -> FAIL (#614: the onion would stop at the edge's 404)" || { bad "D missing ingress-admit agent not caught"; echo "${o}" | sed 's/^/      | /'; }
 fx full-admit omnibus "${FULL[@]}"; o="$(run_fx)"
 has_v "${o}" PASS "hugmesh-tor-ingress-admit is baked" && ok "D full contract -> the ingress-admit agent PASSes by name" || { bad "D ingress-admit PASS line missing"; echo "${o}" | sed 's/^/      | /'; }
+has_v "${o}" PASS "hugmesh-tor-export-sync is baked" && ok "D full contract -> the export-sync agent PASSes by name" || { bad "D export-sync PASS line missing"; echo "${o}" | sed 's/^/      | /'; }
+fx no-sync backend package initd agent admit tor-linked reconcile-linked cron; o="$(run_fx)"
+has_v "${o}" FAIL "no executable /usr/sbin/hugmesh-tor-export-sync" && ok "D tor selected with no export-sync agent -> FAIL (#752: nothing applies the signed export)" || { bad "D missing export-sync agent not caught"; echo "${o}" | sed 's/^/      | /'; }
+fx sync-noexec frontend package initd agent admit sync-noexec tor-linked reconcile-linked cron; o="$(run_fx)"
+has_v "${o}" FAIL "no executable /usr/sbin/hugmesh-tor-export-sync" && ok "D an export-sync agent that is not executable -> FAIL (cron runs it by path)" || { bad "D non-executable export-sync not caught"; echo "${o}" | sed 's/^/      | /'; }
 # the role classes must cover EXACTLY the canonical vocabulary — a role that drifts out
 # of the lists would SKIP (fail open), a stale one would grade nothing.
 fn_body="$(sed -n '/^assert_tor_node_contract() {/,/^}/p' "${ASSERTIONS}")"
@@ -793,7 +800,13 @@ for B in "${X86}" "${RPI5}"; do
     bn="$(basename "${B}")"
     cps="$(grep -av -E '^[[:space:]]*#' "${B}" | grep -aE '^[[:space:]]*cp "\$\{SHARED_SPECS\}/(usr/sbin|usr/lib/hugmesh|etc/init.d|etc/cron.d)/(hugmesh-tor-|tor-verify)')"
     SB="${WORK}/bake-e-${bn}"; rm -rf "${SB}"; mkdir -p "${SB}/usr/sbin" "${SB}/usr/lib/hugmesh" "${SB}/etc/init.d" "${SB}/etc/hugmesh/registry"
-    ( SHARED_SPECS="${REPO}/specs"; SYSROOT="${SB}"; eval "${cps}" ) >/dev/null 2>&1
+    # Bake from a copy whose files are all 0644 (#752): cp keeps the source's mode, so with
+    # the repo's 100755 git mode an executable result would prove nothing about the
+    # builder's own chmod +x.
+    SS="${WORK}/specs-e-${bn}"; rm -rf "${SS}"
+    ( cd "${REPO}/specs" && find usr/sbin usr/lib/hugmesh etc/init.d etc/cron.d -maxdepth 1 -type f \( -name 'hugmesh-tor-*' -o -name 'tor-verify.sh' \) ) \
+        | while IFS= read -r f; do mkdir -p "${SS}/$(dirname "${f}")"; cp "${REPO}/specs/${f}" "${SS}/${f}"; chmod 0644 "${SS}/${f}"; done
+    ( SHARED_SPECS="${SS}"; SYSROOT="${SB}"; eval "${cps}" ) >/dev/null 2>&1
     if [ -x "${SB}/usr/sbin/hugmesh-tor-export-sync" ] && cmp -s "${SB}/usr/sbin/hugmesh-tor-export-sync" "${SYNC}" \
        && [ -f "${SB}/usr/lib/hugmesh/tor-verify.sh" ] && cmp -s "${SB}/usr/lib/hugmesh/tor-verify.sh" "${TVLIB}" \
        && [ -x "${SB}/usr/sbin/hugmesh-tor-reconcile" ]; then
