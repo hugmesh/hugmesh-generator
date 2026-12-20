@@ -4661,6 +4661,18 @@ class ImageConfig:
             bg_effect=self.login_bg_effect)
         if chrome:
             css = (css + "\n" if css else "") + chrome
+        # The superbrand's shape and decoration (#654, #774): the shipped style and the
+        # empty choice add nothing, so a config that never picked one keeps its bytes.
+        # Same block, same order as brand_look.look_css, so a look and the config it
+        # came from compose the same css. Before this the two fields were validated
+        # above and then dropped: picking "sharp" changed nothing on any page.
+        shape: dict[str, str] = {}
+        if self.login_style and self.login_style != _theme.DEFAULT_STYLE:
+            shape.update(_theme.style_tokens(self.login_style))
+        if self.login_decor and self.login_decor != _theme.DEFAULT_DECOR:
+            shape.update(_theme.decor_tokens(self.login_decor))
+        if shape:
+            css = (css + "\n" if css else "") + _theme.css_root(shape)
         return css
 
     def validate_identity(self) -> None:
