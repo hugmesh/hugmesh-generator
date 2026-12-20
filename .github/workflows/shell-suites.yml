@@ -664,6 +664,7 @@ jobs:
             tests/scripts/test-x86-prefetch-gate.sh
             tests/scripts/test-distdir-watchdog.sh
             tests/stack/test-attestation-dockerfile-patches.sh
+            tests/stack/test-m2-follow-tags.sh
             tests/stack/test-coturn-optional-service.sh
             tests/stack/test-derive-games-admin.sh
             tests/stack/test-front-door-client-surface.sh
