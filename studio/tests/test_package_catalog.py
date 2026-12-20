@@ -43,8 +43,10 @@ _GEN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # orangepi5 = 56 (packages 33 + desktop 22 + live 1) + 8 + 10: its cluster NODE roles
 # (EXPERIMENTAL) read the Raspberry Pi k8s node set (specs-rpi5/portage/packages-k8s.list, 8 atoms) and the node host list
 # (specs-rpi5/portage/packages-node-host.list, 10 atoms) rather than a copy.
-_RAW_TOTALS = {"x86": 158, "rpi5": 78, "jetson": 69, "frite": 58,
-               "orangepi5": 77, "orangepizero2": 35, "orangepizero2w": 35}
+# +1 on every platform for #752: each base packages.list requests app-admin/logrotate,
+# which rotates the cron-run node agents' logs (specs/etc/logrotate.d/hugmesh-node-agents).
+_RAW_TOTALS = {"x86": 159, "rpi5": 79, "jetson": 70, "frite": 59,
+               "orangepi5": 78, "orangepizero2": 36, "orangepizero2w": 36}
 
 _CONFIGS = [
     ("x86 omnibus node", ImageConfig(mode="mesh", role="omnibus", platform="x86")),
