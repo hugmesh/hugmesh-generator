@@ -2398,7 +2398,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             _box.setToolTip(_addon.note + "  Applied by 'Start DevOps lane' "
                             "(KIND_ADDONS); the docker mesh above ignores it.")
             self.kind_addon_boxes[_addon.slug] = _box
-            brow.addWidget(_box)
+            # Not among the buttons (operator, 2026-12-20: "the option check boxes
+            # should show in that menu and not with buttons"): the Start a mesh…
+            # dialog shows them under its DevOps lane choice and writes the answer
+            # back here, where Start DevOps lane and the saved record read it.
+            _box.setParent(self)
+            _box.setVisible(False)
         self.devops_down_btn = QtWidgets.QPushButton("Delete DevOps lane")
         self.devops_down_btn.setToolTip(
             "Delete the local Kubernetes cluster. Destroys the DevOps lane ONLY "
@@ -3366,6 +3371,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if not ok:
             # a start that failed or was cancelled never goes live on its own later
             self._go_live_after_start = ()
+            self._go_live_after_lane = ""
         # FLUSH BEFORE SETTLING: up to one drain interval of output can still be
         # banked when the verb finishes, and those are exactly the lines that say
         # HOW it finished. Draining after _settle_run would file them under a run
@@ -3399,6 +3405,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._tick.stop()          # unconditionally: an idle page must own no clock
         self._settle_run(ok)
         self._refresh_status()
+        if ok and getattr(self, "_go_live_after_lane", "") == "kind":
+            # a Start a mesh… on the DevOps lane that asked to go live: now it is up
+            self._go_live_once_up(lane="kind")
         try:
             self._refresh_code_folders()    # the verb may have created the checkouts
         except Exception:                   # noqa: BLE001 — never skip the re-read below
@@ -4180,11 +4189,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         """(mesh key, names to publish once it runs) once the operator pressed Start
         in the dialog, or None. Nothing starts without it, on any page."""
         choices, selected = self._start_choices()
+        addons = [(slug, box.text(), box.isChecked(), box.toolTip())
+                  for slug, box in self.kind_addon_boxes.items()]
         dlg = self.start_dialog_cls(choices, running_text=self._running_now_text(),
-                                    selected=selected, parent=self)
+                                    selected=selected, parent=self,
+                                    lanes=self._start_lanes(),
+                                    lane=getattr(self, "_last_start_lane", "docker"),
+                                    kind_addons=addons)
         self._start_dialog = dlg
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return None
+        lane = getattr(dlg, "chosen_lane", lambda: "docker")()
+        self._last_start_lane = lane
+        for slug, on in getattr(dlg, "chosen_addons", dict)().items():
+            if slug in self.kind_addon_boxes:
+                self.kind_addon_boxes[slug].setChecked(on)
         # a tunnel token typed once in the dialog is saved before anything starts, so a
         # token that is refused (spaces, empty) stops the start instead of a half-start
         token = getattr(dlg, "go_live_token", lambda: "")()
@@ -4194,23 +4213,41 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             except ValueError as e:
                 self._refuse(str(e))
                 return None
-        return dlg.chosen_key(), dlg.go_live_domains()
+        return dlg.chosen_key(), dlg.go_live_domains(), lane
 
-    def _go_live_once_up(self) -> None:
+    def _start_lanes(self):
+        """The lanes Start a mesh… lists, each with the sentence that greys it here."""
+        from ._start_mesh_dialog import DEFAULT_LANES, StartLane
+        kind_why = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane") or ""
+        out = []
+        for ln in DEFAULT_LANES:
+            if ln.key == "kind" and kind_why:
+                ln = StartLane(ln.key, ln.title, ln.note, kind_why)
+            out.append(ln)
+        return tuple(out)
+
+    def _go_live_once_up(self, lane: str | None = None) -> None:
         """Called whenever the mesh reads as running: when the Start dialog asked to
         go live after the start, publish the planned names once, with the token saved
-        by an earlier Go live…; never asked again for the same start."""
+        by an earlier Go live…; never asked again for the same start. A start on the
+        DevOps lane publishes when its verb finishes (``lane="kind"``, from _verb_done),
+        never on a Docker state change."""
         domains = tuple(getattr(self, "_go_live_after_start", ()) or ())
         if not domains:
             return
+        waiting_for = getattr(self, "_go_live_after_lane", "") or "stack"
+        if (lane or "stack") != waiting_for:
+            return
         self._go_live_after_start = ()
+        self._go_live_after_lane = ""
         if not docker_golive.has_token(self.generator_dir):
             self._refuse("Not published: going live after the start needs a public "
                          "domain and a saved tunnel token (use Go live…).")
             return
         argv, env = docker_golive.up_command(self.generator_dir, domains,
                                              access_confirmed=True,
-                                             https_port=self._public_https_port())
+                                             https_port=self._public_https_port(),
+                                             lane=waiting_for)
         self._run_tunnel(argv, env, "Going live after the start…")
 
     def _bootstrap_up(self):
@@ -4237,8 +4274,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         answer = self._confirm_start()
         if answer is None:
             return
-        key, go_live = answer
+        key, go_live, lane = (tuple(answer) + ("docker",))[:3]
         self._go_live_after_start = ()
+        self._go_live_after_lane = ""
+        if lane == "kind":
+            if key != "form":
+                rec = next((r for r in self.saved_meshes.records() if r.id == key), None)
+                if rec is None:
+                    self._refuse("Cannot start: that saved mesh is no longer on disk.")
+                    return
+                self._load_saved(rec)      # the DevOps lane starts what the form holds
+            self._devops_up()
+            if self._running and go_live:
+                self._go_live_after_start = tuple(go_live)
+                self._go_live_after_lane = "kind"
+            return
         self._start_chosen(key)
         if self._running:
             # the names to publish once it runs (() = start without going live); set
