@@ -7,7 +7,7 @@ Three gaps, each pinned here:
   * it never wrote the mesh's domains to tests/stack/.looks (only the Docker start did),
     and with the Studio's sample domains off the look door had nothing to serve;
   * the mesh's own domain reached neither the door nor bootstrap-kind.sh's KIND_DOMAIN,
-    so a mesh set up as snapdragon.systems came up as plain hugmesh.net.
+    so a mesh set up as mesh.example came up as plain hugmesh.net.
 No make, docker or cluster runs: _make and the preflights are stubbed."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import threading
 from hugmesh_studio.core import look_serving
 from hugmesh_studio.core.local_stack_node import LocalStackNode
 
-LOOK = {"primary": "#123456", "header_text": "Snapdragon"}
+LOOK = {"primary": "#123456", "header_text": "Mesh"}
 
 
 def _node(tmp_path, monkeypatch, *, domain="", brands=(), calls=None, fail=(), cancel_after=None):
@@ -69,13 +69,13 @@ def test_a_failed_image_load_fails_the_start(tmp_path, monkeypatch):
 
 
 def test_the_meshs_own_domain_and_its_look_reach_the_kind_door(tmp_path, monkeypatch):
-    node, calls = _node(tmp_path, monkeypatch, domain="snapdragon.systems",
+    node, calls = _node(tmp_path, monkeypatch, domain="mesh.example",
                         brands=[{"name": "shop.example.org", "look": {"primary": "#aa0000"}}])
     node.devops_up(on_line=lambda s: None)
-    assert _domains(tmp_path) == ["shop.example.org", "snapdragon.systems"]
-    css = tmp_path / "tests" / "stack" / ".looks" / "by-host" / "snapdragon.systems" / "hug-theme.css"
+    assert _domains(tmp_path) == ["shop.example.org", "mesh.example"]
+    css = tmp_path / "tests" / "stack" / ".looks" / "by-host" / "mesh.example" / "hug-theme.css"
     assert css.exists() and "#123456" in css.read_text()
-    assert calls[0][1].get("KIND_DOMAIN") == "snapdragon.systems"
+    assert calls[0][1].get("KIND_DOMAIN") == "mesh.example"
 
 
 def test_test_mode_adds_no_domain_and_no_kind_domain(tmp_path, monkeypatch):
@@ -88,19 +88,19 @@ def test_test_mode_adds_no_domain_and_no_kind_domain(tmp_path, monkeypatch):
 def test_with_own_domain_rules():
     own = look_serving.with_own_domain
     b = look_serving.served_brands([{"name": "a.example.org"}])
-    assert [x.name for x in own(b, "Snapdragon.Systems", LOOK)] == ["a.example.org", "snapdragon.systems"]
+    assert [x.name for x in own(b, "Mesh.Example", LOOK)] == ["a.example.org", "mesh.example"]
     assert [x.name for x in own(b, "hugmesh.net", LOOK)] == ["a.example.org"]
     assert [x.name for x in own(b, "", LOOK)] == ["a.example.org"]
     assert [x.name for x in own(b, "not a name", LOOK)] == ["a.example.org"]
     assert [x.name for x in own(b, "a.example.org", LOOK)] == ["a.example.org"]
-    clash = look_serving.served_brands([{"name": "x.example.org", "id": "snapdragon-systems"}])
-    added = own(clash, "snapdragon.systems", LOOK)[-1]
-    assert added.bid != "snapdragon-systems" and added.has_own_look
+    clash = look_serving.served_brands([{"name": "x.example.org", "id": "mesh-example"}])
+    added = own(clash, "mesh.example", LOOK)[-1]
+    assert added.bid != "mesh-example" and added.has_own_look
 
 
 def test_the_docker_start_still_serves_only_the_added_domains(tmp_path, monkeypatch):
     """The Docker lane's own name keeps its look from HUG_THEME_CSS: start() must not add it."""
-    node, _ = _node(tmp_path, monkeypatch, domain="snapdragon.systems",
+    node, _ = _node(tmp_path, monkeypatch, domain="mesh.example",
                     brands=[{"name": "shop.example.org", "look": {"primary": "#aa0000"}}])
     node._write_looks()
     assert _domains(tmp_path) == ["shop.example.org"]

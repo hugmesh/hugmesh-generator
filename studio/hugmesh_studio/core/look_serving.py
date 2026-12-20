@@ -195,7 +195,7 @@ def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
 
     On the Docker lane the mesh's own name needs no door: its sign-in page takes the
     mesh's look from HUG_THEME_CSS. The kind lane's sign-in page is the shipped one on
-    ``hugmesh.net`` and takes no theme, so a mesh set up as snapdragon.systems came up
+    ``hugmesh.net`` and takes no theme, so a mesh set up as mesh.example came up
     looking like hugmesh (operator report 2026-12-20). Served through the door like an
     added domain, the own name answers with the mesh's look. Nothing is added for an
     empty or invalid name, for the kind lane's built-in ``hugmesh.net``, or for a name a
