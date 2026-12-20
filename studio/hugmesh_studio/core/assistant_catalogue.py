@@ -53,7 +53,7 @@ PAGES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "assistant_catalogue_pages.py")
 DOMAIN_PAGES = ("domain_services", "localmesh_domain_services")
 MESH_PAGES = ("localmesh_env", "localmesh_domains", "localmesh_domain_services",
-              "localmesh_source", "localmesh_services", "localmesh_idp", "localmesh_overlay",
+              "localmesh_services", "localmesh_source", "localmesh_idp", "localmesh_overlay",
               "localmesh_review", "localmesh")
 
 #: Domain dataclass field -> the catalogue key the person sees.

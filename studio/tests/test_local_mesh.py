@@ -304,10 +304,51 @@ def test_member_default_roles_off_by_default_then_collected_and_planned(qapp):
     dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
     assert dlg.collect_bootstrap().member_default_roles == ()
     assert "MEMBER_DEFAULT_ROLES" not in dlg.plan_view.toPlainText()
+    dlg.service_boxes["wiki"].setChecked(True)      # the mesh runs the wiki
     dlg.member_default_boxes["forum"].setChecked(True)
-    dlg.member_default_boxes["matrix"].setChecked(True)
-    assert dlg.collect_bootstrap().member_default_roles == ("forum", "matrix")
-    assert "MEMBER_DEFAULT_ROLES=forum,matrix" in dlg.plan_view.toPlainText()
+    dlg.member_default_boxes["wiki"].setChecked(True)
+    assert dlg.collect_bootstrap().member_default_roles == ("forum", "wiki")
+    assert "MEMBER_DEFAULT_ROLES=forum,wiki" in dlg.plan_view.toPlainText()
+
+
+def test_a_role_for_a_service_the_mesh_does_not_run_is_greyed_and_not_given(qapp):
+    """The operator's ask (2026-12-20): default roles grey out for services the chosen
+    mesh does not have. The forum and the mesh pages run on every local stack."""
+    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
+    boxes = dlg.member_default_boxes
+    for role in ("forum", "mesh"):
+        assert boxes[role].isEnabled(), role
+    for role in ("matrix", "mastodon", "games", "owncast", "tube", "wiki"):
+        assert not boxes[role].isEnabled(), role
+        assert "runs no" in boxes[role].toolTip(), role
+    assert dlg.member_roles_note.isVisibleTo(dlg) or dlg.member_roles_note.text()
+    assert "matrix" in dlg.member_roles_note.text()
+    # a tick on a greyed role (a loaded record, say) is never given
+    boxes["matrix"].setChecked(True)
+    assert "matrix" not in dlg.collect_bootstrap().member_default_roles
+    assert not boxes["matrix"].isChecked()
+
+
+def test_a_greyed_role_comes_back_with_its_tick_when_the_service_does(qapp):
+    from hugmesh_studio.core.config import Domain
+    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
+    boxes = dlg.member_default_boxes
+    # the wiki is the mesh's own (the table on the same step)
+    dlg.service_boxes["wiki"].setChecked(True)
+    assert boxes["wiki"].isEnabled()
+    boxes["wiki"].setChecked(True)
+    dlg.service_boxes["wiki"].setChecked(False)
+    assert not boxes["wiki"].isEnabled() and not boxes["wiki"].isChecked()
+    assert "wiki" not in dlg.collect_bootstrap().member_default_roles
+    dlg.service_boxes["wiki"].setChecked(True)
+    assert boxes["wiki"].isEnabled() and boxes["wiki"].isChecked()
+    assert "wiki" in dlg.collect_bootstrap().member_default_roles
+    # Matrix and Mastodon come with a DOMAIN's Matrix (the social profile)
+    dlg.mesh_domains.domains.append(
+        Domain(name="chat.example.org", optional_services=["tuwunel"]))
+    dlg._refresh_plan()
+    assert boxes["matrix"].isEnabled() and boxes["mastodon"].isEnabled()
+    assert not boxes["games"].isEnabled()
 
 
 def test_member_default_roles_offers_only_service_roles(qapp):
