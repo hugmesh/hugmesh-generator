@@ -289,12 +289,19 @@ def test_an_image_flow_table_with_unwalked_rows_does_not_refuse_a_saved_mesh(
 def test_the_saved_cell_is_the_last_save_and_a_healed_start_is_one(wiz, monkeypatch):
     """A Start that writes the walk into the record bumps ``updated`` (``save``) and
     leaves ``created`` alone. The cell renders the LAST save (``updated``, as the
-    node-image picker does — saved-meshes skeptic 3), so it moves only when the table
-    is re-read, and then to the healed record's stamp."""
+    node-image picker does — saved-meshes skeptic 3), and since #631's last item it
+    shows the healed record's stamp straight away (``record_rewritten``), not only
+    after the table is next re-read. A re-read shows the same stamp."""
     ctl = _ctl(wiz)
     _to_env(wiz)
     monkeypatch.setattr(ctl, "_launch", lambda *a, **k: None)
+    # Save the record at a fixed earlier time, so the healed stamp is always in a
+    # different minute (the cell shows minutes): with both saves in one minute the
+    # "shown straight away" check below could not tell a redraw from a stale cell.
+    real_now = saved_meshes._now
+    monkeypatch.setattr(saved_meshes, "_now", lambda: "2026-10-14T09:00:00-07:00")
     rec = _saved_record(own_idp_domains=("never.example",))
+    monkeypatch.setattr(saved_meshes, "_now", real_now)
     ctl.saved_meshes.refresh()
     cell = lambda: ctl.saved_meshes.table.item(0, 1).text()      # noqa: E731
     shown = cell()
@@ -316,6 +323,7 @@ def test_the_saved_cell_is_the_last_save_and_a_healed_start_is_one(wiz, monkeypa
         else healed.config.get("domain_services_reviewed")
     assert healed.created == rec.created
     assert healed.updated >= updated_before
-    assert cell() == shown                                  # display-only: no re-read
+    assert not cell().startswith(shown)                     # the old stamp is gone
+    assert cell().startswith(healed.updated[:16].replace("T", " "))   # no re-read needed
     ctl.saved_meshes.refresh()
     assert cell().startswith(healed.updated[:16].replace("T", " "))
