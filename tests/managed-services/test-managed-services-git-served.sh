@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# test-managed-services-git-served.sh — proves that the MANAGED POSTGRES /
-# MANAGED CASDOOR-POSTGRES ops gate_backing_services()/_mgd_pg/_mgd_pg_casdoor
-# writes into the baked apps/*.yaml actually reach what ArgoCD renders.
+# test-managed-services-git-served.sh — proves that the managed-service ops
+# gate_backing_services() and its _mgd_* helpers write into the baked
+# apps/*.yaml actually reach what ArgoCD renders (Postgres, Casdoor Postgres,
+# Kafka, ClickHouse, Velero, and the federation-bundles patch entry, #1478).
 #
 # Companion to tests/managed-services/test-managed-services-gate.sh, which only
 # asserts on the baked copy's TEXT (the op line's `value:`). This suite renders
@@ -318,6 +319,76 @@ erc="$(jget "${j}" error)"
 [[ "${erc}" == ERR:* ]] \
   && ok "velero: control (no carrier) -- render refuses to build" \
   || bad "velero: control (no carrier) built successfully -- it measures nothing"
+
+echo
+echo "== (E) MANAGED FEDERATION BUNDLES: a patch entry ADDS the S3 env in the render (#1478) =="
+# Unlike (A)-(D) there is no carrier to move: the git-served deployment has no
+# APP_BUNDLES_S3_* env at all. _mgd_fed_bundles inserts a whole strategic-merge
+# patch entry into the baked Application, only when the service is selected.
+for fn in _mgd_die _mgd_rewrite_env _mgd_insert_patch _mgd_fed_bundles; do
+  eval "$(extract_fn "${fn}")"
+  type "${fn}" >/dev/null 2>&1 || { echo "FATAL: could not extract ${fn}"; exit 2; }
+done
+FKEY="Deployment/hugmesh-federation-api/hugmesh-federation-api"
+FED_APP="${APPS}/29-federation-api.yaml"
+FED_DIR="${MAN}/federation-api"
+
+j="$(python3 "${RENDER}" env "${FED_APP}" "${FED_DIR}")"
+e="$(jget "${j}" env)"
+if [[ "${e}" == *"'${FKEY}/APP_BUNDLES_STORAGE': 'filesystem'"* ]] && [[ "${e}" != *"APP_BUNDLES_S3_"* ]]; then
+  ok "federation-api: DEFAULT render keeps filesystem storage and carries no APP_BUNDLES_S3_* env"
+else
+  bad "federation-api: DEFAULT render wrong -- ${e}"
+fi
+
+ftree="${TMPROOT}/fedtree"; mkdir -p "${ftree}/apps" "${ftree}/manifests/federation-api"
+cp "${FED_APP}" "${ftree}/apps/"; cp "${FED_DIR}/deployment.yaml" "${ftree}/manifests/federation-api/"
+pristine="$(sha256sum < "${ftree}/apps/29-federation-api.yaml")"
+MANAGED_FEDERATION_BUNDLES_REGION=eu-west-1 _mgd_fed_bundles "${ftree}" 'fed-bkt@https://s3.example.com'
+MANAGED_FEDERATION_BUNDLES_REGION=eu-west-1 _mgd_fed_bundles "${ftree}" 'fed-bkt@https://s3.example.com'
+fapp="${ftree}/apps/29-federation-api.yaml"
+[ "$(grep -c 'MANAGED FEDERATION BUNDLES (' "${fapp}")" = 1 ] \
+  && ok "federation-api: the patch entry is inserted once (a second call is a no-op)" \
+  || bad "federation-api: the patch entry is not inserted exactly once"
+
+j="$(python3 "${RENDER}" env "${fapp}" "${FED_DIR}")"
+e="$(jget "${j}" env)"
+if [[ "${e}" == *"'${FKEY}/APP_BUNDLES_STORAGE': 's3'"* ]] \
+  && [[ "${e}" == *"'${FKEY}/APP_BUNDLES_S3_BUCKET': 'fed-bkt'"* ]] \
+  && [[ "${e}" == *"'${FKEY}/APP_BUNDLES_S3_ENDPOINT': 'https://s3.example.com'"* ]] \
+  && [[ "${e}" == *"'${FKEY}/APP_BUNDLES_S3_REGION': 'eu-west-1'"* ]]; then
+  ok "federation-api: MANAGED render flips storage to s3 and adds bucket, endpoint and region"
+else
+  bad "federation-api: MANAGED render did not move -- ${e}"
+fi
+
+# NEGATIVE CONTROL (i): the same entry aimed at another Deployment name must
+# leave the render unmoved (or refuse to build) -- the target is load-bearing.
+wapp="${TMPROOT}/29-federation-api.wrongtarget"
+sed 's/kind: Deployment, name: hugmesh-federation-api }/kind: Deployment, name: hugmesh-federation-api-nope }/' "${fapp}" > "${wapp}"
+j="$(python3 "${RENDER}" env "${wapp}" "${FED_DIR}")"
+e="$(jget "${j}" env)"
+if [[ "${e}" == ERR:* ]] || { [[ "${e}" == *"'${FKEY}/APP_BUNDLES_STORAGE': 'filesystem'"* ]] && [[ "${e}" != *"APP_BUNDLES_S3_"* ]]; }; then
+  ok "federation-api: control (wrong target) -- stays unmoved"
+else
+  bad "federation-api: control (wrong target) still moved -- it measures nothing (${e})"
+fi
+
+# NEGATIVE CONTROL (ii): an entry with the bucket line dropped must not render
+# a bucket -- the values come from the inserted patch, nothing else.
+napp="${TMPROOT}/29-federation-api.nobucket"
+grep -v 'name: APP_BUNDLES_S3_BUCKET' "${fapp}" > "${napp}"
+j="$(python3 "${RENDER}" env "${napp}" "${FED_DIR}")"
+e="$(jget "${j}" env)"
+[[ "${e}" != *"APP_BUNDLES_S3_BUCKET"* ]] \
+  && ok "federation-api: control (bucket line dropped) -- no bucket in the render" \
+  || bad "federation-api: control (bucket line dropped) still renders a bucket (${e})"
+
+# The unselected Application stays byte-identical: a fresh copy that never saw
+# _mgd_fed_bundles is the default, and the scratch copy started from it.
+[ "$(sha256sum < "${FED_APP}")" = "${pristine}" ] \
+  && ok "federation-api: the committed Application is untouched (default render unchanged)" \
+  || bad "federation-api: the committed Application changed"
 
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="

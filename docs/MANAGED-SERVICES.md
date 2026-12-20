@@ -200,6 +200,11 @@ Out-of-band, per DB:
 `--managed-service federation-bundles=<bucket>` (or `bucket@https://endpoint`)
 flips `APP_BUNDLES_STORAGE=s3` and injects `APP_BUNDLES_S3_BUCKET/ENDPOINT/REGION`
 into the federation-api deployment. Creds use the AWS default chain (IRSA/env).
+ArgoCD renders federation-api from git, where those env vars do not exist, so the
+builder also inserts a strategic-merge patch entry into the baked
+`apps/29-federation-api.yaml` that sets all four. It is added only for this
+selection, so the default Application and its render are unchanged. Pinned by
+`tests/managed-services/test-managed-services-git-served.sh` section (E).
 
 ## Tier 3 — why not yet (docs only in v1)
 

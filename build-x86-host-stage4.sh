@@ -3464,16 +3464,62 @@ _mgd_velero() {  # tree endpoint(aws|url)
             print
         }' "${bsl}" > "${bsl}.tmp" && mv "${bsl}.tmp" "${bsl}"
 }
+# Insert a WHOLE new entry at the top of the spec.source.kustomize.patches list of
+# a BAKED apps/<n>.yaml (#1478). _mgd_rewrite_op can only move an existing op's
+# value, and a git-served `replacements` block can only overwrite a field that
+# already exists; this is for a managed selection that must ADD fields the
+# git-served manifest does not carry. Only called when that service is selected,
+# so the default Application (and its render) stays byte-identical. Idempotent on
+# the marker line. The block arrives on stdin, already indented for the list.
+_mgd_insert_patch() {  # file marker < block
+    local f="$1" marker="$2" blk
+    blk="$(cat)"
+    [ -f "${f}" ] || return 0
+    grep -qF -- "${marker}" "${f}" && return 0
+    grep -qE '^      patches:[[:space:]]*$' "${f}" \
+        || _mgd_die "${f}: no spec.source.kustomize.patches list to insert into (${marker})"
+    BLK="${blk}" awk '
+        !done && /^      patches:[[:space:]]*$/ { print; print ENVIRON["BLK"]; done=1; next }
+        { print }' "${f}" > "${f}.tmp" && mv "${f}.tmp" "${f}"
+}
 # Federation bundles: flip APP_BUNDLES_STORAGE=s3 + inject APP_BUNDLES_S3_* env
 # after APP_BUNDLES_DIR (idempotent). endpoint = bucket | bucket@https://endpoint.
 # Creds ride the AWS default chain (IRSA/env) — no static-key Secret.
 _mgd_fed_bundles() {  # tree endpoint
     local tree="$1" ep="$2"
     local dep="${tree}/manifests/federation-api/deployment.yaml"
-    [ -f "${dep}" ] || return 0
     local bucket="${ep%%@*}" endpoint=""
     case "${ep}" in *@*) endpoint="${ep#*@}";; esac
     local region="${MANAGED_FEDERATION_BUNDLES_REGION:-us-east-1}"
+    # ALSO the git-served reach (#1478): ArgoCD renders federation-api from GIT,
+    # where APP_BUNDLES_S3_* do not exist, so no replacements carrier can move
+    # them. Insert a strategic-merge patch on the Deployment into the baked
+    # Application (which IS applied from this tree), only for this selection.
+    local q_b q_e q_r
+    q_b="${bucket//\\/\\\\}";   q_b="${q_b//\"/\\\"}"
+    q_e="${endpoint//\\/\\\\}"; q_e="${q_e//\"/\\\"}"
+    q_r="${region//\\/\\\\}";   q_r="${q_r//\"/\\\"}"
+    _mgd_insert_patch "${tree}/apps/29-federation-api.yaml" "MANAGED FEDERATION BUNDLES" <<EOF
+        # MANAGED FEDERATION BUNDLES (_mgd_fed_bundles, #1478): inserted at build
+        # time only when federation-bundles is selected; the default has no entry.
+        - target: { group: apps, version: v1, kind: Deployment, name: hugmesh-federation-api }
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: hugmesh-federation-api
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: hugmesh-federation-api
+                      env:
+                        - { name: APP_BUNDLES_STORAGE, value: "s3" }
+                        - { name: APP_BUNDLES_S3_BUCKET, value: "${q_b}" }
+                        - { name: APP_BUNDLES_S3_ENDPOINT, value: "${q_e}" }
+                        - { name: APP_BUNDLES_S3_REGION, value: "${q_r}" }
+EOF
+    [ -f "${dep}" ] || return 0
     _mgd_rewrite_env "${dep}" APP_BUNDLES_STORAGE "s3"
     grep -q 'APP_BUNDLES_S3_BUCKET' "${dep}" && return 0
     awk -v bkt="${bucket}" -v ep="${endpoint}" -v rgn="${region}" '
