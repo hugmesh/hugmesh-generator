@@ -456,6 +456,21 @@ class SavedMeshesWidget(QtWidgets.QWidget):
         self._render_current()
         self._update_buttons()
 
+    def record_rewritten(self, rec) -> None:
+        """Saved mesh ``rec`` was just written back to disk outside a save from this
+        widget (a Start that recorded the form's Domain services walk into it): show
+        its new "Saved" stamp now instead of on the next visit (#631, the display-only
+        residual). Only that row is redrawn, with the record as written; its probe
+        facts are kept, because recording a walk changes no volume or credential copy,
+        and no new probe or rescan is started while that Start is running."""
+        rid = getattr(rec, "id", "")
+        for i, r in enumerate(self._rows):
+            if r.rec is not None and r.rec.id == rid:
+                r.rec = rec
+                self._render_row(i, r)
+                self.table.resizeColumnsToContents()
+                return
+
     def mark_current(self, rec_id: str) -> None:
         """The form now IS record ``rec_id`` (it was just saved as it, or loaded or
         started from it): the strip compares against that record from here on."""

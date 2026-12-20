@@ -4060,6 +4060,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if path:
             self._note(f"[saved-mesh] recorded the service configuration of {named} "
                        f"into '{rec.label or rec.id}' -> {path}")
+            self.saved_meshes.record_rewritten(rec)
             return ""
         return (f" The service configuration walked for {named} could NOT be written "
                 "into the saved record, so the next Start will ask for it again.")

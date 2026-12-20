@@ -835,6 +835,39 @@ def test_the_saved_column_shows_the_last_save_after_an_overwrite(qapp, page):
 
 
 # ── PR #937 round 2: a saved mesh with its OWN compose project (node-image flow) ──
+def test_a_start_that_records_a_walk_redraws_that_rows_saved_cell(qapp, page, monkeypatch):
+    """#631 (display-only residual): a Saved meshes Start that writes the operator's
+    Domain services walk into the record moves its `updated` stamp; the "Saved" cell
+    shows it at once, not on the next visit to the page. The other rows and the row's
+    probe facts are left as they were."""
+    old = "2026-10-14T09:00:00-07:00"
+    real_now = sm._now
+    monkeypatch.setattr(sm, "_now", lambda: old)
+    _record("lab mesh", created=old)
+    _record("other mesh", created=old)
+    monkeypatch.setattr(sm, "_now", real_now)
+    page.initializePage()
+    _settle(qapp, page)
+    table = page.saved_meshes.table
+
+    def cells():
+        return {table.item(i, smw._SM_COL_MESH).text():
+                table.item(i, smw._SM_COL_SAVED).text() for i in range(table.rowCount())}
+    assert cells() == {"lab mesh": "2026-10-14 09:00", "other mesh": "2026-10-14 09:00"}
+    row = next(r for r in page.saved_meshes._rows if r.rec and r.rec.label == "lab mesh")
+    probe_before = row.probe
+    rec = row.rec
+    monkeypatch.setattr(localmesh_mod, "record_walk", lambda cfg, md, extras: None)
+    cfg = lmb.LocalMeshBootstrapConfig.from_dict(rec.config)
+    assert page._heal_saved_record(rec, cfg, ["acme.example"]) == ""
+    on_disk = sm.load(rec.path())
+    assert on_disk.updated != old
+    got = cells()
+    assert got["lab mesh"] == on_disk.updated[:16].replace("T", " ") + " (re-saved)"
+    assert got["other mesh"] == "2026-10-14 09:00"
+    assert row.probe is probe_before
+
+
 def _img_record(with_worktree: bool):
     """A record saved by the node-image flow (compose project hugmesh-img-<id>), as a
     draft or as one that ran beside its build (worktree + ports recorded)."""
