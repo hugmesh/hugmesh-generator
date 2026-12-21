@@ -176,7 +176,7 @@ TITLE_ALIASES: dict[str, str] = {
     "Users": "Users — generated accounts, or your own",
 }
 for _slug in ("localmesh_choice", "localmesh_join", "localmesh_env", "localmesh_domains",
-              "localmesh_domain_services", "localmesh_source", "localmesh_services",
+              "localmesh_domain_services", "localmesh_services", "localmesh_source",
               "localmesh_idp", "localmesh_overlay", "localmesh_review"):
     TITLE_ALIASES.setdefault(_slug, "Local Docker mesh")
 

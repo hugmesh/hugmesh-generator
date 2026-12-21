@@ -39,10 +39,10 @@ GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
 HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
                 has_kvm=False, is_root=False, builder_image="hugmesh-builder")
 
-#: the bring-up steps, in flow order — the section order the surface has always had.
+#: the bring-up steps, in flow order (Mesh infrastructure right after Domain services).
 BOOTSTRAP_STEPS = ["LocalMeshEnvPage", "LocalMeshDomainsPage",
-                   "LocalMeshDomainServicesPage", "LocalMeshSourcePage",
-                   "LocalMeshServicesPage",
+                   "LocalMeshDomainServicesPage", "LocalMeshServicesPage",
+                   "LocalMeshSourcePage",
                    "LocalMeshIdpPage", "LocalMeshOverlayPage", "LocalMeshReviewPage",
                    "LocalMeshPage"]
 
