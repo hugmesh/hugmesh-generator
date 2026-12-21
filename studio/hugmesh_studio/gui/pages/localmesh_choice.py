@@ -14,7 +14,7 @@ Two cards, and they are the two things the tabs were:
   terminal (a joined node is the end of this path).
 * **Generate a new mesh** — raises nothing, and Next walks the nine bring-up steps
   (Environment & brand -> Domains -> Domain services -> Repo source -> Services ->
-  Identity provider -> Mesh overlay -> Saved meshes & review -> Bring-up & monitor).
+  Identity provider -> Tailnet connection -> Saved meshes & review -> Bring-up & monitor).
 
 WHAT THIS SCREEN COMMITS is one wizard-transient flag and nothing else. Like
 ``wiz.localmesh_selected`` (ModePage) it is deliberately NOT an ImageConfig field:

@@ -952,6 +952,36 @@ class LocalMeshBootstrap:
         look = (self.cfg.superbrand or {}).get("look") or {}
         return dict(look) if isinstance(look, dict) else {}
 
+    def idp_problems(self) -> list[str]:
+        """The mesh identity provider's blockers, the lines validate() names for it.
+        The Identity provider step shows them under its fields as they are typed."""
+        out: list[str] = []
+        # ── identity provider (I6.6) — the SAME fail-closed rules ImageConfig
+        # enforces (external needs https issuer + client id; casdoor requires the
+        # other fields EMPTY so the default env stays byte-identical).
+        if self.cfg.idp not in IDP_CHOICES:
+            out.append(f"idp must be one of {', '.join(IDP_CHOICES)} "
+                       f"(got '{self.cfg.idp}').")
+        elif not self.cfg.idp_external():
+            for fld in ("idp_issuer", "idp_client_id", "idp_jwks"):
+                if getattr(self.cfg, fld).strip():
+                    out.append(f"{fld} is set but idp is 'casdoor' (the built-in "
+                               "default) — clear it or pick an external provider.")
+        else:
+            iss = self.cfg.idp_issuer.strip()
+            cid = self.cfg.idp_client_id.strip()
+            jwks = self.cfg.idp_jwks.strip()
+            if not iss or not _IDP_URL_RE.fullmatch(iss):
+                out.append(f"idp={self.cfg.idp} requires an https:// issuer URL "
+                           f"(got '{iss}').")
+            if not cid or not _IDP_CLIENT_ID_RE.fullmatch(cid):
+                out.append(f"idp={self.cfg.idp} requires a client id "
+                           f"(allowlist [A-Za-z0-9._:/-], got '{cid}').")
+            if jwks and not _IDP_URL_RE.fullmatch(jwks):
+                out.append(f"idp_jwks must be an https:// URL (got '{jwks}') — "
+                           "leave empty to derive the provider default.")
+        return out
+
     def look_brands(self) -> list:
         """The added domains the HTTPS front door serves a look for, by Host
         (core/look_serving.py), in record order. The mesh's own domain never: its look
@@ -1198,30 +1228,9 @@ class LocalMeshBootstrap:
             if not _LOCALE_RE.match(loc):
                 problems.append(f"web locale '{loc}' is not a BCP-47-shaped tag "
                                 f"(e.g. de, fr, pt-BR, en-XA).")
-        # ── identity provider (I6.6) — the SAME fail-closed rules ImageConfig
-        # enforces (external needs https issuer + client id; casdoor requires the
-        # other fields EMPTY so the default env stays byte-identical).
-        if self.cfg.idp not in IDP_CHOICES:
-            problems.append(f"idp must be one of {', '.join(IDP_CHOICES)} "
-                            f"(got '{self.cfg.idp}').")
-        elif not self.cfg.idp_external():
-            for fld in ("idp_issuer", "idp_client_id", "idp_jwks"):
-                if getattr(self.cfg, fld).strip():
-                    problems.append(f"{fld} is set but idp is 'casdoor' (the built-in "
-                                    "default) — clear it or pick an external provider.")
-        else:
-            iss = self.cfg.idp_issuer.strip()
-            cid = self.cfg.idp_client_id.strip()
-            jwks = self.cfg.idp_jwks.strip()
-            if not iss or not _IDP_URL_RE.fullmatch(iss):
-                problems.append(f"idp={self.cfg.idp} requires an https:// issuer URL "
-                                f"(got '{iss}').")
-            if not cid or not _IDP_CLIENT_ID_RE.fullmatch(cid):
-                problems.append(f"idp={self.cfg.idp} requires a client id "
-                                f"(allowlist [A-Za-z0-9._:/-], got '{cid}').")
-            if jwks and not _IDP_URL_RE.fullmatch(jwks):
-                problems.append(f"idp_jwks must be an https:// URL (got '{jwks}') — "
-                                "leave empty to derive the provider default.")
+        # ── identity provider (I6.6): idp_problems() (the Identity provider step
+        # shows the same lines as the person types)
+        problems.extend(self.idp_problems())
         # ── per-domain OWN Casdoor (issue #47) — in the GUI these names come off
         # the validated Domains table, but the CLI/menu hand them in raw. Block
         # (with the reason) any name that is not a DNS name: own_casdoor.py would

@@ -290,15 +290,21 @@ class SavedMeshesWidget(QtWidgets.QWidget):
         # WHICH MESH THIS SAVE IS A LATER STATE OF (code-folders skeptic 2,
         # 2026-10-21). A save lists the record the form holds in its ``follows``,
         # and that older record then stops keeping domain code copies the newer one
-        # dropped. Silently, that also fired when the form had been edited into a
-        # different mesh. Shown only while the form holds a record; ticked by
-        # default (saving again is the usual case); untick it and the older record
-        # keeps its copies.
-        self.follows_box = QtWidgets.QCheckBox("")
-        self.follows_box.setChecked(True)
-        self.follows_box.setVisible(False)
+        # dropped. That used to be a "This is a later version of ‘…’" checkbox, which
+        # the operator found confusing (2026-12-20); it chose two buttons instead.
+        # While the form holds a record, Save reads "Save as a new mesh" (the older
+        # record keeps its copies) and this one, "Save as an update of ‘…’", saves
+        # with the tie. With no record behind the form it is hidden and Save reads
+        # "Save current mesh". Overwrite keeps the tie, as the ticked box did.
+        self.update_btn = QtWidgets.QPushButton("")
+        self.update_btn.setObjectName("saved_meshes_save_update")
+        self.update_btn.clicked.connect(self._save_update)
+        self.update_btn.setVisible(False)
         self._follows_offered = ""
-        save_row.addWidget(self.follows_box, 2, 1, 1, 2)
+        #: the tie the save being emitted asks for (read by follows_wanted while the
+        #: page handles save_requested; back to True once it returns)
+        self._follows_choice = True
+        save_row.addWidget(self.update_btn, 2, 1, 1, 2)
         save_row.setColumnStretch(1, 1)
         save_row.setColumnStretch(2, 1)
         cur.addLayout(save_row)
@@ -496,34 +502,37 @@ class SavedMeshesWidget(QtWidgets.QWidget):
 
     def follows_wanted(self, rec_id: str) -> bool:
         """Should a save made now list ``rec_id`` (the record the form holds) as the
-        mesh it is a later state of? Only when the box offers that very record and
-        is ticked; a record that is gone from the list is never followed."""
+        mesh it is a later state of? Only when the strip offers that very record and
+        the save was not "Save as a new mesh"; a record that is gone from the list is
+        never followed."""
         return bool(rec_id) and self._follows_offered == rec_id and \
-            self.follows_box.isChecked()
+            bool(self._follows_choice)
+
+    def _tied(self):
+        return next((r.rec for r in self._rows
+                     if r.rec is not None and r.rec.id == self._tied_id), None)
 
     def _render_follows(self) -> None:
-        tied = next((r.rec for r in self._rows
-                     if r.rec is not None and r.rec.id == self._tied_id), None)
+        tied = self._tied()
         if tied is None or self._current is None:
             self._follows_offered = ""
-            self.follows_box.setVisible(False)
+            self.update_btn.setVisible(False)
+            self.save_btn.setText("Save current mesh")
             return
-        if self._follows_offered != tied.id:      # a new tie: ticked again
-            self.follows_box.setChecked(True)
         self._follows_offered = tied.id
         label = tied.label or tied.id
-        # a checkbox does not wrap: a long name must not widen the page (#661)
-        short = label if len(label) <= 40 else label[:39] + "…"
-        self.follows_box.setText(
-            f"This is a later version of ‘{short}’ (it then stops keeping code "
-            "copies this save drops)")
-        self.follows_box.setToolTip(
-            f"Ticked: the new or overwritten record lists ‘{label}’ as an earlier "
-            "state of the same mesh, so the domain code copies only it still had "
-            "become extra (removable on a second click, and only if they hold no "
-            f"work). Untick it when the form now holds a different mesh: ‘{label}’ "
-            "then keeps its copies.")
-        self.follows_box.setVisible(True)
+        # a button does not wrap: a long name must not widen the page (#661)
+        short = label if len(label) <= 32 else label[:31] + "…"
+        self.update_btn.setText(f"Save as an update of ‘{short}’")
+        self.save_btn.setText("Save as a new mesh")
+        self.update_btn.setVisible(True)
+
+    def _emit_save(self, label: str, follows: bool) -> None:
+        self._follows_choice = bool(follows)
+        try:
+            self.save_requested.emit(None, label)
+        finally:
+            self._follows_choice = True
 
     def _render_current(self) -> None:
         self._render_follows()
@@ -571,11 +580,24 @@ class SavedMeshesWidget(QtWidgets.QWidget):
         the gate in :meth:`_update_buttons`, with Overwrite named as the way."""
         if not self.save_btn.isEnabled() or self._current is None:
             return
+        self._disarm()
+        # "Save as a new mesh" while the form holds a record: no tie to it
+        self._emit_save(self._new_label(), follows=self.update_btn.isHidden())
+
+    def _save_update(self) -> None:
+        """One press: a NEW record that is a later version of the record the form
+        holds, so that record stops keeping the code copies this save dropped."""
+        if (not self.update_btn.isEnabled() or self.update_btn.isHidden()
+                or self._current is None):
+            return
+        self._disarm()
+        self._emit_save(self._new_label(), follows=True)
+
+    def _new_label(self) -> str:
         label = self._typed_label()
         if not label:
             label = sm.unique_label(sm.derived_label_of(self._current), self.records())
-        self._disarm()
-        self.save_requested.emit(None, label)
+        return label
 
     def _overwrite(self) -> None:
         """TWO clicks. The first ARMS (the button and the note say exactly which
@@ -914,6 +936,7 @@ class SavedMeshesWidget(QtWidgets.QWidget):
             why = ("The form could not be read: " + self._current_error
                    if self._current_error else "There is no mesh form to save here.")
             gate(self.save_btn, False, why, "")
+            gate(self.update_btn, False, why, "")
             gate(self.overwrite_btn, False, why, "")
             self.name_edit.setEnabled(False)
             return
@@ -926,14 +949,26 @@ class SavedMeshesWidget(QtWidgets.QWidget):
                       "POINTERS (paths and hashes — never a password). It does not "
                       "need the mesh to be running, and nothing is started or "
                       "stopped. Runs off-thread.")
+        tied = None if self.update_btn.isHidden() else self._tied()
+        upd_tip = ""
+        if tied is not None:
+            tname = tied.label or tied.id
+            save_tip += (f" ‘{tname}’ keeps its domain code copies: use this when the "
+                         "form now holds a different mesh.")
+            upd_tip = (f"Save the mesh being worked on as a NEW record that is a later "
+                       f"version of ‘{tname}’. ‘{tname}’ then stops keeping the domain "
+                       "code copies this save no longer uses: they are listed as extra, "
+                       "removable on a second click, and only if they hold no work.")
         if self._busy:
-            gate(self.save_btn, False, busy_tip, save_tip)
+            ok, why = False, busy_tip
         elif taken is not None:
-            gate(self.save_btn, False,
-                 f"A saved mesh is already called ‘{taken.label}’ — pick another name, "
-                 "or select that record and use Overwrite selected.", save_tip)
+            ok, why = False, (f"A saved mesh is already called ‘{taken.label}’ — pick "
+                              "another name, or select that record and use Overwrite "
+                              "selected.")
         else:
-            gate(self.save_btn, True, "", save_tip)
+            ok, why = True, ""
+        gate(self.save_btn, ok, why, save_tip)
+        gate(self.update_btn, ok, why, upd_tip)
 
         over_ok = ("Replace the selected record with the mesh being worked on. The "
                    "FIRST click only arms this and says what is replaced; the "
