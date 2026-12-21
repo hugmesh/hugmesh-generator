@@ -89,6 +89,16 @@ REPOS=(
   # to hugmesh-character-forge-bff-api by the follow-up rebrand, so the name IS
   # mechanical now (docs/XR-CHAT.md).
   hugmesh-character-forge-bff-api
+  # ── The Maven library chain (build-config -> parent -> commons -> auth-core) ──
+  # Not build contexts: tests/stack/m2-bootstrap.sh builds them at pinned commits in its
+  # own cache. They are cloned here because the go-live org export
+  # (studio core/org_export.py) snapshots every repo in scripts/release/repos.tsv from
+  # this tree, and with these four absent it refused them as "missing source", leaving
+  # the exported BFFs with no parent POM to build against.
+  hugmesh-build-config
+  hugmesh-parent
+  hugmesh-commons
+  hugmesh-auth-core
 )
 
 echo "==> Cloning ${#REPOS[@]} HugMesh repos into ${STACK_SRC}"

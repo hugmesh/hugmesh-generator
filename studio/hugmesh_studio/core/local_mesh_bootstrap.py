@@ -58,7 +58,7 @@ from .local_services import (
     PROFILE_SOCIAL, PROFILE_TOR,
     by_slug as by_local_slug, federation_env, federation_selection,
     federation_slugs, local_slugs, profile_flags, profile_slugs, validate_selection,
-    PROFILE_MEDIA_POISONER, KIND_LANE_LABEL, kind_slugs,
+    PROFILE_MEDIA_POISONER, KIND_LANE_LABEL, kind_slugs, mesh_plane_slugs,
     domain_local_slugs, split_selection,
 )
 from .egress_conf import validate_egress_conf
@@ -2400,6 +2400,43 @@ def _read_authkey(args: argparse.Namespace) -> str:
 #: service roles a new member may be given by default; mirrors admin-bff's allow-list
 #: (MemberDefaultRolesService.SERVICES). Never a moderator/admin role.
 MEMBER_DEFAULT_SERVICES = ("forum", "matrix", "mastodon", "games", "mesh", "owncast", "tube", "wiki")
+
+#: Which local-stack services each default role is FOR: the role does something on a
+#: Docker mesh only when the mesh runs ONE of these (local_services slugs). () = always
+#: there: the forum and the mesh's own pages run on every local stack (their containers
+#: carry no profile and no federation switch). Matrix and the Mastodon services come up
+#: together with the social profile (tuwunel); Akkoma also serves the Mastodon API.
+#: The operator's ask (2026-12-20): a role for a service the mesh does not run is greyed.
+MEMBER_ROLE_SERVICES: dict[str, tuple[str, ...]] = {
+    "forum": (),
+    "mesh": (),
+    "matrix": ("tuwunel",),
+    "mastodon": ("tuwunel", "akkoma"),
+    "games": ("games",),
+    "owncast": ("owncast",),
+    "tube": ("tube",),
+    "wiki": ("wiki",),
+}
+
+#: Plain names for the reason a role is greyed.
+_ROLE_SERVICE_NAMES = {"tuwunel": "Matrix", "akkoma": "Akkoma", "games": "Games",
+                       "owncast": "Owncast", "tube": "Tube", "wiki": "the wiki"}
+
+
+def member_role_missing(role: str, services) -> str:
+    """"" when default role ``role`` is for a service the mesh runs (``services``: the
+    config's effective_services(), None = no picker was used), else one plain sentence
+    saying which service it needs. An unknown role is never greyed here (the parser
+    refuses it)."""
+    need = MEMBER_ROLE_SERVICES.get(role, ())
+    have = set(services or ())
+    if not need or have & set(need):
+        return ""
+    names = " or ".join(_ROLE_SERVICE_NAMES.get(s, s) for s in need)
+    return (f"This mesh runs no {names}, so the {role} role would give new members "
+            f"nothing. Tick {names} on a domain's page (the ‘Domain services’ step)"
+            + (" or in the table above" if set(need) <= set(mesh_plane_slugs()) else "")
+            + " to offer it.")
 
 
 def _parse_member_default_roles(raw: str) -> tuple[str, ...]:

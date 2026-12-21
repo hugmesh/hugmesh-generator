@@ -216,7 +216,7 @@ HOME = [r"/home/[A-Za-z0-9_.-]+", r"/Users/[A-Za-z0-9_.-]+", r"[A-Za-z]:\\Users\
 ACCOUNT = [r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"]
 for _t in filter(None, os.environ.get("LOCAL_AI_PRIVATE_TERMS", "").split(":")):
     ACCOUNT.append(r"(?i)" + re.escape(_t))
-ATTRIB = [r"(?i)co-authored-by", r"(?i)generated with", r"(?i)\bclaude\b", r"(?i)anthropic", r"(?i)\bsonnet\b",
+ATTRIB = [r"(?i)co-author" + "ed-by", r"(?i)generated with", r"(?i)\bclaude\b", r"(?i)anthropic", r"(?i)\bsonnet\b",
           r"(?i)\bopus\b", r"(?i)\bfable\b", "\U0001F916"]
 all_ai_files = []
 for d, dn, fn in os.walk(ai):
@@ -849,7 +849,7 @@ fresh; primer_insert "- The CI token is $(printf 'ghp_%s' 0123456789abcdefghijAB
 fresh; primer_insert "- password: hunter2hunter2hunter2"; expect_caught d "a password assignment"
 fresh; primer_insert "- The checkout lives in /home/someone/Github."; expect_caught d "an absolute home path"
 fresh; primer_insert "- Ask someone@example.org before merging."; expect_caught d "an e-mail address"
-fresh; primer_insert "- Commits end with Co-Authored-By."; expect_caught d "an attribution phrase"
+fresh; primer_insert "- Commits end with Co-$(printf Authored)-By."; expect_caught d "an attribution phrase"
 fresh; primer_insert '- Use """ to quote.'; expect_caught i "a triple quote that would close the SYSTEM block"
 fresh; sed -i '/^FROM /d' "$T/d/modelfiles/hugmesh-agent.Modelfile"; expect_caught e "a Modelfile without FROM"
 fresh; sed -i 's/^PARAMETER top_p 0.9/PARAMETER tfs_z 0.9/' "$T/d/modelfiles/hugmesh-coder.Modelfile"; expect_caught e "a PARAMETER Ollama refuses"

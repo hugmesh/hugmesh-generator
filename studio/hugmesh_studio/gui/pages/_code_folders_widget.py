@@ -3,7 +3,7 @@
 For every domain in the Domains table it lists the apps that domain runs and, per
 app, the git checkout compose builds it from — with a button to open that folder
 in the file manager. One "Open all" per domain, one "Open source root" for the
-mesh. The MAP is :func:`core.code_folders.code_folder_map` (Qt-free: what is on a
+mesh, and "Use another folder…" to build every app from another root at once. The MAP is :func:`core.code_folders.code_folder_map` (Qt-free: what is on a
 domain, which folder, whether it exists, why not); the OPENING is
 :func:`core.open_path.open_folder` (Qt-free: verified dispatch). This widget only
 draws them and reports what happened.
@@ -135,6 +135,9 @@ class CodeFoldersWidget(QtWidgets.QGroupBox):
     """See the module docstring. ``refresh()`` is cheap to call often: it rebuilds
     the rows only when the map actually changed."""
 
+    #: "Use another folder…" was pressed: the host picks the folder and applies it.
+    change_root_requested = Signal()
+
     #: How a result note is coloured: verified green, dispatched-unconfirmed amber,
     #: failed red — the same three the login preview uses.
     _COLOUR = {"verified": "#2e7d32", "unverified": "#a65d00", "failed": "#b00020"}
@@ -200,6 +203,18 @@ class CodeFoldersWidget(QtWidgets.QGroupBox):
         self.open_root_btn = QtWidgets.QPushButton("Open source root")
         self.open_root_btn.clicked.connect(self._open_root)
         root_row.addWidget(self.open_root_btn)
+        # ONE root for every app at once (the operator, 2026-12-20: the block only showed
+        # the root and a new one could only be had one package at a time). The host
+        # decides what a new root means (the Repo source step switches to "a source
+        # tree I already have" with that folder); this widget only asks for it.
+        self.change_root_btn = QtWidgets.QPushButton("Use another folder…")
+        self.change_root_btn.setObjectName("code_folders_change_root")
+        self.change_root_btn.setToolTip(
+            "Pick the folder that holds your hugmesh-<name> checkouts: every app of "
+            "every domain is then built from there. Nothing in it is fetched, updated "
+            "or reset.")
+        self.change_root_btn.clicked.connect(self._ask_change_root)
+        root_row.addWidget(self.change_root_btn)
         lay.addLayout(root_row)
         # WHY the root is missing, wrapped: in the one-line path above the sentence
         # would be elided in the middle at the smallest window ("the build does not
@@ -243,6 +258,12 @@ class CodeFoldersWidget(QtWidgets.QGroupBox):
         copy_row.addWidget(self.result_path, 1)
         copy_row.addWidget(self.copy_btn)
         lay.addLayout(copy_row)
+
+    def _ask_change_root(self) -> None:
+        try:                                    # a PyQt6 slot must never raise
+            self.change_root_requested.emit()
+        except Exception:                       # noqa: BLE001
+            pass
 
     # ── wiring ──────────────────────────────────────────────────────────────────
     def set_opener(self, opener: "Callable[[str], OpenResult] | None") -> None:

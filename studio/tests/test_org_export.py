@@ -1181,14 +1181,13 @@ def test_the_site_title_is_html_escaped_and_a_bad_inline_regex_is_a_problem(worl
 
 
 def test_the_generators_own_tree_exports_clean_with_the_documented_exclusions():
-    """The generator is exported by default, and its own tree carries two test
-    fixtures the banned-marker scan refuses (a fake AWS key, a fake fine-grained
-    token). Without a way to drop them every GUI/TUI plan for a real domain would be
-    'refused: banned marker'. The ready-made exclusion
-    map fixtures/org_export/generator-rename-map.json, which docs/GOLIVE-ORG-EXPORT.md
-    points at, must keep this checkout's tree exportable — and this test is what
-    goes red when a new fixture with a marker lands. Scans HEAD of this checkout
-    (~5 s)."""
+    """The generator is exported by default. Its tests used to carry fake secrets the
+    banned-marker scan refuses, so every plan was 'refused: banned marker' unless the
+    ready-made map fixtures/org_export/generator-rename-map.json dropped them; since
+    2026-12-20 the tests build those values at run time and the tree exports with NO
+    map. This test is what goes red when a new fixture with a marker lands. The map
+    still excludes its three files, for checkouts from before. Scans HEAD of this
+    checkout (~5 s)."""
     gen = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if not (os.path.isdir(os.path.join(gen, ".git")) or os.path.isfile(os.path.join(gen, ".git"))):
         pytest.skip("not a git checkout of the generator")
@@ -1198,12 +1197,9 @@ def test_the_generators_own_tree_exports_clean_with_the_documented_exclusions():
     rules = oe.rename_rules(cfg, [oe.GENERATOR_REPO])
     runner = oe.SubprocessRunner()
     bare = oe._prepare_repo(runner, oe.GENERATOR_REPO, cfg, rules, out, [])
-    assert bare.banned == ["tests/cloud-deploy/test-cloud-deploy-driver.sh: AWS access key",
-                           "tests/scripts/test-local-ai-primer.sh: co-author trailer",
-                           "tests/scripts/test-stack-clone-credential.sh: GitHub token",
-                           "tests/scripts/test-stack-clone-credential.sh: GitHub fine-grained token"], \
-        ("the generator's own banned markers changed: update generator-rename-map.json, "
-         "docs/GOLIVE-ORG-EXPORT.md and this list", bare.banned)
+    assert bare.banned == [] and not bare.blocked, \
+        ("the generator's own tree carries a banned marker again: build the fake value at "
+         "run time in the test that holds it", bare.banned)
     cfg.rename_map = oe.merge_rename_maps(
         {}, oe.load_rename_map(os.path.join(FIXTURES, "generator-rename-map.json")))
     clean = oe._prepare_repo(runner, oe.GENERATOR_REPO, cfg, rules, out, [])

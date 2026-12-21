@@ -153,8 +153,8 @@ def test_choosing_a_ca_persists_to_cfg_domain_ca(wiz):
 
 
 def test_a_choice_emits_no_flag_and_reaches_no_manifest(wiz):
-    """The honest label, proven rather than asserted in a tooltip: no builder parses
-    a CA flag and no manifest emitter carries the choice, so a full table changes the
+    """The honest label, proven rather than asserted in a tooltip: no builder takes
+    the per-domain choice and no manifest emitter carries the choice, so a full table changes the
     argv and the manifest by nothing. Wiring one later is what should break this."""
     dom = _mesh_domains(wiz, [CA_ROOT])
     dom._add("acme.example", "Acme")
@@ -258,5 +258,5 @@ def test_the_column_copy_says_recorded_only(wiz):
     dom = _mesh_domains(wiz, [CA_ROOT])
     tip = dom.table.horizontalHeaderItem(_COL_CA).toolTip()
     assert "RECORDED ONLY" in tip
-    assert "no builder parses a CA flag" in tip
+    assert "no builder takes a per-domain CA" in tip
     assert "consumed by nothing" in dom.table_help.text()

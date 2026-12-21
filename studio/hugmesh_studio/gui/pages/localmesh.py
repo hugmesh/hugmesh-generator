@@ -136,7 +136,7 @@ from ...core.egress_conf import validate_egress_conf
 from ...core.local_mesh import LocalMeshConfig, LocalMeshNode
 from ...core.local_mesh_bootstrap import (
     LocalMeshBootstrap, LocalMeshBootstrapConfig, _parse_web_locales,
-    MEMBER_DEFAULT_SERVICES)
+    MEMBER_DEFAULT_SERVICES, member_role_missing)
 from ...core.local_mesh_stages import verb_phases
 from ...core.local_stack_node import (
     LocalStackNode,
@@ -327,6 +327,10 @@ PROD_APEX_NOTE = ("A prod mesh needs its public apex domain in the first row —
 
 #: How long a key from "Get a key" stays usable (single-use either way).
 OVERLAY_KEY_HOURS = overlay_key.HOURS
+
+#: A default member role's tooltip while the mesh runs its service.
+MEMBER_ROLE_TIP = ("Every NEW member gets this service role on joining. Untick to leave "
+                   "it to an admin.")
 
 #: Said when no headscale runs here: where a tailnet key does come from.
 NO_HEADSCALE_NOTE = (
@@ -1710,6 +1714,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # BOTH frames (the stepped wizard claims the whole "source" section; the
         # single-page dialog keeps it) with no section claim of its own.
         self.code_folders = CodeFoldersWidget(self.generator_dir)
+        self.code_folders.change_root_requested.connect(self._choose_source_root)
         lay.addWidget(self.code_folders)
         lay.addStretch(1)
         return w
@@ -1886,11 +1891,22 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "Moderator and admin roles can never be given here. Admins can change this later "
             "in the admin console under New member defaults.")
         mdl = QtWidgets.QVBoxLayout(mdr_box)
+        # A role for a service this mesh does not run is GREYED, with the reason as its
+        # tooltip (the operator, 2026-12-20). What the person ticked is remembered, so
+        # the tick comes back when a domain chooses the service (_sync_member_roles).
+        self._member_role_intent: dict[str, bool] = {}
+        self._syncing_member_roles = False
         for _svc in MEMBER_DEFAULT_SERVICES:
             _cb = QtWidgets.QCheckBox(_svc)
             _cb.setObjectName(f"member_default_{_svc}")
+            _cb.setToolTip(MEMBER_ROLE_TIP)
+            _cb.toggled.connect(lambda on, k=_svc: self._remember_member_role(k, on))
             self.member_default_boxes[_svc] = _cb
             mdl.addWidget(_cb)
+        self.member_roles_note = _grey_note("")
+        self.member_roles_note.setObjectName("member_roles_note")
+        self.member_roles_note.setVisible(False)
+        mdl.addWidget(self.member_roles_note)
         lay.addWidget(mdr_box)
 
         # NO THEME PANEL HERE ANY MORE (2026-10-21, the operator: "the theme selection
@@ -2539,11 +2555,74 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         holder.setLayout(inner_layout)
         return holder
 
+    # ── default member roles: only for services this mesh runs ───────────────────
+    def _remember_member_role(self, role: str, on: bool) -> None:
+        """What the person (or a loaded record) ticked; kept while the box is greyed."""
+        if not getattr(self, "_syncing_member_roles", False):
+            self._member_role_intent[role] = bool(on)
+
+    def _sync_member_roles(self, services) -> bool:
+        """Grey each default role whose service the mesh does not run (``services``:
+        effective_services(), None = no picker used), unticking it, and give a role
+        back its remembered tick when its service comes back. True when a tick
+        changed (the config then differs from what was collected)."""
+        changed = False
+        greyed = []
+        self._syncing_member_roles = True
+        try:
+            for role, box in self.member_default_boxes.items():
+                why = member_role_missing(role, services)
+                want = (False if why
+                        else bool(self._member_role_intent.get(role, box.isChecked())))
+                if box.isChecked() != want:
+                    box.blockSignals(True)
+                    box.setChecked(want)
+                    box.blockSignals(False)
+                    changed = True
+                box.setEnabled(not why)
+                box.setToolTip(why or MEMBER_ROLE_TIP)
+                if why:
+                    greyed.append(role)
+        finally:
+            self._syncing_member_roles = False
+        self.member_roles_note.setText(
+            ("Greyed: " + ", ".join(greyed) + ". This mesh runs none of their services; "
+             "hover a role to see which one it needs.") if greyed else "")
+        self.member_roles_note.setVisible(bool(greyed))
+        return changed
+
+    def _pick_source_dir(self) -> str:
+        """Ask for the folder holding the hugmesh-<name> checkouts ("" = cancelled).
+        Only ever called from a person's click (``clicked``), so no headless test can
+        hang on it; tests replace it."""
+        return QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Source tree holding hugmesh-<name> checkouts",
+            self.src_dir.text() or (self.code_folders.map.root
+                                    if getattr(self.code_folders, "map", None) else ""))
+
     def _browse_src(self):
-        d = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Source tree holding hugmesh-<name> checkouts", self.src_dir.text())
+        d = self._pick_source_dir()
         if d:
             self.src_dir.setText(d)
+
+    def _choose_source_root(self) -> None:
+        """The Code folders block's "Use another folder…": ONE new root for every app
+        of every domain. It is the "Build from a source tree I already have" card with
+        that folder, so the coverage line, the plan and the rows all follow from the
+        same two widgets. Never raises (a slot)."""
+        try:
+            d = self._pick_source_dir()
+            if not d:
+                return
+            self.src_existing.setChecked(True)
+            self.src_dir.setText(d)
+            self._refresh_plan()
+            self._refresh_code_folders()
+        except Exception:                       # noqa: BLE001 — PyQt6 qFatal guard
+            import sys
+            import traceback
+            print("localmesh: swallowed exception in _choose_source_root", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
 
     # ── config collection ────────────────────────────────────────────────────────
     def collect(self) -> LocalMeshConfig:
@@ -3811,6 +3890,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_jwks.setPlaceholderText(
             IDP_JWKS_HINTS.get(self.selected_idp(), "") if ext else "")
         self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
+        # grey the default roles whose service this mesh does not run; a tick that
+        # goes away with that changes the config, so collect once more
+        if self._sync_member_roles(self.boot.cfg.effective_services()):
+            self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
         # live, never-rounded-up coverage for the existing-tree mode
         if self.src_existing.isChecked():
             found, missing = self.boot.source_coverage()

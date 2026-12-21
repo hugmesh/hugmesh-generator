@@ -32,7 +32,7 @@ MODEL_TIP_MAX_CHARS = 160
 
 LOCALMESH_SLUGS: tuple = (
     "localmesh_choice", "localmesh_join", "localmesh_env", "localmesh_domains",
-    "localmesh_domain_services", "localmesh_source", "localmesh_services", "localmesh_idp",
+    "localmesh_domain_services", "localmesh_services", "localmesh_source", "localmesh_idp",
     "localmesh_overlay", "localmesh_review", "localmesh")
 EXTRA_SLUGS: tuple = ("fleet", "golive", "local_ai", "review", "themes")
 
