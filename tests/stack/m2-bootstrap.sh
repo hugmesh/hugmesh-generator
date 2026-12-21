@@ -155,6 +155,9 @@ PINS=(
   "hugmesh-auth-core|b2ee442705ad26266945716932bf20571c2ba249|hugmesh-auth-core|2.7.0-beta.4|jar|net/hugmesh"
   # admin-bff main asks for auth-core 2.7.0-beta.6 (annotated tag: the pin is the peeled commit).
   "hugmesh-auth-core|88f051d58b2b948896d84c3d80b85094b1802a34|hugmesh-auth-core|2.7.0-beta.6|jar|net/hugmesh"
+  # 2026-12-20: admin-bff main asks for parent 2.10.0-beta.4 (tag v2.10.0-beta.4, peeled). It manages
+  # commons 2.3.0-beta.1, auth-core 2.7.0-beta.6 and build-config 0.7.0-beta.1: all above.
+  "hugmesh-parent|daced7717060d5e8ce4b794655dcf223037fc3a0|hugmesh-parent|2.10.0-beta.4|pom|net/hugmesh"
 )
 
 M2_REPO="${M2_CACHE}/m2/repository"
@@ -195,6 +198,28 @@ have_artifact() { # artifactId version kind(pom|jar|jar+tests) groupPath
   esac
 }
 
+# ── versions PINS does not list yet, followed to their release tags ───────────
+# PINS is hand-written and every consumer release has outrun it the same way (the
+# auth-core history above; on 2026-12-20 admin-bff main moved to hugmesh-parent
+# 2.10.0-beta.4 and both the Docker lane's and the kind lane's image builds died with
+# "Non-resolvable parent POM"). A Studio user has no way to edit this table, so a
+# version the cloned services ask for that PINS lacks is built from the library repo's
+# release tag v<version> (tests/stack/m2-follow-tags.py; PINS still wins where it lists
+# a coordinate). M2_FOLLOW_TAGS=0 turns it off.
+STACK_SRC="${STACK_SRC:-$(cd "${HERE}/../.." && pwd)/.stack-src}"
+FOLLOW="${HERE}/m2-follow-tags.py"
+_follow() { # extra args -> the helper's stdout; the PINS table on its stdin
+  printf '%s\n' "${PINS[@]}" | python3 "${FOLLOW}" --stack-src "${STACK_SRC}" \
+    --m2-repo "${M2_REPO}" --src-dir "${SRC_DIR}" --git-base "${GIT_BASE}" "$@"
+}
+_follow_on() {
+  [ "${M2_FOLLOW_TAGS:-1}" != "0" ] || return 1
+  command -v python3 >/dev/null 2>&1 || {
+    echo "WARN: python3 not found: only the PINS table is built (a service that asks for a newer net.hugmesh version will not build)" >&2
+    return 1; }
+  return 0
+}
+
 # M2_CHECK_PINS=1 — CHECK-ONLY MODE (used by `make stack-m2-check`). Answers one
 # question and touches nothing: does the m2 cache hold EVERY artifact in PINS?
 # Prints each missing coordinate and exits 1, or exits 0. Without it the compose
@@ -211,6 +236,9 @@ if [ "${M2_CHECK_PINS:-}" = "1" ]; then
       _missing=$((_missing+1))
     fi
   done
+  if _follow_on; then
+    _follow --check || _missing=$((_missing+1))
+  fi
   [ "${_missing}" -eq 0 ]
   exit $?
 fi
@@ -321,6 +349,23 @@ build_one() { # repo -> mvn install from ${SRC_DIR}/<repo> into the cached m2
 }
 
 echo "==> Private-maven bootstrap (cache: ${M2_CACHE})"
+if _follow_on; then
+  _extra_rc=0
+  _extra="$(_follow)" || _extra_rc=$?
+  case "${_extra_rc}" in
+    0) ;;
+    3) echo "ERROR: a service in ${STACK_SRC} asks for a net.hugmesh version that has no release tag to build it from (see above)" >&2
+       exit 1 ;;
+    *) echo "WARN: could not follow the services' net.hugmesh versions to release tags (exit ${_extra_rc}): only the PINS table is built" >&2
+       _extra="" ;;
+  esac
+  while IFS= read -r _line; do
+    [ -n "${_line}" ] || continue
+    IFS='|' read -r _r _s _a _v _k _g <<< "${_line}"
+    echo "  ++ ${_a} ${_v}: not in PINS, asked for by a cloned service: following release tag v${_v} (${_r}@${_s:0:12})"
+    PINS+=("${_line}")
+  done <<< "${_extra}"
+fi
 built=0 skipped=0
 for pin in "${PINS[@]}"; do
   IFS='|' read -r repo sha artifact version kind group <<< "${pin}"
