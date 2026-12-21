@@ -342,7 +342,12 @@ SAMPLES = {
     # named now, so this cannot depend on which way the default happens to point.
     "cached": [{"cached": True}, {"cached": False}],
     "live_toram": [{"live_toram": False}],
-    "bundle_source": [{"bundle_source": False}],
+    # bundle_source became a tri-state in #521 ('' = Default). The Default resolves OFF
+    # on the x86 client baseline, so {"bundle_source": False} emits the same
+    # --no-bundle-source the baseline already carries and nothing produced
+    # --bundle-source: the FORWARD check failed x86 for a parsed-but-unfielded flag.
+    # Both arms are named now, like `cached` above.
+    "bundle_source": [{"bundle_source": True}, {"bundle_source": False}],
     "build_img": [{"build_img": "on"}, {"build_img": "off"}],
     "live_iso": [{"live_iso": "on"}, {"live_iso": "off"}],
     "installer_iso": [{"installer_iso": True}],
