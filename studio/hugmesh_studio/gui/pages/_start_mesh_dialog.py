@@ -33,6 +33,32 @@ REFUSED_COLOUR = "#c62828"
 
 
 @dataclass(frozen=True)
+class StartLane:
+    """One place a mesh can run (operator ask 2026-12-20: "start a mesh button menu
+    doesn't show option to start in different lanes"). ``refusal`` names why it cannot
+    be picked here ("" when it can); the lane is listed either way, greyed with it."""
+    key: str           # "docker", "kind" or "qemu"
+    title: str
+    note: str = ""
+    refusal: str = ""
+
+
+#: The lanes in the order the menu lists them. The page passes its own copy with each
+#: lane's refusal filled in; the dialog draws what it is given.
+DEFAULT_LANES = (
+    StartLane("docker", "Docker containers on this computer",
+              "The mesh runs as Docker containers (make stack-up)."),
+    StartLane("kind", "DevOps lane: local Kubernetes (kind)",
+              "The mesh runs on a local Kubernetes cluster with ArgoCD (make kind-up), "
+              "and its own images are built and loaded into it."),
+    StartLane("qemu", "Emulated devices (QEMU)",
+              "Boots the device images of a build as emulated devices.",
+              "Needs device images from a build on this computer: start it from the "
+              "Mesh emulation screen."),
+)
+
+
+@dataclass(frozen=True)
 class StartChoice:
     """One mesh the dialog offers. ``refusal`` names why it cannot start now ("" when
     it can); the dialog shows it and keeps Start disabled for it."""
@@ -44,7 +70,8 @@ class StartChoice:
 
 class StartMeshDialog(QtWidgets.QDialog):
     def __init__(self, choices: list[StartChoice], *, running_text: str,
-                 selected: str = "", parent=None):
+                 selected: str = "", parent=None, lanes=DEFAULT_LANES,
+                 lane: str = "docker", kind_addons=()):
         super().__init__(parent)
         self.setObjectName("start_mesh_dialog")
         self.setWindowTitle("Start a mesh")
@@ -65,6 +92,46 @@ class StartMeshDialog(QtWidgets.QDialog):
             self.mesh_combo.addItem(c.title, c.key)
         row.addWidget(self.mesh_combo, 1)
         lay.addLayout(row)
+
+        # WHERE it runs (the lanes), and each lane's own options right under it: the
+        # DevOps lane's add-ons used to sit as check boxes among the page's buttons.
+        lrow = QtWidgets.QHBoxLayout()
+        lrow.addWidget(QtWidgets.QLabel("Run it on:"))
+        self.lane_combo = QtWidgets.QComboBox()
+        self.lane_combo.setObjectName("start_mesh_lane")
+        self._lanes = list(lanes)
+        for i, ln in enumerate(self._lanes):
+            self.lane_combo.addItem(ln.title, ln.key)
+            if ln.refusal:
+                item = self.lane_combo.model().item(i)
+                if item is not None:
+                    item.setEnabled(False)
+                self.lane_combo.setItemData(i, ln.refusal, Qt.ItemDataRole.ToolTipRole)
+        lrow.addWidget(self.lane_combo, 1)
+        lay.addLayout(lrow)
+        self.lane_note = QtWidgets.QLabel("")
+        self.lane_note.setObjectName("start_mesh_lane_note")
+        self.lane_note.setWordWrap(True)
+        self.lane_note.setStyleSheet("color: gray;")
+        lay.addWidget(self.lane_note)
+        # (slug, label, checked, tooltip) for each DevOps-lane add-on
+        self.addons_box = QtWidgets.QGroupBox("DevOps lane add-ons")
+        self.addons_box.setObjectName("start_mesh_kind_addons")
+        # three to a row: the lane has about twenty, and a single column would push
+        # the mesh's facts below the window
+        al = QtWidgets.QGridLayout(self.addons_box)
+        self.addon_boxes: dict[str, QtWidgets.QCheckBox] = {}
+        for n, (slug, label, checked, tip) in enumerate(kind_addons):
+            box = QtWidgets.QCheckBox(label)
+            box.setChecked(bool(checked))
+            box.setToolTip(tip)
+            al.addWidget(box, n // 3, n % 3)
+            self.addon_boxes[slug] = box
+        lay.addWidget(self.addons_box)
+        lane_i = next((i for i, ln in enumerate(self._lanes)
+                       if ln.key == lane and not ln.refusal), 0)
+        self.lane_combo.setCurrentIndex(lane_i)
+        self.lane_combo.currentIndexChanged.connect(self._lane_changed)
 
         # the per-mesh facts, rebuilt whenever the choice changes
         self.body = QtWidgets.QWidget()
@@ -120,12 +187,29 @@ class StartMeshDialog(QtWidgets.QDialog):
         idx = next((i for i, c in enumerate(self._choices) if c.key == selected), 0)
         self.mesh_combo.setCurrentIndex(idx)
         self._render()
+        self._lane_changed()
         self.resize(620, 560)
 
     # ── answers ──────────────────────────────────────────────────────────────────
     def choice(self) -> StartChoice | None:
         i = self.mesh_combo.currentIndex()
         return self._choices[i] if 0 <= i < len(self._choices) else None
+
+    def chosen_lane(self) -> str:
+        i = self.lane_combo.currentIndex()
+        return self._lanes[i].key if 0 <= i < len(self._lanes) else "docker"
+
+    def chosen_addons(self) -> dict[str, bool]:
+        """slug -> ticked, for the DevOps lane's add-ons as this dialog leaves them."""
+        return {s: b.isChecked() for s, b in self.addon_boxes.items()}
+
+    def _lane_changed(self, *_a) -> None:
+        i = self.lane_combo.currentIndex()
+        ln = self._lanes[i] if 0 <= i < len(self._lanes) else None
+        self.lane_note.setText((ln.note + (f" {ln.refusal}" if ln.refusal else ""))
+                               if ln else "")
+        self.addons_box.setVisible(bool(ln and ln.key == "kind" and self.addon_boxes))
+        self._sync()
 
     def chosen_key(self) -> str:
         c = self.choice()
@@ -154,7 +238,8 @@ class StartMeshDialog(QtWidgets.QDialog):
         self.statement.setVisible(want)
         need_tok = bool(c and c.plan.go_live_needs_token)
         self.token_edit.setVisible(want and need_tok)
-        self.start_btn.setEnabled(bool(c) and not c.refusal
+        lane_ok = not self._lanes or not self._lanes[self.lane_combo.currentIndex()].refusal
+        self.start_btn.setEnabled(bool(c) and not c.refusal and lane_ok
                                   and (not want or self.statement.isChecked())
                                   and (not (want and need_tok) or bool(self.token_edit.text().strip())))
 

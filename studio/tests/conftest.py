@@ -511,10 +511,18 @@ def _start_dialog_presses_start(request, monkeypatch):
     class _PressesStart:
         last = None
 
-        def __init__(self, choices, *, running_text, selected="", parent=None):
+        def __init__(self, choices, *, running_text, selected="", parent=None,
+                     lanes=(), lane="docker", kind_addons=None, **_kw):
             self.choices = list(choices)
             self.running_text = running_text
             self.selected = selected or (choices[0].key if choices else "")
+            # The lane picker: press Start on the lane the page preselected (the
+            # Docker mesh unless the page remembered another), the way the real
+            # dialog opens on it.
+            self.lanes = list(lanes)
+            self.lane = lane or "docker"
+            # (slug, label, checked, tip) rows; handed back unchanged on Start
+            self.kind_addons = {row[0]: row[2] for row in (kind_addons or ())}
             _PressesStart.last = self
 
         def exec(self):
@@ -526,6 +534,12 @@ def _start_dialog_presses_start(request, monkeypatch):
 
         def go_live_domains(self):
             return ()
+
+        def chosen_lane(self):
+            return self.lane
+
+        def chosen_addons(self):
+            return dict(self.kind_addons)
 
     monkeypatch.setattr(localmesh.LocalMeshPage, "start_dialog_cls", _PressesStart)
 

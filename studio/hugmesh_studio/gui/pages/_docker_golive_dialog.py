@@ -20,17 +20,22 @@ STATEMENT = ("This mesh holds no test accounts with known passwords (it was star
 
 
 class DockerGoLiveDialog(QtWidgets.QDialog):
-    def __init__(self, generator_dir, domains, *, is_prod: bool, parent=None):
+    def __init__(self, generator_dir, domains, *, is_prod: bool, parent=None,
+                 lane: str = "stack", https_port: int | None = None):
         super().__init__(parent)
         self.setObjectName("docker_golive_dialog")
-        self.setWindowTitle("Go live: publish this Docker mesh")
+        self.lane = lane
+        which = "Docker mesh" if lane == "stack" else "DevOps (Kubernetes) mesh"
+        self.setWindowTitle(f"Go live: publish this {which}")
         self.generator_dir = generator_dir
         lay = QtWidgets.QVBoxLayout(self)
+        port = docker_golive.KIND_HTTPS_PORT if lane == "kind" else https_port
+        origin = f"https://127.0.0.1:{port}" if port else "https://127.0.0.1 on the mesh's HTTPS port"
         intro = QtWidgets.QLabel(
-            "A Cloudflare tunnel publishes this mesh's front door (on this computer) "
-            "at the names you tick. In the Cloudflare dashboard, give each name the "
-            "origin https://127.0.0.1 on the mesh's HTTPS port with No TLS Verify. "
-            "Taking it offline later stops the tunnel; the token is kept.")
+            f"A Cloudflare tunnel publishes the running {which}'s front door (on this "
+            f"computer) at the names you tick. Paste the tunnel's token, press Test token, "
+            f"then Go live. In the Cloudflare dashboard, each name's origin is {origin} "
+            f"with No TLS Verify. Taking it offline later stops the tunnel; the token is kept.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -65,7 +70,21 @@ class DockerGoLiveDialog(QtWidgets.QDialog):
         self.token.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.token.setPlaceholderText("eyJ… (from Zero Trust → Networks → Tunnels)")
         self.token.textChanged.connect(self._sync)
-        tl.addWidget(self.token)
+        self.token.textChanged.connect(lambda *_: self.token_result.setVisible(False))
+        trow = QtWidgets.QHBoxLayout()
+        trow.addWidget(self.token, 1)
+        self.test_btn = QtWidgets.QPushButton("Test token")
+        self.test_btn.setObjectName("docker_golive_test_token")
+        self.test_btn.setToolTip("Read the token here, on this computer (nothing is sent), "
+                                 "and say which tunnel it is for.")
+        self.test_btn.clicked.connect(self._test_token)
+        trow.addWidget(self.test_btn)
+        tl.addLayout(trow)
+        self.token_result = QtWidgets.QLabel("")
+        self.token_result.setObjectName("docker_golive_token_result")
+        self.token_result.setWordWrap(True)
+        self.token_result.setVisible(False)
+        tl.addWidget(self.token_result)
         lay.addWidget(tok)
 
         self.statement = QtWidgets.QCheckBox(STATEMENT)
@@ -95,6 +114,17 @@ class DockerGoLiveDialog(QtWidgets.QDialog):
         lay.addWidget(bb)
         self._sync()
 
+    def _test_token(self) -> bool:
+        """Say whether the typed token (or the saved one, when nothing is typed) reads as
+        a tunnel token, in green or red under the field. Returns the answer."""
+        typed = self.token.text().strip()
+        ok, msg = (docker_golive.check_token(typed) if typed
+                   else docker_golive.saved_token_check(self.generator_dir))
+        self.token_result.setText(msg)
+        self.token_result.setStyleSheet("color: #2e7d32;" if ok else "color: #c62828;")
+        self.token_result.setVisible(True)
+        return ok
+
     def chosen_domains(self) -> tuple[str, ...]:
         return tuple(d for d, cb in self.domain_boxes.items() if cb.isChecked())
 
@@ -104,6 +134,8 @@ class DockerGoLiveDialog(QtWidgets.QDialog):
         self.go_btn.setEnabled(ready)
 
     def _accept(self) -> None:
+        if self.token.text().strip() and not self._test_token():
+            return          # a value that is not a tunnel token is said, not saved
         if self.token.text().strip():
             try:
                 docker_golive.save_token(self.generator_dir, self.token.text())
@@ -168,10 +200,10 @@ class TunnelWorker(QtCore.QThread):
 class StateWorker(QtCore.QThread):
     done = Signal(object)
 
-    def __init__(self, generator_dir, https_port, parent=None):
+    def __init__(self, generator_dir, https_port, parent=None, *, lane: str = "stack"):
         super().__init__(parent)
-        self.generator_dir, self.https_port = generator_dir, https_port
+        self.generator_dir, self.https_port, self.lane = generator_dir, https_port, lane
 
     def run(self):
         self.done.emit(docker_golive.read_state(self.generator_dir,
-                                                https_port=self.https_port))
+                                                https_port=self.https_port, lane=self.lane))

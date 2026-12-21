@@ -255,9 +255,18 @@ class _Answer:
     accept = True
     seen = None
 
-    def __init__(self, choices, *, running_text, selected="", parent=None):
+    lane = "docker"
+    addons = None
+
+    def __init__(self, choices, *, running_text, selected="", parent=None, **kw):
         _Answer.seen = types.SimpleNamespace(choices=choices, running_text=running_text,
-                                             selected=selected)
+                                             selected=selected, **kw)
+
+    def chosen_lane(self):
+        return self.lane
+
+    def chosen_addons(self):
+        return dict(self.addons or {})
 
     def exec(self):
         from hugmesh_studio.gui.qt import QtWidgets
@@ -367,3 +376,46 @@ def test_a_saved_choice_routes_to_the_saved_start(lm_page, monkeypatch):
     lm_page._running = False
     lm_page._bootstrap_up()
     assert started == [("rec1", sm.MODE_START)]
+
+
+
+# ── the lanes (operator 2026-12-20): where the mesh runs, and its options, in the menu ──
+
+def test_the_dialog_lists_three_lanes_and_greys_qemu_with_its_reason(qapp):
+    from hugmesh_studio.gui.pages._start_mesh_dialog import DEFAULT_LANES, StartMeshDialog
+    addons = [("metrics-server", "Metrics server", True, "tip"), ("keda", "KEDA", False, "")]
+    dlg = StartMeshDialog(_choices(), running_text="Running now: no mesh", kind_addons=addons)
+    keys = [dlg.lane_combo.itemData(i) for i in range(dlg.lane_combo.count())]
+    assert keys == ["docker", "kind", "qemu"] == [ln.key for ln in DEFAULT_LANES]
+    qemu = dlg.lane_combo.model().item(2)
+    assert not qemu.isEnabled() and "Mesh emulation" in dlg.lane_combo.itemData(2, 3)
+    assert dlg.chosen_lane() == "docker" and dlg.addons_box.isHidden()
+    dlg.lane_combo.setCurrentIndex(1)
+    assert dlg.chosen_lane() == "kind" and not dlg.addons_box.isHidden()
+    assert "Kubernetes" in dlg.lane_note.text()
+    dlg.addon_boxes["keda"].setChecked(True)
+    assert dlg.chosen_addons() == {"metrics-server": True, "keda": True}
+    dlg.resize(620, 640)
+    d = os.environ.get("HUGMESH_DOCKER_GOLIVE_SHOT")
+    if d:
+        dlg.grab().save(os.path.join(d, "start-dialog-kind.png"))
+
+
+def test_a_kind_start_runs_the_devops_lane_and_keeps_the_addons(lm_page, monkeypatch):
+    started = []
+    monkeypatch.setattr(lm_page, "_devops_up", lambda: started.append("kind"))
+    monkeypatch.setattr(lm_page, "_start_chosen", lambda key: started.append(("docker", key)))
+    slug = next(iter(lm_page.kind_addon_boxes))
+    was = lm_page.kind_addon_boxes[slug].isChecked()
+    _answer(monkeypatch, lm_page, key="form", publish=(), lane="kind",
+            addons={slug: not was})
+    lm_page._bootstrap_up()
+    assert started == ["kind"]
+    assert lm_page.kind_addon_boxes[slug].isChecked() is (not was)
+    assert _Answer.seen.lanes and _Answer.seen.kind_addons
+    assert lm_page._last_start_lane == "kind"
+
+
+def test_the_addon_boxes_are_not_among_the_buttons(lm_page):
+    for box in lm_page.kind_addon_boxes.values():
+        assert box.isHidden()

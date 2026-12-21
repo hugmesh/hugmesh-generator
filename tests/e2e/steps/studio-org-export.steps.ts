@@ -387,10 +387,10 @@ Then('re-opening that saved mesh shows the org {string} in the own row\'s cell a
 
 // ── the plan ─────────────────────────────────────────────────────────────────
 
-Then('the export step appeared after Generate for the candidate {string}', async ({ world }, label: string) => {
+Then('going live has no export step and the export window offers the candidate {string}', async ({ world }, label: string) => {
   const f = facts(world);
-  expect(f.pagesSeen?.slice(-2), 'the two pages before and at the export step')
-    .toEqual(['generate', 'org-export']);
+  expect(f.pagesSeen?.slice(-3), 'Generate, then Verify, then the export window of its own')
+    .toEqual(['generate', 'verify', 'org-export']);
   expect(f.candidates?.length, 'candidates').toBe(1);
   expect((f.candidates ?? [])[0]).toContain(label);
 });
