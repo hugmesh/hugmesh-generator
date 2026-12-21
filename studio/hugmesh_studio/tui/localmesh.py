@@ -3,7 +3,7 @@ DOMAIN SERVICES steps (#494; operator decision 71 = A: TUI parity in the same PR
 
 The GUI route (``gui/pages/localmesh_choice.py`` + ``gui/pages/localmesh.py``) is:
 choice (join | generate) -> Env & brand -> **Domains** -> **Domain services** -> Repo
-source -> Services -> Identity provider -> Mesh overlay -> Saved meshes & review ->
+source -> Services -> Identity provider -> Tailnet connection -> Saved meshes & review ->
 Bring-up & monitor. The TUI hosts the parts that decide WHICH DOMAINS the mesh serves
 and WHAT EACH ONE PROVIDES — the two steps #494 added — over the same Qt-free state the
 GUI steps write (``core.local_mesh_domains.LocalMeshDomains``), and it gates on the SAME

@@ -175,35 +175,41 @@ def test_a_second_save_records_the_first_as_an_earlier_state_of_this_mesh(qapp, 
     page.env_prod.setChecked(not page.env_prod.isChecked())
     page._refresh_plan()
     w.name_edit.setText("second")
-    w.save_btn.click()
+    w.update_btn.click()                        # "Save as an update of ‘first’"
     _settle(qapp, page)
     second = next(r for r in sm.scan()[0] if r.label == "second")
     assert second.follows == [first.id]
     assert page._loaded_record_id == second.id
 
 
-def test_the_later_version_box_names_the_record_and_is_on_screen(qapp, page):
-    """The tie a save makes to the record the form holds is SHOWN (code-folders
-    skeptic 2): hidden with no record, then a ticked, visible, sanely sized box
-    naming the record once the form holds one."""
+def test_the_two_save_buttons_name_the_record_and_are_on_screen(qapp, page):
+    """The tie a save makes to the record the form holds is a CHOICE of two buttons
+    (the operator, 2026-12-20: the "later version" checkbox was confusing). With no
+    record behind the form there is one Save; once it holds one, "Save as an update of
+    ‘…’" and "Save as a new mesh", both visible and sanely sized."""
     w = _entered(qapp, page)
     page.resize(1000, 900)
     page.show()
     w.section.set_expanded(True)
     _settle(qapp, page)
-    assert w.follows_box.isHidden()
+    assert w.update_btn.isHidden()
+    assert w.save_btn.text() == "Save current mesh"
+    assert not hasattr(w, "follows_box")
     w.name_edit.setText("first")
     w.save_btn.click()
     _settle(qapp, page)
-    box = w.follows_box
-    assert box.isVisible() and box.isEnabled() and box.isChecked()
-    assert box.width() >= 200 and box.height() >= 16, box.size()
-    assert box.text().startswith("This is a later version of ‘first’"), box.text()
+    upd = w.update_btn
+    assert upd.isVisible() and upd.isEnabled()
+    assert upd.text() == "Save as an update of ‘first’", upd.text()
+    assert w.save_btn.text() == "Save as a new mesh"
+    for btn in (upd, w.save_btn):
+        assert btn.width() >= btn.fontMetrics().horizontalAdvance(btn.text()) + 8
+        assert btn.height() >= 16
+    assert "later version of ‘first’" in upd.toolTip()
+    assert "‘first’ keeps its domain code copies" in w.save_btn.toolTip()
 
 
-def test_unticking_the_box_saves_a_different_mesh_that_follows_nothing(qapp, page):
-    """Load or save mesh A, edit the form into a DIFFERENT mesh, untick the box and
-    save: the new record does not list A, so A keeps claiming its code copies."""
+def test_save_as_an_update_follows_the_record_the_form_holds(qapp, page):
     w = _entered(qapp, page)
     w.name_edit.setText("mesh a")
     w.save_btn.click()
@@ -211,16 +217,36 @@ def test_unticking_the_box_saves_a_different_mesh_that_follows_nothing(qapp, pag
     a = next(r for r in sm.scan()[0] if r.label == "mesh a")
     page.env_prod.setChecked(not page.env_prod.isChecked())
     page._refresh_plan()
-    w.follows_box.setChecked(False)
+    w.name_edit.setText("mesh a2")
+    w.update_btn.click()
+    _settle(qapp, page)
+    a2 = next(r for r in sm.scan()[0] if r.label == "mesh a2")
+    assert a2.follows == [a.id], a2.follows
+    from hugmesh_studio.core import domain_workspaces as dw
+    assert a.id in dw.superseded_ids(sm.scan()[0])
+
+
+def test_save_as_a_new_mesh_follows_nothing(qapp, page):
+    """Load or save mesh A, edit the form into a DIFFERENT mesh and press "Save as a
+    new mesh": the new record does not list A, so A keeps claiming its code copies."""
+    w = _entered(qapp, page)
+    w.name_edit.setText("mesh a")
+    w.save_btn.click()
+    _settle(qapp, page)
+    a = next(r for r in sm.scan()[0] if r.label == "mesh a")
+    page.env_prod.setChecked(not page.env_prod.isChecked())
+    page._refresh_plan()
     w.name_edit.setText("mesh b")
+    assert w.save_btn.text() == "Save as a new mesh"
     w.save_btn.click()
     _settle(qapp, page)
     b = next(r for r in sm.scan()[0] if r.label == "mesh b")
     assert b.follows == [], b.follows
     from hugmesh_studio.core import domain_workspaces as dw
     assert a.id not in dw.superseded_ids(sm.scan()[0])
-    # the form now holds b: the box offers b, ticked again
-    assert w.follows_box.isChecked() and "‘mesh b’" in w.follows_box.text()
+    # the form now holds b: the update button offers b, and the next save ties again
+    assert "‘mesh b’" in w.update_btn.text()
+    assert w.follows_wanted(b.id) is True
 
 
 def test_a_start_ties_the_form_to_the_started_record(qapp, page, monkeypatch):
@@ -236,7 +262,7 @@ def test_a_start_ties_the_form_to_the_started_record(qapp, page, monkeypatch):
     monkeypatch.setattr(page, "_launch", lambda *a, **k: None)
     page._start_saved(started, sm.MODE_START)
     assert page._loaded_record_id == started.id
-    assert w.follows_wanted(started.id) and "‘started’" in w.follows_box.text()
+    assert w.follows_wanted(started.id) and "‘started’" in w.update_btn.text()
 
 
 def test_a_taken_name_refuses_save_and_points_at_overwrite(qapp, page):

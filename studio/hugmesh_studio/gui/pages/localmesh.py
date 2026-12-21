@@ -24,7 +24,7 @@ path into wizard steps:
     node knobs into a LocalMeshConfig, driving LocalMeshNode start/stop/logs.
   - GENERATE & START a NEW local mesh FROM SCRATCH is nine steps, in the order this
     surface has always had its sections — Environment & brand -> Domains -> Domain
-    services -> Repo source -> Services -> Identity provider -> Mesh overlay (prod
+    services -> Repo source -> Services -> Identity provider -> Tailnet connection (prod
     only) -> Saved meshes & review -> Bring-up & monitor. It mints ALL credentials
     and brings up the full platform stack seeded with a fresh superadmin, via
     LocalMeshBootstrap. Nothing runs on mere selection: the read-only plan preview
@@ -122,7 +122,8 @@ from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from ..flow_layout import flow_box
 from ...core import brand_look, mesh_controls, plain_words, platform_info, saved_meshes, vaults
 from ...core.config import (IDP_CHOICES, IDP_ISSUER_HINTS, IDP_JWKS_HINTS, IDP_LABELS,
-                            github_org_problem, idp_effective_jwks)
+                            github_org_problem, has_external_signin, idp_effective_jwks,
+                            runs_own_casdoor)
 from ...core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN,
                             OPTIONAL_SERVICES_CHOICES, Domain)
 from ...core.domain_services import ACTION_MESH_START, gate_reason, record_reviewed
@@ -1433,7 +1434,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "The first row is this mesh's OWN domain: on a test mesh the brand-default "
             "apex (fixed — a test mesh publishes nothing), on a prod mesh the public apex, "
             "typed here (it is what the minted issuer and superadmin align with; the "
-            "Mesh overlay step shows it read-only). Add every OTHER domain this mesh "
+            "Tailnet connection step shows it read-only). Add every OTHER domain this mesh "
             "serves below. ‘Sign-in’ = Superdomain (the mesh's central sign-in) or Own "
             "(its own: by default a Casdoor of its own beside the central one — host "
             "ports 8001, 8002, … in row order — or its own Entra, Cognito or OIDC "
@@ -1938,14 +1939,32 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_issuer = QtWidgets.QLineEdit()
         self.idp_issuer.setToolTip("External OIDC issuer URL (https://…) — must "
                                    "byte-match the token `iss` claim.")
-        ib.addWidget(_row("Issuer URL", self.idp_issuer))
         self.idp_client_id = QtWidgets.QLineEdit()
         self.idp_client_id.setPlaceholderText("the provider's client id (public — never a secret)")
-        ib.addWidget(_row("Client ID", self.idp_client_id))
         self.idp_jwks = QtWidgets.QLineEdit()
         self.idp_jwks.setToolTip("Optional JWKS URL override; empty derives the "
                                  "provider's documented default from the issuer.")
-        ib.addWidget(_row("JWKS URL", self.idp_jwks))
+        # The three external fields show only for an external provider (the built-in
+        # Casdoor takes none): rows, so the label goes with its field.
+        self.idp_ext_rows = [_row("Issuer URL", self.idp_issuer),
+                             _row("Client ID", self.idp_client_id),
+                             _row("JWKS URL", self.idp_jwks)]
+        for _r in self.idp_ext_rows:
+            ib.addWidget(_r)
+        # What still blocks the start, as typed: the same lines the plan's blockers name
+        # (LocalMeshBootstrap.idp_problems). Inline, never a modal.
+        self.idp_check = QtWidgets.QLabel("")
+        self.idp_check.setObjectName("idp_check")
+        self.idp_check.setWordWrap(True)
+        self.idp_check.setStyleSheet("color: #c62828;")
+        self.idp_check.setVisible(False)
+        ib.addWidget(self.idp_check)
+        # Which domains this provider signs in: the ones on ‘Superdomain’ inherit it,
+        # a domain with its own sign-in does not (chosen on its Identity tab).
+        self.idp_domains = QtWidgets.QLabel("")
+        self.idp_domains.setObjectName("idp_domains")
+        self.idp_domains.setWordWrap(True)
+        ib.addWidget(self.idp_domains)
         self.idp_note = QtWidgets.QLabel(
             "HONEST LIMIT: the local compose stack pins its own two-issuer Casdoor "
             "split, so an external IdP here is VALIDATION-ONLY config (threaded as "
@@ -1954,8 +1973,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_note.setWordWrap(True)
         self.idp_note.setStyleSheet("color: gray;")
         ib.addWidget(self.idp_note)
-        lay.addWidget(collapsible("Identity provider (Casdoor built-in / external OIDC)",
-                                  self.idp_box, expanded=False))
+        # OPEN on its own step (the operator, 2026-12-20: a page whose only content
+        # starts folded was a page of nothing). The step IS the identity provider.
+        lay.addWidget(self.idp_box)
         lay.addStretch(1)
         return w
 
@@ -1964,7 +1984,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         # prod-only overlay group.
-        self.prod_group = QtWidgets.QGroupBox("Mesh overlay (prod only)")
+        self.prod_group = QtWidgets.QGroupBox("Tailnet connection (prod only)")
         pg = QtWidgets.QVBoxLayout(self.prod_group)
         self.boot_domain = QtWidgets.QLineEdit()
         self.boot_domain.setPlaceholderText("public apex domain, e.g. example.com (required in prod)")
@@ -1974,14 +1994,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # is shown again. A host with no steps (LocalMeshDialog) keeps it editable.
         self.boot_domain_note = QtWidgets.QLabel(
             "Set on the ‘Domains’ step (the first row, this mesh's own domain); shown "
-            "here read-only so the overlay and the domains table can never disagree.")
+            "here read-only so this step and the domains table can never disagree.")
         self.boot_domain_note.setWordWrap(True)
         self.boot_domain_note.setStyleSheet("color: gray;")
         self.boot_domain_note.setVisible(False)
         pg.addWidget(self.boot_domain_note)
         self.boot_auth_key = QtWidgets.QLineEdit()
         self.boot_auth_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — attaches the overlay)")
+        self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — connects this mesh to its tailnet)")
         # GET A KEY (the operator's ask, 2026-12-14): a tailnet key cannot be made up —
         # it must come from the control server — so the button asks the headscale
         # running in Docker on THIS computer (core.mesh_token.mint_preauth_key, the
@@ -2554,6 +2574,43 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         holder = QtWidgets.QWidget()
         holder.setLayout(inner_layout)
         return holder
+
+    # ── the Identity provider step: what blocks it, and who it signs in ─────────────
+    def _render_idp_state(self) -> None:
+        try:
+            probs = self.boot.idp_problems()
+        except Exception as exc:                 # noqa: BLE001 — a note only
+            probs = [f"could not be checked ({type(exc).__name__})"]
+        self.idp_check.setText(("Before this mesh can start: " + " ".join(probs))
+                               if probs else "")
+        self.idp_check.setVisible(bool(probs))
+        self.idp_domains.setText(self._idp_domains_text())
+
+    def _idp_domains_text(self) -> str:
+        """One sentence: which domains sign in through this provider and which chose
+        their own (a domain's Identity tab on the ‘Domain services’ step)."""
+        sel = self.selected_idp()
+        prov = "the built-in Casdoor" if sel == "casdoor" else IDP_LABELS.get(sel, sel)
+        inherit, own = [], []
+        for d in getattr(self.mesh_domains, "domains", None) or ():
+            name = (getattr(d, "name", "") or "").strip()
+            if not name:
+                continue
+            if runs_own_casdoor(d):
+                own.append(f"{name} (its own Casdoor)")
+            elif has_external_signin(d):
+                p = str((getattr(d, "idp_settings", None) or {}).get("provider") or "")
+                own.append(f"{name} (its own {IDP_LABELS.get(p, p or 'provider')})")
+            else:
+                inherit.append(name)
+        if not inherit and not own:
+            return (f"Every domain of this mesh signs in through {prov} unless it picks "
+                    "its own sign-in on its Identity tab (the ‘Domain services’ step).")
+        out = (f"Signs in through {prov}: " + ", ".join(inherit) + "."
+               if inherit else f"No domain signs in through {prov}.")
+        if own:
+            out += " Their own sign-in: " + ", ".join(own) + "."
+        return out + " A domain changes this on its Identity tab (the ‘Domain services’ step)."
 
     # ── default member roles: only for services this mesh runs ───────────────────
     def _remember_member_role(self, role: str, on: bool) -> None:
@@ -3846,7 +3903,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                   record_id=getattr(self, "_loaded_record_id", "") or "")
 
     def _render_overlay_note(self) -> None:
-        """The Mesh overlay step's inline note: which of the two prod requirements
+        """The Tailnet connection step's inline note: which of the two prod requirements
         (the public apex, the auth key) is still empty, and where it is set. Hidden
         on a test mesh and once both are given. A note, not a refusal — the same
         rule as the Domains step's (``_render_domains_note``). It reads only whether
@@ -3862,7 +3919,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                    if self.boot_domain.isReadOnly() else "type it in Domain above"))
         if not self.boot_auth_key.text().strip():
             missing.append("a tailnet/headscale auth key in Auth key above — it "
-                           "attaches the mesh overlay")
+                           "connects this mesh to its tailnet")
         if missing:
             self.overlay_note.setText(
                 "A prod mesh needs " + "; and ".join(missing) + ". The mesh cannot "
@@ -3884,6 +3941,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         ext = self.selected_idp() != "casdoor"
         for w in (self.idp_issuer, self.idp_client_id, self.idp_jwks):
             w.setEnabled(ext)
+        for r in self.idp_ext_rows:
+            r.setVisible(ext)
         self.idp_issuer.setPlaceholderText(
             IDP_ISSUER_HINTS.get(self.selected_idp(), "") if ext
             else "built-in Casdoor — nothing to configure")
@@ -3894,6 +3953,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # goes away with that changes the config, so collect once more
         if self._sync_member_roles(self.boot.cfg.effective_services()):
             self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
+        self._render_idp_state()
         # live, never-rounded-up coverage for the existing-tree mode
         if self.src_existing.isChecked():
             found, missing = self.boot.source_coverage()
@@ -6245,8 +6305,10 @@ class LocalMeshIdpPage(_LocalMeshStep):
 
 class LocalMeshOverlayPage(_LocalMeshStep):
     SECTION = "overlay"
-    TITLE = "Mesh overlay"
-    SUBTITLE = ("The tailnet key that attaches this mesh to the overlay, and the "
+    # Renamed from "Mesh overlay" (the operator, 2026-12-20): the step connects this
+    # mesh to its tailnet, so it says that.
+    TITLE = "Tailnet connection"
+    SUBTITLE = ("The tailnet key that connects this mesh to its tailnet, and the "
                 "public domain it was given on the Domains step. Prod only — a test "
                 "mesh never sees this step.")
 
