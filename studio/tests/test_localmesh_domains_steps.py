@@ -134,14 +134,17 @@ def test_the_two_steps_follow_env_and_brand(wiz):
     wiz.next()
     assert isinstance(wiz.currentPage(), localmesh_mod.LocalMeshDomainServicesPage)
     wiz.next()
+    # Mesh infrastructure right after Domain services (the operator, 2026-12-20)
+    assert isinstance(wiz.currentPage(), localmesh_mod.LocalMeshServicesPage)
+    wiz.next()
     assert isinstance(wiz.currentPage(), localmesh_mod.LocalMeshSourcePage)
 
 
 def test_the_steps_are_registered_in_the_slot_expansion():
     slugs = [s for s, _c in wizard_mod._LOCALMESH_STEPS]
     i = slugs.index("localmesh_env")
-    assert slugs[i + 1:i + 4] == ["localmesh_domains", "localmesh_domain_services",
-                                   "localmesh_source"]
+    assert slugs[i + 1:i + 5] == ["localmesh_domains", "localmesh_domain_services",
+                                   "localmesh_services", "localmesh_source"]
 
 
 def test_the_steps_hold_no_widgets_they_claim_the_controllers_sections(wiz):

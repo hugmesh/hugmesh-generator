@@ -85,12 +85,27 @@ def test_the_page_is_registered_after_system_identity(wiz):
     assert isinstance(wiz.page(wiz._page_ids["vault"]), vault_mod.VaultPage)
 
 
-@pytest.mark.parametrize("mode", ["standalone", "cloud"])
-def test_the_non_node_modes_never_visit_it(wiz, mode):
-    pick_mode(wiz, mode)
+def test_the_standalone_mode_never_visits_it(wiz):
+    pick_mode(wiz, "standalone")
     advance_to(wiz, wizard_mod.BuildPage)
     assert not wiz.hasVisitedPage(wiz._page_ids["vault"])
     assert wiz.cfg.vault_addr == ""
+
+
+def test_the_cloud_mode_visits_it_for_the_certificate_list_only(wiz):
+    """#588: a Mesh desktop client bakes the listed CAs (--trust-ca). The Vault address
+    group is hidden there — the client builder drops --vault-addr — and an untouched
+    page still emits nothing."""
+    pick_mode(wiz, "cloud")
+    page = advance_to(wiz, vault_mod.VaultPage)
+    assert page.box.isHidden() and page.limits.isHidden()
+    assert not page.ca_box.isHidden()
+    assert page.ca_help.text() == vault_mod._CA_NOTE_CLOUD
+    assert "trust" in page.subTitle().lower()
+    before = wiz.cfg.to_cli_args()
+    advance_to(wiz, wizard_mod.BuildPage)
+    assert wiz.cfg.vault_addr == ""
+    assert "--trust-ca" not in before and not any(a.startswith("--vault") for a in before)
 
 
 def test_the_mesh_flow_visits_it(wiz):
@@ -550,13 +565,14 @@ def test_the_ca_surface_emits_no_flag_on_any_platform(wiz, monkeypatch):
     wiz.cfg.validate_identity()
 
 
-def test_the_ca_copy_says_recorded_not_consumed(wiz):
-    """The named failure mode is a knob that silently does nothing. This one really
-    does nothing to the image, so every place it appears has to say so."""
+def test_the_ca_copy_says_recorded_not_consumed_in_mesh(wiz):
+    """The named failure mode is a knob that silently does nothing. In a mesh flow this
+    one really does nothing to any node image, so the page has to say so; the tooltip
+    names the one build that does bake it (#588)."""
     page = _mesh_vault(wiz)
+    assert page.ca_help.text() == vault_mod._CA_NOTE
     assert "RECORDED, NOT YET CONSUMED" in vault_mod._CA_NOTE
-    assert "No builder script parses a CA flag" in vault_mod._CA_NOTE
-    assert "no builder" in page.ca_list.toolTip().lower()
+    assert "mesh node build only records them" in page.ca_list.toolTip()
 
 
 # ── the one dialog on the page ───────────────────────────────────────────────────────

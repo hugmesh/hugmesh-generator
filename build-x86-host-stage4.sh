@@ -28,6 +28,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_trust-ca-lib.sh
+source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-golive-lib.sh"
 # THE role vocabulary — canonical tokens, the permanent input aliases, the hostname
@@ -988,6 +990,13 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             RECORDED ONLY: keys-provision seeds from --vault-addr and
                             reads no such key. Empty (DEFAULT) writes no line.
                             (env/brand.conf: VAULT_EXTERNAL_ADDR)
+      --trust-ca FILE       (repeatable) A PEM file of one or more CA certificates
+                            this image must trust. Copied to /usr/local/share/
+                            ca-certificates/hugmesh-trust-NN-<name>.crt and added to
+                            /etc/ssl/certs/ca-certificates.crt, so the image trusts
+                            it from first boot with or without a KEYS stick. Any
+                            role; the Studio emits it for client builds (#588). A
+                            file holding a private key is refused.
       --skip-mesh           Don't install headscale/tailscale.
       --skip-tailscale      headscale only.
       --skip-kernel         Don't build the kernel.
@@ -1360,6 +1369,7 @@ while [[ $# -gt 0 ]]; do
         # fail-closed below (_validate_vault), baked by bake_vault_conf on node roles.
         --vault-addr)      VAULT_ADDR="$2";      shift 2 ;;
         --vault-external-addr) VAULT_EXTERNAL_ADDR="$2"; shift 2 ;;
+        --trust-ca) trust_ca_add "${2:-}"; shift 2 ;;   # repeatable PEM file (#588)
         --skip-mesh) SKIP_MESH=true; MESH_FORCED=off; shift ;;
         --skip-tailscale) SKIP_TAILSCALE=true; shift ;;
         # Composable mesh toggle (wins over a role's default; e.g. force the tailnet
@@ -2593,6 +2603,7 @@ fi
 # the cross-check against --cluster-domain and the --domains list.
 domain_idp_check "${CLUSTER_DOMAIN}" "${DOMAINS}"
 domain_golive_check "${ROLE}" "${ROLE_CLIENT}"   # #1201: node images only
+trust_ca_check   # --trust-ca (#588): every file is a CA certificate PEM, no private key
 # Accent is written as ACCENT_COLOR="..." into brand.conf — which the applier reads with
 # its STRICT KEY=VALUE parser, never by dot-sourcing (specs/usr/sbin/hugmesh-branding:83).
 # Gate it with the same #RRGGBB shape the applier's _norm_accent enforces (empty = default
@@ -2923,6 +2934,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
+    trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME:-$(hugmesh_role_hostname x86 "${ROLE}" "${BRAND}")}"
     _plan OPTIONAL_SERVICES  "$(${ROLE_CLIENT} && echo none || echo "${OPTIONAL_SERVICES:-none}")"
     # Additive PLAN_ key (grep -qx consumers unaffected): what the tor NODE gates below
@@ -6022,6 +6034,8 @@ fi
 domain_idp_bake "${SYSROOT}/etc/hugmesh"
 # Go live when ready (#1201): /etc/hugmesh/domain-go-live; absent without --domain-go-live.
 domain_golive_bake "${SYSROOT}/etc/hugmesh"
+# Extra trust anchors (#588): /usr/local/share/ca-certificates + the current bundle.
+trust_ca_bake "${SYSROOT}"
 if ${UNAFFILIATED}; then
     info "Unaffiliated desktop: no marker tree, no cluster payload, no identity tie."
 elif ${ROLE_CLIENT}; then

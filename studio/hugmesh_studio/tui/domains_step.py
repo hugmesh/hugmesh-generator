@@ -17,8 +17,8 @@ rule — owned by core/config.py, only CONSUMED here).
 MESH ONLY, and added by #335: the Base CA column, each row's entry in
 ``cfg.domain_ca``. It offers the certificates the Secrets store step collected into
 ``cfg.base_ca_certs``, hides in cloud for the same reason Sign-in does, and is
-RECORDED ONLY — no builder parses a CA flag and no manifest carries the choice, so
-picking one changes no image today. An untouched row writes no key at all, so a
+RECORDED ONLY — no builder takes a per-domain CA and no manifest carries the choice,
+so picking one changes no image today. An untouched row writes no key at all, so a
 config that never met this column round-trips byte-identically.
 
 Title/optional-services/applies-to editing is not ported yet (honest note);
@@ -188,8 +188,8 @@ class DomainsScreen:
             certs = getattr(cfg, "base_ca_certs", None) or []
             if certs:
                 out.append("'Base CA' = which certificate authority this domain "
-                           "chains to. Recorded only — no builder parses a CA flag "
-                           "and no manifest carries it. Available: "
+                           "chains to. Recorded only — no builder takes a per-domain "
+                           "CA and no manifest carries it. Available: "
                            + " · ".join(f"{i}={os.path.basename(p)}"
                                         for i, p in enumerate(certs, 1)))
             else:

@@ -77,9 +77,9 @@ __all__ = [
 # the same rule at worst.
 #
 # ORDER IS THE FLOW. nextId()'s skip walk is positional, so this tuple IS the journey:
-# the choice screen, then the join branch (terminal), then the nine bring-up steps in
-# the order the surface has always had its sections (Domains and Domain services —
-# issue #494 — sit right after Env & brand, before anything that reads them). LocalMeshPage sits LAST — it is the
+# the choice screen, then the join branch (terminal), then the nine bring-up steps
+# (Domains and Domain services — issue #494 — sit right after Env & brand, before
+# anything that reads them, and Mesh infrastructure follows Domain services). LocalMeshPage sits LAST — it is the
 # bring-up-and-monitor step AND the controller that owns every widget on the branch
 # (see pages/localmesh.py), which is why the steps look it up lazily rather than being
 # handed it at construction.
@@ -89,8 +89,12 @@ _LOCALMESH_STEPS = (
     ("localmesh_env", LocalMeshEnvPage),
     ("localmesh_domains", LocalMeshDomainsPage),
     ("localmesh_domain_services", LocalMeshDomainServicesPage),
-    ("localmesh_source", LocalMeshSourcePage),
+    # Mesh infrastructure sits right after Domain services (the operator, 2026-12-20:
+    # "this should be next to domain services"): both are what the mesh runs, the
+    # domains' services and then the mesh-wide ones, and its default member roles read
+    # which services the domains chose.
     ("localmesh_services", LocalMeshServicesPage),
+    ("localmesh_source", LocalMeshSourcePage),
     ("localmesh_idp", LocalMeshIdpPage),
     ("localmesh_overlay", LocalMeshOverlayPage),
     ("localmesh_review", LocalMeshReviewPage),
@@ -363,7 +367,20 @@ class StudioWizard(QtWidgets.QWizard):
         config field the page emits is already at the mode-correct default (so skipping
         it changes no argv; collect_all reads only visited pages). The terminal
         build/progress pages are never dynamically skipped."""
-        nid = super().nextId()
+        return self.next_after(self.currentId())
+
+    def next_after(self, pid: int) -> int:
+        """The page Next would land on from page ``pid``, under the same skip rules
+        nextId() applies to the current page (it IS nextId() for the current page).
+
+        The step list (gui/step_nav.py) asks it for pages ahead of the current one to
+        show the steps still to come. For those it is a forecast: a page's own nextId
+        and applies_to read what is committed NOW, so a choice made later can still
+        change the route. -1 at the end of the flow or for an unknown page."""
+        page = self.page(pid) if pid is not None and pid >= 0 else None
+        if page is None:
+            return -1
+        nid = page.nextId()
         skipped = {self._page_ids[s] for s in MODE_SKIPPED_PAGES[self.cfg.mode]}
         # "launch" (ask 22's separate BUILD screen) joins the terminal set: like the
         # review and progress pages it must never be dynamically skipped — it is the
@@ -376,6 +393,20 @@ class StudioWizard(QtWidgets.QWizard):
             i = ids.index(nid)
             nid = ids[i + 1] if i + 1 < len(ids) else -1
         return nid
+
+    def no_jump_ids(self) -> set:
+        """Pages the step list never walks THROUGH on a forward click (it presses Next
+        on each page on the way, which runs that page's validatePage): the build review
+        and launch pages dispatch the build from there, and the local-mesh bring-up and
+        join steps are where docker runs. Landing ON one is fine; it is what Next does."""
+        return {self._page_ids[s] for s in ("build", "launch", "progress", "localmesh",
+                                             "localmesh_join") if s in self._page_ids}
+
+    def restart(self):  # noqa: D401 — Qt's name; a fresh flow forgets the steps reached
+        super().restart()
+        nav = getattr(self, "step_nav", None)
+        if nav is not None:
+            nav.forget()
 
     def _dynamically_skipped(self, nid, terminal) -> bool:
         """True when page ``nid`` is a non-terminal page whose ``applies_to(cfg)`` reports

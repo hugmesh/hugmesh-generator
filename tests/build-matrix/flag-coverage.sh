@@ -51,6 +51,8 @@ x86 --pretend-only — the Desktop step's emerge --pretend check, not an image o
 x86 --nvidia-driver — back-compat open|proprietary alias of --gpu-driver
 x86 --skip-mesh — alias posture; the Studio emits the explicit --no-tailscale pair
 x86 --skip-sso — alias posture; the Studio emits the explicit --no-sso pair
+x86 --trust-ca — fielded through ImageConfig.base_ca_certs (the Secrets store step's CA list), emitted for a CLOUD build only (_trust_ca_args, #588). Kept out of PLATFORM_FIELD_SUPPORT on purpose: that table's per-platform strip would erase a mesh worklist's recorded CA palette on boards that cannot bake it (config.py says why), so this battery cannot see it. Pinned by studio/tests/test_trust_ca.py and tests/scripts/test-trust-ca-flag.sh
+rpi5 --trust-ca — same as x86: fielded through base_ca_certs for a CLOUD rpi5-desktop build only (#588); kept out of PLATFORM_FIELD_SUPPORT for the same reason. Pinned by studio/tests/test_trust_ca.py and tests/scripts/test-trust-ca-flag.sh
 x86 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
 rpi5 --domain-go-live — CLI-first (#1201 Go live when ready): repeatable <domain>=<provider> list baked into /etc/hugmesh/domain-go-live; not an ImageConf field yet, Studio follow-up
 rpi5 --both — pure alias of '--img --iso' (both fielded individually)

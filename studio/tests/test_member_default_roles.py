@@ -51,3 +51,26 @@ def test_config_roundtrips_as_a_tuple():
     cfg = LocalMeshBootstrapConfig(member_default_roles=("forum", "wiki"))
     again = LocalMeshBootstrapConfig.from_dict(cfg.to_dict()) if hasattr(cfg, "to_dict") else cfg
     assert again.member_default_roles == ("forum", "wiki")
+
+
+def test_every_default_role_names_the_services_it_is_for():
+    """MEMBER_ROLE_SERVICES covers every offered role, and every service it names is a
+    real local-stack slug (a typo would grey a role for ever)."""
+    from hugmesh_studio.core.local_mesh_bootstrap import (
+        MEMBER_DEFAULT_SERVICES, MEMBER_ROLE_SERVICES)
+    from hugmesh_studio.core.local_services import local_slugs
+    assert set(MEMBER_ROLE_SERVICES) == set(MEMBER_DEFAULT_SERVICES)
+    for role, slugs in MEMBER_ROLE_SERVICES.items():
+        assert set(slugs) <= set(local_slugs()), role
+
+
+def test_member_role_missing_says_which_service_a_role_needs():
+    from hugmesh_studio.core.local_mesh_bootstrap import member_role_missing
+    assert member_role_missing("forum", None) == ""
+    assert member_role_missing("mesh", ()) == ""
+    assert "Matrix" in member_role_missing("matrix", None)
+    assert member_role_missing("matrix", ("tuwunel",)) == ""
+    assert member_role_missing("mastodon", ("akkoma",)) == ""
+    assert "the wiki" in member_role_missing("wiki", ("tor",))
+    assert "table above" in member_role_missing("wiki", ())     # the wiki is mesh-wide
+    assert "table above" not in member_role_missing("games", ())

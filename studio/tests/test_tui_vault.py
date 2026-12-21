@@ -58,7 +58,8 @@ def test_the_standalone_walk_never_visits_it():
     seen = _visited(j, [""] * 14)
     assert j.done and "vault" not in seen
     assert "vault" in MODE_SKIPPED_PAGES["standalone"]
-    assert "vault" in MODE_SKIPPED_PAGES["cloud"]
+    # cloud visits it for the CA list only (#588; test_client_ca_inheritance.py)
+    assert "vault" not in MODE_SKIPPED_PAGES["cloud"]
 
 
 # ── the offline default ──────────────────────────────────────────────────────────────

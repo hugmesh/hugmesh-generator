@@ -170,28 +170,22 @@ globs drop files from the snapshot altogether — what a banned-marker refusal p
 at when the marker is an example token in a test script. A glob written
 `<repo>:<glob>` applies to one source repository; a bare glob to every one.
 
-### The generator's own tree needs three exclusions
+### The generator's own tree exports with no exclusion
 
-The generator is exported by default (`include_generator`), and its own tree holds three
-test fixtures the banned-marker scan refuses — correctly, they look exactly like
-secrets: a fake AWS key in `tests/cloud-deploy/test-cloud-deploy-driver.sh` and, in
-`tests/scripts/test-stack-clone-credential.sh`, a fake fine-grained token and a fake
-`gho_` token, and a planted co-author line (the check that the primer refuses attribution text) in
-`tests/scripts/test-local-ai-primer.sh`. Without an
-exclusion every plan that includes the generator is `refused: banned marker` for it.
-The ready-made map `studio/tests/fixtures/org_export/generator-rename-map.json` drops
-exactly those three files:
+The generator is exported by default (`include_generator`). Its tests used to carry
+three fixtures the banned-marker scan refuses, because they look exactly like secrets:
+a fake AWS key in `tests/cloud-deploy/test-cloud-deploy-driver.sh`, a fake fine-grained
+token and a fake `gho_` token in `tests/scripts/test-stack-clone-credential.sh`, and a
+planted co-author line in `tests/scripts/test-local-ai-primer.sh`. Every plan that
+included the generator was `refused: banned marker` unless the ready-made map
+`studio/tests/fixtures/org_export/generator-rename-map.json` dropped those three files.
 
-```json
-{ "exclude": [ "hugmesh-generator:tests/cloud-deploy/test-cloud-deploy-driver.sh",
-               "hugmesh-generator:tests/scripts/test-local-ai-primer.sh",
-               "hugmesh-generator:tests/scripts/test-stack-clone-credential.sh" ] }
-```
-
-Point the Rename map field (GUI), `r FILE` (TUI) or `--rename-map` (CLI) at it, or
-merge its `exclude` list into your own map. `test_org_export.py` scans this checkout's
-own tree with that map on every run, so a new fixture carrying a marker turns a test
-red here before it blocks an export.
+Since 2026-12-20 those tests build the values at run time (`printf 'AKIA%s' …`), so the
+generator's tree holds no marker and needs no map. The map still works (it excludes the
+three files) for a checkout from before that change. `test_org_export.py` scans this
+checkout's own tree on every run and `test_org_export_generator_clean.py` scans every
+tracked file, so a new fixture carrying a marker turns a test red here before it blocks
+an export.
 
 ### Pointing the step at a config file
 

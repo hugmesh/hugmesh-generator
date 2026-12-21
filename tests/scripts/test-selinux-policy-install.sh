@@ -246,7 +246,7 @@ TE
         && ok "every foreign type in hugmesh_bootpath.te sits inside an optional_policy block (own types: $(printf '%s' "${own}" | tr '\n' ' '))" \
         || bad "hugmesh_bootpath.te references foreign types OUTSIDE optional_policy — the module would fail to load on an image without that policy:${exposed}"
     n_opt="$(grep -c '^optional_policy(`$' "${BP}")"
-    [ "${n_opt}" -ge 9 ] && ok "hugmesh_bootpath.te carries ${n_opt} optional_policy blocks (>= 9: cron, snort, kubelet, dockerd, tmpfiles, hwclock, entropyd, NetworkManager, udev)" \
+    [ "${n_opt}" -ge 10 ] && ok "hugmesh_bootpath.te carries ${n_opt} optional_policy blocks (>= 10: cron, snort, kubelet, dockerd, tmpfiles, hwclock, entropyd, NetworkManager, udev, desktop login)" \
                          || bad "hugmesh_bootpath.te has only ${n_opt} optional_policy blocks"
     # NetworkManager: measured 8 x sys_admin + 8 x perfmon on the enforcing boot, every
     # one a perfmon_capable() fallback inside bpf(BPF_PROG_LOAD) that SUCCEEDED
@@ -273,6 +273,21 @@ TE
         || bad "udev_t nsfs/iso9660 getattr interfaces missing from hugmesh_bootpath.te"
     sed -e 's/#.*//' "${BP}" | grep -E '^[[:space:]]*allow[[:space:]]+udev_t' >/dev/null \
         && bad "hugmesh_bootpath.te carries a raw allow for udev_t (use the narrow interface)" || ok "udev_t has no raw allow rule in hugmesh_bootpath.te"
+    # Desktop login under enforcing (block 10). Every image login maps to unconfined_u
+    # (Gentoo USE=unconfined seusers), and refpolicy only lets xdm_t enter an X session
+    # in unpriv_userdomain unless xdm_sysadm_login is on; unconfined_t is not in that
+    # attribute. Without this grant LightDM authenticates and the session dies at
+    # pam_selinux (no reachable context): the 2026-12 live ISO on a PC, enforcing entry.
+    sed -e 's/#.*//' "${BP}" | grep -E '^[[:space:]]*xserver_xsession_spec_domtrans\(xdm_t, unconfined_t\)' >/dev/null \
+        && ok "xdm_t may enter unconfined_t through an X session (LightDM login under enforcing)" \
+        || bad "hugmesh_bootpath.te lacks xserver_xsession_spec_domtrans(xdm_t, unconfined_t): a LightDM login fails under enforcing (pam_selinux finds no reachable context)"
+    # Narrow, not the tunable: xdm_sysadm_login (or the all-users interface) would also
+    # open the X login to sysadm_t and staff_t.
+    if grep -rnE 'xdm_sysadm_login|userdom_xsession_spec_domtrans_all_users' "${SRC}" "${GEN}"/build-*-stage4.sh "${GEN}"/scripts/_selinux-*.sh 2>/dev/null | grep -vE ':[[:space:]]*#' >/dev/null; then
+        bad "the X login is opened to every user domain (xdm_sysadm_login / all-users interface): $(grep -rnE 'xdm_sysadm_login|userdom_xsession_spec_domtrans_all_users' "${SRC}" "${GEN}"/build-*-stage4.sh "${GEN}"/scripts/_selinux-*.sh 2>/dev/null | grep -vE ':[[:space:]]*#' | head -2)"
+    else
+        ok "the X login grant names unconfined_t only (no xdm_sysadm_login, no all-users interface)"
+    fi
 fi
 
 # ── fixtures ─────────────────────────────────────────────────────────────────

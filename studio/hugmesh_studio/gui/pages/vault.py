@@ -42,18 +42,21 @@ HOW FAR EACH FIELD REACHES, stated because the copy used to overstate them.
   at boot today is nothing. ``test_vault_config.py`` proves both halves — that the
   key comes back out of the baked file, and that first-boot resolution is identical
   with and without it — rather than leaving the claim to a tooltip.
-* BASE CA CERTIFICATES (#335) — RECORDED ONLY, the weakest of the four and labelled
-  as such everywhere it appears. The operator adds PEM files; each is parsed here and
-  its subject and expiry shown. Because the value reaches no argv and no image, an
-  unreadable path is never allowed to BLOCK anything: ``validate_identity`` checks
-  only the structural rules (duplicates, a domain naming a certificate the config
-  does not carry), and this page keeps and marks a row it cannot read rather than
-  deleting it out from under the domains that point at it. NO builder script parses a CA flag, so nothing copies
-  a PEM into an image, into a trust store or onto a KEYS stick, and no manifest
-  emitter carries the per-domain choice yet. The list is saved with the config and
-  offered as the per-domain "Base CA" column on the Domains step, and that is the
-  whole of it. Emitting a flag no builder parses is the failure this repo is named
-  for; saying so plainly is the alternative it chose.
+* BASE CA CERTIFICATES (#335, #588) — what they reach depends on the mode, and the
+  page says which. The operator adds PEM files; each is parsed here and its subject
+  and expiry shown.
+  - CLOUD (a Mesh desktop client, #588): every listed file rides ``--trust-ca`` and
+    the x86 / rpi5 builders bake it into the image's system trust store. The other
+    boards' builders take no such flag; the page says so there.
+  - MESH: RECORDED ONLY. No node build reads the list; it is saved with the config
+    and offered as the per-domain "Base CA" column on the Domains step, and that is
+    the whole of it.
+  An unreadable path is never allowed to BLOCK anything from this page:
+  ``validate_identity`` checks only the structural rules (duplicates, a domain naming
+  a certificate the config does not carry), and this page keeps and marks a row it
+  cannot read rather than deleting it out from under the domains that point at it.
+  A cloud build whose listed file is missing is stopped by the build preflight, which
+  names the file, and by the builder itself.
 
 What it does NOT do, on purpose: the Vault TOKEN and unseal key are secrets the operator keeps themselves.
 They ride the KEYS stick (``vault/token``, ``vault/unseal-key``) and are never a
@@ -77,8 +80,10 @@ dialog, and it is reachable ONLY from the explicit "Add certificate…" click �
 from validatePage, isComplete, initializePage or any signal those fire. A refused PEM
 is an inline sentence under the list, for exactly the same reason.
 
-MESH ONLY (MODE_SKIPPED_PAGES): a standalone desktop has no cluster and a cloud
-desktop client seeds no ESO, so neither mode ever visits this page.
+MESH AND CLOUD (MODE_SKIPPED_PAGES): a standalone desktop never visits this page. A
+cloud desktop client visits it for the certificate list only (#588): the Vault address
+group and its notes are hidden there, because a client seeds no ESO and the builder
+drops --vault-addr on a client role.
 """
 from __future__ import annotations
 
@@ -87,7 +92,7 @@ import os
 from ..qt import Qt, QtWidgets
 from ..styles import muted
 from ...core.config import (
-    VAULT_FIELDS, ImageConfig, ca_cert_error, describe_ca_cert,
+    TRUST_CA_PLATFORMS, VAULT_FIELDS, ImageConfig, ca_cert_error, describe_ca_cert,
     vault_field_error)
 from ._gating import gate_widgets_role_class, out_of_scope_note_flow, scope_allows_flow
 from ._scroll import scrollable
@@ -135,6 +140,24 @@ _LIMITS_NOTE = (
     "for every other knob; with neither set, nothing is baked and secrets come off "
     "the KEYS stick's vault/secrets.json bundle.")
 
+_CA_NOTE_CLOUD = (
+    "Add the PEM certificates of the certificate authorities this client must trust. "
+    "Each file is checked as you add it: -----BEGIN CERTIFICATE----- framing and a "
+    "decodable body always, plus a real X.509 parse where the optional "
+    "python-cryptography package is installed on this machine.\n"
+    "BAKED INTO THE IMAGE. Every file on this list goes to the builder as --trust-ca: "
+    "it is copied to /usr/local/share/ca-certificates and added to the image's CA "
+    "bundle, so this client trusts it from its first boot, with or without a KEYS "
+    "stick. Certificates on the KEYS stick's certs/ folder are still imported at first "
+    "boot as well. A file that has moved when you start the build stops the build and "
+    "is named; nothing is dropped from this list on its own.")
+
+_CA_NOTE_CLOUD_NO_BAKE = (
+    "This board's builder cannot bake a CA certificate into its image yet (only the "
+    "x86 and Raspberry Pi builders can), so for this build the list is recorded with "
+    "your config and nothing more. Put the certificates in the KEYS stick's certs/ "
+    "folder instead: keys-provision imports them into the trust store at first boot.")
+
 _CA_NOTE = (
     "Add the PEM certificates of the certificate authorities this mesh's domains "
     "chain to. Each file is checked as you add it: -----BEGIN CERTIFICATE----- "
@@ -146,12 +169,13 @@ _CA_NOTE = (
     "volume is not mounted) is KEPT and marked, never dropped — opening this page "
     "must not be able to destroy your list, and nothing here blocks a build either "
     "way. Remove the row yourself if you mean to.\n"
-    "RECORDED, NOT YET CONSUMED — the honest limit of this section. The list is "
-    "saved with your config and offered as the per-domain ‘Base CA’ choice on the "
-    "Domains step. No builder script parses a CA flag, so nothing here copies a PEM "
-    "into an image, into a node's trust store or onto a KEYS stick, and no manifest "
-    "carries the per-domain choice yet. It records which CA each domain is meant to "
-    "chain to; installing it is still a step you do on the cluster.")
+    "RECORDED, NOT YET CONSUMED — the honest limit of this section in a mesh flow. "
+    "The list is saved with your config and offered as the per-domain ‘Base CA’ "
+    "choice on the Domains step. No node build reads it, so nothing here copies a PEM "
+    "into a node image, into a node's trust store or onto a KEYS stick, and no "
+    "manifest carries the per-domain choice yet. It records which CA each domain is "
+    "meant to chain to; installing it is still a step you do on the cluster. (A Mesh "
+    "desktop client build bakes this list into its image instead.)")
 
 
 class VaultPage(QtWidgets.QWizardPage):
@@ -170,10 +194,11 @@ class VaultPage(QtWidgets.QWizardPage):
             "Where this mesh's nodes fetch cluster secrets from, and the base CA "
             "certificates its domains chain to.")
         lay = scrollable(self)
-        lay.addWidget(page_intro(
+        self.intro = page_intro(
             "Enter a HashiCorp Vault address to bake it into every node, so first-boot "
             "provisioning can seed External Secrets from it. Empty is a valid answer: "
-            "the note under the addresses says what this flow then bakes."))
+            "the note under the addresses says what this flow then bakes.")
+        lay.addWidget(self.intro)
 
         self.box = QtWidgets.QGroupBox("HashiCorp Vault")
         vb = QtWidgets.QVBoxLayout(self.box)
@@ -213,10 +238,10 @@ class VaultPage(QtWidgets.QWizardPage):
         vb.addWidget(self.note)
         fold_into(lay, self.box)
 
-        limits = QtWidgets.QLabel(_LIMITS_NOTE)
-        limits.setWordWrap(True)
-        limits.setStyleSheet(muted())
-        lay.addWidget(limits)
+        self.limits = QtWidgets.QLabel(_LIMITS_NOTE)
+        self.limits.setWordWrap(True)
+        self.limits.setStyleSheet(muted())
+        lay.addWidget(self.limits)
 
         # ── base CA certificates (#335) ──────────────────────────────────────────
         # DELIBERATELY NOT gated by scope_allows_flow: that gate answers "does any
@@ -230,8 +255,9 @@ class VaultPage(QtWidgets.QWizardPage):
         self.ca_list.setToolTip(
             "The certificate authorities offered as the per-domain ‘Base CA’ on the "
             "Domains step. Each row shows the file name, then the subject and expiry "
-            "read out of the certificate. Saved with your config; no builder copies "
-            "these into an image.")
+            "read out of the certificate. Saved with your config. A Mesh desktop "
+            "client build on x86 or Raspberry Pi bakes them into its trust store; a "
+            "mesh node build only records them.")
         cb.addWidget(self.ca_list)
         ca_btns = QtWidgets.QHBoxLayout()
         self.ca_add = QtWidgets.QPushButton("Add certificate…")
@@ -240,8 +266,8 @@ class VaultPage(QtWidgets.QWizardPage):
             "is added — BEGIN/END CERTIFICATE framing, a decodable body, and (when "
             "python-cryptography is installed on this machine) a real X.509 parse. "
             "Anything that fails is refused with the reason shown below, never added "
-            "silently. Nothing is copied anywhere: the path is recorded with the "
-            "config, and no builder reads it yet.")
+            "silently. The path is recorded with the config; a Mesh desktop client "
+            "build on x86 or Raspberry Pi bakes the file into its image.")
         self.ca_remove = QtWidgets.QPushButton("Remove selected")
         self.ca_remove.setToolTip(
             "Drop the selected certificates from the list. Any domain that had "
@@ -260,10 +286,10 @@ class VaultPage(QtWidgets.QWizardPage):
         cb.addWidget(self.ca_note)
         fold_into(lay, self.ca_box)
 
-        ca_help = QtWidgets.QLabel(_CA_NOTE)
-        ca_help.setWordWrap(True)
-        ca_help.setStyleSheet(muted())
-        lay.addWidget(ca_help)
+        self.ca_help = QtWidgets.QLabel(_CA_NOTE)
+        self.ca_help.setWordWrap(True)
+        self.ca_help.setStyleSheet(muted())
+        lay.addWidget(self.ca_help)
         lay.addStretch(1)
 
         #: field name -> widget, in VAULT_FIELDS order — the TUI parity pin reads it.
@@ -386,9 +412,37 @@ class VaultPage(QtWidgets.QWizardPage):
             f"Removed {', '.join(reversed(gone))}. Any domain that had picked one is "
             "set back to ‘None’ when you leave this step.")
 
+    # ── the two modes that visit this page ───────────────────────────────────────
+    def _apply_mode(self, c) -> None:
+        """Cloud (a Mesh desktop client, #588) shows the certificate list only and says
+        it is baked; mesh shows the whole page with the recorded-only CA note."""
+        cloud = c.mode == "cloud"
+        self.box.setVisible(not cloud)
+        self.limits.setVisible(not cloud)
+        if cloud:
+            self.setSubTitle(
+                "The certificate authorities this client image must trust.")
+            text = ("Add the CA certificates this desktop must trust. They are baked "
+                    "into the image's trust store. A client takes no Vault address: "
+                    "fetching cluster secrets is a node's job.")
+            self.ca_help.setText(
+                _CA_NOTE_CLOUD if (c.platform or "x86") in TRUST_CA_PLATFORMS
+                else _CA_NOTE_CLOUD_NO_BAKE)
+        else:
+            self.setSubTitle(
+                "Where this mesh's nodes fetch cluster secrets from, and the base CA "
+                "certificates its domains chain to.")
+            text = ("Enter a HashiCorp Vault address to bake it into every node, so "
+                    "first-boot provisioning can seed External Secrets from it. Empty "
+                    "is a valid answer: the note under the addresses says what this "
+                    "flow then bakes.")
+            self.ca_help.setText(_CA_NOTE)
+        self.intro.setText(text)
+
     # ── wizard contract ──────────────────────────────────────────────────────────
     def initializePage(self):
         c = self.wiz.cfg
+        self._apply_mode(c)
         self.addr.setText(c.vault_addr)
         self.external_addr.setText(c.vault_external_addr)
         # Rebuild the certificate list from cfg. A path that is not readable RIGHT NOW

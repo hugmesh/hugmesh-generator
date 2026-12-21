@@ -486,8 +486,12 @@ def test_the_block_follows_the_domains_table_and_the_source_cards(wiz, src_tree)
     ctl._refresh_plan()
     assert dict(block.open_buttons) == first, "an unchanged map must not rebuild"
     # a domain added on the Domains step shows up with its own rows
-    wiz.back()
-    wiz.back()
+    # back to the Domains step, however many steps lie between (Mesh infrastructure
+    # sits between Domain services and Repo source since 2026-12-20)
+    for _ in range(6):
+        if isinstance(wiz.currentPage(), lm.LocalMeshDomainsPage):
+            break
+        wiz.back()
     assert isinstance(wiz.currentPage(), lm.LocalMeshDomainsPage)
     ctl.domains_table._add("wiki.example.org", "Wiki")
     _to(wiz, lm.LocalMeshSourcePage)
@@ -501,9 +505,36 @@ def test_the_block_follows_the_domains_table_and_the_source_cards(wiz, src_tree)
     assert block.root_path.full_text().startswith(block.map.root)
 
 
+def test_use_another_folder_moves_every_app_to_the_new_root_at_once(wiz, src_tree,
+                                                                    monkeypatch):
+    """The operator (2026-12-20): the block only showed the source root, and a new root
+    could only be had one package at a time. One press now points every app of every
+    domain at the folder picked: the "a source tree I already have" card, with it."""
+    ctl, _page = _to_source(wiz)                     # clone mode, .stack-src
+    block = ctl.code_folders
+    assert ctl.src_clone.isChecked()
+    assert block.change_root_btn.isVisible() and block.change_root_btn.isEnabled()
+    # cancelled: nothing changes
+    monkeypatch.setattr(ctl, "_pick_source_dir", lambda: "")
+    block.change_root_btn.click()
+    assert ctl.src_clone.isChecked() and ctl.src_dir.text() == ""
+    # picked: the whole block follows the new root
+    monkeypatch.setattr(ctl, "_pick_source_dir", lambda: src_tree)
+    block.change_root_btn.click()
+    _settle()
+    assert ctl.src_existing.isChecked()
+    assert ctl.src_dir.text() == src_tree
+    assert ctl.collect_bootstrap().source_mode == "existing"
+    assert ctl.collect_bootstrap().source_dir == src_tree
+    assert os.path.realpath(block.map.root) == os.path.realpath(src_tree)
+    paths = [a.path for d in block.map.domains for a in d.apps if a.path]
+    assert len(block.map.domains) >= 2 and paths
+    assert all(os.path.realpath(p).startswith(os.path.realpath(src_tree)) for p in paths)
+
+
 # ── geometry: a control that cannot be seen is not delivered ────────────────────
 def _buttons(block):
-    out = [("root", block.open_root_btn)]
+    out = [("root", block.open_root_btn), ("change-root", block.change_root_btn)]
     out += [((d, "ALL"), b) for d, b in block.open_all_buttons.items()]
     out += list(block.open_buttons.items())
     # the per-domain copies part (2026-10-21): Make N copies, Open copies folder, and

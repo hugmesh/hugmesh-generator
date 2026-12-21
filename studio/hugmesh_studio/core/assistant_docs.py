@@ -159,8 +159,8 @@ TITLE_ALIASES: dict[str, str] = {
     "users_choice": "Users — generated accounts, or your own",
     "users": "Superusers & domain users",
     "system": "System identity",
-    "vault": "Secrets store — mesh only",
-    "Secrets store": "Secrets store — mesh only",
+    "vault": "Secrets store — mesh, and the CA list for a Mesh desktop client",
+    "Secrets store": "Secrets store — mesh, and the CA list for a Mesh desktop client",
     "home": "Home folder, encryption & login",
     "build": "Review",                       # gui/pages/build.py's title is "Review"
     "launch": "Build",                       # gui/pages/launch.py's title is "Build"
@@ -176,7 +176,7 @@ TITLE_ALIASES: dict[str, str] = {
     "Users": "Users — generated accounts, or your own",
 }
 for _slug in ("localmesh_choice", "localmesh_join", "localmesh_env", "localmesh_domains",
-              "localmesh_domain_services", "localmesh_source", "localmesh_services",
+              "localmesh_domain_services", "localmesh_services", "localmesh_source",
               "localmesh_idp", "localmesh_overlay", "localmesh_review"):
     TITLE_ALIASES.setdefault(_slug, "Local Docker mesh")
 

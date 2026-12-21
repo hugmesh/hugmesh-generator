@@ -138,8 +138,9 @@ def test_mode_skipped_pages_match_the_page_catalog():
     # ONLY: standalone has no admin plane at all (so it skips choice AND table), and a
     # cloud client's Domains/Users tables are unconditional — its --domains tie is the
     # point of the image — so it skips only the choices, never the tables.
-    # "vault" (the mesh secrets store, #224) is the same shape as "idp": a cluster-
-    # NODE first-boot concern, so both non-node modes skip it statically.
+    # "vault" (the mesh secrets store, #224): standalone skips it statically. Cloud
+    # visits it for its Base CA certificates list only (#588: a client build bakes
+    # each listed CA as --trust-ca; VaultPage hides the Vault address half there).
     # "domain_services" (#495, the per-domain Services step) rides with "domains": a
     # standalone build has no admin plane at all, so it skips the table AND the step
     # that configures each of that table's rows. Cloud keeps BOTH — its --domains tie
@@ -152,7 +153,7 @@ def test_mode_skipped_pages_match_the_page_catalog():
     # "domain_ca_keys" (the Domain CA keys step) is mesh-only: the KEYS sticks it
     # fills are a mesh's, and a cloud client takes trust from its stick's certs/.
     assert MODE_SKIPPED_PAGES["cloud"] == ("idp", "worklist",
-                                           "domains_choice", "users_choice", "vault",
+                                           "domains_choice", "users_choice",
                                            "domain_ca_keys")
     assert "domain_ca_keys" not in MODE_SKIPPED_PAGES["mesh"]
     for slug in ("domains", "domain_services", "users"):
