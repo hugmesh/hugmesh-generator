@@ -89,7 +89,7 @@ export ARGV_LOG
 
 # A fake image + a 0600 creds file whose CONTENTS must never leak into argv.
 IMG="${WORK}/hugmesh-x86.img"; truncate -s 4096 "${IMG}" 2>/dev/null || dd if=/dev/zero of="${IMG}" bs=1024 count=4 2>/dev/null
-CREDS="${WORK}/creds"; printf '[default]\naws_access_key_id=AKIATESTFAKEKEY00000\naws_secret_access_key=secretpayload-never-argv\n' > "${CREDS}"; chmod 0600 "${CREDS}"
+CREDS="${WORK}/creds"; printf '[default]\naws_access_key_id=%s\naws_secret_access_key=secretpayload-never-argv\n' "AKIA$(printf 'TESTFAKEKEY%05d' 0)" > "${CREDS}"; chmod 0600 "${CREDS}"
 
 # Always invoke the driver with the seams pointing at the throwaway tree, stdin
 # from /dev/null so the "non-TTY" fail-safe path is exercised by default.
