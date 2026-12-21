@@ -283,14 +283,16 @@ def test_devops_up_proceeds_and_names_the_mode(monkeypatch, tmp_path):
     # under test — so it is accepted here AND asserted, rather than swallowed by
     # a **kwargs that would let the wire be cut without a word.
     def _fake_make(self, target, timeout, extra_env=None, on_line=None, cancel=None):
-        ran["target"] = target
-        ran["env"] = extra_env
+        ran.setdefault("targets", []).append(target)
+        if target == "kind-up":
+            ran["env"] = extra_env
         return True, "done"
     monkeypatch.setattr(LocalStackNode, "_make", _fake_make, raising=True)
 
     lines: list[str] = []
     ok, _ = node.devops_up(on_line=lines.append)
-    assert ok is True and ran["target"] == "kind-up"
+    # kind-up, then the mesh's own images: nothing left for a person to type
+    assert ok is True and ran["targets"] == ["kind-up", "kind-images"]
     # No add-on picker was used, so NOTHING is added to make's env: the bring-up
     # is byte-identical to one from before that axis existed, and the script's own
     # default (metrics-server ON) stands.

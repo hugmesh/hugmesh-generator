@@ -107,6 +107,13 @@ cmd_up() {
     log "Seeding the sample domains when none are recorded"
     look seed-samples >/dev/null || fail "could not seed the sample domains"
   fi
+  if [ "${KIND_SAMPLE_DOMAINS:-1}" = "0" ] && [ -z "$(domain_names)" ]; then
+    # Samples off (a mesh the Studio started) and no domain recorded: there is no other
+    # name to serve, and the mesh answers on its own. Not a failure; an earlier door goes.
+    log "No domain recorded and the sample domains are off: the mesh answers on its own name only"
+    delete_labelled >/dev/null || fail "kubectl delete of the earlier look door failed"
+    return 0
+  fi
   BUNDLE="$(mktemp "${TMPDIR:-/tmp}/kind-local-domains.XXXXXX")" || fail "no temp file"
   trap 'rm -f "${BUNDLE}"' EXIT
   log "Building the look-door objects from ${LOOKS#"${REPO}/"}"
@@ -146,11 +153,15 @@ cmd_up() {
   echo "    own name lists the others as \"another domain\"."
 }
 
+# The ONE delete this script makes: only objects carrying its label.
+delete_labelled() {
+  K -n "${NS}" delete ingress,service,deployment,configmap -l "${LABEL}" --ignore-not-found
+}
+
 cmd_down() {
   preflight
   log "Deleting the objects labelled ${LABEL} in ns ${NS}"
-  K -n "${NS}" delete ingress,service,deployment,configmap -l "${LABEL}" --ignore-not-found \
-    || fail "kubectl delete failed"
+  delete_labelled || fail "kubectl delete failed"
 }
 
 cmd_status() {
