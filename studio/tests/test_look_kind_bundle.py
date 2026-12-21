@@ -265,6 +265,8 @@ def test_the_script_only_ever_deletes_what_it_labelled():
     text = open(SCRIPT, encoding="utf-8").read()
     deletes = re.findall(r"^\s*K .*delete .*$", text, re.M)
     assert len(deletes) == 1 and '-l "${LABEL}"' in deletes[0]
+    # ...inside the one function every caller goes through
+    assert re.search(r"^delete_labelled\(\) \{\n\s*K .*delete ", text, re.M)
     assert 'LABEL="hugmesh.net/local-domains=true"' in text
     assert look_serving.KIND_LABEL + "=true" in text
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
