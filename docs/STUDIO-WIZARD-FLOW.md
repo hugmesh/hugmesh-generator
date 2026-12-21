@@ -101,7 +101,7 @@ non-monotonically across a path). The conceptual steps:
 | 4 | The domain joined + tailnet/SSO login + first-login registration | `network.py` (cloud) · `users.py` (per-user registration method) |
 | 5 | The Tailscale root domain + the other domains | the Headscale / mesh-networking group on `network.py` · `domains_choice.py` · `domains.py` · `domain_services.py` (each domain's services) |
 | 6 | Per-domain admins + named users | `domains.py` (default admin) · `users_choice.py` · `users.py` |
-| 7 | Network identity / egress / security + home / encryption / login / packages | `network.py` (standalone) · `system.py` · `vault.py` (mesh) · `home.py` |
+| 7 | Network identity / egress / security + home / encryption / login / packages | `network.py` (standalone) · `system.py` · `vault.py` (mesh; cloud shows its CA list only) · `home.py` |
 | 8 | The desktop: environment, login screen, window managers/compositors, video cards, extra accounts, apps (native/Flatpak), Python, portage overlay + emerge --pretend | `desktop.py` (skips itself when the build makes no desktop) |
 
 ## Per-path physical page sequence (what the user actually clicks through)
@@ -126,9 +126,10 @@ collected into `cfg`.
   `LocalMeshDialog` only survives as a standalone-host shim around the same page, not the
   flow's launcher. **Exit** ends the branch, `isFinalPage()`; the mesh keeps running in
   Docker after the Studio closes.)
-- **Mesh desktop client** (`cloud`) — skips idp, worklist, the two choice screens and the
-  secrets store:
-  `welcome → mode → role → hardware → branding → network → keyzip → domains → domain_services → users → system → home → desktop → build → launch → progress`
+- **Mesh desktop client** (`cloud`) — skips idp, worklist, the two choice screens and
+  domain CA keys. It visits the secrets store for its certificate list only (#588: the
+  x86 and rpi5 builders bake each listed CA into the image as `--trust-ca`):
+  `welcome → mode → role → hardware → branding → network → keyzip → domains → domain_services → users → system → vault → home → desktop → build → launch → progress`
 - **Standalone Gentoo desktop** (`standalone`) — skips idp/worklist/keyzip, the whole
   domains and users group, and the secrets store:
   `welcome → mode → role → hardware → branding → network → system → home → desktop → build → launch → progress`

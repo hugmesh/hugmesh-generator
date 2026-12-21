@@ -598,9 +598,10 @@ class DomainsTableBody:
         ca_hdr = self.table.horizontalHeaderItem(_COL_CA)
         ca_hdr.setToolTip(
             "Which of the certificate authorities from the Secrets store step this "
-            "domain's certificates chain to. RECORDED ONLY: no builder parses a CA "
-            "flag and no manifest carries the choice, so it changes no image and no "
-            "provisioning input today — it records the intent with the domain. Add "
+            "domain's certificates chain to. RECORDED ONLY: no builder takes a "
+            "per-domain CA and no manifest carries the choice, so it changes no node "
+            "image and no provisioning input today — it records the intent with the "
+            "domain. Add "
             "the PEM files on the Secrets store step (later in this wizard); until "
             "you have, every row here offers only ‘None’.")
         # SEVEN columns have to fit the wizard's default width (measured: a 679 px
