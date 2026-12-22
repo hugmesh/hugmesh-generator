@@ -172,6 +172,8 @@ def node_network_feed(cfg, line: str) -> str | None:
         if rest[0] != "-" and not rest[0].endswith(".onion"):
             return "pki-onion takes NAME.onion or -"
         cfg.discovery_onion = "" if rest[0] == "-" else rest[0]
+        if cfg.discovery_onion and (getattr(cfg, "mesh_control_transport", "") or "lan") == "lan":
+            return f"pki onion -> {cfg.discovery_onion} (also needed: {node_network.ONION_NEEDS_TOR})"
         return f"pki onion -> {cfg.discovery_onion or 'none'}"
     return None
 

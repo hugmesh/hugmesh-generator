@@ -1502,6 +1502,7 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # hardware.
     "gpu_driver": _X86, "nvidia_cuda": _X86, "kernel_builtin": _X86,
     "enable_wifi": _ALL_PLATFORMS, "enable_bluetooth": _ALL_PLATFORMS,
+    "disable_wifi": _DESKTOP_HW_PLATFORMS,
     # desktop firmware + "Additional drivers" (scripts/_extra-drivers-lib.sh).
     "linux_firmware": _DESKTOP_HW_PLATFORMS, "extra_drivers": _DESKTOP_HW_PLATFORMS,
     # branding assets (x86 only).
@@ -1967,6 +1968,11 @@ _FIELD_SCOPE_OVERRIDES: dict[str, FieldScope] = {
     "egress_vpn": FieldScope(platforms=_FIELD_PLATFORMS["egress_vpn"], classes=("desktop",)),
     "egress_vpn_locked": FieldScope(platforms=_FIELD_PLATFORMS["egress_vpn_locked"],
                                     classes=("desktop",)),
+    # a cluster node's Wi-Fi is off already: the lock means something on a desktop only
+    # (frite has no role class, see desktop_spec above)
+    "disable_wifi": FieldScope(platforms=_FIELD_PLATFORMS["disable_wifi"], classes=("desktop",),
+                               class_platforms=("x86", "rpi5", "jetson", "orangepi5",
+                                                "orangepi4-lts")),
     "gpu_driver": FieldScope(platforms=_FIELD_PLATFORMS["gpu_driver"],
                              builder_default=_BD_GPU_DRIVER),
     "home_mode": FieldScope(platforms=_FIELD_PLATFORMS["home_mode"], classes=("desktop",),
@@ -4054,6 +4060,7 @@ class ImageConfig:
     hw_profile: str = ""               # a hwprofiles/<id> preset — GUI-ONLY (sets gpu/wifi/bt presets; NEVER emits; G41)
     kernel_builtin: bool = False       # --kernel-builtin
     enable_wifi: bool = False          # --enable-wifi
+    disable_wifi: bool = False         # --disable-wifi: lock Wi-Fi off on a DESKTOP image (its default is on, #1537)
     enable_bluetooth: bool = False     # --enable-bluetooth
     linux_firmware: bool = True        # --linux-firmware (default) / --no-linux-firmware: sys-kernel/linux-firmware on DESKTOP roles
     extra_drivers: str = ""            # --extra-drivers a,b,c: "Additional drivers" ids (core/extra_drivers.py)
@@ -5098,6 +5105,16 @@ class ImageConfig:
             return ["--no-bundle-source"]
         return []
 
+    def _wifi_args(self) -> list[str]:
+        """The builders' Wi-Fi radio flag. No flag = their default: ON for a desktop image, OFF
+        for a cluster node. ``disable_wifi`` is the only way to lock a desktop's off; a node is
+        off already, and an image given its own Wi-Fi network (``wifi_ssid``) needs the radio."""
+        if self.enable_wifi:
+            return ["--enable-wifi"]
+        if self.disable_wifi and not self.wifi_ssid and image_class(self.mode, self.role) == "desktop":
+            return ["--disable-wifi"]
+        return []
+
     def _brand_args(self) -> list[str]:
         """The brand-identity flags every builder parses identically (+ the -C/--config
         brand-profile picker, which is sourced before the CLI). Suppressed for the x86
@@ -5491,8 +5508,7 @@ class ImageConfig:
                 a += ["--local-pass", self.local_pass]
                 if self.local_admin:
                     a += ["--local-admin"]
-        if self.enable_wifi:
-            a += ["--enable-wifi"]
+        a += self._wifi_args()
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
         # Desktop firmware + additional drivers (non-default only; see the x86 emitter).
@@ -6047,8 +6063,7 @@ class ImageConfig:
             a += ["--nvidia-cuda"]
         if self.kernel_builtin:
             a += ["--kernel-builtin"]
-        if self.enable_wifi:
-            a += ["--enable-wifi"]
+        a += self._wifi_args()
         if self.enable_bluetooth:
             a += ["--enable-bluetooth"]
         # Desktop firmware + additional drivers. Only the NON-default is emitted (firmware is
