@@ -231,6 +231,9 @@ def _fake_gui(monkeypatch, rec, *, primary=True, tray=False):
         return current + "-picked"
 
     monkeypatch.setattr(app, "_choose_generator_dir", choose)
+    # the Windows "Set up this PC" offer probes the real machine and can open a modal;
+    # tests that look at it record it with _record_setup_pc
+    monkeypatch.setattr(app, "_offer_windows_setup", lambda explicit, **kw: None)
 
 
 def test_main_asks_after_the_handshake_and_builds_the_shell_on_the_answer(
@@ -247,6 +250,46 @@ def test_a_second_default_launch_is_never_asked(elsewhere, monkeypatch):
     _fake_gui(monkeypatch, rec, primary=False)
     assert app.main(["--generator-dir", elsewhere]) == 0
     assert rec.events == ["handshake", "ask-already-running"]
+
+
+def _record_setup_pc(monkeypatch, rec):
+    monkeypatch.setattr(app, "_offer_windows_setup",
+                        lambda explicit, **kw: rec.events.append(("setup-pc", explicit)))
+
+
+def test_setup_pc_opens_its_window_even_when_a_studio_is_already_running(
+        elsewhere, monkeypatch):
+    # The MSI's last page and the RunOnce reopen pass --setup-pc, often while a Studio
+    # or its tray is open. Found on a real install: the launch hit the handshake, asked
+    # "already running?" and exited without the window.
+    rec = _Recorder()
+    _fake_gui(monkeypatch, rec, primary=False)
+    _record_setup_pc(monkeypatch, rec)
+    assert app.main(["--setup-pc", "--generator-dir", elsewhere]) == 0
+    assert rec.events == [("setup-pc", True), "handshake"]
+
+
+def test_setup_pc_as_the_first_studio_shows_the_window_once_then_the_studio(
+        elsewhere, monkeypatch):
+    rec = _Recorder()
+    _fake_gui(monkeypatch, rec)
+    _record_setup_pc(monkeypatch, rec)
+    assert app.main(["--setup-pc", "--generator-dir", elsewhere]) == 0
+    assert rec.events[:4] == [("setup-pc", True), "handshake", ("choose", elsewhere),
+                              ("shell", elsewhere + "-picked")]
+    assert rec.events.count(("setup-pc", True)) == 1
+
+
+def test_a_default_launch_offers_setup_after_the_handshake(elsewhere, monkeypatch):
+    rec = _Recorder()
+    _fake_gui(monkeypatch, rec)
+    _record_setup_pc(monkeypatch, rec)
+    assert app.main(["--generator-dir", elsewhere]) == 0
+    assert rec.events[:2] == ["handshake", ("setup-pc", False)]
+    rec.events.clear()
+    _fake_gui(monkeypatch, rec, primary=False)
+    assert app.main(["--generator-dir", elsewhere]) == 0
+    assert ("setup-pc", False) not in rec.events      # a second launch asks nothing
 
 
 @pytest.mark.parametrize("flag", ["--tray", "--stack-tray"])

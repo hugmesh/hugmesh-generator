@@ -127,6 +127,16 @@ class StartMeshDialog(QtWidgets.QDialog):
             box.setToolTip(tip)
             al.addWidget(box, n // 3, n % 3)
             self.addon_boxes[slug] = box
+        # One tick for the whole-mesh payload (KIND_ADDONS=all). It only ticks the boxes below, so the
+        # operator can still untick one; it says what it costs, because "everything" needs a lot of RAM.
+        self.all_addons_box = QtWidgets.QCheckBox("Everything (the whole mesh payload)")
+        self.all_addons_box.setObjectName("start_mesh_kind_all_addons")
+        self.all_addons_box.setToolTip(
+            "Ticks every add-on below. The whole mesh needs roughly 16 GB of free RAM on top of the "
+            "core lane; close image builds first on a 32 GB machine.")
+        self._prev_addons: dict[str, bool] = {}
+        self.all_addons_box.toggled.connect(self._all_addons_toggled)
+        al.addWidget(self.all_addons_box, (len(kind_addons) + 2) // 3, 0, 1, 3)
         lay.addWidget(self.addons_box)
         lane_i = next((i for i, ln in enumerate(self._lanes)
                        if ln.key == lane and not ln.refusal), 0)
@@ -198,6 +208,15 @@ class StartMeshDialog(QtWidgets.QDialog):
     def chosen_lane(self) -> str:
         i = self.lane_combo.currentIndex()
         return self._lanes[i].key if 0 <= i < len(self._lanes) else "docker"
+
+    def _all_addons_toggled(self, on: bool) -> None:
+        if on:
+            self._prev_addons = {k: b.isChecked() for k, b in self.addon_boxes.items()}
+            for b in self.addon_boxes.values():
+                b.setChecked(True)
+        else:
+            for k, b in self.addon_boxes.items():
+                b.setChecked(self._prev_addons.get(k, b.isChecked()))
 
     def chosen_addons(self) -> dict[str, bool]:
         """slug -> ticked, for the DevOps lane's add-ons as this dialog leaves them."""

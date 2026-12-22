@@ -2065,7 +2065,7 @@ def test_field_probe_covers_the_whole_capability_table():
     # `desktop_spec` (the Desktop step) needs a DESKTOP role on each board — the shared
     # baselines are node roles on rpi5/jetson — so it has its own test below too.
     assert set(_FIELD_PROBE) | {"unaffiliated", "superdomain", "desktop_spec",
-                                "mesh_control_transport"} \
+                                "mesh_control_transport", "wifi_ssid", "wifi_psk_file", "wifi_open", "wifi_hidden", "wifi_country", "wifi_delivery", "vpn_conf_file", "vpn_delivery", "discovery_methods", "discovery_addr", "discovery_onion", "network_stage_dir"} \
         == set(PLATFORM_FIELD_SUPPORT)
 
 
