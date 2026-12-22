@@ -1112,20 +1112,7 @@ ensure_repo_access() {
     return 0
   fi
   log "Tokenless local sync: serving this checkout to ArgoCD via an in-cluster read-only git daemon"
-  # git-daemon baked into a local image (the manifest's own advice): a pod restart then needs no internet,
-  # which a host firewall or resolver can take away (it did, 2026-12-21). Falls back to the apk path.
-  GD_IMG="hugmesh-gitops-git-daemon:local"
-  GD_BASE="$(grep -m1 'image: alpine/git' "${SCRIPT_DIR}/gitops-repo-server.yaml" | awk '{print $2}')"
-  if ! docker image inspect "${GD_IMG}" >/dev/null 2>&1; then
-    printf 'FROM %s\nRUN apk add --no-cache git-daemon\n' "${GD_BASE}" \
-      | docker build --network host -q -t "${GD_IMG}" - >/dev/null 2>&1 \
-      || warn "could not build ${GD_IMG}; gitops-repo-server falls back to apk at pod start"
-  fi
-  GD_SED=""
-  if docker image inspect "${GD_IMG}" >/dev/null 2>&1 && kind load docker-image --name "${CLUSTER_NAME:-hugmesh-local}" "${GD_IMG}" >/dev/null 2>&1; then
-    GD_SED="s#image: alpine/git:.*#image: ${GD_IMG}#"
-  fi
-  sed "s/namespace: devops/namespace: ${ARGOCD_NS}/g${GD_SED:+;${GD_SED}}" "${SCRIPT_DIR}/gitops-repo-server.yaml" \
+  sed "s/namespace: devops/namespace: ${ARGOCD_NS}/g" "${SCRIPT_DIR}/gitops-repo-server.yaml" \
     | kubectl apply -f - >/dev/null
   kubectl -n "${ARGOCD_NS}" rollout status deploy/gitops-repo-server --timeout=180s >/dev/null \
     || { echo "gitops-repo-server never became ready — ArgoCD has nothing to fetch from. Diagnose: kubectl -n ${ARGOCD_NS} describe deploy/gitops-repo-server" >&2; exit 1; }
