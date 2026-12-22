@@ -2402,6 +2402,14 @@ def _netpols(root):
     """
     out = []
     for dirpath, _dn, filenames in os.walk(root):
+        # NOT bootstrap/kind-local: those policies are applied by bootstrap-kind.sh,
+        # never by Argo, and are "not in any prod path" (kind-edge-netpol.yaml says so
+        # in its header). Counting them lets one admit every namespace
+        # (`namespaceSelector: {}`) and hide a DELETED production policy: since #1540
+        # the console and every frontend pod looked admitted, so the two
+        # [gateway-netpol] negative controls (17a, 17b) stopped catching anything.
+        if os.path.relpath(dirpath, root).split(os.sep)[:2] == ["bootstrap", "kind-local"]:
+            continue
         has_kz, resources = _kustomization_resources(dirpath)
         defns = None
         kz = os.path.join(dirpath, "kustomization.yaml")
