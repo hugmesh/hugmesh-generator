@@ -567,6 +567,7 @@ jobs:
             tests/scripts/test-edge-ai-cuda-host-compiler.sh
             tests/scripts/test-edge-ai-ollama-pin.sh
             tests/scripts/test-tube-content-volume.sh
+            tests/scripts/test-tube-download-worker.sh
             tests/scripts/test-ensure-builder-image.sh
             tests/scripts/test-fetch-retry-hardening.sh
             tests/scripts/test-frite-builder-input-validation.sh
