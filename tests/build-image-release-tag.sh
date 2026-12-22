@@ -64,7 +64,7 @@ check() {
 echo "── legacy channel ──"
 check x86-tag      primary ""                     0.5.0-beta.1 build-x86-host-stage4.sh present
 check x86-no-tag   primary ""                     ""           build-x86-host-stage4.sh absent
-check rpi5-tag     primary rpi5.backend.rpi5.8gb  0.5.0-beta.1 build-rpi5-stage4.sh     present
+check rpi5-tag     primary rpi5.backend.rpi5.16gb 0.5.0-beta.1 build-rpi5-stage4.sh     present
 check frite-tag    client  frite                  0.5.0-beta.1 build-frite-stage4.sh    absent
 
 echo "── builder_takes_release_tag (the Orange Pi role split) ──"
