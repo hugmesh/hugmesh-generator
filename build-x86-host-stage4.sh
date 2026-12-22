@@ -22,6 +22,8 @@ SHARED_SPECS="${SCRIPT_DIR}/specs"       # arch-agnostic specs (etc/, cluster/)
 # one still trusting unverified downloads; CRYPTO-AUDIT.md supply-chain section.)
 # shellcheck source=scripts/_download-lib.sh
 source "${SCRIPT_DIR}/scripts/_download-lib.sh"
+# shellcheck source=scripts/_node-network-lib.sh
+source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 # Shared /etc/shadow password-KDF helper (ph_crypt_hash): yescrypt ($y$) where
 # the build host's libcrypt provably supports it, SHA-512 crypt ($6$) fallback.
 # shellcheck source=scripts/_passhash-lib.sh
@@ -306,15 +308,17 @@ SKIP_KERNEL=false
 SKIP_CLEAN=false
 RESUME=false
 FROM_STEP=""          # --from-step: rerun from a late step (X86_LATE_STEPS)
-# ── Radio attack surface (DISABLED BY DEFAULT — hardened posture) ───
-# WiFi + Bluetooth are OFF by default to shrink the attack surface: at first boot
+# ── Radio attack surface (hardened posture; Wi-Fi is ON for a desktop) ───
+# ENABLE_WIFI=auto (default): ON for a person-device desktop (a user has to join Wi-Fi from the
+# tray), OFF for every node role. ENABLE_WIFI=false locks it off (brand.conf / Studio) on a desktop too.
+# Bluetooth stays OFF unless enabled. For an OFF radio, at first boot
 # rfkill blocks both radios, their kernel modules are blacklisted, and no wifi/
 # bluetooth service is enabled. ETHERNET + the Tailscale tailnet are UNAFFECTED
 # (NetworkManager still manages wired; tailscaled still runs). Re-enable per build
 # with ENABLE_WIFI=true / ENABLE_BLUETOOTH=true (env/brand.conf) or the
 # --enable-wifi / --enable-bluetooth flags. Precedence: built-in (false) <
 # brand.conf < CLI flag.
-ENABLE_WIFI="${ENABLE_WIFI:-false}"
+ENABLE_WIFI="${ENABLE_WIFI:-auto}"   # auto = ON for a desktop (person-device) image, OFF for every other role; true/false force it (brand.conf / Studio lock)
 ENABLE_BLUETOOTH="${ENABLE_BLUETOOTH:-false}"
 # Root SSH login is DISABLED by default (hardened posture: PermitRootLogin no +
 # locked root). Opt back in per build with --permit-root-login yes|prohibit-password
@@ -856,14 +860,27 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
           transport bakes tor + the node-local control relay (OPT-IN fallback
           behind a stable control name; docs/MESH-CONTROL-OVER-TOR.md).
           (env/brand.conf: MESH_CONTROL_TRANSPORT)
+      --wifi-ssid NAME      Join this Wi-Fi (turns Wi-Fi on). Needs --wifi-psk-file FILE or --wifi-open.
+      --wifi-psk-file FILE  Passphrase file (8-63 chars; never on the command line).
+      --wifi-open           The network has no passphrase.
+      --wifi-hidden         The network does not broadcast its name.
+      --wifi-country CC     Regulatory domain, e.g. GB.
+      --wifi-delivery bake|usb   bake: into the image; usb: to --network-stage-dir for the KEYS stick (network/).
+      --vpn-conf-file FILE  A WireGuard/OpenVPN config for THIS image only (default: no VPN).
+      --vpn-delivery bake|usb    As --wifi-delivery.
+      --discovery-methods L How nodes find the PKI, in order: mdns,addr,onion (default all three; TLS 1.3 + mesh CA).
+      --discovery-addr H    Known PKI host[:port] for the addr method.
+      --discovery-onion N   The PKI control onion for the onion method.
+      --network-stage-dir D Where usb-delivered files are written.
       --headscale-public-derp  Also list Tailscale's public DERP map in headscale.
                             Default OFF: the embedded relay only, offline-first
                             (docs/HEADSCALE-DERP.md). (env/brand.conf: HEADSCALE_PUBLIC_DERP=true)
       --tailscale-version V Default: ${TAILSCALE_VERSION}
       --seed-url URL        amd64 stage3 index URL.
-      --enable-wifi         Re-enable WiFi (DISABLED by default: rfkill block +
+      --enable-wifi         Re-enable WiFi (auto: ON for a desktop, else DISABLED: rfkill block +
                             blacklisted modules + no service). Ethernet + the
                             tailnet are unaffected. (env/brand.conf: ENABLE_WIFI=true)
+      --disable-wifi        Lock Wi-Fi OFF even on a desktop image (the default is auto: on for a desktop).
       --enable-bluetooth    Re-enable Bluetooth (DISABLED by default: rfkill block
                             + blacklisted modules + no bluetooth service).
                             (env/brand.conf: ENABLE_BLUETOOTH=true)
@@ -1327,10 +1344,13 @@ while [[ $# -gt 0 ]]; do
         --root-password) warn "--root-password is ignored: root is locked on keyless boot; set root via the KEYS USB users.json hash"; ROOT_PASS="$2"; shift 2 ;;
         --headscale-version) HEADSCALE_VERSION="$2"; shift 2 ;;
         --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
+        --wifi-open|--wifi-hidden) nn_set "$1"; shift ;;
+        --wifi-ssid|--wifi-psk-file|--wifi-country|--wifi-delivery|--vpn-conf-file|--vpn-delivery|--discovery-methods|--discovery-addr|--discovery-onion|--network-stage-dir) nn_set "$1" "${2:-}"; shift 2 ;;
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version) TAILSCALE_VERSION="$2"; shift 2 ;;
         --seed-url) SEED_STAGE3_URL="$2"; shift 2 ;;
         --enable-wifi) ENABLE_WIFI=true; shift ;;
+        --disable-wifi) ENABLE_WIFI=false; shift ;;
         --enable-bluetooth) ENABLE_BLUETOOTH=true; shift ;;
         --permit-root-login) PERMIT_ROOT_LOGIN="$2"; shift 2 ;;
         --enable-games) ENABLE_GAMES=true; shift ;;
@@ -1546,6 +1566,8 @@ case "${MESH_CONTROL_TRANSPORT}" in
     lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
     *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
 esac
+nn_validate || exit 1
+PKGS_NN_EXTRA="$(nn_packages)"
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
@@ -3198,7 +3220,11 @@ harden_radios() {
         echo "command -v rfkill >/dev/null 2>&1 || exit 0"
     } > "${act}"
 
-    if [ "${ENABLE_WIFI}" != "true" ]; then
+    # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
+    # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
+    local _wifi="${ENABLE_WIFI}"
+    if [ "${_wifi}" = "auto" ]; then if ${ROLE_CLIENT}; then _wifi=true; else _wifi=false; fi; fi
+    if [ "${_wifi}" != "true" ]; then
         {
             echo "# WiFi disabled by default (ENABLE_WIFI=false) — hardened posture."
             echo "blacklist cfg80211"
@@ -3217,7 +3243,8 @@ harden_radios() {
             > "${sysroot}/etc/NetworkManager/conf.d/10-no-wifi.conf"
         info "WiFi DISABLED by default (rfkill block + blacklist + NM no-wifi). Re-enable with --enable-wifi."
     else
-        info "WiFi ENABLED (--enable-wifi / ENABLE_WIFI=true)."
+        rm -f "${sysroot}/etc/NetworkManager/conf.d/10-no-wifi.conf"   # a --resume over a hardened sysroot
+        info "WiFi ENABLED (${ENABLE_WIFI}: --enable-wifi / ENABLE_WIFI=true, or a desktop role by default)."
     fi
 
     if [ "${ENABLE_BLUETOOTH}" != "true" ]; then
@@ -6022,6 +6049,8 @@ if [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ]; then
 else
     rm -f "${SYSROOT}/etc/hugmesh/mesh-control-transport"
 fi
+# Per-node network options (Wi-Fi, VPN, PKI discovery): scripts/_node-network-lib.sh.
+nn_bake "${SYSROOT}" "${SHARED_SPECS}" "${ROLE}" "${MESH_CONTROL_NAME:-}"
 # Mesh secrets store (#224): the Vault connection facts keys-provision seeds ESO
 # from when the KEYS manifest has no .vault block. "" = byte no-op; client = warn.
 bake_vault_conf
@@ -6615,6 +6644,8 @@ _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" && info "Tor NODE s
 # control onion), when the tor optional service did not already add it.
 [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ] && ! _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" \
     && info "Mesh control over Tor (${MESH_CONTROL_TRANSPORT}): ${TOR_NODE_PACKAGES[*]} as the control-plane client"
+# Per-node network options: avahi for the mDNS announce/browse (scripts/_node-network-lib.sh).
+[ -n "${PKGS_NN_EXTRA:-}" ] && PKGS="${PKGS} ${PKGS_NN_EXTRA}" && info "node network: ${PKGS_NN_EXTRA}"
 # Network/host security stack: Squid+Privoxy (desktops), Snort (all), AIDE (opt-in).
 # WANT_PROXY_STACK was resolved at the SVCS step above.
 ${WANT_PROXY_STACK} && PKGS="${PKGS} net-proxy/squid net-proxy/privoxy" && info "Proxy stack: Squid + Privoxy (Firefox wired to 127.0.0.1:8118 -> :3128)"
@@ -8368,6 +8399,7 @@ SLX_TYPE="$(slx_policy_type "${SYSROOT}")"
 info "Labelling the sysroot (SELinux ${SLX_TYPE}: store install -> root login mapping -> config -> setfiles -> gate)"
 slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
+    && { ! ${ROLE_CLIENT} || slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot; } \
     && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
     && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
     && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \

@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+# The PKI node: publish _hugmesh-pki._tcp over mDNS (avahi) so other nodes on the network find it.
+description="Announce the PKI node over mDNS"
+depend() { need net; before avahi-daemon; use logger; }
+start() { ebegin "hugmesh pki-announce"; /usr/sbin/hugmesh-pki-announce; eend $?; }

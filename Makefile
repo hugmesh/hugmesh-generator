@@ -514,7 +514,7 @@ ORANGEPI4LTS_PASS    := ORANGEPI4LTS_FLAVOR='$(ORANGEPI4LTS_FLAVOR)'
         stack-clone stack-mastodon-env stack-m2-bootstrap stack-certs stack-phpbb-config stack-build stack-up stack-halt stack-down stack-logs stack-ps stack-route-access-reconcile stack-e2e stack-e2e-list \
         stack-onion stack-e2e-tor stack-e2e-tor-domains stack-tor-mechanism-check \
         kind-images kind-up kind-e2e kind-e2e-mfa kind-mfa-posture kind-down kind-honesty \
-        kind-metrics-check kind-addon-check kind-tor kind-tor-down kind-tor-status kind-e2e-tor kind-tor-check \
+        kind-metrics-check kind-addon-check node-network-check kind-tor kind-tor-down kind-tor-status kind-e2e-tor kind-tor-check \
         view view-list view-stop view-trust view-untrust view-honesty \
         scan-hardware sessions-list sessions-show sessions-artifacts sessions-delete
 
@@ -1476,7 +1476,14 @@ KIND_DOMAINS ?= 1
 kind-up: ## bring up the kind SSO slice (KIND_PROFILE=sso bootstrap: apps + Vault KV + e2e seeds; MFA=1 flips gateway mfa.enabled; KIND_ADDONS=<slug,...>|none selects infra add-ons; SKIP_EGRESS_PREFLIGHT=1 for an air-gapped host; KIND_DOMAINS=0 skips the sample domains)
 	KIND_PROFILE=sso MFA='$(MFA)' $(_KIND_ADDONS_ENV) bash specs/cluster/bootstrap/kind-local/bootstrap-kind.sh
 	$(if $(filter 0,$(KIND_DOMAINS)),@echo "==> KIND_DOMAINS=0: the per-domain look door is skipped",bash scripts/kind-local-domains.sh up || echo "WARN: the per-domain look door did not come up (the mesh itself is up): see the message above, then run \`make kind-domains\`")
+	@KIND_ADDONS='$(KIND_ADDONS)' bash scripts/kind-extras.sh post || echo "WARN: the add-on follow-up steps (images, lean replicas, headscale keys, domain) did not all run: make kind-extras"
 	@case ",$(KIND_ADDONS)," in *,media,*|*,all,*) bash scripts/kind-poisoner.sh up || echo "WARN: the AI media cloak did not come up (the mesh itself is up): run 'make kind-poisoner-status'" ;; esac
+
+kind-extras: ## forum + moderation apps, and (HS_HOST=hs.<domain>) a headscale pod with its Vault keys seeded
+	bash scripts/kind-extras.sh all
+
+kind-lean: ## HPA minReplicas 1 on every kind Application (saves ~1 GB on a one-node lane; bootstrap does it unless KIND_LEAN=0)
+	python3 specs/cluster/bootstrap/kind-local/kind-lean.py
 
 kind-domains: ## give the kind lane the Docker lane's domains: a per-Host look door + /hug-domains.json, with sample domains acme.localhost and example.localhost when none are recorded (idempotent; run after kind-up)
 	bash scripts/kind-local-domains.sh up
@@ -1642,6 +1649,13 @@ kind-metrics-check: ## ask the LIVE kind cluster whether the metrics API answers
 # bootstrap-kind.sh). Also gated pre-merge in .github/workflows/shell-suites.yml.
 kind-addon-check: ## offline: prove a KIND_ADDONS selection reaches bootstrap-kind.sh
 	bash tests/scripts/test-kind-addon-channel.sh
+
+# Per-node Wi-Fi, VPN and PKI discovery (#1554), offline: the builders' flag library
+# and the on-node provision/discover scripts. Also gated pre-merge in
+# .github/workflows/shell-suites.yml.
+node-network-check: ## offline: the per-node Wi-Fi/VPN/PKI-discovery flags, bake and on-node scripts
+	bash tests/scripts/test-node-network-lib.sh
+	bash tests/scripts/test-net-provision-discover.sh
 
 kind-down: ## delete the kind cluster
 	kind delete cluster --name $${KIND_CLUSTER_NAME:-hugmesh-local}
