@@ -794,9 +794,6 @@ esac
 log "Namespaces"
 kubectl apply -f "${CLUSTER_DIR}/namespaces/namespaces.yaml"
 
-# CoreDNS: answer the host search domain "lan" with NXDOMAIN (a timing-out host resolver breaks nginx/apk lookups).
-python3 "${SCRIPT_DIR}/kind-dns-fix.py" || log "WARN: kind-dns-fix did not apply (in-cluster lookups may stall on the host search domain)"
-
 # kind runs only ingress-nginx-internal (hostNetwork); the policy profile's tier-ingress
 # names the public controller, so without this every door request times out upstream.
 log "Admitting the kind edge controller through the tier-ingress policies"
