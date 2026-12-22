@@ -92,4 +92,4 @@ include = ["hugmesh_studio*"]
 # assets/vendor/ holds the three.js + vanta builds the platform preview inlines into its
 # host-shell frame when a theme declares a WebGL background (and their licences): without
 # it an installed Studio's preview has the shell pane but no animated background.
-"hugmesh_studio.assets" = ["*.html", "vendor/*"]
+"hugmesh_studio.assets" = ["*.html", "vendor/*", "mochi/*"]
