@@ -1360,7 +1360,11 @@ if ${MEDIUM_MODE}; then
     # A live/installer medium is a desktop: it gets the display door under --keep-alive
     # (display_wanted keys on K8S_ROLE=none, which the skipped payload block sets).
     K8S_ROLE="none"
-elif [ -n "${BOOT_SAVE}" ]; then
+else
+# (Everything from here to the matching "fi   # medium vs golden" is the original
+# boot-from-save / golden identity block, unindented on purpose: save_test.sh pins its
+# shape.)
+if [ -n "${BOOT_SAVE}" ]; then
     boot_save_restore
 else
 # ── Fresh identity (golden boot). Left at column 0 inside this `else` so the
@@ -1691,6 +1695,7 @@ KEYS_IMG="${RUN_DIR}/keys.img"
 bash "${QEMU_DIR}/make-test-keys.sh" "${KEYS_SRC}" "${KEYS_IMG}" 64 \
     || die "make-test-keys.sh failed"
 fi   # golden payload vs boot_save_restore
+fi   # medium vs golden
 
 # The disk the launcher boots. The golden ${IMG} stays resolved either way (the
 # kernel above came out of it, and the record names it); a boot-from-save hands
