@@ -47,6 +47,8 @@ SHARED_SPECS="${SCRIPT_DIR}/specs"       # arch-agnostic specs (etc/, cluster/, 
 # implementation instead of trusting a bare `curl`. See scripts/_download-lib.sh.
 # shellcheck source=scripts/_download-lib.sh
 source "${SCRIPT_DIR}/scripts/_download-lib.sh"
+# shellcheck source=scripts/_node-network-lib.sh
+source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 # Shared /etc/shadow password-KDF helper (ph_crypt_hash): yescrypt ($y$) where
 # the build host's libcrypt provably supports it, SHA-512 crypt ($6$) fallback.
 # shellcheck source=scripts/_passhash-lib.sh
@@ -835,6 +837,17 @@ OPTIONS
         transport bakes tor + the node-local control relay (OPT-IN fallback
         behind a stable control name; docs/MESH-CONTROL-OVER-TOR.md).
         (env/brand.conf: MESH_CONTROL_TRANSPORT)
+    --wifi-ssid NAME / --wifi-psk-file FILE | --wifi-open / --wifi-hidden / --wifi-country CC
+        Join this Wi-Fi (turns Wi-Fi on). The passphrase is read from a file (8-63
+        characters), never the command line.
+    --wifi-delivery bake|usb, --vpn-delivery bake|usb
+        bake: the file goes into the image; usb: into --network-stage-dir, for the KEYS
+        stick (network/). Both are supported per device.
+    --vpn-conf-file FILE
+        A WireGuard/OpenVPN config for THIS image only (default: no VPN).
+    --discovery-methods mdns,addr,onion / --discovery-addr HOST[:PORT] / --discovery-onion NAME.onion
+        How nodes find the PKI, in the order tried (default all three), always over
+        TLS 1.3 against the mesh CA. --network-stage-dir DIR is where usb files go.
     --headscale-public-derp
         Also list Tailscale's public DERP map in the pki node's headscale.
         Default: OFF — the embedded relay only, so the mesh starts and relays
@@ -1302,6 +1315,8 @@ while [[ $# -gt 0 ]]; do
         --packages-drop)      PACKAGES_DROP="$2";      shift 2 ;;
         --headscale-version)  HEADSCALE_VERSION="$2";  shift 2 ;;
         --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
+        --wifi-open|--wifi-hidden) nn_set "$1"; shift ;;
+        --wifi-ssid|--wifi-psk-file|--wifi-country|--wifi-delivery|--vpn-conf-file|--vpn-delivery|--discovery-methods|--discovery-addr|--discovery-onion|--network-stage-dir) nn_set "$1" "${2:-}"; shift 2 ;;
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";  shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;        shift   ;;
@@ -1397,6 +1412,8 @@ case "${MESH_CONTROL_TRANSPORT}" in
     lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
     *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
 esac
+nn_validate || exit 1
+PKGS_NN_EXTRA="$(nn_packages)"
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
@@ -3319,6 +3336,11 @@ resolve_stage4_packages() {
         STAGE4_PACKAGES+=("${TOR_NODE_PACKAGES[@]}")
         _rsp_info "MESH_CONTROL_TRANSPORT ${MESH_CONTROL_TRANSPORT}: added ${TOR_NODE_PACKAGES[*]} (control-plane Tor client)"
     fi
+    # Per-node network options (Wi-Fi, VPN, PKI discovery): avahi for the mDNS announce/browse.
+    if [ -n "${PKGS_NN_EXTRA:-}" ]; then
+        STAGE4_PACKAGES+=(${PKGS_NN_EXTRA})
+        _rsp_info "node network: added ${PKGS_NN_EXTRA}"
+    fi
 
     # LUKS2 root (--encrypt-root): dracut generates the disk-boot initramfs that
     # unlocks it. cryptsetup/lvm2 are already unconditional in packages.list (used
@@ -4377,6 +4399,8 @@ if [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ]; then
 else
     rm -f "${SYSROOT}/etc/hugmesh/mesh-control-transport"
 fi
+# Per-node network options (Wi-Fi, VPN, PKI discovery): scripts/_node-network-lib.sh.
+nn_bake "${SYSROOT}" "${SHARED_SPECS}" "${ROLE}" "${MESH_CONTROL_NAME:-}"
 # Mesh secrets store (#224): the Vault connection facts keys-provision seeds ESO
 # from when the KEYS manifest has no .vault block. "" = byte no-op; desktop = warn.
 bake_vault_conf
