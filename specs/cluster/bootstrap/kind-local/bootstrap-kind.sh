@@ -1565,11 +1565,6 @@ fi
 #    config also lands) is a separate validation pass; this just gives
 #    visibility into how far things got.
 # ─────────────────────────────────────────────────────────────────────────
-# KIND_LEAN (default on): one node needs no second replica of every API/UI — see kind-lean.py.
-if [ "${KIND_LEAN:-1}" != 0 ]; then
-  log "KIND_LEAN: HPA minReplicas -> 1 on every git-served Application (KIND_LEAN=0 keeps the shipped 2)"
-  python3 "${SCRIPT_DIR}/kind-lean.py" || log "WARN: kind-lean did not apply (the lane still works, with more replicas)"
-fi
 APP_NAMES=(vault vault-pki external-secrets external-secrets-config ingress-nginx-internal casdoor harbor harbor-provision)
 if [ "${KIND_PROFILE}" = "sso" ]; then
   # cassandra-init belongs here, not just in SSO_APPS. It is what actually makes
