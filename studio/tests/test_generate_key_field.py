@@ -6,12 +6,8 @@ import os
 import sys
 import pathlib
 
-import pytest
-
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-# the no-Qt pytest job collects every file: skip, never a collection error
-pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
 
 import pytest                                        # noqa: E402
 
