@@ -11,6 +11,11 @@ pass=0; fail=0
 ok()  { echo "  PASS $*"; pass=$((pass+1)); }
 bad() { echo "  FAIL $*"; fail=$((fail+1)); }
 
+# run-qemu-docker.sh insists on a docker CLI before it lists anything; CI's alpine job has none,
+# and --list never runs a container, so a stub that answers "fine" is all it needs.
+mkdir -p "${T}/bin"; printf '#!/bin/sh\nexit 0\n' > "${T}/bin/docker"; chmod +x "${T}/bin/docker"
+PATH="${T}/bin:${PATH}"
+
 stem="snap-frite-la-frite-arm64-desktop-test-20261222T104724Z"
 head -c 4096 /dev/zero > "${T}/${stem}.live.img"
 head -c 4096 /dev/zero > "${T}/${stem}.installer.img"
