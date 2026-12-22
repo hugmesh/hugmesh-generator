@@ -38,7 +38,23 @@ configMapGenerator:
       annotations:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
+  # THE GAMES ORIGIN (hugmesh-generator#470), the same carrier shape: local-config,
+  # never emitted. apps/40-frontend.yaml sets the annotation in a one-line op that
+  # parameterize_games_domain() and rebrand_sysroot() rewrite in the baked copy,
+  # and `replacements` below copies it onto HUG_GAMES_URL. At the defaults this is
+  # a byte no-op. Pinned by tests/scripts/test-games-domain-live.sh.
+  - name: games-origin
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/games-origin: "https://games.hugmesh.net"
 replacements:
+  - source: { version: v1, kind: ConfigMap, name: games-origin, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-origin]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-host-shell }
+        fieldPaths:
+          - spec.template.spec.containers.[name=web].env.[name=HUG_GAMES_URL].value
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-host-shell }
