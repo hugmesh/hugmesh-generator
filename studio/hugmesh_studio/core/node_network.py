@@ -5,7 +5,7 @@ real or emulated) carries its own :class:`NodeNetwork`:
 
 * Wi-Fi: none | this computer's current Wi-Fi | typed in. Delivered BAKED into the image
   (``/etc/hugmesh/network``) or on the KEYS stick (``network/``) — both are supported, per device.
-* VPN: none | this computer's active VPN | a config file. One device or none, never implied for all.
+* VPN: none | this computer's active OpenVPN connection | a config file (WireGuard or OpenVPN). One device or none, never implied for all.
 * Control transport: lan | lan+onion | onion (``core/mesh_control.py``): LAN only, LAN then Tor, Tor only.
 * PKI discovery methods, in order: mdns, addr, onion (``hugmesh-pki-discover``), always over TLS 1.3
   against the mesh CA.
@@ -26,6 +26,10 @@ VPN_SOURCES = ("none", "host", "file")
 DELIVERY = ("bake", "usb")
 TRANSPORTS = ("lan", "lan+onion", "onion")
 DISCOVERY = ("mdns", "addr", "onion")
+
+#: The builders refuse the same pair (scripts/_node-network-lib.sh nn_validate).
+ONION_NEEDS_TOR = ("finding the PKI through its onion needs Tor on the node: set the mesh control "
+                   "transport to LAN then Tor, or Tor only")
 
 _SSID_BAD = re.compile(r"[\x00-\x1f\x7f]")
 _NAME_OK = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
@@ -58,6 +62,11 @@ def _split(line: str) -> list[str]:
     return out
 
 
+def _unescape(value: str) -> str:
+    """One nmcli -t value: ':' and '\\' come escaped with a backslash."""
+    return re.sub(r"\\(.)", r"\1", value)
+
+
 def _active(kind: str, runner=None) -> list[str]:
     """Names of this computer's ACTIVE connections of nmcli type ``kind`` (e.g. 802-11-wireless)."""
     names = []
@@ -84,7 +93,7 @@ def host_wifi(runner=None) -> dict | None:
     vals = {}
     for line in raw.splitlines():
         k, _, v = line.partition(":")
-        vals[k] = v.replace("\\:", ":")
+        vals[k] = _unescape(v)
     ssid = vals.get("802-11-wireless.ssid", "")
     km = vals.get("802-11-wireless-security.key-mgmt", "")
     return {"name": names[0], "ssid": ssid, "security": "wpa-psk" if km in ("wpa-psk", "sae") else
@@ -92,8 +101,9 @@ def host_wifi(runner=None) -> dict | None:
 
 
 def host_vpn(runner=None) -> dict | None:
-    """{'name','type'} of this computer's active VPN (WireGuard or other NM VPN), or None."""
-    for kind in ("wireguard", "vpn"):
+    """{'name','type'} of this computer's active VPN, or None. ``vpn`` (a NetworkManager plugin, such as
+    OpenVPN) comes first: it is the only kind nmcli can export."""
+    for kind in ("vpn", "wireguard"):
         try:
             names = _active(kind, runner)
         except (NetworkError, OSError, subprocess.SubprocessError):
@@ -166,8 +176,8 @@ class NodeNetwork:
             p.append("a VPN from a file needs the file")
         if "addr" in self.discovery and self.discovery_addr and not _NAME_OK.match(self.discovery_addr.replace(":", "")):
             p.append("the PKI address must be a host name or IP (optionally :port)")
-        if "onion" in self.discovery and self.transport != "lan" and False:
-            pass
+        if self.discovery_onion and self.transport == "lan":
+            p.append(ONION_NEEDS_TOR)
         return p
 
     def stage(self, out_dir: str | Path, *, runner=None, psk_reader=None) -> dict:
@@ -189,8 +199,9 @@ class NodeNetwork:
                 if sec not in ("wpa-psk", "open"):
                     raise NetworkError(f"this computer's Wi-Fi uses {sec}, which a node cannot use here")
                 if sec == "wpa-psk":
-                    psk = _run(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show",
-                                hw["name"]], runner).strip()
+                    # -e no: with -g nmcli escapes ':' and '\\', which would change the passphrase
+                    psk = _run(["nmcli", "-e", "no", "-s", "-g", "802-11-wireless-security.psk", "connection", "show",
+                                hw["name"]], runner).strip("\r\n")
                     if not psk:
                         raise NetworkError("could not read this computer's Wi-Fi passphrase "
                                            "(NetworkManager did not hand it over)")
@@ -211,9 +222,9 @@ class NodeNetwork:
                 hv = host_vpn(runner)
                 if not hv:
                     raise NetworkError("this computer has no active VPN connection")
-                if hv["type"] != "wireguard":
-                    raise NetworkError("only a WireGuard VPN can be exported from this computer; "
-                                       "choose 'a config file' for another kind")
+                if hv["type"] != "vpn":
+                    raise NetworkError("NetworkManager cannot export a WireGuard connection; choose 'a config "
+                                       "file' and give the .conf file your VPN provider or administrator gave you")
                 data = _run(["nmcli", "-s", "connection", "export", hv["name"]], runner)
             else:
                 data = Path(self.vpn_file).read_text()

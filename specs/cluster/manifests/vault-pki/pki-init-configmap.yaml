@@ -33,7 +33,12 @@ data:
     # place; kept in lockstep with scripts/gen-keystores.sh (see
     # docs/CRYPTO-AUDIT.md). Defaults are the strongest Vault + the JVM/openssl
     # truststore validate interoperably TODAY:
-    #   PKI_KEY_TYPE  rsa | ec   — leaf/role key family.
+    #   PKI_KEY_TYPE  rsa | ec | ed25519 — leaf/role key family. ed25519 is for
+    #                 the INTERNAL mTLS chain: Vault's PKI engine issues it, but
+    #                 mainstream browsers refuse Ed25519 server certificates, so
+    #                 the two roles that serve a PUBLIC name (harbor's
+    #                 registry.<domain>, coturn's turn.<domain>) are issued EC P-384
+    #                 instead (PKI_EDGE_* below; hugmesh-generator#1177).
     #   PKI_KEY_BITS  RSA modulus (rsa) 4096 [was 2048], or curve size (ec) 384.
     #   PKI_SIG_BITS  X.509 signature digest size: 384 => SHA-384 (sha384With…
     #                 RSA / ecdsa-with-SHA384). SHA-3 cert signatures are not yet
@@ -42,6 +47,20 @@ data:
     PKI_KEY_TYPE="${PKI_KEY_TYPE:-rsa}"
     PKI_KEY_BITS="${PKI_KEY_BITS:-4096}"
     PKI_SIG_BITS="${PKI_SIG_BITS:-384}"
+    # The roles serving a public name: the same family, except that an Ed25519
+    # internal chain gives them EC P-384, which every browser and TURN client takes.
+    PKI_EDGE_KEY_TYPE="${PKI_KEY_TYPE}"
+    PKI_EDGE_KEY_BITS="${PKI_KEY_BITS}"
+    PKI_EDGE_SIG_BITS="${PKI_SIG_BITS}"
+    case "${PKI_KEY_TYPE}" in
+      rsa|ec) ;;
+      ed25519)
+        # Ed25519 has one size and signs with no separate digest: Vault wants 0
+        # (its "default") for both, not the RSA defaults above.
+        PKI_KEY_BITS=0; PKI_SIG_BITS=0
+        PKI_EDGE_KEY_TYPE=ec; PKI_EDGE_KEY_BITS=384; PKI_EDGE_SIG_BITS=384 ;;
+      *) echo "PKI_KEY_TYPE='${PKI_KEY_TYPE}' is not rsa, ec or ed25519" >&2; exit 1 ;;
+    esac
 
     echo "==> waiting for Vault at ${VAULT_ADDR}"
     i=0
@@ -218,7 +237,7 @@ data:
       allow_any_name=false allow_localhost=false allow_ip_sans=false \
       allow_wildcard_certificates=false enforce_hostnames=true \
       server_flag=true client_flag=true \
-      key_type="${PKI_KEY_TYPE}" key_bits="${PKI_KEY_BITS}" signature_bits="${PKI_SIG_BITS}" \
+      key_type="${PKI_EDGE_KEY_TYPE}" key_bits="${PKI_EDGE_KEY_BITS}" signature_bits="${PKI_EDGE_SIG_BITS}" \
       max_ttl=2160h ttl=720h
 
     # coturn = the turns: (5349) SERVER cert for the PUBLIC TURN hostname
@@ -238,7 +257,7 @@ data:
       allow_any_name=false allow_localhost=false allow_ip_sans=false \
       allow_wildcard_certificates=false enforce_hostnames=true \
       server_flag=true client_flag=true \
-      key_type="${PKI_KEY_TYPE}" key_bits="${PKI_KEY_BITS}" signature_bits="${PKI_SIG_BITS}" \
+      key_type="${PKI_EDGE_KEY_TYPE}" key_bits="${PKI_EDGE_KEY_BITS}" signature_bits="${PKI_EDGE_SIG_BITS}" \
       max_ttl=2160h ttl=720h
 
     # argocd-server = the ArgoCD API server's serving cert (kubernetes.io/tls Secret
