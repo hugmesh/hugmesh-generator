@@ -52,7 +52,46 @@ PY
     echo "==> seeded secret/${pair%%:*}"
   done
 }
+# post: what `make kind-up` runs after the bootstrap, for whatever KIND_ADDONS selected (all = every tier).
+post() {
+  local sel=",${KIND_ADDONS:-},"
+  # local images the add-ons' pods run: load any first-party image the node lacks (idempotent)
+  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^registry.hugmesh.net/hugmesh/.*:main$'); do
+    kind load docker-image --name "${CL}" "${img}" >/dev/null 2>&1 || true
+  done
+  case "${sel}" in *,headscale,*|*,all,*)
+    if [ -n "${HS_HOST:-}" ]; then bash "${HERE}/kind-headscale.sh" up && seed_keys
+    else echo "==> headscale add-on selected; set HS_HOST=hs.<domain> to run the pod and seed its Vault keys"; fi ;; esac
+  sleep 15; python3 "${ROOT}/specs/cluster/bootstrap/kind-local/kind-lean.py" "${CTX}" || true
+  if [ -n "${KIND_REGISTER_DOMAIN:-}" ] && [ -n "${KIND_SUPERADMIN:-}" ] && [ -n "${KIND_SUPERADMIN_PASSFILE:-}" ]; then
+    register_domain "${KIND_REGISTER_DOMAIN}" "${KIND_SUPERADMIN}" "${KIND_SUPERADMIN_PASSFILE}" || echo "WARN: domain not registered"
+  fi
+}
+# register-domain DOMAIN USER PASSFILE — a superadmin session through the local door (127.0.0.1:8443), then POST /bff/admin/domains.
+register_domain() {
+  local dom="$1" user="$2" pf="$3" slug org
+  [ -r "${pf}" ] || fail "password file ${pf} not readable"
+  slug="${dom%%.*}"; umask 077; local T; T="$(mktemp -d "${TMPDIR:-/tmp}/kindreg.XXXXXX")"; trap 'rm -rf "$T"' RETURN
+  python3 - "${pf}" "${user}" "$T/login.json" <<'PY'
+import json, sys
+json.dump({"username": sys.argv[2], "password": open(sys.argv[1]).read().strip()}, open(sys.argv[3], "w"))
+PY
+  local R=(--resolve "${dom}:8443:127.0.0.1" -k -s)
+  [ "$(curl "${R[@]}" -c "$T/jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @"$T/login.json" "https://${dom}:8443/bff/login")" = 200 ] || fail "superadmin login"
+  if curl "${R[@]}" -b "$T/jar" "https://${dom}:8443/bff/admin/domains" | grep -q "\"${dom}\""; then echo "==> ${dom} already registered"; return 0; fi
+  python3 - "${dom}" "${slug}" "$T/dom.json" <<'PY'
+import json, sys
+d, s = sys.argv[1], sys.argv[2]
+json.dump({"clusterDomain": d, "brand": s, "org": s, "caRef": "generate", "nsPrefix": s, "casdoorOrg": "hugmesh",
+           "meshTag": "tag:" + s, "enabled": True, "idp": "superdomain", "brandTitle": s.capitalize(),
+           "headscaleUrl": "https://hs." + d}, open(sys.argv[3], "w"))
+PY
+  [ "$(curl "${R[@]}" -b "$T/jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @"$T/dom.json" "https://${dom}:8443/bff/admin/domains")" = 201 ] \
+    && echo "==> registered ${dom}" || fail "domain registration refused"
+}
 case "${1:-all}" in
+  post) post ;;
+  register-domain) register_domain "${2:?domain}" "${3:?user}" "${4:?password file}" ;;
   forum-mod) forum_mod ;;
   headscale) [ -n "${HS_HOST:-}" ] || fail "set HS_HOST (hs.<your-domain>)"; bash "${HERE}/kind-headscale.sh" up && seed_keys ;;
   seed-headscale-keys) seed_keys ;;
