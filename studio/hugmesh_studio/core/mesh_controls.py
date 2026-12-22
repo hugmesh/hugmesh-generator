@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 
 from . import devops_tools, proc_text
 from .local_stack_node import _kind_cluster_name
-from .mesh_monitor import CONTROL_VERBS, MeshUnit
+from .mesh_monitor import CONTROL_VERBS, UNIT_VERBS, MeshUnit
 
 #: Lines of log per unit. Enough to see a crash loop's last start; the full log is a
 #: ``docker logs`` / ``kubectl logs`` away and the button's tooltip names it.
@@ -44,16 +44,38 @@ CONTROL_TIMEOUT_S = 60
 #: How much log text one press may hand the GUI (the inline box is not a pager).
 LOG_TEXT_MAX = 200_000
 
-VERB_WORDS = {"start": "Start", "stop": "Stop", "restart": "Restart", "logs": "Logs"}
+VERB_WORDS = {"start": "Start", "stop": "Stop", "restart": "Restart", "logs": "Logs",
+              "describe": "Describe", "events": "Events"}
 
 
 def control_argv(unit: MeshUnit, verb: str, *, generator_dir: str = ""
                  ) -> tuple[list[str], str]:
     """``(argv, refusal)`` for one verb on one row. One of the two is always empty.
     Pure — builds a command, runs nothing."""
-    if verb not in CONTROL_VERBS:
-        return [], f"{verb!r} is not one of {', '.join(CONTROL_VERBS)}"
+    if verb not in UNIT_VERBS:
+        return [], f"{verb!r} is not one of {', '.join(UNIT_VERBS)}"
     ctl = unit.control
+    if verb in ("describe", "events"):
+        # Read-only looks: no refusal table entry, just "is there a thing to look at".
+        if not (ctl.kind and ctl.name):
+            return [], "this row carries nothing to look at"
+        if ctl.kind == "container":
+            if verb == "events":
+                return [], ("a compose container has no event stream; Logs shows what it "
+                            "printed, Describe its state")
+            return ["docker", "inspect", ctl.name], ""
+        kubectl = devops_tools.which("kubectl", generator_dir) if generator_dir else \
+            shutil.which("kubectl")
+        if not kubectl:
+            return [], ("kubectl is not installed — press 'Install DevOps "
+                        "prerequisites' on the local-mesh page")
+        ctx = f"kind-{_kind_cluster_name()}"
+        if verb == "describe":
+            return [kubectl, "--context", ctx, "describe", "pod", "-n", ctl.namespace,
+                    ctl.name], ""
+        return [kubectl, "--context", ctx, "get", "events", "-n", ctl.namespace,
+                "--field-selector", f"involvedObject.name={ctl.name}",
+                "--sort-by=.lastTimestamp"], ""
     why = ctl.refusal(verb)
     if why:
         return [], why
@@ -76,6 +98,46 @@ def control_argv(unit: MeshUnit, verb: str, *, generator_dir: str = ""
             return [kubectl, "--context", ctx, "delete", "pod", "-n", ctl.namespace,
                     ctl.name, "--wait=false"], ""
     return [], "this row carries nothing to start, stop or read logs from"
+
+
+def command_text(unit: MeshUnit, verb: str, *, generator_dir: str = "") -> str:
+    """The command a row's button runs, shell-quoted so it can be pasted into a terminal,
+    or the refusal sentence when it runs nothing. Pure."""
+    import shlex
+    argv, why = control_argv(unit, verb, generator_dir=generator_dir)
+    return shlex.join(argv) if argv else why
+
+
+def run_unit_action(generator_dir: str, node, unit: MeshUnit, verb: str, *,
+                    timeout_s: int = CONTROL_TIMEOUT_S) -> DomainResult:
+    """Run ``verb`` on ONE row. The same ``control_argv`` and ``_run`` the per-domain strip
+    uses, so a row's button and its domain's button cannot disagree. NEVER raises."""
+    word = VERB_WORDS.get(verb, verb)
+    try:
+        argv, refused = control_argv(unit, verb, generator_dir=generator_dir)
+    except Exception as exc:                          # noqa: BLE001
+        return DomainResult(False, f"could not plan {verb}: {type(exc).__name__}: {exc}",
+                            verb=verb)
+    if refused:
+        return DomainResult(False, f"{word} {unit.name}: not run — {refused}", verb=verb)
+    skip = "" if verb in ("logs", "describe", "events") else _wanted(unit, verb)
+    if skip:
+        return DomainResult(False, f"{word} {unit.name}: not run — {skip}", verb=verb)
+    rc, out = _run(node, argv, max(1, int(timeout_s)))
+    text_out = out.rstrip()
+    if len(text_out) > LOG_TEXT_MAX:
+        text_out = "… (earlier lines cut)\n" + text_out[-LOG_TEXT_MAX:]
+    if rc != 0:
+        last = (out.strip().splitlines() or ["no output"])[-1][:300]
+        return DomainResult(False, f"{word} {unit.name}: failed (exit {rc}) — {last}",
+                            text_out if verb in ("logs", "describe", "events") else "",
+                            [argv], verb=verb)
+    if verb in ("logs", "describe", "events"):
+        return DomainResult(True, f"{word} {unit.name}: read", text_out, [argv], verb=verb)
+    msg = f"{word} {unit.name}: done"
+    if verb in ("start", "restart"):
+        msg += " — the table shows whether it came up on the next refresh"
+    return DomainResult(True, msg, "", [argv], verb=verb)
 
 
 def _wanted(unit: MeshUnit, verb: str) -> str:

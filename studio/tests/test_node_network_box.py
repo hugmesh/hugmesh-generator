@@ -6,8 +6,12 @@ import sys
 import pathlib
 import subprocess
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+# CI's Qt-free leg has no binding: skip there, as the other GUI test files do
+pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding (PySide6/PyQt6) installed")
 
 from hugmesh_studio.gui.qt import QtWidgets                          # noqa: E402
 from hugmesh_studio.gui.pages import _node_network_box as nb         # noqa: E402
@@ -43,6 +47,14 @@ def test_no_discovery_method_is_refused():
     for w in (b.d_mdns, b.d_addr, b.d_onion):
         w.setChecked(False)
     assert b.apply(_cfg()) is False and "at least one" in b.note.text()
+
+
+def test_the_box_checks_only_its_own_fields():
+    """A value elsewhere on the Network page (a domain the page shows without refusing)
+    never makes this box refuse Next: the box checks only Wi-Fi, VPN and discovery."""
+    b = nb.NodeNetworkBox()
+    c = _cfg(cluster_domain="not a domain!")
+    assert b.apply(c) is True and not b.note.text()
 
 
 def test_host_wifi_is_staged_as_files_and_the_config_holds_paths(tmp_path, monkeypatch):
