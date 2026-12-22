@@ -256,6 +256,10 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.free_add.clicked.connect(self._add_free_app)
         free.addWidget(self.free_app, 1)
         free.addWidget(self.free_add)
+        self.browse_all = QtWidgets.QPushButton("Browse all software…")
+        self.browse_all.setToolTip("Search the whole Gentoo tree and Flathub, and choose native or Flatpak.")
+        self.browse_all.clicked.connect(self._browse_catalog)
+        free.addWidget(self.browse_all)
         al.addLayout(free)
         self.free_note = _note()
         al.addWidget(self.free_note)
@@ -536,6 +540,16 @@ class DesktopPage(QtWidgets.QWizardPage):
                     if how in blocks)
             self.apps_table.item(r, 2).setText(text)
             self.apps_table.item(r, 2).setToolTip(text if blocks else "")
+
+    def _browse_catalog(self) -> None:
+        """The Discover-style catalog (pages/software_catalog_dialog.py): on OK the chosen
+        apps replace this page's spec, exactly as an Add in the table would have."""
+        from .software_catalog_dialog import SoftwareCatalogDialog
+        dlg = SoftwareCatalogDialog(self._collect_spec(), self.view(), self)
+        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            self._store_spec(dlg.spec)
+            self._fill_apps(dlg.spec)
+            self._refresh()
 
     def _add_free_app(self) -> None:
         text = self.free_app.text().strip()
