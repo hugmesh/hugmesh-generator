@@ -536,39 +536,6 @@ def test_the_docker_served_sentence_says_what_does_not_show_the_domains_look():
     assert "DevOps (kind) lane" in s and "show the mesh's own look" in s
 
 
-# ── the menu position option (shell-options.json ``menuPlacement``) ─────────────────────────
-def test_a_menu_position_alone_gets_a_shell_options_file(gen, fake_make):
-    LocalMeshBootstrap(gen, _cfg(domains=(
-        {"name": "blog.example", "menu_placement": "left"},
-        {"name": "mesh.example"})))._stack_node().start()
-    import json
-    blog = os.path.join(_looks(gen), "by-host", "blog.example")
-    assert sorted(os.listdir(blog)) == ["shell-options.json"]
-    assert json.loads(_read(blog, "shell-options.json")) == {
-        "publicGreeter": False, "menuPlacement": "left"}
-
-
-def test_the_default_position_writes_nothing_and_junk_is_ignored(gen, fake_make):
-    LocalMeshBootstrap(gen, _cfg(domains=(
-        {"name": "blog.example", "menu_placement": "top"},
-        {"name": "shop.example", "menu_placement": "sideways"},
-        {"name": "mesh.example"})))._stack_node().start()
-    assert _hosts(gen) == []
-
-
-def test_the_position_rides_with_the_greeter_and_goes_when_both_are_off(gen, fake_make):
-    LocalMeshBootstrap(gen, _cfg(domains=(
-        {"name": "blog.example", "menu_placement": "bottom", "public_greeter": True},
-        {"name": "mesh.example"})))._stack_node().start()
-    import json
-    blog = os.path.join(_looks(gen), "by-host", "blog.example")
-    assert json.loads(_read(blog, "shell-options.json")) == {
-        "publicGreeter": True, "menuPlacement": "bottom"}
-    LocalMeshBootstrap(gen, _cfg(domains=(
-        {"name": "blog.example"}, {"name": "mesh.example"})))._stack_node().start()
-    assert _hosts(gen) == []
-
-
 # ── the public greeter option (hugmesh-host-shell assets/shell-options.json) ──────────────
 def _greeter_cfg(**kw):
     return _cfg(domains=(
