@@ -987,8 +987,7 @@ harden_radios() {
     # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
     # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
     local _wifi="${ENABLE_WIFI}"
-    # DESKTOP, not ROLE: this builder's ROLE is "desktop" even for the headless --desktop none image.
-    if [ "${_wifi}" = "auto" ]; then case "${DESKTOP:-}" in light) _wifi=true;; *) _wifi=false;; esac; fi
+    if [ "${_wifi}" = "auto" ]; then case "${ROLE:-}" in desktop) _wifi=true;; *) _wifi=false;; esac; fi
     if [ "${_wifi}" != "true" ]; then
         { echo "blacklist cfg80211"; echo "blacklist mac80211"; } >> "${bl}"
         { echo "rfkill block wifi 2>/dev/null || true"
@@ -2866,7 +2865,7 @@ frite_qemu_stage || { err "SELinux build-time labelling needs the qemu-aarch64 c
 # login. slx_map_root_login maps root to __default__'s user/range BEFORE setfiles.
 slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
-    && { [ "${DESKTOP}" != light ] || slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot; } \
+    && slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
     && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
     && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \

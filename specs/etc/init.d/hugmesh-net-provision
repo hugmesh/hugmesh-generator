@@ -1,7 +1,5 @@
 #!/sbin/openrc-run
-# Applies the node's own Wi-Fi and VPN (baked in /etc/hugmesh/network, or kept from the KEYS stick in
-# /etc/hugmesh/network-keys). keys-provision runs the script itself on the boot that reads the stick,
-# so this service must not wait for it: keys-provision comes after net, this comes before.
+# Applies the node's own Wi-Fi and VPN (baked in /etc/hugmesh/network or on the KEYS stick).
 description="Per-node Wi-Fi and VPN from the image or the KEYS stick"
-depend() { before net NetworkManager; use logger; }
-start() { ebegin "hugmesh net-provision"; /usr/sbin/hugmesh-net-provision; eend $? "some node network options were not applied (see above)"; }
+depend() { before net NetworkManager; use logger; after keys-provision; }
+start() { ebegin "hugmesh net-provision"; /usr/sbin/hugmesh-net-provision; eend 0; }

@@ -18,7 +18,7 @@ from __future__ import annotations
 from ..qt import QtCore, QtWidgets, Signal
 from ...core import extra_drivers as xd
 from ...core import hw_scan
-from ...core.config import GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES, image_class
+from ...core.config import GPU_DRIVER_ALIASES, GPU_DRIVER_CHOICES
 from ._gating import clear_unsupported, gate_widgets
 from ._widgets import _row, own_probe
 from ._widgets import fold_into
@@ -81,16 +81,10 @@ class HardwarePage(QtWidgets.QWizardPage):
         lay.addWidget(self.nvidia_cuda)
         self.gpu.currentTextChanged.connect(self._gate_cuda)
         self._gate_cuda(self.gpu.currentText())
-        self.wifi = QtWidgets.QCheckBox("Enable Wi-Fi (on by default for a desktop image, off for a cluster node)")
-        self.wifi_off = QtWidgets.QCheckBox("Lock Wi-Fi off (desktop images)")
-        self.wifi_off.setToolTip("--disable-wifi: the radio is blocked and its kernel modules are blacklisted")
-        # one of the two at most
-        self.wifi.toggled.connect(lambda on: on and self.wifi_off.setChecked(False))
-        self.wifi_off.toggled.connect(lambda on: on and self.wifi.setChecked(False))
+        self.wifi = QtWidgets.QCheckBox("Enable Wi-Fi (off by default — hardened)")
         self.bt = QtWidgets.QCheckBox("Enable Bluetooth (off by default — hardened)")
         self.builtin = QtWidgets.QCheckBox("Compile most everything into the kernel (built-in, not modules)")
         lay.addWidget(self.wifi)
-        lay.addWidget(self.wifi_off)
         lay.addWidget(self.bt)
         lay.addWidget(self.builtin)
         # Firmware + "Additional drivers" (desktop/laptop images). The firmware package
@@ -249,8 +243,6 @@ class HardwarePage(QtWidgets.QWizardPage):
         # gate AFTER restoring so the box greys/clears rather than shipping the pair.
         self._gate_cuda(self.gpu.currentText())
         self.wifi.setChecked(c.enable_wifi)
-        self.wifi_off.setChecked(c.disable_wifi and not c.enable_wifi)
-        self.wifi_off.setVisible(image_class(c.mode, c.role) == "desktop")
         self.bt.setChecked(c.enable_bluetooth)
         self.builtin.setChecked(c.kernel_builtin)
         self.linux_firmware.setChecked(c.linux_firmware)
@@ -287,7 +279,6 @@ class HardwarePage(QtWidgets.QWizardPage):
         c.gpu_driver = self.gpu.currentText()
         c.nvidia_cuda = self.nvidia_cuda.isChecked()
         c.enable_wifi = self.wifi.isChecked()
-        c.disable_wifi = self.wifi_off.isChecked() and image_class(c.mode, c.role) == "desktop"
         c.enable_bluetooth = self.bt.isChecked()
         c.kernel_builtin = self.builtin.isChecked()
         c.linux_firmware = self.linux_firmware.isChecked()
@@ -304,6 +295,5 @@ class HardwarePage(QtWidgets.QWizardPage):
         # defaults so a choice made on another platform can't linger into this build.
         clear_unsupported(c, ("gpu_driver", "nvidia_cuda", "kernel_builtin",
                               "cpu", "defconfig", "dtb", "dtb_prefix",
-                              "kernel_img", "pcie_gen3", "linux_firmware", "extra_drivers",
-                              "disable_wifi"))
+                              "kernel_img", "pcie_gen3", "linux_firmware", "extra_drivers"))
         return True

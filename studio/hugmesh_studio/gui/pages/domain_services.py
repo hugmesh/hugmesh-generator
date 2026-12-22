@@ -138,7 +138,6 @@ from ..qt import Qt, QtCore, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
 from ._scroll import scrollable
-from ._widgets import NoWheelComboBox
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
 from ...core import app_attributes, menu_placement, plain_words, public_pages
 from ...core import golive_ready, golive_tokens
@@ -1062,7 +1061,7 @@ class DomainServicesBody:
             item.setToolTip(_COL_DESC, menu_placement.OWN_DOMAIN_NOTE)
             return
         item.setToolTip(_COL_DESC, menu_placement.ROW_DESC)
-        combo = NoWheelComboBox()       # the page scrolls: a wheel over the row must not change it
+        combo = QtWidgets.QComboBox()
         for p in menu_placement.PLACEMENTS:
             combo.addItem(p + (" (default)" if p == menu_placement.DEFAULT else ""), p)
         combo.setCurrentIndex(combo.findData(self._placement.get(name) or menu_placement.DEFAULT))

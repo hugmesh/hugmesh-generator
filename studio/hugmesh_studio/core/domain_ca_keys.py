@@ -968,21 +968,7 @@ def _check_signing(domain, own, signing, key, root, now) -> list[str]:
     if days < EXPIRY_WARN_DAYS:
         warns.append(f"the signing CA expires in {days} day(s) "
                      f"({_not_after(signing):%Y-%m-%d})")
-    if any(c is not None and _is_ed25519(c) for c in (signing, root)):
-        warns.append(ED25519_BROWSER_WARNING)
     return warns
-
-
-#: Vault, openssl, Go and the JVM take an Ed25519 CA; Chromium does not (ERR_CERT_INVALID for a P-256
-#: leaf signed by a trusted Ed25519 CA, tried 2026-12-21), and kubeadm cannot load an Ed25519 CA key.
-ED25519_BROWSER_WARNING = (
-    "this CA uses an Ed25519 key: Chromium-based browsers refuse every certificate it signs, even with "
-    "the CA installed. Use ECDSA P-256 or RSA for a CA that signs web pages")
-
-
-def _is_ed25519(cert) -> bool:
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-    return isinstance(cert.public_key(), ed25519.Ed25519PublicKey)
 
 
 _UNPARSEABLE = ("a certificate in this file has a field or extension that does not "

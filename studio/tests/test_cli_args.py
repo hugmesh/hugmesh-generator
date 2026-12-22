@@ -2063,9 +2063,8 @@ def test_field_probe_covers_the_whole_capability_table():
     # so the mixed cloud/mesh baselines can't isolate it) are each probed by a dedicated
     # test below instead of the shared before/after differ.
     # `desktop_spec` (the Desktop step) needs a DESKTOP role on each board — the shared
-    # baselines are node roles on rpi5/jetson — so it has its own test below too, and so
-    # does `disable_wifi` (a node's Wi-Fi is off already).
-    assert set(_FIELD_PROBE) | {"unaffiliated", "superdomain", "desktop_spec", "disable_wifi",
+    # baselines are node roles on rpi5/jetson — so it has its own test below too.
+    assert set(_FIELD_PROBE) | {"unaffiliated", "superdomain", "desktop_spec",
                                 "mesh_control_transport", "wifi_ssid", "wifi_psk_file", "wifi_open", "wifi_hidden", "wifi_country", "wifi_delivery", "vpn_conf_file", "vpn_delivery", "discovery_methods", "discovery_addr", "discovery_onion", "network_stage_dir"} \
         == set(PLATFORM_FIELD_SUPPORT)
 
@@ -2108,15 +2107,6 @@ def test_desktop_spec_emits_exactly_on_the_desktop_builders():
     # and never on a NODE role of a desktop-capable builder (its builder refuses the flags)
     for base in (_BASELINES["rpi5"], _BASELINES["jetson"],
                  dict(mode="mesh", role="backend", platform="x86")):
-        assert not _emits_on(base, probe), base
-
-
-def test_disable_wifi_emits_exactly_on_the_desktop_builders():
-    probe = {"disable_wifi": True}
-    derived = {p for p in _PROBE_PLATFORMS
-               if _emits_on(_DESKTOP_BASELINES.get(p, _BASELINES[p]), probe)}
-    assert derived == set(PLATFORM_FIELD_SUPPORT["disable_wifi"])
-    for base in (_BASELINES["rpi5"], _BASELINES["jetson"], dict(mode="mesh", role="backend", platform="x86")):
         assert not _emits_on(base, probe), base
 
 

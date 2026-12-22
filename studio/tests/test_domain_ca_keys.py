@@ -194,7 +194,6 @@ def test_an_ed25519_chain_is_accepted(tmp_path):
         st, OWN, True, cert_path=tca.write(tmp_path, "s.crt", tca.pem(signing)),
         key_path=tca.write(tmp_path, "s.key", tca.key_pem(sk)))
     assert entry is not None
-    assert dca.ED25519_BROWSER_WARNING in entry.warnings      # taken, but never silently
 
 
 def test_post_quantum_keys_are_refused_with_the_reason(tmp_path):

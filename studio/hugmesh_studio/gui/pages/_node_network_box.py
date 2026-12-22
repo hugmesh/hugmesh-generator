@@ -9,7 +9,6 @@ Errors are shown inline in the box, never a dialog.
 from __future__ import annotations
 
 import os
-import re
 import time
 from pathlib import Path
 
@@ -48,10 +47,6 @@ class NodeNetworkBox(QtWidgets.QWidget):
         self.wifi_psk = QtWidgets.QLineEdit()
         self.wifi_psk.setPlaceholderText("a file holding the passphrase (8-63 characters)")
         lay.addWidget(_row("  Passphrase file", self._with_picker(self.wifi_psk, "Wi-Fi passphrase file")))
-        self.wifi_country = QtWidgets.QLineEdit()
-        self.wifi_country.setPlaceholderText("two letters, e.g. US (optional: the radio's region)")
-        self.wifi_country.setMaxLength(2)
-        lay.addWidget(_row("  Country", self.wifi_country))
         flags = QtWidgets.QHBoxLayout()
         self.wifi_open = QtWidgets.QCheckBox("Open network (no passphrase)")
         self.wifi_hidden = QtWidgets.QCheckBox("Hidden network")
@@ -63,7 +58,7 @@ class NodeNetworkBox(QtWidgets.QWidget):
 
         self.vpn_source = QtWidgets.QComboBox()
         for value, label in (("none", "No VPN on this image"),
-                             ("host", "Use this computer's active VPN (OpenVPN)"),
+                             ("host", "Use this computer's active VPN (WireGuard)"),
                              ("file", "A VPN config file")):
             self.vpn_source.addItem(label, value)
         lay.addWidget(_row("VPN", self.vpn_source))
@@ -114,7 +109,7 @@ class NodeNetworkBox(QtWidgets.QWidget):
         self.wifi_ssid.setEnabled(manual)
         self.wifi_psk.setEnabled(manual and not self.wifi_open.isChecked())
         self.wifi_open.setEnabled(manual); self.wifi_hidden.setEnabled(wifi != "none")
-        self.wifi_delivery.setEnabled(wifi != "none"); self.wifi_country.setEnabled(wifi != "none")
+        self.wifi_delivery.setEnabled(wifi != "none")
         self.vpn_file.setEnabled(self.vpn_source.currentData() == "file")
         self.vpn_delivery.setEnabled(self.vpn_source.currentData() != "none")
 
@@ -123,7 +118,6 @@ class NodeNetworkBox(QtWidgets.QWidget):
         self.wifi_source.setCurrentIndex(max(self.wifi_source.findData(
             "manual" if c.wifi_ssid else "none"), 0))
         self.wifi_ssid.setText(c.wifi_ssid); self.wifi_psk.setText(c.wifi_psk_file)
-        self.wifi_country.setText(c.wifi_country)
         self.wifi_open.setChecked(bool(c.wifi_open)); self.wifi_hidden.setChecked(bool(c.wifi_hidden))
         self.wifi_delivery.setCurrentIndex(max(self.wifi_delivery.findData(c.wifi_delivery or "bake"), 0))
         self.vpn_source.setCurrentIndex(max(self.vpn_source.findData("file" if c.vpn_conf_file else "none"), 0))
@@ -144,18 +138,13 @@ class NodeNetworkBox(QtWidgets.QWidget):
         n.stage(d)
         return str(d)
 
-    def apply(self, c, transport: str = "") -> bool:
+    def apply(self, c) -> bool:
         """Write the choices into ``c``. False (with the reason shown inline) when one cannot be used."""
         self.note.setVisible(False)
         try:
             wifi, vpn = self.wifi_source.currentData(), self.vpn_source.currentData()
             c.wifi_ssid = c.wifi_psk_file = c.wifi_country = c.vpn_conf_file = ""
             c.wifi_open = c.wifi_hidden = False
-            cc = self.wifi_country.text().strip().upper()
-            if wifi != "none" and cc:
-                if not re.fullmatch(r"[A-Z]{2}", cc):
-                    raise node_network.NetworkError("the Wi-Fi country is a two-letter code, such as US")
-                c.wifi_country = cc
             if wifi == "host":
                 d = self._stage_host("wifi")
                 conf = dict(l.split("=", 1) for l in (Path(d) / "wifi.conf").read_text().splitlines() if "=" in l)
@@ -180,8 +169,6 @@ class NodeNetworkBox(QtWidgets.QWidget):
             c.discovery_methods = "" if len(picked) == 3 else ",".join(picked)
             c.discovery_addr = self.d_addr_text.text().strip() if self.d_addr.isChecked() else ""
             c.discovery_onion = self.d_onion_text.text().strip() if self.d_onion.isChecked() else ""
-            if c.discovery_onion and (transport or c.mesh_control_transport or "lan") == "lan":
-                raise node_network.NetworkError(node_network.ONION_NEEDS_TOR)
             if "usb" in (c.wifi_delivery, c.vpn_delivery) and not c.network_stage_dir:
                 d = _stage_root() / ("usb-" + time.strftime("%Y%m%d-%H%M%S"))
                 d.mkdir(mode=0o700); c.network_stage_dir = str(d)

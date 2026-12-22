@@ -249,7 +249,6 @@ SAMPLES = {
     "mesh_control_transport": [{"mode": "mesh", "mesh_control_transport": "lan+onion"}],
     "gpu_driver": [{"gpu_driver": "nvidia"}], "nvidia_cuda": [{"nvidia_cuda": True}],
     "kernel_builtin": [{"kernel_builtin": True}],
-    "disable_wifi": [{"disable_wifi": True}],
     "enable_wifi": [{"enable_wifi": True}], "enable_bluetooth": [{"enable_bluetooth": True}],
     "theme": [{"theme": "dark"}], "branding_dir": [{"branding_dir": "/tmp/b"}],
     "wallpaper": [{"wallpaper": "/tmp/w.png"}],

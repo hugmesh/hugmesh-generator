@@ -569,8 +569,6 @@ def test_gui_the_menu_position_is_a_row_with_a_choice_and_the_walk_records_it(wi
     item = page.front_door_table.topLevelItem(len(ds.PER_DOMAIN_INFRA) + 1)
     assert item.text(page_mod._COL_NAME) == mp.ROW_LABEL
     combo = page._placement_combo
-    from hugmesh_studio.gui.pages._widgets import NoWheelComboBox
-    assert isinstance(combo, NoWheelComboBox)      # the page scrolls: a wheel over the row must not change it
     assert combo is not None and combo.accessibleName() == "Menu position for acme.example"
     assert [combo.itemData(i) for i in range(combo.count())] == list(mp.PLACEMENTS)
     assert combo.currentData() == "top" and page.menu_placement() == ""     # the default is stored as ""

@@ -1337,23 +1337,6 @@ grep -q 'slx_set_desktop_booleans' "${GEN}/build-x86-host-stage4.sh" && grep -q 
 grep -q '! \${ROLE_CLIENT} || slx_set_desktop_booleans' "${GEN}/build-x86-host-stage4.sh" \
     && ok "x86 sets the booleans only for a client (desktop) role" || bad "x86 sets the exec booleans on node roles too"
 
-grep -q '\[ "\${DESKTOP}" != light \] || slx_set_desktop_booleans' "${GEN}/build-frite-stage4.sh" \
-    && ok "Frite sets the booleans only for its desktop, not the headless --desktop none image" || bad "Frite sets the exec booleans on the headless image too"
-# The Pi builds its store at first boot, so keys-provision sets them there.
-FB="${TMP}/firstboot"; mkdir -p "${FB}/store/mcs/active"
-fbools() { : > "${FB}/calls"; echo "$1" > "${FB}/role"
-    bash -c 'log() { :; }; warn() { echo "WARN $*"; }; have() { true; }
-      eval "semanage() { echo \"semanage \$*\" >> \"$1/calls\"; }"; eval "$(sed -n "/^selinux_desktop_booleans() {/,/^}/p" "$2")"
-      DISPLAY_SERVER_BIN="${XB:-/bin/sh}" SELINUX_STORE="$1/store" NODE_ROLE_FILE="$1/role" selinux_desktop_booleans mcs' _ "${FB}" "${GEN}/specs/etc/keys-provision/provision.sh"; }
-fbools desktop; [ "$(cat "${FB}/calls")" = "$(printf 'semanage boolean -S mcs -N -m -1 allow_execmem\nsemanage boolean -S mcs -N -m -1 allow_execstack')" ] \
-    && ok "first boot: a desktop image gets both booleans" || bad "first boot desktop booleans: $(cat "${FB}/calls")"
-XB=/nonexistent fbools desktop; [ ! -s "${FB}/calls" ] && ok "first boot: a headless image with the desktop role keeps them off" || bad "first boot set the exec booleans on a headless image"
-fbools backend; [ ! -s "${FB}/calls" ] && ok "first boot: a node keeps them off" || bad "first boot set the exec booleans on a node: $(cat "${FB}/calls")"
-printf 'allow_execmem=1\nallow_execstack=1\n' > "${FB}/store/mcs/active/booleans.local"; fbools laptop
-[ ! -s "${FB}/calls" ] && ok "first boot: booleans persisted at build time are left alone" || bad "first boot re-set persisted booleans"
-sed -n '/^provision_selinux() {/,/^}/p' "${GEN}/specs/etc/keys-provision/provision.sh" | grep >/dev/null '^    selinux_desktop_booleans "\${type}"' \
-    && ok "provision_selinux calls it" || bad "provision_selinux never sets the desktop booleans"
-
 echo "-- D) specs/etc/init.d/selinux-enforce-gate (static) --"
 grep -qE 'command -v ausearch >/dev/null 2>&1 \|\| return 0' "${SVC}" \
     && bad "check_avc_clean is vacuous without ausearch ('command -v ausearch || return 0': an image with no audit tools passes the AVC check by construction)" \

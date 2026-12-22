@@ -6,8 +6,8 @@ set -euo pipefail
 SVC_DIR="${AVAHI_SERVICES_DIR:-/etc/avahi/services}"
 CONF="${DISCOVERY_CONF:-/etc/hugmesh/discovery.conf}"
 cget() { [ -f "${CONF}" ] && sed -n "s/^${1}=//p" "${CONF}" | head -1 | tr -d '\r"' || true; }
-NAME="${CONTROL_NAME:-$(cget CONTROL_NAME)}"; PORT="${LAN_PORT:-$(cget LAN_PORT)}"; PORT="${PORT:-8080}"   # headscale's own LAN port
-case "${PORT}" in ''|*[!0-9]*) echo "bad LAN_PORT" >&2; exit 2 ;; esac
+NAME="${CONTROL_NAME:-$(cget CONTROL_NAME)}"; PORT="${CONTROL_PORT:-$(cget CONTROL_PORT)}"; PORT="${PORT:-7443}"
+case "${PORT}" in ''|*[!0-9]*) echo "bad CONTROL_PORT" >&2; exit 2 ;; esac
 case "${NAME}" in ''|*[!a-zA-Z0-9.-]*) echo "bad or missing CONTROL_NAME" >&2; exit 2 ;; esac
 mkdir -p "${SVC_DIR}"
 cat > "${SVC_DIR}/hugmesh-pki.service.tmp" <<X

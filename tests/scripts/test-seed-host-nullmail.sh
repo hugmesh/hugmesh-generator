@@ -176,14 +176,6 @@ zcase() { # ROLE_CLIENT ENABLE_WIFI expect(on|off)
   if [ "$got" = "$3" ] && { [ "$3" = off ] || [ ! -e "$zt/s/etc/NetworkManager/conf.d/10-no-wifi.conf" ]; }; then echo "  PASS client=$1 wifi=$2 -> $got"; else echo "  FAIL client=$1 wifi=$2 -> $got (want $3)"; fail=1; fi
 }
 zcase true auto on; zcase false auto off; zcase true false off; zcase false true on; zcase true true on
-# Frite's ROLE is "desktop" even for the headless --desktop none image: its auto follows DESKTOP.
-zfr=$(sed -n '/^harden_radios() {/,/^}/p' "$REPO/build-frite-stage4.sh")
-for z in light:on none:off; do
-  rm -rf "$zt/f"; mkdir -p "$zt/f"
-  ( info() { :; }; ROLE=desktop; DESKTOP=${z%:*}; ENABLE_WIFI=auto; ENABLE_BLUETOOTH=false; eval "$zfr"; harden_radios "$zt/f" ) >/dev/null 2>&1
-  if grep -rq 'blacklist cfg80211' "$zt/f/etc/modprobe.d"; then got=off; else got=on; fi
-  if [ "$got" = "${z#*:}" ]; then echo "  PASS frite desktop=${z%:*} -> $got"; else echo "  FAIL frite desktop=${z%:*} -> $got (want ${z#*:})"; fail=1; fi
-done
 rm -rf "$zt"
 for b in "$REPO"/build-*-stage4.sh; do
   if grep -q -- '--disable-wifi) ENABLE_WIFI=false;' "$b"; then :; else echo "  FAIL $(basename "$b"): no --disable-wifi (Studio cannot lock Wi-Fi off on a desktop)"; fail=1; fi

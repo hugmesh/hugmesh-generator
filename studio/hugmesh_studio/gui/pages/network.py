@@ -2180,8 +2180,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         # DERIVED value read-only — never write it back (would pin the derived string).
         pki_refused = False
         # Wi-Fi / VPN / PKI discovery of this image (x86 + rpi5 only; refuses Next inline like the rest)
-        if (c.platform or "x86") in ("x86", "rpi5") and not self.node_network.apply(
-                c, self.mesh_control_transport.currentData() if c.mode == "mesh" else "lan"):
+        if (c.platform or "x86") in ("x86", "rpi5") and not self.node_network.apply(c):
             pki_refused = True
         if c.mode == "mesh":
             c.superdomain = self.superdomain.text().strip()
