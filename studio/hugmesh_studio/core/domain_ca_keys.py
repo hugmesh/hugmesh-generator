@@ -300,24 +300,8 @@ def _now(now: _dt.datetime | None) -> _dt.datetime:
 
 
 # ── validation (refusals, not warnings) ──────────────────────────────────────────
-#: Key families that are refused on purpose, with the reason an operator is shown.
-#: Each was tried against the cluster's own Vault (1.21.4, ``pki/config/ca``):
-#: Ed448 and the post-quantum signature families (ML-DSA, SLH-DSA) are rejected there
-#: as unparseable keys, and a CA that Vault cannot load cannot issue the services'
-#: mTLS certificates. Allowing one is a one-line change here once Vault takes it.
-_REFUSED_FAMILIES = (
-    ("Ed448", "Vault's PKI engine cannot import an Ed448 key"),
-    ("MLDSA", "post-quantum (lattice-based) ML-DSA CA keys are not usable yet: "
-              "Vault's PKI engine cannot import one and the JVM's TLS does not "
-              "take them in certificates"),
-    ("SLHDSA", "post-quantum (hash-based) SLH-DSA CA keys are not usable yet: "
-               "Vault's PKI engine cannot import one and the JVM's TLS does not "
-               "take them in certificates"),
-)
-
-
 def _key_strength_problem(public_key, what: str) -> str:
-    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
     if isinstance(public_key, rsa.RSAPublicKey):
         if public_key.key_size < MIN_RSA_BITS:
             return (f"the {what} uses a {public_key.key_size}-bit RSA key, which is "
@@ -326,18 +310,10 @@ def _key_strength_problem(public_key, what: str) -> str:
     if isinstance(public_key, ec.EllipticCurvePublicKey):
         if public_key.curve.name not in ALLOWED_EC_CURVES:
             return (f"the {what} uses the {public_key.curve.name} curve; the cluster's "
-                    "keystores and Vault take P-256, P-384 or P-521 for ECDSA "
-                    "(or Ed25519, RSA 2048+)")
+                    "keystores and Vault take P-256, P-384 or P-521 only")
         return ""
-    if isinstance(public_key, ed25519.Ed25519PublicKey):
-        return ""       # Vault 1.21 imports it and issues RSA, ECDSA and Ed25519 leaves
-    name = type(public_key).__name__.replace("PublicKey", "")
-    for family, why in _REFUSED_FAMILIES:
-        if name.upper().replace("-", "").startswith(family.upper()):
-            return (f"the {what} uses a {name} key: {why}. Use Ed25519, ECDSA "
-                    "(P-256, P-384 or P-521) or RSA (2048 bits or more)")
-    return (f"the {what} uses a {name} key; the cluster takes Ed25519, ECDSA "
-            "(P-256, P-384, P-521) or RSA (2048 bits or more)")
+    return (f"the {what} uses a {type(public_key).__name__.replace('PublicKey', '')} "
+            "key; the cluster's keystores and Vault take RSA or ECDSA only")
 
 
 def _signature_problem(cert, what: str) -> str:
