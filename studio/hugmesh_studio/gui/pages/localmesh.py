@@ -175,7 +175,6 @@ from ._code_folders_widget import CodeFoldersWidget
 from ._saved_meshes_widget import (SavedMeshProbe, SavedMeshesWidget,
                                    native_windows_running_mesh)
 from ._scroll import scrollable
-from ._generate_key import GenerateKeyField
 from ._widgets import _row, collapsible, label_finish_as_exit, own_probe, probe_running
 from .brand_picker import BrandPicker
 from .superbrand import SuperbrandStep
@@ -1291,7 +1290,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "The pre-auth key the node's tailscale container joins with (staged as "
             "TS_AUTHKEY). Never saved to disk by this page beyond the local compose "
             "project's .env.")
-        lay.addWidget(_row("Auth key", GenerateKeyField(self.auth_key, "localmesh_join")))
+        lay.addWidget(_row("Auth key", self.auth_key))
 
         self.node_name = QtWidgets.QLineEdit()
         self.node_name.setPlaceholderText("optional hostname on the tailnet (default: hugmesh-node)")
@@ -2012,7 +2011,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         key_row = QtWidgets.QHBoxLayout()
         key_row.setContentsMargins(0, 0, 0, 0)
         key_row.addWidget(self.boot_auth_key, 1)
-        self.get_key_btn = QtWidgets.QPushButton("Generate key")
+        self.get_key_btn = QtWidgets.QPushButton("Get a key")
         self.get_key_btn.setObjectName("localmesh_get_auth_key")
         self.get_key_btn.setToolTip(
             "Make a single-use pre-auth key in the headscale running in Docker on this "

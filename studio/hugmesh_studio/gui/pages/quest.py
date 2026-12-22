@@ -48,7 +48,6 @@ from .. import console
 from ...core.phone_wizard import PhoneWizard, PhoneWizardConfig
 from ._scroll import scrollable
 from ._widgets import _row, label_finish_as_exit
-from ._generate_key import GenerateKeyField
 from .localmesh import _MeshWorker
 
 
@@ -144,7 +143,7 @@ class QuestPage(QtWidgets.QWizardPage):
             "One-time tailnet/headscale pre-auth key. Never saved to disk by this page; "
             "at run time it rides a 0600 --authkey-file (off the process table) that is "
             "shredded afterwards.")
-        lay.addWidget(_row("Auth key", GenerateKeyField(self.auth_key, "quest")))
+        lay.addWidget(_row("Auth key", self.auth_key))
 
         self.role = QtWidgets.QComboBox()
         self.role.addItem("<driver default — user, or the keys-dir role file>", "")
