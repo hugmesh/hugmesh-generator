@@ -33,6 +33,11 @@ data:
     BASE = os.environ.get("CASDOOR_URL", "http://casdoor-games.hugmesh-games.svc.cluster.local:8000")
     ORG  = os.environ.get("CASDOOR_ORG", "threewizards")
     APP_NAME   = os.environ.get("CASDOOR_APP_NAME", "threewizards-app")
+    # The games web origin of the app's redirectUris (no trailing slash). The Job sets
+    # it from the games domain values (kustomization.yaml, #530). The fallback is
+    # written in two parts so the build's `//hugmesh.games` rewrite, which only
+    # reaches the baked copy, leaves this git-served text alone.
+    GAMES_WEB_ORIGIN = os.environ.get("GAMES_WEB_ORIGIN") or "https://" + "hugmesh.games"
     CLIENT_ID  = os.environ.get("CASDOOR_CLIENT_ID", "twclient001")
     # Where the Job mounts the ESO Secrets, and the declarative seed it cross-checks
     # (the SAME ConfigMap the casdoor-games Deployment mounts at /init_data.json).
@@ -314,10 +319,8 @@ data:
             # baked apps/06-casdoor-games.yaml op is what parameterize_games_domain()
             # rewrites, since this file is served from git. Keep in sync with
             # init-data-configmap.
-            "redirectUris": [
-                os.environ["GAMES_WEB_ORIGIN"] + "/callback",
-                os.environ["GAMES_WEB_ORIGIN"] + "/silent-refresh.html",
-            ],
+            "redirectUris": [GAMES_WEB_ORIGIN + "/callback",
+                             GAMES_WEB_ORIGIN + "/silent-refresh.html"],
             "grantTypes": ["authorization_code", "password", "client_credentials",
                            "token", "id_token"],
             "tokenFormat": "JWT", "expireInHours": 168, "refreshExpireInHours": 336,
