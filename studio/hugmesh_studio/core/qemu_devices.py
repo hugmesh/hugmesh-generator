@@ -155,13 +155,9 @@ DISPLAY_VIEWERS = ("auto", "remote-viewer", "spicy", "browser")
 #: What to install when no viewer exists at all. Named per platform because the
 #: Studio runs on Gentoo, Debian-family desktops and inside WSL2 (where the Windows
 #: build of virt-viewer can open the same ``.vv`` file through the localhost forward).
-VIEWER_INSTALL_HINT = ("Nothing to install for a browser window: start the device with --display-web "
-                       "(the --window flag does) and the Studio opens it in your browser. For a "
-                       "native SPICE window install virt-viewer: Gentoo `emerge net-misc/virt-viewer`, "
-                       "Debian/Ubuntu `apt install virt-viewer`, Flatpak Studio: install it on the "
-                       "HOST (the Studio runs host commands), macOS: Homebrew tap "
-                       "`jeffreywildman/virt-manager` then `brew install --cask virt-viewer`, "
-                       "Windows: the virt-viewer MSI (remote-viewer.exe) from virt-manager.org.")
+VIEWER_INSTALL_HINT = ("Install a SPICE viewer: Gentoo `emerge net-misc/virt-viewer`, "
+                       "Debian/Ubuntu `apt install virt-viewer`, Windows: the virt-viewer "
+                       "MSI (remote-viewer.exe) from virt-manager.org.")
 
 #: QMP verbs the runner accepts for ``--qmp LABEL CMD``. The GUI should build its
 #: buttons FROM this tuple rather than hardcoding strings, so adding a verb is a

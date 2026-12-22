@@ -330,8 +330,7 @@ Usage: $0 [OPTIONS]
                     in the record, never printed). auto = desktop rows only.
   --window          bring the devices up and OPEN a window on each desktop (--keep-alive + the
                     SPICE door + --open-display): you see the greeter and log in yourself with the
-                    keyboard and mouse. Pick the viewer with --viewer. Implies --keep-alive and
-                    --display-web, so with no SPICE viewer installed the window is a browser tab (noVNC).
+                    keyboard and mouse. Pick the viewer with --viewer. Implies --keep-alive.
   --display-web     also publish a noVNC browser fallback on 127.0.0.1:<ssh
                     port>+${WEB_PORT_OFFSET} (scale-to-fit only; VNC auth is weak, so
                     opt-in; skipped with a WARN if the runner image has no
@@ -479,7 +478,7 @@ while [[ $# -gt 0 ]]; do
         --display)      [ $# -ge 2 ] || { echo "--display needs auto, spice or none" >&2; usage 1; }
                         DISPLAY_MODE="$2"; shift 2 ;;
         --display-web)  DISPLAY_WEB=true; shift ;;
-        --window)       WINDOW=true; KEEP_ALIVE=true; DISPLAY_WEB=true; shift ;;
+        --window)       WINDOW=true; KEEP_ALIVE=true; shift ;;
         --open-display) [ $# -ge 2 ] || { echo "--open-display needs a device label" >&2; usage 1; }
                         DEV_ACTION="open-display"; DEV_LABEL="$2"; shift 2 ;;
         --viewer)       [ $# -ge 2 ] || { echo "--viewer needs auto, remote-viewer, spicy, browser or print" >&2; usage 1; }
