@@ -8,6 +8,7 @@ rendered pictures.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 
@@ -132,6 +133,7 @@ def test_install_starts_only_the_plan_and_reports_progress(qapp, tmp_path):
     assert d.start_install()
     assert d.calls == [["wsl", "docker", "git"]]
     assert not d.install_btn.isEnabled() and d._timer.isActive()
+    assert d.install_btn.text() == "Installing…"
     with open(d.status_path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"step": "wsl", "state": "done", "detail": "restart needed"}) + "\n")
         fh.write(json.dumps({"step": "docker", "state": "running", "detail": "x"}) + "\n")
@@ -160,7 +162,7 @@ def test_a_clean_finish_redetects_and_refills_the_tree(qapp, tmp_path):
         fh.write(json.dumps({"step": "_end", "state": "done", "detail": ""}) + "\n")
     d.poll()
     assert d._items["docker"].text(1) == "Already installed"
-    assert not d.install_btn.isEnabled() and not d.restart_btn.isVisible()
+    assert d.install_btn.text() == "Done" and not d.restart_btn.isVisible()
 
 
 def test_a_refused_launch_is_said_inline_and_nothing_is_marked_running(qapp, tmp_path):
@@ -179,10 +181,59 @@ def test_the_real_launcher_refuses_under_no_elevation(qapp, tmp_path):
     assert "HUGMESH_STUDIO_NO_ELEVATION" in d.note.text()
 
 
-def test_everything_installed_says_so_and_offers_no_install(qapp, tmp_path):
-    d = _dialog(tmp_path, status={k: ws.INSTALLED for k in NOTHING})
-    assert not d.install_btn.isEnabled()
-    assert "Everything the Studio needs is installed" in d.note.text()
+#: Measured on a real install: everything required present, two optional extras missing.
+SET_UP = dict(NOTHING, wsl=ws.INSTALLED, docker=ws.INSTALLED, git=ws.INSTALLED,
+              qemu=ws.INSTALLED)
+
+
+def test_nothing_to_do_gives_an_enabled_done_and_says_so_at_the_top(qapp, tmp_path):
+    # A real user read the greyed Install (with a small note at the bottom) as broken.
+    d = _dialog(tmp_path, status=SET_UP)
+    _shot(d, "setup-all-installed.png")
+    assert d.install_btn.text() == "Done"
+    assert d.install_btn.isEnabled() and d.install_btn.isDefault()
+    assert d.later_btn.isHidden()
+    assert wsd.ALL_SET in d.summary.text()
+    assert d.summary.isVisible()
+    assert d.summary.geometry().bottom() < d.tree.geometry().top(), "the status sits above the tree"
+    for key in ("wsl", "docker", "git", "qemu"):
+        assert d._items[key].text(1) == "Already installed", key
+        assert d._items[key].foreground(1).color().name() == wsd.OK.lower(), key
+    d.install_btn.click()
+    assert d.result() == QtWidgets.QDialog.DialogCode.Accepted
+    assert d.calls == []
+
+
+def test_ticking_an_optional_extra_brings_back_install_with_its_count(qapp, tmp_path):
+    d = _dialog(tmp_path, status=SET_UP)
+    d._items["ollama"].setCheckState(0, Qt.CheckState.Checked)
+    assert d.install_btn.text() == "Install (1)" and d.install_btn.isEnabled()
+    assert "Ollama" in d.install_btn.toolTip()
+    assert not d.later_btn.isHidden()
+    _shot(d, "setup-all-installed-ollama-ticked.png")
+    d._items["usbipd"].setCheckState(0, Qt.CheckState.Checked)
+    assert d.install_btn.text() == "Install (2)"
+    d.install_btn.click()
+    assert d.calls == [["usbipd", "ollama"]]
+
+
+def test_unticking_the_extra_goes_back_to_done(qapp, tmp_path):
+    d = _dialog(tmp_path, status=SET_UP)
+    d._items["ollama"].setCheckState(0, Qt.CheckState.Checked)
+    d._items["ollama"].setCheckState(0, Qt.CheckState.Unchecked)
+    assert d.install_btn.text() == "Done" and d.install_btn.isEnabled()
+
+
+def test_work_to_do_names_the_count_and_the_missing_parts_at_the_top(qapp, tmp_path):
+    d = _dialog(tmp_path)
+    assert d.install_btn.text() == "Install (3)"
+    assert "Docker Desktop" in d.summary.text() and "Git for Windows" in d.summary.text()
+
+
+def test_blocked_with_nothing_installable_offers_close_not_a_greyed_install(qapp, tmp_path):
+    d = _dialog(tmp_path, facts=FIRMWARE_OFF, status=dict(NOTHING, git=ws.INSTALLED))
+    assert d.install_btn.text() == "Close" and d.install_btn.isEnabled()
+    assert html.escape(wsd.BLOCKED) in d.summary.text()
 
 
 def test_dont_ask_is_remembered(qapp, tmp_path):

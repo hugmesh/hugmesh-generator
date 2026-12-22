@@ -31,6 +31,10 @@ LICENCE_NOTE = (
     "(<a href=\"https://www.docker.com/legal/docker-subscription-service-agreement/\">"
     "the agreement</a>).")
 DONT_ASK = "Don't open this when the Studio starts"
+ALL_SET = ("Everything the Studio needs is already installed. You can tick optional "
+           "extras below to add them.")
+BLOCKED = ("Docker and WSL2 can't be installed on this PC until hardware virtualization "
+           "is turned on: see the warning below.")
 POLL_MS = 1000
 DEFAULT_SIZE = (860, 740)
 BANNER_MAX = 260
@@ -82,6 +86,8 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.status_path = os.path.join(state_dir, "windows-setup", "status.jsonl")
         self._items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._end = None
+        self._filling = False
+        self._main_action = "install"
         self._build()
         self._fill()
         self.resize(*DEFAULT_SIZE)
@@ -94,6 +100,12 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         intro = QtWidgets.QLabel(INTRO)
         intro.setWordWrap(True)
         lay.addWidget(intro)
+        # Where the person looks first: what this window will do, or that it has
+        # nothing left to do (a greyed Install alone read as "broken" on a real PC).
+        self.summary = QtWidgets.QLabel("")
+        self.summary.setObjectName("setupSummary")
+        self.summary.setWordWrap(True)
+        lay.addWidget(self.summary)
 
         self.banner = QtWidgets.QLabel(warning_html(self.verdict))
         self.banner.setObjectName("virtBanner")
@@ -128,6 +140,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.tree.header().setSectionResizeMode(
             1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         self.tree.header().setStretchLastSection(False)
+        self.tree.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.tree, 1)
 
         lic = QtWidgets.QLabel(LICENCE_NOTE)
@@ -154,7 +167,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.restart_btn.setVisible(False)
         self.install_btn = QtWidgets.QPushButton("Install")
         self.install_btn.setDefault(True)
-        self.install_btn.clicked.connect(self.start_install)
+        self.install_btn.clicked.connect(self._main_clicked)
         for b in (self.later_btn, self.restart_btn, self.install_btn):
             row.addWidget(b)
         lay.addLayout(row)
@@ -164,6 +177,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self._timer.timeout.connect(self.poll)
 
     def _fill(self):
+        self._filling = True
         self.tree.clear()
         self._items.clear()
         picks = ws.choices(self.status, self.verdict)
@@ -190,9 +204,12 @@ class WindowsSetupDialog(QtWidgets.QDialog):
                 node.setToolTip(1, c.note)
                 if c.note.startswith("Can't"):
                     node.setForeground(1, QtGui.QBrush(QtGui.QColor(WARN)))
+                elif self.status.get(item.key) == ws.INSTALLED:
+                    node.setForeground(1, QtGui.QBrush(QtGui.QColor(OK)))
                 top.addChild(node)
                 self._items[item.key] = node
             top.setExpanded(True)
+        self._filling = False
         self._refresh_install_button()
 
     # ── reading the tree ─────────────────────────────────────────────────────────
@@ -203,16 +220,44 @@ class WindowsSetupDialog(QtWidgets.QDialog):
     def planned(self) -> list[str]:
         return ws.plan(self.status, self.verdict, self.wanted())
 
+    def _on_item_changed(self, *_):
+        if not self._filling:
+            self._refresh_install_button()
+
     def _refresh_install_button(self):
+        """The main button and the summary line, from what pressing it would do. With
+        work to do it reads "Install (N)"; with none it is an enabled "Done" (or
+        "Close" when the rest cannot be installed here), never a greyed Install."""
+        if self._timer.isActive():
+            return
         todo = self.planned()
-        self.install_btn.setEnabled(bool(todo))
-        if not todo and not self._timer.isActive():
-            if ws.required_missing(self.status) and self.verdict.blocks_docker:
-                self.note.setText("Nothing more can be installed on this PC until "
-                                  "hardware virtualization is turned on (see above).")
-            elif not ws.required_missing(self.status):
-                self.note.setText(f'<span style="color:{OK}">Everything the Studio '
-                                  f"needs is installed.</span>")
+        missing = ws.required_missing(self.status)
+        if todo:
+            self._main_action = "install"
+            self.install_btn.setText(f"Install ({len(todo)})")
+            self.install_btn.setToolTip("Installs: " + ", ".join(
+                ws.BY_KEY[k].title for k in todo))
+        else:
+            self._main_action = "close"
+            self.install_btn.setText("Close" if missing else "Done")
+            self.install_btn.setToolTip("")
+        self.install_btn.setEnabled(True)
+        self.later_btn.setVisible(bool(todo))
+        if not missing:
+            colour, text = OK, ALL_SET
+        elif self.verdict.blocks_docker:
+            colour, text = WARN, BLOCKED
+        else:
+            colour, text = "", ("Press Install to set up what the Studio still needs: "
+                                + ", ".join(ws.BY_KEY[k].title for k in missing) + ".")
+        style = f"color:{colour};" if colour else ""
+        self.summary.setText(f'<b style="{style}">{html.escape(text)}</b>')
+
+    def _main_clicked(self):
+        if self._main_action == "install":
+            self.start_install()
+        else:
+            self.accept()
 
     # ── installing ───────────────────────────────────────────────────────────────
     def start_install(self) -> bool:
@@ -230,6 +275,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
             return False
         self._end = None
         self.install_btn.setEnabled(False)
+        self.install_btn.setText("Installing…")
         self.tree.setEnabled(False)
         names = ", ".join(ws.BY_KEY[k].title for k in todo)
         self.note.setText(f"Installing: {html.escape(names)}. This can take a while; "
@@ -260,6 +306,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         if reboot:
             ws.register_resume(ws.resume_command())
             self.restart_btn.setVisible(True)
+            self.restart_btn.setDefault(True)
             self.later_btn.setText("Restart later")
             msg = ("Restart this PC to finish. The Studio opens this window again "
                    "after the restart to check everything.")
@@ -267,13 +314,15 @@ class WindowsSetupDialog(QtWidgets.QDialog):
             msg = "Done."
         if failed:
             # Keep each row's reason on screen (no refill) and let Install try again.
-            self.install_btn.setEnabled(bool(self.planned()))
+            self._refresh_install_button()
             msg += (f' <span style="color:{WARN}">Not installed: '
                     f"{html.escape(', '.join(failed))}. Press Install to try again; the "
                     f"reason is beside each one.</span>")
         elif not reboot:
             self.status = self._redetect()
             self._fill()
+        else:
+            self.install_btn.setVisible(False)      # Restart now is the next step
         self.note.setText(msg)
 
     def _do_restart(self):
