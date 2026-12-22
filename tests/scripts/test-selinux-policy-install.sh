@@ -422,6 +422,7 @@ mk_specs() {  # mk_specs <dir> [<selinux-src-dir>]
     mkdir -p "${sp}/selinux" "${sp}/etc/init.d"
     cp "${from}"/*.te "${from}"/*.fc "${sp}/selinux/" 2>/dev/null
     cp "${SVC}" "${sp}/etc/init.d/selinux-enforce-gate"
+    cp "${SRC}/enforce-gate.image-types" "${sp}/selinux/" 2>/dev/null
 }
 
 run_lib() {  # run_lib <sysroot> <shared_specs> -> rc, output on stdout
@@ -870,21 +871,21 @@ grep -qx 'none=2' "${C3F}/rc"    && ok "C3f an image with no openrc USE record i
     && ok "C3f a capable image is still marked (the check is not always-red)" \
     || bad "C3f a capable image was refused"
 
-# C4-C6: THE PERMISSIVE-BY-DEFAULT PROOF.
+# C4-C6: an UNCLASSIFIED call (no HUGMESH_SELINUX_IMAGE_TYPE) ships the gate inert.
 [ -x "${S}/etc/init.d/selinux-enforce-gate" ] \
     && ok "enforce-gate service shipped executable into /etc/init.d" \
     || bad "enforce-gate service NOT shipped"
 grep -q '^SELINUX_ENFORCE_GATE="no"$' "${S}/etc/conf.d/selinux-enforce-gate" \
-    && ok "DEFAULT OFF: /etc/conf.d/selinux-enforce-gate says no" \
+    && ok "unclassified: /etc/conf.d/selinux-enforce-gate says no" \
     || bad "conf.d does not default the enforce-gate to no"
 # NB: the runlevel entry is a symlink to the ABSOLUTE in-image path
 # /etc/init.d/selinux-enforce-gate, so from the build host it DANGLES — `-e`
 # follows symlinks and would be false even when the link exists (this exact
 # vacuity was caught by mutating the lib's default to ON). Test -L too.
 if [ -L "${S}/etc/runlevels/default/selinux-enforce-gate" ] || [ -e "${S}/etc/runlevels/default/selinux-enforce-gate" ]; then
-    bad "enforce-gate linked into the default runlevel by DEFAULT (would flip nodes enforcing)"
+    bad "enforce-gate linked into the default runlevel on an unclassified call"
 else
-    ok "DEFAULT OFF: enforce-gate is in NO runlevel — OpenRC never starts it"
+    ok "unclassified: enforce-gate is in NO runlevel — OpenRC never starts it"
 fi
 
 # C7/C8: the explicit opt-in.
@@ -896,6 +897,57 @@ grep -q '^SELINUX_ENFORCE_GATE="yes"$' "${S}/etc/conf.d/selinux-enforce-gate" \
 [ -L "${S}/etc/runlevels/default/selinux-enforce-gate" ] \
     && ok "opt-in links the service into the default runlevel" \
     || bad "opt-in did not link the service into the default runlevel"
+
+# C8b-C8h: ARMED PER IMAGE TYPE (specs/selinux/enforce-gate.image-types, #504).
+gate_case() {  # gate_case <tag> <env...> -> rc in ${TMP}/<tag>/rc, sysroot ${TMP}/<tag>/sysroot
+    local tag="$1"; shift
+    local S="${TMP}/${tag}/sysroot" SP="${TMP}/${tag}/specs"
+    mk_sysroot "${S}" stub with-container; mk_specs "${SP}"
+    [ -n "${GATE_TABLE:-}" ] && printf '%s\n' "${GATE_TABLE}" > "${SP}/selinux/enforce-gate.image-types"
+    env "$@" bash -c 'set -u; source "$1"; slx_stage_node_policy "$2" "$3"' _ "${LIB}" "${S}" "${SP}" > "${TMP}/${tag}/out" 2>&1
+    echo $? > "${TMP}/${tag}/rc"
+}
+armed() { grep -q '^SELINUX_ENFORCE_GATE="yes"$' "${TMP}/$1/sysroot/etc/conf.d/selinux-enforce-gate" \
+          && [ -L "${TMP}/$1/sysroot/etc/runlevels/default/selinux-enforce-gate" ]; }
+inert() { grep -q '^SELINUX_ENFORCE_GATE="no"$' "${TMP}/$1/sysroot/etc/conf.d/selinux-enforce-gate" \
+          && ! [ -L "${TMP}/$1/sysroot/etc/runlevels/default/selinux-enforce-gate" ]; }
+gate_case c8b HUGMESH_SELINUX_IMAGE_TYPE=rpi5:backend
+armed c8b && ok "image type rpi5:backend (table: rpi5 * on) ships the gate ARMED" \
+          || bad "rpi5:backend was not armed by the table (rc=$(cat "${TMP}/c8b/rc"))"
+grep -q 'this image: rpi5:backend' "${TMP}/c8b/sysroot/etc/conf.d/selinux-enforce-gate" \
+    && ok "conf.d names the image type it was armed for" || bad "conf.d does not name the image type"
+gate_case c8c HUGMESH_SELINUX_IMAGE_TYPE=rpi5:backend HUGMESH_SELINUX_ENFORCE_GATE=0
+inert c8c && ok "HUGMESH_SELINUX_ENFORCE_GATE=0 disarms an armed image type for one build" \
+          || bad "the =0 override did not disarm rpi5:backend"
+gate_case c8d HUGMESH_SELINUX_IMAGE_TYPE=riscv:node
+[ "$(cat "${TMP}/c8d/rc")" != 0 ] && grep -q 'is not decided in' "${TMP}/c8d/out" \
+    && ok "an image type the table does not decide FAILS the build (never a silent default)" \
+    || bad "an undecided image type did not fail (rc=$(cat "${TMP}/c8d/rc"))"
+GATE_TABLE=$'rpi5 * on\nrpi5 pki off' gate_case c8e HUGMESH_SELINUX_IMAGE_TYPE=rpi5:pki
+inert c8e && ok "an exact role line (rpi5 pki off) beats the platform's '*' line" \
+          || bad "the exact role line did not win over '*'"
+GATE_TABLE=$'rpi5 * off' gate_case c8f HUGMESH_SELINUX_IMAGE_TYPE=rpi5:backend HUGMESH_SELINUX_ENFORCE_GATE=1
+armed c8f && ok "HUGMESH_SELINUX_ENFORCE_GATE=1 arms an image type marked off" \
+          || bad "the =1 override did not arm an off image type"
+gate_case c8g HUGMESH_SELINUX_IMAGE_TYPE=rpi5backend
+[ "$(cat "${TMP}/c8g/rc")" != 0 ] && ok "a malformed image type (no ':') fails the build" \
+                                 || bad "a malformed image type was accepted"
+# Every builder names its own image type at the one call site, and the shipped
+# table decides every one of them (so no builder can fail on a missing line).
+for b in "${GEN}"/build-*-stage4.sh; do
+    plat="$(basename "${b}" -stage4.sh)"; plat="${plat#build-}"; [ "${plat}" = x86-host ] && plat=x86
+    if grep -B1 -E '^slx_stage_node_policy "\$\{SYSROOT\}"' "${b}" | grep -qx "HUGMESH_SELINUX_IMAGE_TYPE=\"${plat}:\${ROLE}\" \\\\"; then
+        ok "$(basename "${b}"): calls slx_stage_node_policy with HUGMESH_SELINUX_IMAGE_TYPE=${plat}:\${ROLE}"
+    else
+        bad "$(basename "${b}"): slx_stage_node_policy is not called with HUGMESH_SELINUX_IMAGE_TYPE=${plat}:\${ROLE}"
+    fi
+    awk -v p="${plat}" '$1==p && $2=="*" {f=1} END {exit !f}' "${SRC}/enforce-gate.image-types" \
+        && ok "enforce-gate.image-types decides ${plat}" \
+        || bad "enforce-gate.image-types has no '${plat} * on|off' line — that builder would fail"
+done
+awk '!/^#/ && NF && $3=="off"' "${SRC}/enforce-gate.image-types" | grep -q . \
+    && bad "an image type is shipped with the gate off (decision 2026-12-22: armed on every type)" \
+    || ok "every image type in the shipped table is armed (decision 2026-12-22)"
 
 # C9/C10: ALL-OR-NOTHING. A module that fails to compile must fail the build and
 # leave the policy store untouched — never a half-populated store.

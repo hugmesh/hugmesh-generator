@@ -8335,9 +8335,11 @@ fi
 # and defers only the load. Placed at this point because the sysroot is complete
 # (payload emerged, kernel/bootloader staged, both arms of the sysroot clean done)
 # and nothing has been packaged or imaged yet.
-# The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
-# any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
-# HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# The image still boots PERMISSIVE. Whether the enforce-gate ships ARMED is
+# decided per image type in specs/selinux/enforce-gate.image-types, looked up as
+# x86:${ROLE}; HUGMESH_SELINUX_ENFORCE_GATE=0|1 overrides it for one build.
+# An armed gate flips to enforcing on a later boot, only once its checks pass.
+HUGMESH_SELINUX_IMAGE_TYPE="x86:${ROLE}" \
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────
