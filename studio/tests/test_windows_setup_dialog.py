@@ -287,3 +287,69 @@ def test_one_script_alone_still_finishes_on_its_end(qapp, tmp_path):
     _status(d, ("wsl", "done"), ("_end", "done"))
     d.poll()
     assert not d._timer.isActive()
+
+
+class _Script:
+    def __init__(self):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+
+def test_a_script_that_dies_without_its_end_line_does_not_install_forever(qapp, tmp_path):
+    proc = _Script()
+    d = _dialog(tmp_path, launcher=lambda keys, path: [proc])
+    assert d.start_install()
+    _status(d, ("wsl", "done"), ("docker", "running"))
+    d.poll()
+    assert d._timer.isActive()
+    proc.code = 1
+    d.poll()
+    assert not d._timer.isActive() and d.install_btn.isEnabled()
+    assert ws.STOPPED in d._items["docker"].text(1) and ws.STOPPED in d._items["git"].text(1)
+    assert d._items["wsl"].text(1) == "Installed"
+    assert "Press Install to try again" in d.note.text()
+
+
+def test_closing_mid_install_warns_once_then_comes_back_after_the_restart(
+        qapp, tmp_path, monkeypatch):
+    resumed = []
+    monkeypatch.setattr(ws, "register_resume", lambda cmd: resumed.append(cmd))
+    d = _dialog(tmp_path)
+    d.show()
+    assert d.start_install()
+    d.close()                                   # the title bar's X
+    assert d.isVisible() and d.note.text() == wsd.CLOSING and not resumed
+    assert d.later_btn.text() == "Close anyway"
+    d.later_btn.click()
+    assert not d.isVisible() and len(resumed) == 1 and not d._timer.isActive()
+
+
+def test_closing_with_nothing_running_just_closes(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ws, "register_resume", lambda cmd: pytest.fail("nothing to resume"))
+    d = _dialog(tmp_path)
+    d.show()
+    d.later_btn.click()
+    assert not d.isVisible()
+
+
+def test_an_extra_can_be_ticked_from_the_keyboard(qapp, tmp_path):
+    from hugmesh_studio.gui.qt import QtCore, QtGui
+    d = _dialog(tmp_path, status=SET_UP)
+    d.show()
+    assert d.tree.focusPolicy() & Qt.FocusPolicy.TabFocus
+
+    def press(key, text=""):
+        for kind in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
+            QtWidgets.QApplication.sendEvent(
+                d.tree, QtGui.QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier, text))
+    d.tree.setFocus()
+    for _ in range(12):
+        if d.tree.currentItem() is d._items["usbipd"]:
+            break
+        press(Qt.Key.Key_Down)
+    assert d.tree.currentItem() is d._items["usbipd"]
+    press(Qt.Key.Key_Space, " ")
+    assert d.install_btn.text() == "Install (1)"
+    _shot(d, "setup-keyboard.png")

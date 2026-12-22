@@ -37,10 +37,12 @@ import html
 
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from .. import choice_nav
-from ..qt import Qt, QtWidgets
+from ..qt import Qt, QtCore, QtWidgets, Signal
 from ..styles import WARN
+from ...core import docker_desktop, platform_info
 from ...core.platform_info import DOCKER_DOWN, DOCKER_TIMEOUT
 from ._scroll import scrollable
+from ._widgets import own_probe
 
 #: The README's getting-started section ("Quick start"), linked from the explainer.
 #: Rendered as a real anchor with ``openExternalLinks=True`` — the click hands the
@@ -69,6 +71,27 @@ def _as_html(text: str) -> str:
     commands into one unreadable run-on line.
     """
     return "<br>".join(html.escape(line) for line in text.splitlines())
+
+
+START_DOCKER = "Start Docker Desktop"
+SET_UP_PC = "Set up this PC\u2026"
+CHECK_AGAIN = "Check again"
+
+
+class _HostWork(QtCore.QThread):
+    """One slow question about this PC, off the GUI thread. ``work(cancelled)`` returns
+    what ``answered`` carries."""
+    answered = Signal(object)
+
+    def __init__(self, work):
+        super().__init__()
+        self._work, self._cancelled = work, False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        self.answered.emit(self._work(lambda: self._cancelled))
 
 
 class WelcomePage(QtWidgets.QWizardPage):
@@ -103,10 +126,30 @@ class WelcomePage(QtWidgets.QWizardPage):
         self.explainer.setOpenExternalLinks(True)
         lay.addWidget(self.explainer)
 
-        info = QtWidgets.QLabel(self._intro_html())
-        info.setWordWrap(True)
-        info.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(info)
+        self.info = QtWidgets.QLabel(self._intro_html())
+        self.info.setWordWrap(True)
+        self.info.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.info)
+
+        # Native Windows with no Docker answering: do the fix here, instead of only
+        # describing it (core/docker_desktop.py, core/windows_setup.py).
+        self._host_work = None
+        self._setup_dialog = None
+        self.docker_row = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.docker_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.docker_fix_btn = QtWidgets.QPushButton(START_DOCKER)
+        self.docker_fix_btn.clicked.connect(self._fix_docker)
+        self.docker_check_btn = QtWidgets.QPushButton(CHECK_AGAIN)
+        self.docker_check_btn.clicked.connect(self._check_docker)
+        self.docker_note = QtWidgets.QLabel("")
+        self.docker_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.docker_note.setWordWrap(True)
+        row.addWidget(self.docker_fix_btn)
+        row.addWidget(self.docker_check_btn)
+        row.addWidget(self.docker_note, 1)
+        lay.addWidget(self.docker_row)
+        self._sync_docker_row()
 
         # TWO large icon buttons (issue #50 item 1, minus the duplicate local-mesh
         # card) — one clickable CARD each, the exact ModePage idiom: title + muted
@@ -139,6 +182,99 @@ class WelcomePage(QtWidgets.QWizardPage):
         choice_nav.advance_on_choice(self, self.group)
         lay.addStretch(1)
 
+    # ── Docker on native Windows ─────────────────────────────────────────────────
+    def _windows_docker_text(self) -> str:
+        """What to do about Docker, in terms of the buttons under this text. The core's
+        own remedy (HostInfo.docker_remedy) ends in "restart the Studio", which is true
+        of the CLI and the text UI and no longer of this page."""
+        state = self.wiz.host.docker_state
+        if state == DOCKER_TIMEOUT:
+            return ("Docker did not answer in time: Docker Desktop may be stopped, still "
+                    f"starting, or busy with a build. If it is not running, start it; when "
+                    f"it says the engine is running, press {CHECK_AGAIN}.")
+        if state == DOCKER_DOWN:
+            if docker_desktop.desktop_exe():
+                return (f"Docker Desktop is installed but not running. Press {START_DOCKER} "
+                        f"below; the Studio waits until it is ready.")
+            return ("Docker is installed but its engine does not answer. Start it, then "
+                    f"press {CHECK_AGAIN}.")
+        return ("Install Docker Desktop: press \u201cSet up this PC\u201d below, which also "
+                "installs everything else the Studio needs.")
+
+    def _sync_docker_row(self):
+        host = self.wiz.host
+        self.info.setText(self._intro_html())
+        self.docker_row.setVisible(host.os == "windows" and not host.has_docker)
+        missing = host.docker_state not in (DOCKER_DOWN, DOCKER_TIMEOUT)
+        self.docker_fix_btn.setText(SET_UP_PC if missing else START_DOCKER)
+        self.docker_fix_btn.setVisible(missing or bool(docker_desktop.desktop_exe()))
+
+    def _ask_host(self, work, then, note):
+        """Run ``work`` in the background; the buttons wait for it."""
+        if self._host_work is not None:
+            return
+        for b in (self.docker_fix_btn, self.docker_check_btn):
+            b.setEnabled(False)
+        self.docker_note.setText(note)
+        thread = _HostWork(work)
+        self._then = then
+        thread.answered.connect(self._host_answered)
+        own_probe(self, "_host_work", thread)
+        thread.start()
+
+    def _host_answered(self, answer):
+        self._host_work = None
+        for b in (self.docker_fix_btn, self.docker_check_btn):
+            b.setEnabled(True)
+        self.docker_note.setText("")
+        self._then(answer)
+
+    def _fix_docker(self):
+        if self.docker_fix_btn.text() == SET_UP_PC:
+            self._ask_host(self._setup_facts, self._open_setup, "Looking at this PC\u2026")
+            return
+        exe = docker_desktop.desktop_exe()
+
+        def work(cancelled):
+            problem = docker_desktop.start_and_wait(exe, cancelled=cancelled)
+            return problem, platform_info.detect()
+        self._ask_host(work, self._docker_checked,
+                       "Starting Docker Desktop. The first start can take a few minutes; "
+                       "you can carry on meanwhile.")
+
+    def _check_docker(self):
+        self._ask_host(lambda _cancelled: ("", platform_info.detect()),
+                       self._docker_checked, "Checking\u2026")
+
+    def _docker_checked(self, answer):
+        problem, host = answer
+        self.wiz.host = host            # what every later page and the build ask
+        self._sync_docker_row()
+        self.docker_note.setText("" if host.has_docker else
+                                 problem or "Docker still does not answer.")
+
+    @staticmethod
+    def _setup_facts(_cancelled):
+        from ...core import windows_setup as ws
+        facts = ws.probe_virtualization()
+        return facts, ws.detect(facts)
+
+    def _open_setup(self, answer):
+        from ...core import state_paths
+        from ..windows_setup_dialog import WindowsSetupDialog
+        facts, status = answer
+        self._setup_dialog = WindowsSetupDialog(state_paths.state_dir(), facts=facts,
+                                                status=status, parent=self.window())
+        self._setup_dialog.finished.connect(self._setup_closed)
+        self._setup_dialog.open()
+
+    def _setup_closed(self, *_):
+        from ...core import windows_setup as ws
+        self._setup_dialog.deleteLater()
+        self._setup_dialog = None
+        ws.refresh_path()
+        self._check_docker()
+
     # ── the explainer ────────────────────────────────────────────────────────────
     def _explainer_html(self) -> str:
         """What HugMesh is, in one paragraph, with the getting-started link.
@@ -166,7 +302,7 @@ class WelcomePage(QtWidgets.QWizardPage):
         if host.default_backend == "none":
             # Native Windows with docker.exe present but the engine stopped or slow to
             # answer: "Install Docker Desktop" was told to a user whose Docker Desktop
-            # was installed (and running, but busy). docker_remedy() says which.
+            # was installed (and running, but busy). _windows_docker_text() says which.
             win_engine = host.os == "windows" and host.docker_state in (DOCKER_DOWN,
                                                                         DOCKER_TIMEOUT)
             return (
@@ -180,7 +316,8 @@ class WelcomePage(QtWidgets.QWizardPage):
                 # names that checkbox; without it the operator reinstalls a working app.
                 # The Flatpak likewise: its remedy says whether the host bridge or the
                 # host's Docker is missing (never "run on Gentoo" to a Gentoo host).
-                + (_as_html(host.docker_remedy()) if host.is_wsl or win_engine or host.in_flatpak else
+                + (html.escape(self._windows_docker_text()) if host.os == "windows" else
+                   _as_html(host.docker_remedy()) if host.is_wsl or host.in_flatpak else
                    "Install Docker Desktop on Windows or macOS (and start it), or run "
                    "Studio on a Gentoo host to build natively.")
                 + " You can still configure and "
