@@ -85,6 +85,20 @@ A person can have **one voice profile**. It is opt-in: nothing is recorded until
 - A voice alone never unlocks a door, disarms an alarm or opens a camera. Those still need a signed-in session.
 - Speech itself (wake word, speech to text, text to speech) uses Home Assistant's voice pipeline. Telling speakers apart is a separate small service HugMesh adds, since Home Assistant does not do it on its own.
 
+## Voice hardware: the offline voice module
+
+Some rooms want voice control without a microphone array and a speech pipeline. A small offline voice module (the Yahboom AI voice recognition module is the one we plan around) listens for a **custom wake-up word** and a fixed list of spoken commands, and speaks replies through its own speaker. It talks to a board over a serial or I2C link, and its maker lists Jetson, Raspberry Pi, ESP32 and STM32 as supported.
+
+How it fits:
+
+- **On an ESP32** the module is wired to the board, and the ESP32 image (see below) reports each recognised command to Home Assistant as an event. A command such as "lights on" is then an ordinary Home Assistant automation for that room. Replies are sent back to the module to speak.
+- **On a terminal board** (Frite, Raspberry Pi, Orange Pi, Jetson) a small service reads the module's serial port and does the same through the building BFF.
+- **Rooms:** a module belongs to one room, so a command from it can only act on that room's devices. It follows the same room grants as everything else.
+
+What it is not: it recognises a fixed phrase list, not a person. It cannot tell speakers apart, so it does not replace voice profiles, and nothing it hears can unlock, disarm or open a camera. Free speech (a spoken question, a sentence that is not in the list) still goes through Home Assistant's voice pipeline.
+
+Two things are confirmed against the maker's data sheet before the first image is built, because the listing does not state them: the exact serial or I2C protocol and its command-list format, and whether the wake word and phrases can be changed from our side or only through the maker's own tool. The Studio shows the module only for boards where it is wired up.
+
 ## Boards
 
 Home and building management has two halves, and they run on different boards.
@@ -104,7 +118,7 @@ Camera feeds need `ROLE_HOME_CAMERA` and the room grant. A kiosk account can see
 2. The building BFF and UI: sign-in, rooms, devices and scenes, with the room check.
 3. Buildings and addresses.
 4. The kiosk desktop profile and terminal registration, board by board.
-5. Voice profiles.
+5. Voice profiles and the offline voice module.
 6. ESP32 images.
 7. Cameras, then TVs.
 
