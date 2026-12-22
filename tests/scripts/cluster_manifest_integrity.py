@@ -2399,9 +2399,16 @@ def _netpols(root):
     providers: a policy file that its own directory's kustomization does not list in
     `resources:` is never applied, so counting it as protection would let one deleted
     line re-open a route that dies in the CNI while the gate stayed green.
+
+    bootstrap/kind-local/ is left out for the same reason: bootstrap-kind.sh applies
+    its kind-edge-netpol.yaml to a kind lane only, never Argo on a real mesh, and its
+    allow-every-pod rule (#1540) would otherwise stand in for a deleted prod policy.
     """
     out = []
+    kind_local = os.path.join(root, "bootstrap", "kind-local")
     for dirpath, _dn, filenames in os.walk(root):
+        if dirpath == kind_local or dirpath.startswith(kind_local + os.sep):
+            continue
         has_kz, resources = _kustomization_resources(dirpath)
         defns = None
         kz = os.path.join(dirpath, "kustomization.yaml")
