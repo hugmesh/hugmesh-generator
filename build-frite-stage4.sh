@@ -2840,6 +2840,7 @@ frite_qemu_stage || { err "SELinux build-time labelling needs the qemu-aarch64 c
 # login. slx_map_root_login maps root to __default__'s user/range BEFORE setfiles.
 slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
+    && slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
     && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
     && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \
