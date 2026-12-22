@@ -113,6 +113,18 @@ def _write600(path: Path, data: str) -> None:
     os.chmod(path, 0o600)
 
 
+def stage_host_dir() -> Path:
+    """A fresh private (mode 700) directory for secrets exported from this computer."""
+    import time
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    root = Path(base) / "hugmesh-studio" / "node-network"
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    d = root / (time.strftime("%Y%m%d-%H%M%S-") + str(os.getpid()))
+    d.mkdir(mode=0o700, exist_ok=True)
+    return d
+
+
 @dataclasses.dataclass
 class NodeNetwork:
     wifi_source: str = "none"

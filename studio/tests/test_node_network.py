@@ -92,3 +92,24 @@ def test_a_non_wireguard_host_vpn_is_refused(tmp_path):
         return subprocess.CompletedProcess(argv, 0, out, "")
     with pytest.raises(nn.NetworkError, match="WireGuard"):
         nn.NodeNetwork(vpn_source="host").stage(tmp_path, runner=f)
+
+
+def test_tui_commands(tmp_path, monkeypatch):
+    from hugmesh_studio.tui import network_step as ns
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    c = type("C", (), dict(platform="x86", wifi_ssid="", wifi_psk_file="", wifi_open=False, wifi_hidden=False,
+                           wifi_country="", wifi_delivery="", vpn_conf_file="", vpn_delivery="",
+                           discovery_methods="", discovery_addr="", discovery_onion="", network_stage_dir=""))()
+    assert ns.node_network_feed(c, "wifi Home file /k/psk hidden") == "wifi -> Home"
+    assert (c.wifi_ssid, c.wifi_psk_file, c.wifi_hidden) == ("Home", "/k/psk", True)
+    assert ns.node_network_feed(c, "wifi Cafe open") == "wifi -> Cafe" and c.wifi_open and not c.wifi_psk_file
+    assert "takes" in ns.node_network_feed(c, "wifi Home")
+    assert ns.node_network_feed(c, "discovery mdns,addr") == "discovery -> mdns,addr" and c.discovery_methods == "mdns,addr"
+    assert "takes a list" in ns.node_network_feed(c, "discovery dns")
+    assert ns.node_network_feed(c, "pki-onion abc.onion") and c.discovery_onion == "abc.onion"
+    assert "NAME.onion" in ns.node_network_feed(c, "pki-onion abc.com")
+    assert ns.node_network_feed(c, "deliver wifi usb").startswith("wifi delivered on the KEYS") and c.network_stage_dir
+    assert ns.node_network_feed(c, "wifi -") == "wifi cleared" and not c.wifi_ssid
+    c.platform = "frite"
+    assert ns.node_network_feed(c, "wifi Home open") is None
+    assert ns.node_network_feed(c, "bogus") is None
