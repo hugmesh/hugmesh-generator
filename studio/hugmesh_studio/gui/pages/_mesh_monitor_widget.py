@@ -80,7 +80,6 @@ from ..flow_layout import flow_box
 from ...core import flatpak_host, mesh_controls, mesh_monitor
 from ...core.mesh_monitor import MonitorSnapshot, unsafe_door_reason
 from ._emulation_common import ReplicaStrip, make_table, set_cell
-from ._onion_renew_row import OnionRenewRow
 from ._widgets import collapsible, own_probe, probe_running
 from .progress import _STATUS_GLYPH
 
@@ -493,13 +492,6 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         self.onion_grid = QtWidgets.QGridLayout(self.onion_grid_host)
         self.onion_grid.setContentsMargins(0, 0, 0, 0)
         olay.addWidget(self.onion_grid_host)
-        # One inline "make a new address" row, shared by every domain's button: it names
-        # the domain it acts on, asks first, then runs the same core.onion_renew the
-        # brand screen runs. Hidden until a domain's button is pressed.
-        self.onion_renew = OnionRenewRow()
-        self.onion_renew.setVisible(False)
-        self.onion_renew.renewed.connect(lambda _new: self.refresh_requested.emit())
-        olay.addWidget(self.onion_renew)
         olay.addStretch(1)
         self.onion_box.setVisible(False)
         crow.addWidget(self.onion_box, 1)
@@ -1134,27 +1126,10 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             self.onion_grid.addWidget(addr, r, 1)
             self.onion_grid.addWidget(open_b, r, 2)
             self.onion_grid.addWidget(copy_b, r, 3)
-            if not o.primary:
-                # The mesh's own address is never replaced from here (the rule the
-                # console and the Tor container share); a domain's own can be.
-                new_b = QtWidgets.QPushButton("New address…")
-                new_b.setToolTip(f"Replace {o.domain}'s Tor address on the running "
-                                 "mesh. Asks first; the old address stops working.")
-                new_b.clicked.connect(
-                    lambda _c=False, d=o.domain: self._renew_onion(d))
-                self.onion_grid.addWidget(new_b, r, 4)
             self._onion_rows[o.login] = (open_b, copy_b)
         self.onion_grid.setColumnStretch(1, 1)
         self.onion_title.setText(f"Tor addresses ({len(onions)})")
         self.onion_box.setVisible(bool(onions))
-
-    def _renew_onion(self, domain: str) -> None:
-        """A domain's "New address…": show the shared row for that domain, already asking."""
-        if self.onion_renew.busy():
-            return
-        self.onion_renew.set_domain(domain)
-        self.onion_renew.setVisible(True)
-        self.onion_renew.button.click()
 
     def _copy_onion(self, login: str) -> None:
         cb = QtWidgets.QApplication.clipboard()
