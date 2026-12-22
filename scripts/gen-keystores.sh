@@ -146,7 +146,11 @@ CA="${OUT}/certs"
 # Centralised so the brand/operator can tune the whole keystore chain in one
 # place. Defaults are the strongest the openssl+keytool+JVM toolchain handles
 # interoperably TODAY (see docs/CRYPTO-AUDIT.md):
-#   KEY_TYPE  rsa | ec        — asymmetric key family for the CA + every leaf.
+#   KEY_TYPE  rsa | ec | ed25519 — asymmetric key family for the CA + every leaf.
+#             ed25519 is for this INTERNAL mTLS chain only: mainstream browsers
+#             refuse Ed25519 server certificates, so a public door keeps RSA or
+#             ECDSA (hugmesh-generator#1177). It signs with no separate digest, so
+#             SIG_HASH does not apply to it.
 #   KEY_BITS  RSA modulus bits (rsa) — 4096 (was 2048; raised, never lowered).
 #   EC_CURVE  named curve (ec) — P-384 (ecdsa-with-SHA384 class).
 #   SIG_HASH  X.509 signature digest — sha384 (sha384WithRSAEncryption /
@@ -168,7 +172,13 @@ if [ -z "${FP_HASH:-}" ]; then
   if echo x | openssl dgst -sha3-512 >/dev/null 2>&1; then FP_HASH="sha3-512"; else FP_HASH="sha512"; fi
 fi
 # Human-readable size suffix for the log line ("-4096" / " P-384").
-case "${KEY_TYPE}" in ec) KEY_TYPE_DESC=" ${EC_CURVE}" ;; *) KEY_TYPE_DESC="-${KEY_BITS}" ;; esac
+case "${KEY_TYPE}" in
+  ec)      KEY_TYPE_DESC=" ${EC_CURVE}" ;;
+  ed25519) KEY_TYPE_DESC="" ;;
+  *)       KEY_TYPE_DESC="-${KEY_BITS}" ;;
+esac
+# What the CA log line calls the signature: Ed25519 has no separate digest.
+case "${KEY_TYPE}" in ed25519) SIG_DESC="Ed25519" ;; *) SIG_DESC="${SIG_HASH}" ;; esac
 
 # Generate a private key of the configured family into $1. Used for both the
 # self-signed CA key and every per-service leaf key, so the whole chain shares
@@ -178,7 +188,8 @@ gen_private_key() {
   case "${KEY_TYPE}" in
     ec)  openssl genpkey -algorithm EC  -pkeyopt "ec_paramgen_curve:${EC_CURVE}" -out "${out}" 2>/dev/null ;;
     rsa) openssl genpkey -algorithm RSA -pkeyopt "rsa_keygen_bits:${KEY_BITS}"   -out "${out}" 2>/dev/null ;;
-    *)   echo "ERROR: unsupported KEY_TYPE='${KEY_TYPE}' (use rsa|ec)" >&2; exit 1 ;;
+    ed25519) openssl genpkey -algorithm ED25519 -out "${out}" 2>/dev/null ;;
+    *)   echo "ERROR: unsupported KEY_TYPE='${KEY_TYPE}' (use rsa|ec|ed25519)" >&2; exit 1 ;;
   esac
 }
 
@@ -300,7 +311,7 @@ provision_domain() {
       CA_KEY_FILE="${d_ca_key}"
     fi
   elif [ ! -f "${d_ca_dir}/cluster-ca.crt" ] || [ ! -f "${d_ca_dir}/cluster-ca.key" ]; then
-    echo "==> Generating cluster CA (${KEY_TYPE^^}${KEY_TYPE_DESC:-}, ${SIG_HASH} signature)"
+    echo "==> Generating cluster CA (${KEY_TYPE^^}${KEY_TYPE_DESC:-}, ${SIG_DESC} signature)"
     # Key first (uniform RSA/EC path), then self-sign with the chosen digest.
     gen_private_key "${d_ca_dir}/cluster-ca.key"
     openssl req -x509 -key "${d_ca_dir}/cluster-ca.key" -nodes -days 3650 "-${SIG_HASH}" \
@@ -336,7 +347,13 @@ provision_domain() {
     openssl req -new -key "${tmp}/key.pem" -out "${tmp}/csr.pem" -subj "/O=${d_brand}/CN=${cn}" 2>/dev/null
     # keyEncipherment only applies to RSA key-transport suites; EC leaves use ECDHE
     # (keyAgreement) so emit the family-appropriate keyUsage.
-    case "${KEY_TYPE}" in ec) _KU="digitalSignature,keyAgreement" ;; *) _KU="digitalSignature,keyEncipherment" ;; esac
+    # An Ed25519 key only signs (TLS 1.3 ECDHE does the key exchange), so its
+    # leaves carry digitalSignature alone.
+    case "${KEY_TYPE}" in
+      ec)      _KU="digitalSignature,keyAgreement" ;;
+      ed25519) _KU="digitalSignature" ;;
+      *)       _KU="digitalSignature,keyEncipherment" ;;
+    esac
     cat > "${tmp}/ext" <<EXT
 subjectAltName = DNS:${cn},DNS:${svc}.${ns},DNS:${svc}.${d_domain}
 extendedKeyUsage = serverAuth,clientAuth
