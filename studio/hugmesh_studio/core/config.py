@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import app_attributes, json_files, public_pages, roles
+from . import app_attributes, json_files, menu_placement, public_pages, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -3288,6 +3288,10 @@ class Domain:
     # shell reads it once at start; hugmesh-host-shell#219). OMIT-WHEN-FALSE like ``tor``,
     # so a config, record and manifest that never opt in keep their bytes.
     public_greeter: bool = False
+    # Where this domain's web shell puts its main menu: "" (the default, top) or one of
+    # core/menu_placement.PLACEMENTS. Written to the same ``shell-options.json`` as
+    # ``{"menuPlacement": ...}``. OMIT-WHEN-EMPTY, so nothing that never chooses changes bytes.
+    menu_placement: str = ""
     # The domain's PUBLIC STATIC PAGES: the menu entries its web shell lists for everyone, each
     # a ``{"slug", "title", "html"}`` dict (core/public_pages.py owns the rules). Written to the
     # domain's host-shell copy as ``assets/pages/index.json`` plus one ``<slug>.html`` each
@@ -3309,7 +3313,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 #: that does not use them is written exactly as before the field existed.
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
-                                           "signin_methods", "go_live", "public_greeter", "pages",
+                                           "signin_methods", "go_live", "public_greeter", "menu_placement", "pages",
                                            "app_attributes")
 
 
@@ -3678,6 +3682,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
         f = Domain.__dataclass_fields__[k]
         if k in ("tor", "public_greeter"):
             kw[k] = v is True
+        elif k == "menu_placement":
+            kw[k] = menu_placement.clean(v)
         elif k == "pages":
             kw[k] = public_pages.clean(v)
         elif k == "app_attributes":
@@ -4386,6 +4392,11 @@ class ImageConfig:
             raise ValueError(
                 f"domain {kw.get('name', '')!r}: public_greeter must be true or false, got {pg!r}")
         kw["public_greeter"] = pg
+        # The menu position: unset or one of the placements; junk fails loudly at load.
+        why = menu_placement.problem(kw.get("menu_placement"))
+        if why:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
+        kw["menu_placement"] = menu_placement.clean(kw.get("menu_placement"))
         # The public pages: a list of {slug, title, html}; junk fails loudly at load, with the
         # reason in words (public_pages.pages_problems), never silently dropped.
         pgs = public_pages.clean(kw.get("pages"))
@@ -4708,6 +4719,24 @@ class ImageConfig:
             css = (css + "\n" if css else "") + _theme.css_root(shape)
         return css
 
+    def validate_node_network(self) -> None:
+        """The per-node Wi-Fi / VPN / PKI discovery fields only (validate_identity runs it too).
+        The Network page's box checks just these, so a value elsewhere on the page that the
+        page itself shows without refusing never makes the box refuse Next."""
+        for _f in ("wifi_delivery", "vpn_delivery"):
+            if getattr(self, _f) not in ("", "bake", "usb"):
+                raise IdentityValidationError(f"{_f} must be bake or usb, not {getattr(self, _f)!r}")
+        if self.discovery_methods and any(
+                m not in ("mdns", "addr", "onion") for m in self.discovery_methods.split(",")):
+            raise IdentityValidationError("discovery_methods must be a comma list of mdns, addr, onion")
+        if self.wifi_ssid and not (self.wifi_open or self.wifi_psk_file):
+            raise IdentityValidationError("a Wi-Fi network needs a passphrase file, or 'open'")
+        if (self.wifi_psk_file or self.wifi_open or self.wifi_hidden or self.wifi_country) \
+                and not self.wifi_ssid:
+            raise IdentityValidationError("Wi-Fi options need a network name (wifi_ssid)")
+        if self.discovery_onion and not self.discovery_onion.endswith(".onion"):
+            raise IdentityValidationError("discovery_onion must end in .onion")
+
     def validate_identity(self) -> None:
         """Allowlist every identity field that flows into a root-sourced KEY=VALUE
         file (brand.conf / home.conf) or a sed replacement in the generator.
@@ -4823,19 +4852,7 @@ class ImageConfig:
             raise IdentityValidationError(
                 f"mesh_control_transport must be lan, lan+onion or onion, not "
                 f"{self.mesh_control_transport!r}")
-        for _f in ("wifi_delivery", "vpn_delivery"):
-            if getattr(self, _f) not in ("", "bake", "usb"):
-                raise IdentityValidationError(f"{_f} must be bake or usb, not {getattr(self, _f)!r}")
-        if self.discovery_methods and any(
-                m not in ("mdns", "addr", "onion") for m in self.discovery_methods.split(",")):
-            raise IdentityValidationError("discovery_methods must be a comma list of mdns, addr, onion")
-        if self.wifi_ssid and not (self.wifi_open or self.wifi_psk_file):
-            raise IdentityValidationError("a Wi-Fi network needs a passphrase file, or 'open'")
-        if (self.wifi_psk_file or self.wifi_open or self.wifi_hidden or self.wifi_country) \
-                and not self.wifi_ssid:
-            raise IdentityValidationError("Wi-Fi options need a network name (wifi_ssid)")
-        if self.discovery_onion and not self.discovery_onion.endswith(".onion"):
-            raise IdentityValidationError("discovery_onion must end in .onion")
+        self.validate_node_network()
         if self.pki_lan_ip:
             from . import pki_lan   # local import: config stays lean
             err = pki_lan.ip_error(self.pki_lan_ip)

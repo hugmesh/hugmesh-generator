@@ -305,6 +305,23 @@ is the tarball or a checkout, neither of which touches Flatpak, or a build of th
 bundle whose `--runtime-repo` names the domain registry once that carries the KDE
 runtime.
 
+## Seeing an emulated desktop (all packages)
+
+`tests/qemu/run-qemu-docker.sh --window` (and the Studio's open-display button) shows a QEMU
+desktop device's screen so you can watch it boot and log in with the keyboard and mouse.
+
+| Package | Nothing to install | Native SPICE window (optional) |
+|---|---|---|
+| Windows MSI | Browser tab (noVNC); `--window` publishes it | virt-viewer MSI from virt-manager.org (`remote-viewer.exe`) |
+| Linux Flatpak | Browser tab | virt-viewer installed on the **host**: the Flatpak runs host commands through `flatpak-spawn --host`, so a viewer inside the sandbox is not used |
+| Linux tarball | Browser tab | `apt install virt-viewer` / `emerge net-misc/virt-viewer` |
+| macOS .dmg | Browser tab | Homebrew tap `jeffreywildman/virt-manager`, then `brew install --cask virt-viewer` |
+
+The Studio tries `remote-viewer`, then the browser. `spicy` is only used when asked for (it
+prompts for the password). The browser window scales the picture; the native one also resizes
+the guest. No package bundles a SPICE client: none exists for PyInstaller, and the browser
+path needs nothing.
+
 ## Developer: run the Studio from a checkout
 
 A packaged Studio needs none of this. Run it from a checkout when you:

@@ -172,7 +172,7 @@ class NodeNetworkBox(QtWidgets.QWidget):
             if "usb" in (c.wifi_delivery, c.vpn_delivery) and not c.network_stage_dir:
                 d = _stage_root() / ("usb-" + time.strftime("%Y%m%d-%H%M%S"))
                 d.mkdir(mode=0o700); c.network_stage_dir = str(d)
-            c.validate_identity()
+            c.validate_node_network()
         except (node_network.NetworkError, KeyError, OSError, ValueError, Exception) as e:   # noqa: BLE001
             self.note.setText(str(e)); self.note.setVisible(True)
             return False
