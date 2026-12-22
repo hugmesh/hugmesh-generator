@@ -3054,31 +3054,19 @@ build_live_medium() {
     # Stage the dmsquash-live initramfs next to the kernel (extlinux INITRD line).
     cp "${FRITE_LIVE_INITRD}" "${live_root}/initrd.img"
 
-    # The squashfs is the INSTALLED layout's sysroot, whose /etc/fstab names LABEL=FRITE_BOOT (vfat) and
-    # LABEL=FRITE_ROOT (ext4). Neither label exists on a live medium (FRITE_LIVE), so the OpenRC `fsck`
-    # step failed ("Filesystems couldn't be fixed"), `rc` aborted, and the boot never reached the default
-    # runlevel: no display manager, only a serial/tty login (seen in QEMU 2026-12-22). The live root is
-    # mounted by dracut, so its fstab carries only the tmpfs entries; the installed fstab is put back after.
-    LIVE_FSTAB_BAK="${SYSROOT}/etc/fstab.installed-layout"
-    cp -a "${SYSROOT}/etc/fstab" "${LIVE_FSTAB_BAK}"
-    grep -E '^(tmpfs|#)' "${LIVE_FSTAB_BAK}" > "${SYSROOT}/etc/fstab"
     info "Squashing the rootfs (LIVE) ..."
-    squash_rc=0
-    { if command -v mksquashfs >/dev/null; then
+    if command -v mksquashfs >/dev/null; then
         mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" \
-            -noappend -comp xz -e boot/dtb -e etc/fstab.installed-layout 2>/dev/null \
-            || mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" -noappend -e etc/fstab.installed-layout
+            -noappend -comp xz -e boot/dtb 2>/dev/null \
+            || mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" -noappend
     else
         # squashfs-tools-ng fallback: tar stream with the same boot/dtb exclude.
         # --xattrs: mksquashfs keeps xattrs (security.selinux) by default, GNU tar
         # stores NONE unless told to — same flags at both fallback sites (live +
         # installer), matching the stage4/fs.tar packs.
-        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' --exclude='./etc/fstab.installed-layout' -cpf - . \
+        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' -cpf - . \
             | tar2sqfs -q -c xz -j "${JOBS}" "${live_root}/LiveOS/squashfs.img"
-    fi; } || squash_rc=$?
-    # put the installed layout back FIRST: the installer image (and a --resume) read this sysroot next
-    mv -f "${LIVE_FSTAB_BAK}" "${SYSROOT}/etc/fstab"
-    [ "${squash_rc}" -eq 0 ] || { err "LIVE image: squashing the rootfs failed (rc ${squash_rc})"; return 1; }
+    fi
 
     # extlinux for the LIVE boot: emit the INITRD line so u-boot loads the
     # dmsquash-live initramfs, which then mounts LiveOS/squashfs.img as the
