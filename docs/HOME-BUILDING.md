@@ -85,9 +85,16 @@ A person can have **one voice profile**. It is opt-in: nothing is recorded until
 - A voice alone never unlocks a door, disarms an alarm or opens a camera. Those still need a signed-in session.
 - Speech itself (wake word, speech to text, text to speech) uses Home Assistant's voice pipeline. Telling speakers apart is a separate small service HugMesh adds, since Home Assistant does not do it on its own.
 
-## Voice hardware: the offline voice module
+## Voice hardware: offline voice modules
 
-Some rooms want voice control without a microphone array and a speech pipeline. A small offline voice module (the Yahboom AI voice recognition module is the one we plan around) listens for a **custom wake-up word** and a fixed list of spoken commands, and speaks replies through its own speaker. It talks to a board over a serial or I2C link, and its maker lists Jetson, Raspberry Pi, ESP32 and STM32 as supported.
+Some rooms want voice control without a microphone array and a speech pipeline. A small offline voice module listens for a **wake-up word** and a list of spoken commands, with no cloud and no speech pipeline. We support two, and the design takes any module of the same kind:
+
+| Module | Link | Boards its listing names |
+|---|---|---|
+| Yahboom AI voice recognition module (custom wake-up word, voice broadcast) | serial or I2C | Jetson, Raspberry Pi, ESP32, STM32 |
+| Gravity offline language-learning voice recognition sensor (the DFRobot module) | I2C or UART | micro:bit, Arduino, ESP32 |
+
+Both are small boards with their own microphone and speaker. The software side is one driver per module that turns a recognised phrase into the same thing: an event carrying the room and the command number.
 
 How it fits:
 
@@ -97,7 +104,7 @@ How it fits:
 
 What it is not: it recognises a fixed phrase list, not a person. It cannot tell speakers apart, so it does not replace voice profiles, and nothing it hears can unlock, disarm or open a camera. Free speech (a spoken question, a sentence that is not in the list) still goes through Home Assistant's voice pipeline.
 
-Two things are confirmed against the maker's data sheet before the first image is built, because the listing does not state them: the exact serial or I2C protocol and its command-list format, and whether the wake word and phrases can be changed from our side or only through the maker's own tool. The Studio shows the module only for boards where it is wired up.
+For each module, two things are confirmed against its data sheet before the first image is built, because the listings do not state them: the exact serial or I2C protocol and its command-list format, and whether the wake word and phrases can be changed from our side (the Gravity sensor's name suggests it can learn phrases, the Yahboom one lists a custom wake-up word) or only through the maker's own tool. I read only the product titles, not the pages. The Studio shows the module only for boards where it is wired up.
 
 ## Boards
 
@@ -118,7 +125,7 @@ Camera feeds need `ROLE_HOME_CAMERA` and the room grant. A kiosk account can see
 2. The building BFF and UI: sign-in, rooms, devices and scenes, with the room check.
 3. Buildings and addresses.
 4. The kiosk desktop profile and terminal registration, board by board.
-5. Voice profiles and the offline voice module.
+5. Voice profiles and the offline voice modules.
 6. ESP32 images.
 7. Cameras, then TVs.
 
