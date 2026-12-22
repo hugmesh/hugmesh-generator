@@ -35,8 +35,9 @@ data:
     APP_NAME   = os.environ.get("CASDOOR_APP_NAME", "threewizards-app")
     # The games web origin of the app's redirectUris (no trailing slash). The Job sets
     # it from the games domain values (kustomization.yaml, #530). The fallback is
-    # written in two parts so the build's `//hugmesh.games` rewrite, which only
-    # reaches the baked copy, leaves this git-served text alone.
+    # written in two parts so the build's games-host rewrite (it matches the host
+    # right after the scheme's slashes), which only reaches the baked copy, leaves
+    # this git-served text alone.
     GAMES_WEB_ORIGIN = os.environ.get("GAMES_WEB_ORIGIN") or "https://" + "hugmesh.games"
     CLIENT_ID  = os.environ.get("CASDOOR_CLIENT_ID", "twclient001")
     # Where the Job mounts the ESO Secrets, and the declarative seed it cross-checks
