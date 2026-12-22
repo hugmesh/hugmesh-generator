@@ -514,7 +514,7 @@ ORANGEPI4LTS_PASS    := ORANGEPI4LTS_FLAVOR='$(ORANGEPI4LTS_FLAVOR)'
         stack-clone stack-mastodon-env stack-m2-bootstrap stack-certs stack-phpbb-config stack-build stack-up stack-halt stack-down stack-logs stack-ps stack-route-access-reconcile stack-e2e stack-e2e-list \
         stack-onion stack-e2e-tor stack-e2e-tor-domains stack-tor-mechanism-check \
         kind-images kind-up kind-e2e kind-e2e-mfa kind-mfa-posture kind-down kind-honesty \
-        kind-metrics-check kind-addon-check node-network-check kind-tor kind-tor-down kind-tor-status kind-e2e-tor kind-tor-check \
+        kind-metrics-check kind-addon-check kind-tor kind-tor-down kind-tor-status kind-e2e-tor kind-tor-check \
         view view-list view-stop view-trust view-untrust view-honesty \
         scan-hardware sessions-list sessions-show sessions-artifacts sessions-delete
 
@@ -1649,13 +1649,6 @@ kind-metrics-check: ## ask the LIVE kind cluster whether the metrics API answers
 # bootstrap-kind.sh). Also gated pre-merge in .github/workflows/shell-suites.yml.
 kind-addon-check: ## offline: prove a KIND_ADDONS selection reaches bootstrap-kind.sh
 	bash tests/scripts/test-kind-addon-channel.sh
-
-# Per-node Wi-Fi, VPN and PKI discovery (#1554), offline: the builders' flag library
-# and the on-node provision/discover scripts. Also gated pre-merge in
-# .github/workflows/shell-suites.yml.
-node-network-check: ## offline: the per-node Wi-Fi/VPN/PKI-discovery flags, bake and on-node scripts
-	bash tests/scripts/test-node-network-lib.sh
-	bash tests/scripts/test-net-provision-discover.sh
 
 kind-down: ## delete the kind cluster
 	kind delete cluster --name $${KIND_CLUSTER_NAME:-hugmesh-local}

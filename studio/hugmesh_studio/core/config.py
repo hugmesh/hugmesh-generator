@@ -4719,24 +4719,6 @@ class ImageConfig:
             css = (css + "\n" if css else "") + _theme.css_root(shape)
         return css
 
-    def validate_node_network(self) -> None:
-        """The per-node Wi-Fi / VPN / PKI discovery fields only (validate_identity runs it too).
-        The Network page's box checks just these, so a value elsewhere on the page that the
-        page itself shows without refusing never makes the box refuse Next."""
-        for _f in ("wifi_delivery", "vpn_delivery"):
-            if getattr(self, _f) not in ("", "bake", "usb"):
-                raise IdentityValidationError(f"{_f} must be bake or usb, not {getattr(self, _f)!r}")
-        if self.discovery_methods and any(
-                m not in ("mdns", "addr", "onion") for m in self.discovery_methods.split(",")):
-            raise IdentityValidationError("discovery_methods must be a comma list of mdns, addr, onion")
-        if self.wifi_ssid and not (self.wifi_open or self.wifi_psk_file):
-            raise IdentityValidationError("a Wi-Fi network needs a passphrase file, or 'open'")
-        if (self.wifi_psk_file or self.wifi_open or self.wifi_hidden or self.wifi_country) \
-                and not self.wifi_ssid:
-            raise IdentityValidationError("Wi-Fi options need a network name (wifi_ssid)")
-        if self.discovery_onion and not self.discovery_onion.endswith(".onion"):
-            raise IdentityValidationError("discovery_onion must end in .onion")
-
     def validate_identity(self) -> None:
         """Allowlist every identity field that flows into a root-sourced KEY=VALUE
         file (brand.conf / home.conf) or a sed replacement in the generator.
@@ -4852,7 +4834,19 @@ class ImageConfig:
             raise IdentityValidationError(
                 f"mesh_control_transport must be lan, lan+onion or onion, not "
                 f"{self.mesh_control_transport!r}")
-        self.validate_node_network()
+        for _f in ("wifi_delivery", "vpn_delivery"):
+            if getattr(self, _f) not in ("", "bake", "usb"):
+                raise IdentityValidationError(f"{_f} must be bake or usb, not {getattr(self, _f)!r}")
+        if self.discovery_methods and any(
+                m not in ("mdns", "addr", "onion") for m in self.discovery_methods.split(",")):
+            raise IdentityValidationError("discovery_methods must be a comma list of mdns, addr, onion")
+        if self.wifi_ssid and not (self.wifi_open or self.wifi_psk_file):
+            raise IdentityValidationError("a Wi-Fi network needs a passphrase file, or 'open'")
+        if (self.wifi_psk_file or self.wifi_open or self.wifi_hidden or self.wifi_country) \
+                and not self.wifi_ssid:
+            raise IdentityValidationError("Wi-Fi options need a network name (wifi_ssid)")
+        if self.discovery_onion and not self.discovery_onion.endswith(".onion"):
+            raise IdentityValidationError("discovery_onion must end in .onion")
         if self.pki_lan_ip:
             from . import pki_lan   # local import: config stays lean
             err = pki_lan.ip_error(self.pki_lan_ip)
