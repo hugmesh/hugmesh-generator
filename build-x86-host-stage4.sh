@@ -22,8 +22,6 @@ SHARED_SPECS="${SCRIPT_DIR}/specs"       # arch-agnostic specs (etc/, cluster/)
 # one still trusting unverified downloads; CRYPTO-AUDIT.md supply-chain section.)
 # shellcheck source=scripts/_download-lib.sh
 source "${SCRIPT_DIR}/scripts/_download-lib.sh"
-# shellcheck source=scripts/_node-network-lib.sh
-source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 # Shared /etc/shadow password-KDF helper (ph_crypt_hash): yescrypt ($y$) where
 # the build host's libcrypt provably supports it, SHA-512 crypt ($6$) fallback.
 # shellcheck source=scripts/_passhash-lib.sh
@@ -860,18 +858,6 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
           transport bakes tor + the node-local control relay (OPT-IN fallback
           behind a stable control name; docs/MESH-CONTROL-OVER-TOR.md).
           (env/brand.conf: MESH_CONTROL_TRANSPORT)
-      --wifi-ssid NAME      Join this Wi-Fi (turns Wi-Fi on). Needs --wifi-psk-file FILE or --wifi-open.
-      --wifi-psk-file FILE  Passphrase file (8-63 chars; never on the command line).
-      --wifi-open           The network has no passphrase.
-      --wifi-hidden         The network does not broadcast its name.
-      --wifi-country CC     Regulatory domain, e.g. GB.
-      --wifi-delivery bake|usb   bake: into the image; usb: to --network-stage-dir for the KEYS stick (network/).
-      --vpn-conf-file FILE  A WireGuard/OpenVPN config for THIS image only (default: no VPN).
-      --vpn-delivery bake|usb    As --wifi-delivery.
-      --discovery-methods L How nodes find the PKI, in order: mdns,addr,onion (default all three; TLS 1.3 + mesh CA).
-      --discovery-addr H    Known PKI host[:port] for the addr method.
-      --discovery-onion N   The PKI control onion for the onion method.
-      --network-stage-dir D Where usb-delivered files are written.
       --headscale-public-derp  Also list Tailscale's public DERP map in headscale.
                             Default OFF: the embedded relay only, offline-first
                             (docs/HEADSCALE-DERP.md). (env/brand.conf: HEADSCALE_PUBLIC_DERP=true)
@@ -1344,8 +1330,6 @@ while [[ $# -gt 0 ]]; do
         --root-password) warn "--root-password is ignored: root is locked on keyless boot; set root via the KEYS USB users.json hash"; ROOT_PASS="$2"; shift 2 ;;
         --headscale-version) HEADSCALE_VERSION="$2"; shift 2 ;;
         --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
-        --wifi-open|--wifi-hidden) nn_set "$1"; shift ;;
-        --wifi-ssid|--wifi-psk-file|--wifi-country|--wifi-delivery|--vpn-conf-file|--vpn-delivery|--discovery-methods|--discovery-addr|--discovery-onion|--network-stage-dir) nn_set "$1" "${2:-}"; shift 2 ;;
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version) TAILSCALE_VERSION="$2"; shift 2 ;;
         --seed-url) SEED_STAGE3_URL="$2"; shift 2 ;;
@@ -1566,8 +1550,6 @@ case "${MESH_CONTROL_TRANSPORT}" in
     lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
     *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
 esac
-nn_validate || exit 1
-PKGS_NN_EXTRA="$(nn_packages)"
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
@@ -6035,8 +6017,6 @@ if [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ]; then
 else
     rm -f "${SYSROOT}/etc/hugmesh/mesh-control-transport"
 fi
-# Per-node network options (Wi-Fi, VPN, PKI discovery): scripts/_node-network-lib.sh.
-nn_bake "${SYSROOT}" "${SHARED_SPECS}" "${ROLE}" "${MESH_CONTROL_NAME:-}"
 # Mesh secrets store (#224): the Vault connection facts keys-provision seeds ESO
 # from when the KEYS manifest has no .vault block. "" = byte no-op; client = warn.
 bake_vault_conf
@@ -6630,8 +6610,6 @@ _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" && info "Tor NODE s
 # control onion), when the tor optional service did not already add it.
 [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ] && ! _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" \
     && info "Mesh control over Tor (${MESH_CONTROL_TRANSPORT}): ${TOR_NODE_PACKAGES[*]} as the control-plane client"
-# Per-node network options: avahi for the mDNS announce/browse (scripts/_node-network-lib.sh).
-[ -n "${PKGS_NN_EXTRA:-}" ] && PKGS="${PKGS} ${PKGS_NN_EXTRA}" && info "node network: ${PKGS_NN_EXTRA}"
 # Network/host security stack: Squid+Privoxy (desktops), Snort (all), AIDE (opt-in).
 # WANT_PROXY_STACK was resolved at the SVCS step above.
 ${WANT_PROXY_STACK} && PKGS="${PKGS} net-proxy/squid net-proxy/privoxy" && info "Proxy stack: Squid + Privoxy (Firefox wired to 127.0.0.1:8118 -> :3128)"

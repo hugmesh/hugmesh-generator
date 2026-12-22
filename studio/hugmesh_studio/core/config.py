@@ -1485,20 +1485,6 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # rpi5 builders can bake Tor; every other builder parses the flag and refuses a Tor
     # transport, so the Studio never emits it there.
     "mesh_control_transport": _X86_RPI5,
-    # Per-node network options (scripts/_node-network-lib.sh): Wi-Fi, a per-image VPN, PKI discovery.
-    # Only the x86 and rpi5 builders bake them.
-    "wifi_ssid": _X86_RPI5,
-    "wifi_psk_file": _X86_RPI5,
-    "wifi_open": _X86_RPI5,
-    "wifi_hidden": _X86_RPI5,
-    "wifi_country": _X86_RPI5,
-    "wifi_delivery": _X86_RPI5,
-    "vpn_conf_file": _X86_RPI5,
-    "vpn_delivery": _X86_RPI5,
-    "discovery_methods": _X86_RPI5,
-    "discovery_addr": _X86_RPI5,
-    "discovery_onion": _X86_RPI5,
-    "network_stage_dir": _X86_RPI5,
     # hardware.
     "gpu_driver": _X86, "nvidia_cuda": _X86, "kernel_builtin": _X86,
     "enable_wifi": _ALL_PLATFORMS, "enable_bluetooth": _ALL_PLATFORMS,
@@ -3958,20 +3944,6 @@ class ImageConfig:
     # The operator's consent to create the control onion key on THIS computer (it goes
     # onto the pki stick only) — KEYS channel, never argv. Required for a Tor transport.
     mesh_control_onion_mint: bool = False
-    # Per-node network options (core/node_network.py; x86 + rpi5). Secrets are FILES, never values:
-    # the passphrase and the VPN config ride a path the builder reads and writes mode 600.
-    wifi_ssid: str = ""                # --wifi-ssid (turns Wi-Fi on)
-    wifi_psk_file: str = ""            # --wifi-psk-file (8-63 characters)
-    wifi_open: bool = False            # --wifi-open
-    wifi_hidden: bool = False          # --wifi-hidden
-    wifi_country: str = ""             # --wifi-country
-    wifi_delivery: str = ""            # "" / bake | usb -> --wifi-delivery
-    vpn_conf_file: str = ""            # --vpn-conf-file (this image only; "" = no VPN)
-    vpn_delivery: str = ""             # "" / bake | usb -> --vpn-delivery
-    discovery_methods: str = ""        # "" (all three) | comma list of mdns,addr,onion
-    discovery_addr: str = ""           # --discovery-addr HOST[:PORT]
-    discovery_onion: str = ""          # --discovery-onion NAME.onion
-    network_stage_dir: str = ""        # --network-stage-dir (where usb-delivered files go)
     # ── mesh-node identity provider (I6; x86 + rpi5 node builders) ──
     # "casdoor" (the NATIVE DEFAULT) emits NOTHING — argv/sysroot byte-identity is
     # the hard invariant. External providers emit --idp/--idp-issuer/--idp-client-id
@@ -4823,19 +4795,6 @@ class ImageConfig:
             raise IdentityValidationError(
                 f"mesh_control_transport must be lan, lan+onion or onion, not "
                 f"{self.mesh_control_transport!r}")
-        for _f in ("wifi_delivery", "vpn_delivery"):
-            if getattr(self, _f) not in ("", "bake", "usb"):
-                raise IdentityValidationError(f"{_f} must be bake or usb, not {getattr(self, _f)!r}")
-        if self.discovery_methods and any(
-                m not in ("mdns", "addr", "onion") for m in self.discovery_methods.split(",")):
-            raise IdentityValidationError("discovery_methods must be a comma list of mdns, addr, onion")
-        if self.wifi_ssid and not (self.wifi_open or self.wifi_psk_file):
-            raise IdentityValidationError("a Wi-Fi network needs a passphrase file, or 'open'")
-        if (self.wifi_psk_file or self.wifi_open or self.wifi_hidden or self.wifi_country) \
-                and not self.wifi_ssid:
-            raise IdentityValidationError("Wi-Fi options need a network name (wifi_ssid)")
-        if self.discovery_onion and not self.discovery_onion.endswith(".onion"):
-            raise IdentityValidationError("discovery_onion must end in .onion")
         if self.pki_lan_ip:
             from . import pki_lan   # local import: config stays lean
             err = pki_lan.ip_error(self.pki_lan_ip)
@@ -5165,21 +5124,6 @@ class ImageConfig:
         if (self.mode == "mesh" and self.mesh_control_transport not in ("", "lan")
                 and (self.platform or "x86") in _X86_RPI5):
             a += ["--mesh-control-transport", self.mesh_control_transport]
-        # Per-node network options: the builders that can bake them (x86, rpi5), any mode.
-        if (self.platform or "x86") in _X86_RPI5:
-            for _flag, _val in (("--wifi-ssid", self.wifi_ssid), ("--wifi-psk-file", self.wifi_psk_file),
-                                ("--wifi-country", self.wifi_country), ("--wifi-delivery", self.wifi_delivery),
-                                ("--vpn-conf-file", self.vpn_conf_file), ("--vpn-delivery", self.vpn_delivery),
-                                ("--discovery-methods", self.discovery_methods),
-                                ("--discovery-addr", self.discovery_addr),
-                                ("--discovery-onion", self.discovery_onion),
-                                ("--network-stage-dir", self.network_stage_dir)):
-                if _val:
-                    a += [_flag, _val]
-            if self.wifi_open:
-                a += ["--wifi-open"]
-            if self.wifi_hidden:
-                a += ["--wifi-hidden"]
         return a
 
     def _plumbing_args(self) -> list[str]:

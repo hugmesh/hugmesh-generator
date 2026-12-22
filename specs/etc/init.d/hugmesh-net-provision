@@ -1,5 +1,0 @@
-#!/sbin/openrc-run
-# Applies the node's own Wi-Fi and VPN (baked in /etc/hugmesh/network or on the KEYS stick).
-description="Per-node Wi-Fi and VPN from the image or the KEYS stick"
-depend() { before net NetworkManager; use logger; after keys-provision; }
-start() { ebegin "hugmesh net-provision"; /usr/sbin/hugmesh-net-provision; eend 0; }

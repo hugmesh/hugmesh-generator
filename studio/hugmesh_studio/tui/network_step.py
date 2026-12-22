@@ -98,84 +98,6 @@ def pki_lan_feed(cfg, line: str) -> str | None:
     return None
 
 
-def node_network_feed(cfg, line: str) -> str | None:
-    """Per-image Wi-Fi / VPN / PKI discovery commands (x86 + rpi5 builders), same words as the window's
-    box: ``wifi SSID file PATH|open [hidden]`` · ``wifi host`` · ``wifi -`` · ``vpn host|file PATH|-`` ·
-    ``deliver wifi|vpn bake|usb`` · ``discovery mdns,addr,onion`` · ``pki-addr HOST[:PORT]`` ·
-    ``pki-onion NAME.onion``. Returns the status line, or None when ``line`` is none of these."""
-    if (getattr(cfg, "platform", "") or "x86") not in ("x86", "rpi5"):
-        return None
-    parts = line.strip().split()
-    if not parts:
-        return None
-    verb, rest = parts[0].lower(), parts[1:]
-    from ..core import node_network
-    if verb == "wifi":
-        if rest in ([], ["-"]):
-            cfg.wifi_ssid = cfg.wifi_psk_file = cfg.wifi_country = ""
-            cfg.wifi_open = cfg.wifi_hidden = False
-            return "wifi cleared"
-        if rest[0] == "host":
-            hw = node_network.host_wifi()
-            if not hw:
-                return "wifi not changed: this computer is not connected to a Wi-Fi network"
-            d = node_network.stage_host_dir()
-            try:
-                node_network.NodeNetwork(wifi_source="host").stage(d)
-            except node_network.NetworkError as e:
-                return f"wifi not changed: {e}"
-            cfg.wifi_ssid, cfg.wifi_open = hw["ssid"], hw["security"] == "open"
-            cfg.wifi_psk_file = "" if cfg.wifi_open else str(d / "wifi.psk")
-            return f"wifi -> {hw['ssid']} (this computer's; passphrase kept in a private file)"
-        ssid, tail = rest[0], rest[1:]
-        if tail[:1] == ["open"]:
-            cfg.wifi_open, cfg.wifi_psk_file = True, ""
-        elif tail[:1] == ["file"] and len(tail) >= 2:
-            cfg.wifi_open, cfg.wifi_psk_file = False, tail[1]
-        else:
-            return "wifi takes: SSID file PATH | SSID open | host | -"
-        cfg.wifi_ssid, cfg.wifi_hidden = ssid, "hidden" in tail
-        return f"wifi -> {ssid}"
-    if verb == "vpn":
-        if rest in ([], ["-"]):
-            cfg.vpn_conf_file = ""
-            return "vpn cleared"
-        if rest[0] == "host":
-            if not node_network.host_vpn():
-                return "vpn not changed: this computer has no active VPN"
-            d = node_network.stage_host_dir()
-            try:
-                node_network.NodeNetwork(vpn_source="host").stage(d)
-            except node_network.NetworkError as e:
-                return f"vpn not changed: {e}"
-            cfg.vpn_conf_file = str(d / "vpn.conf")
-            return "vpn -> this computer's active VPN (config kept in a private file)"
-        if rest[0] == "file" and len(rest) >= 2:
-            cfg.vpn_conf_file = rest[1]
-            return f"vpn -> {rest[1]}"
-        return "vpn takes: host | file PATH | -"
-    if verb == "deliver" and len(rest) == 2 and rest[0] in ("wifi", "vpn") and rest[1] in ("bake", "usb"):
-        setattr(cfg, f"{rest[0]}_delivery", "" if rest[1] == "bake" else "usb")
-        if rest[1] == "usb" and not cfg.network_stage_dir:
-            cfg.network_stage_dir = str(node_network.stage_host_dir())
-        return f"{rest[0]} delivered {'in the image' if rest[1] == 'bake' else 'on the KEYS stick'}"
-    if verb == "discovery" and len(rest) == 1:
-        m = rest[0]
-        if any(x not in node_network.DISCOVERY for x in m.split(",")):
-            return "discovery takes a list from mdns,addr,onion"
-        cfg.discovery_methods = "" if set(m.split(",")) == set(node_network.DISCOVERY) and m == "mdns,addr,onion" else m
-        return f"discovery -> {m}"
-    if verb == "pki-addr" and len(rest) == 1:
-        cfg.discovery_addr = "" if rest[0] == "-" else rest[0]
-        return f"pki address -> {cfg.discovery_addr or 'none'}"
-    if verb == "pki-onion" and len(rest) == 1:
-        if rest[0] != "-" and not rest[0].endswith(".onion"):
-            return "pki-onion takes NAME.onion or -"
-        cfg.discovery_onion = "" if rest[0] == "-" else rest[0]
-        return f"pki onion -> {cfg.discovery_onion or 'none'}"
-    return None
-
-
 def brand_mirrored(cfg) -> bool:
     """True when the brand's ID, title, organisation and public apex domain are the
     superbrand's and are changed only in the superbrand step (#654, D8): a mesh image
@@ -287,10 +209,6 @@ class NetworkScreen:
         pki_status = pki_lan_feed(cfg, line)
         if pki_status is not None:
             j.status = pki_status
-            return
-        nn_status = node_network_feed(cfg, line)
-        if nn_status is not None:
-            j.status = nn_status
             return
         if word == "s" and brand_mirrored(cfg):
             # the window's "Go back to the superbrand step" button: Branding, with the
