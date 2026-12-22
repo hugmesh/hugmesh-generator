@@ -14,3 +14,25 @@ resources:
   - configmap.yaml
   - deployment.yaml
   - service.yaml
+# ── THE ZONE FOLLOWS THE MESH'S DOMAIN (issue #530, audit item 7) ────────────────
+# ArgoCD serves this directory from GIT, never from the device's baked tree, so
+# rebrand_sysroot()'s domain sed over the baked manifests/ copy could not reach the
+# Corefile. The zone moves HERE, at render time. The lan-dns-zone ConfigMap is
+# local-config: kustomize never emits it, it is only the value surface. Its
+# platform.hugmesh.net/lan-dns-zone annotation is set by a one-line JSON-6902 op in
+# apps/09-lan-dns.yaml, which IS baked, so rebrand_sysroot() re-points that op on a
+# custom-domain build, and `replacements` copies it onto LAN_DNS_ZONE, which the
+# Corefile reads as {$LAN_DNS_ZONE}. Pinned by tests/scripts/test-lan-dns-zone.sh.
+configMapGenerator:
+  - name: lan-dns-zone
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/lan-dns-zone: "hugmesh.net"
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: lan-dns-zone, fieldPath: "metadata.annotations.[platform.hugmesh.net/lan-dns-zone]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: lan-dns }
+        fieldPaths:
+          - spec.template.spec.containers.[name=coredns].env.[name=LAN_DNS_ZONE].value
