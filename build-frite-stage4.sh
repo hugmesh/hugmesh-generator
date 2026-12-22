@@ -116,6 +116,8 @@ source "${SCRIPT_DIR}/scripts/_builder-resume-lib.sh"
 # and helper the x86 client images bake. See scripts/_desktop-sso-lib.sh.
 # shellcheck source=scripts/_desktop-sso-lib.sh
 source "${SCRIPT_DIR}/scripts/_desktop-sso-lib.sh"
+# shellcheck source=scripts/_node-network-lib.sh
+source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 # Seed-derived PYTHON_TARGETS/PYTHON_SINGLE_TARGET (pt_apply_seed_targets).
 # A frozen python3_NN literal is a BUG — see docs/PYTHON-TARGETS-SEED-DRIFT.md.
 # shellcheck source=scripts/_python-targets-lib.sh
@@ -421,6 +423,14 @@ OPTIONS
                         it) without any mesh association; the image stays
                         standalone (ungoverned).
     --enable-wifi / --enable-bluetooth   (off by default; the boards have no radio)
+    --wifi-ssid NAME / --wifi-psk-file FILE | --wifi-open / --wifi-hidden / --wifi-country CC
+                          Join this Wi-Fi (turns Wi-Fi on; needs a USB radio). The passphrase is
+                          read from a file (8-63 characters), never the command line.
+    --wifi-delivery bake|usb, --vpn-delivery bake|usb, --network-stage-dir DIR
+                          bake: into the image; usb: into DIR for the KEYS stick (network/).
+    --vpn-conf-file FILE  A WireGuard/OpenVPN config for THIS image only.
+    --discovery-methods mdns,addr,onion / --discovery-addr H[:PORT] / --discovery-onion N.onion
+                          How the PKI is found (mesh images), over TLS 1.3 + the mesh CA.
     --with-sso | --no-sso | --skip-sso   Force the Casdoor/OIDC greeter sign-in ON/OFF.
                           Default ON (mesh client); --standalone turns it off unless
                           --with-sso. ON bakes /etc/hugmesh/desktop-governance (a
@@ -603,6 +613,8 @@ while [[ $# -gt 0 ]]; do
         --headscale-public-derp) HEADSCALE_PUBLIC_DERP=true; shift ;;
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";     shift 2 ;;
+        --wifi-open|--wifi-hidden) nn_set "$1"; shift ;;
+        --wifi-ssid|--wifi-psk-file|--wifi-country|--wifi-delivery|--vpn-conf-file|--vpn-delivery|--discovery-methods|--discovery-addr|--discovery-onion|--network-stage-dir) nn_set "$1" "${2:-}"; shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;           shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;      shift   ;;
         --permit-root-login)  PERMIT_ROOT_LOGIN="$2";     shift 2 ;;
@@ -633,6 +645,8 @@ while [[ $# -gt 0 ]]; do
         *)  err "Unexpected argument: $1"; echo "    Run with --help for usage." >&2; exit 1 ;;
     esac
 done
+nn_validate || exit 1
+PKGS_NN_EXTRA="$(nn_packages)"
 # --headscale-public-derp / HEADSCALE_PUBLIC_DERP: one spelling, checked before any work.
 case "${HEADSCALE_PUBLIC_DERP}" in
     true|1|yes|on)   HEADSCALE_PUBLIC_DERP=true ;;
@@ -1289,6 +1303,10 @@ resolve_stage4_packages() {
         # forces on below.
         _rsp_info "--encrypt-root selected — appending sys-fs/cryptsetup"
         STAGE4_PACKAGES+=("sys-fs/cryptsetup")
+    fi
+    if [ -n "${PKGS_NN_EXTRA:-}" ]; then
+        STAGE4_PACKAGES+=(${PKGS_NN_EXTRA})
+        _rsp_info "node network: added ${PKGS_NN_EXTRA}"
     fi
     if [ -n "${EXTRA_PACKAGES}" ]; then
         read -ra _extras <<< "${EXTRA_PACKAGES}"
@@ -2039,6 +2057,8 @@ LIGHTDM
         "$(${STANDALONE} && echo standalone || echo mesh)" "${SSO_ISSUER}" \
         || { err "greeter SSO bake failed (see above)"; exit 1; }
 fi
+# Per-node network options (Wi-Fi, VPN, PKI discovery): scripts/_node-network-lib.sh.
+nn_bake "${SYSROOT}" "${SHARED_SPECS}" desktop "${MESH_CONTROL_NAME:-}"
 for svc in "${DEFAULT_SVCS[@]}"; do
     ln -sf "/etc/init.d/${svc}" "${SYSROOT}/etc/runlevels/default/${svc}" 2>/dev/null || true
 done
