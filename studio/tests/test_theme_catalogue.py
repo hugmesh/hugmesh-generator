@@ -41,6 +41,18 @@ def test_webgl_backgrounds_are_present():
     assert vanta == set(theme.VANTA_EFFECTS)
 
 
+def test_canvas_backgrounds_are_present_and_valid_tokens():
+    canvas = {p.effect for p in theme_presets.PRESETS if p.effect in theme.CANVAS_EFFECTS}
+    assert canvas == set(theme.CANVAS_EFFECTS)
+    # each is a legal --sd-bg-effect value and survives chrome_tokens unchanged
+    for effect in theme.CANVAS_EFFECTS:
+        assert theme.chrome_tokens(bg_effect=effect)["--sd-bg-effect"] == effect
+    # and an unknown canvas id is refused rather than shipped
+    import pytest
+    with pytest.raises(ValueError):
+        theme.chrome_tokens(bg_effect="canvas-confetti-cannon")
+
+
 def test_some_presets_change_the_font_and_all_fonts_are_catalogued():
     with_font = [p for p in theme_presets.PRESETS if p.font]
     assert len({p.font for p in with_font}) >= 10
@@ -73,3 +85,15 @@ def test_hand_written_presets_keep_their_order_and_ids():
 def test_ids_are_unique():
     ids = [p.preset_id for p in theme_presets.PRESETS]
     assert len(ids) == len(set(ids))
+
+
+def test_every_pride_flag_has_animated_and_flat_backdrops_and_keeps_its_stripes():
+    flags = [p for p in theme_presets.HAND_PRESETS if p.group == "Pride flags"]
+    assert len(flags) >= 16
+    for flag in flags:
+        for suffix, effect in (("sparkles", "canvas-sparkles"), ("hearts", "canvas-hearts"),
+                               ("stars", "canvas-stars"), ("flat", "none")):
+            twin = theme_presets.by_id(f"{flag.preset_id}-{suffix}")
+            assert twin.effect == effect
+            assert twin.stripes == flag.stripes
+            assert (twin.primary, twin.secondary) == (flag.primary, flag.secondary)
