@@ -36,8 +36,8 @@ from __future__ import annotations
 import html
 
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
-from .. import choice_nav
-from ..qt import Qt, QtWidgets
+from .. import choice_nav, mochi, theme_kit
+from ..qt import Qt, QtGui, QtWidgets
 from ..styles import WARN
 from ...core.platform_info import DOCKER_DOWN, DOCKER_TIMEOUT
 from ._scroll import scrollable
@@ -101,12 +101,28 @@ class WelcomePage(QtWidgets.QWizardPage):
         # the anchor hands off to the desktop browser on an EXPLICIT click — the
         # Studio itself fetches nothing (choice_cards.set_link's contract, restated)
         self.explainer.setOpenExternalLinks(True)
-        lay.addWidget(self.explainer)
+        # The hero: Mochi beside the one paragraph that says what HugMesh is. A raised,
+        # palette-derived card (gui/theme_kit.py), so it follows a light or dark theme.
+        hero = theme_kit.Card()
+        hero_row = QtWidgets.QHBoxLayout(hero)
+        hero_row.setContentsMargins(theme_kit.SPACE["l"], theme_kit.SPACE["m"],
+                                    theme_kit.SPACE["l"], theme_kit.SPACE["m"])
+        hero_row.setSpacing(theme_kit.SPACE["l"])
+        self.mochi = mochi.MochiLabel(112)
+        hero_row.addWidget(self.mochi, 0, Qt.AlignmentFlag.AlignTop)
+        hero_row.addWidget(self.explainer, 1)
+        lay.addWidget(hero)
 
+        # The build-backend detail is background, not the first thing to read: it sits in
+        # a closed section — unless this machine CANNOT build, when it is the point of the
+        # page and opens itself.
         info = QtWidgets.QLabel(self._intro_html())
         info.setWordWrap(True)
         info.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(info)
+        self.backend_note = theme_kit.Disclosure(
+            "About this computer", open_=wiz.host.default_backend == "none")
+        self.backend_note.body_layout.addWidget(info)
+        self.info = info
 
         # TWO large icon buttons (issue #50 item 1, minus the duplicate local-mesh
         # card) — one clickable CARD each, the exact ModePage idiom: title + muted
@@ -137,6 +153,7 @@ class WelcomePage(QtWidgets.QWizardPage):
         # on — wired to buttonClicked, never buttonToggled, so a setChecked from a
         # test or Back-navigation restore can never navigate on its own.
         choice_nav.advance_on_choice(self, self.group)
+        lay.addWidget(self.backend_note)
         lay.addStretch(1)
 
     # ── the explainer ────────────────────────────────────────────────────────────
@@ -151,7 +168,8 @@ class WelcomePage(QtWidgets.QWizardPage):
             "single-sign-on for your people, plus branded desktop clients that join "
             "it. This studio assembles every piece — from a local trial mesh in "
             "Docker to production node images you flash onto real hardware.<br>"
-            f'New here? Read the <a href="{README_GETTING_STARTED}">getting-started '
+            f'New here? Read the <a href="{README_GETTING_STARTED}" '
+            f'style="color: {theme_kit.link_color(self.palette()).name()};">getting-started '
             "guide</a> (the GitHub README).")
 
     def _intro_html(self) -> str:
