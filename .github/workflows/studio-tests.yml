@@ -457,6 +457,7 @@ jobs:
           tests/test_windows_sweep_c10.py
           tests/test_windows_load_and_cleanup.py
           tests/test_windows_polish.py
+          tests/test_deploy_page_blocked.py
           tests/test_docker_desktop_start.py
           tests/test_welcome_docker_buttons.py
           tests/test_windows_setup.py
