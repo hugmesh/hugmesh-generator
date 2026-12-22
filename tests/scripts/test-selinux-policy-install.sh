@@ -936,7 +936,7 @@ gate_case c8g HUGMESH_SELINUX_IMAGE_TYPE=rpi5backend
 # table decides every one of them (so no builder can fail on a missing line).
 for b in "${GEN}"/build-*-stage4.sh; do
     plat="$(basename "${b}" -stage4.sh)"; plat="${plat#build-}"; [ "${plat}" = x86-host ] && plat=x86
-    if grep -B1 -E '^slx_stage_node_policy "\$\{SYSROOT\}"' "${b}" | grep -qx "HUGMESH_SELINUX_IMAGE_TYPE=\"${plat}:\${ROLE}\" \\\\"; then
+    if grep -B1 -E '^slx_stage_node_policy "\$\{SYSROOT\}"' "${b}" | grep -x "HUGMESH_SELINUX_IMAGE_TYPE=\"${plat}:\${ROLE}\" \\\\" >/dev/null; then
         ok "$(basename "${b}"): calls slx_stage_node_policy with HUGMESH_SELINUX_IMAGE_TYPE=${plat}:\${ROLE}"
     else
         bad "$(basename "${b}"): slx_stage_node_policy is not called with HUGMESH_SELINUX_IMAGE_TYPE=${plat}:\${ROLE}"
@@ -945,7 +945,7 @@ for b in "${GEN}"/build-*-stage4.sh; do
         && ok "enforce-gate.image-types decides ${plat}" \
         || bad "enforce-gate.image-types has no '${plat} * on|off' line — that builder would fail"
 done
-awk '!/^#/ && NF && $3=="off"' "${SRC}/enforce-gate.image-types" | grep -q . \
+awk '!/^#/ && NF && $3=="off"' "${SRC}/enforce-gate.image-types" | grep . >/dev/null \
     && bad "an image type is shipped with the gate off (decision 2026-12-22: armed on every type)" \
     || ok "every image type in the shipped table is armed (decision 2026-12-22)"
 
