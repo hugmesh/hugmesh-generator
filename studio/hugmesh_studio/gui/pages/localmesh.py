@@ -167,7 +167,7 @@ from ...core import docker_golive
 from ...core import mesh_token
 from .domain_services import DomainServicesWidget
 from .domains import DomainsTableWidget, InternalDomainEntry
-from ._mesh_monitor_widget import (MeshDomainWorker, MeshMonitorProbe,
+from ._mesh_monitor_widget import (MeshDomainWorker, start_unit_action, MeshMonitorProbe,
                                    MeshMonitorWidget, MeshScaleWorker,
                                    open_in_tor_browser)
 from ._add_user_dialog import AddUserDialog
@@ -2568,6 +2568,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # Per-domain Start / Stop / Restart / Logs and every onion's own Open
         # (2026-10-21). Off-thread and one at a time, like the scale above.
         self.monitor.domain_action_requested.connect(self._domain_action)
+        self.monitor.unit_action_requested.connect(self._unit_action)
         self.monitor.onion_open_requested.connect(self._open_onion)
         #: Which row's scale is in flight ("" when none) — what _on_scale_done forgets.
         self._scaling_key = ""
@@ -5712,10 +5713,35 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         worker.done.connect(self._on_domain_done)
         worker.start()
 
+    def _unit_action(self, key: str, verb: str) -> None:
+        """A press on the selected row's own buttons: ONE action off the GUI thread,
+        taking turns with the domain strip and a scale (same containers)."""
+        if probe_running(self, "_domain_worker") or probe_running(self, "_scale_worker"):
+            self.monitor.set_scale_status("Not run: another action is still running.")
+            return
+        if self._running:
+            busy = self._running_label or "a previous step"
+            self.monitor.set_scale_status(
+                f"Not run: {busy} is still running. One action at a time on this mesh.")
+            return
+        snap = self._monitor
+        if snap is None:
+            self.monitor.set_scale_status("Nothing has been read yet — press Refresh.")
+            return
+        try:
+            node = self.boot._stack_node()
+        except Exception as e:                  # a bad config, not a crash
+            self.monitor.set_scale_status(f"Cannot run: {type(e).__name__}: {e}")
+            return
+        start_unit_action(self, self.monitor, snap.units, key, verb, node,
+                          self.generator_dir, self._on_domain_done)
+
     def _on_domain_done(self, res) -> None:
         self.monitor.set_domain_busy(False, res.text)
-        if getattr(res, "verb", "") == "logs":
-            self.monitor.show_logs(f"Logs — {getattr(res, 'domain', '')}", res.logs)
+        if getattr(res, "verb", "") in ("logs", "describe", "events"):
+            word = mesh_controls.VERB_WORDS.get(res.verb, res.verb)
+            self.monitor.show_logs(f"{word} — {getattr(res, 'domain', '')}",
+                                   res.logs or res.text)
         else:
             self._refresh_monitor("post-domain-action")
 

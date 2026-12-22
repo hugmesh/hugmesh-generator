@@ -912,3 +912,77 @@ def test_domain_combo_lists_the_own_domain_and_configured_domains_without_rows()
     items = [w.domain_combo.itemData(i) for i in range(w.domain_combo.count())]
     assert items == ["super.example.org", "other.example.net"]
     assert "own domain" in w.domain_combo.itemText(0)
+
+
+# ── a domain is one the config lists ────────────────────────────────────────────
+def test_a_stock_default_host_is_not_a_domain_of_a_mesh_built_for_its_own():
+    """A mesh built for its own domain rendered the stock brand host in its Ingresses;
+    the monitor then listed that host as a domain, with Start/Stop/Restart acting on it."""
+    units = mm._ingress_door_units(
+        [_ing("stock", ["hugmesh.net", "*.hugmesh.net"]),
+         _ing("own", ["example.org"])], {"nginx"})
+    hints = mm.DomainHints(names={"example-org": "example.org"},
+                           own_domain="example.org")
+    out = {u.name: u for u in mm._demote_unconfigured_domains(units, hints)}
+    assert out["ingress/own"].domain == "example.org"
+    stock = out["ingress/stock"]
+    assert stock.domain == "" and stock.platform_host == "hugmesh.net"
+    assert stock.domain_text == mm.PLATFORM_HOST
+
+
+def test_the_default_brand_domain_stays_when_the_config_lists_it():
+    units = mm._ingress_door_units([_ing("stock", ["hugmesh.net"])], {"nginx"})
+    hints = mm.DomainHints(names={"hugmesh-net": "hugmesh.net"})
+    out = mm._demote_unconfigured_domains(units, hints)
+    assert out[0].domain == "hugmesh.net" and not out[0].platform_host
+
+
+def test_without_any_config_every_ingress_host_still_names_a_domain():
+    units = mm._ingress_door_units([_ing("a", ["hugmesh.net"])], {"nginx"})
+    assert mm._demote_unconfigured_domains(units, None) == units
+    assert mm._demote_unconfigured_domains(units, mm.DomainHints()) == units
+
+
+# ── a row's own actions ─────────────────────────────────────────────────────────
+def _pod_unit(state="ok", phase="Running 1/1"):
+    from hugmesh_studio.core.mesh_monitor import MeshUnit, UnitControl
+    return MeshUnit(lane="kind", namespace="hugmesh-backend", name="casdoor-0", owner="",
+                    phase=phase, ready=state == "ok", reason="", state=state,
+                    control=UnitControl(kind="pod", name="casdoor-0",
+                                        namespace="hugmesh-backend"))
+
+
+def test_a_row_can_describe_and_read_events_and_the_command_is_copyable(monkeypatch):
+    from hugmesh_studio.core import mesh_controls as mc
+    monkeypatch.setattr(mc.shutil, "which", lambda n: "/usr/bin/kubectl")
+    monkeypatch.setattr(mc, "_kind_cluster_name", lambda: "hugmesh-local")
+    u = _pod_unit()
+    d, why = mc.control_argv(u, "describe")
+    assert not why and d[-4:] == ["describe", "pod", "-n", "hugmesh-backend"][-4:] or d[-1] == "casdoor-0"
+    e, why = mc.control_argv(u, "events")
+    assert not why and "involvedObject.name=casdoor-0" in e
+    assert mc.command_text(u, "restart").startswith("/usr/bin/kubectl --context kind-hugmesh-local delete pod")
+
+
+def test_a_compose_container_has_no_events_and_says_so():
+    from hugmesh_studio.core import mesh_controls as mc
+    from hugmesh_studio.core.mesh_monitor import MeshUnit, UnitControl
+    u = MeshUnit(lane="compose", namespace="", name="hugmesh-local-db-1", owner="db",
+                 phase="Running", ready=True, reason="", state="ok",
+                 control=UnitControl(kind="container", name="hugmesh-local-db-1"))
+    assert mc.control_argv(u, "describe")[0] == ["docker", "inspect", "hugmesh-local-db-1"]
+    argv, why = mc.control_argv(u, "events")
+    assert not argv and "no event stream" in why
+
+
+def test_run_unit_action_reports_a_refusal_and_never_raises(monkeypatch):
+    from hugmesh_studio.core import mesh_controls as mc
+    from hugmesh_studio.core.mesh_monitor import MeshUnit
+    bare = MeshUnit(lane="kind", namespace="x", name="y", owner="", phase="", ready=False,
+                    reason="", state="stopped")
+    res = mc.run_unit_action("", None, bare, "restart")
+    assert not res.ok and "not run" in res.text
+    monkeypatch.setattr(mc, "_run", lambda node, argv, t: (0, "line\n"))
+    monkeypatch.setattr(mc.shutil, "which", lambda n: "/usr/bin/kubectl")
+    ok = mc.run_unit_action("", None, _pod_unit(), "logs")
+    assert ok.ok and ok.logs == "line"

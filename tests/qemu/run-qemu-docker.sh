@@ -233,9 +233,31 @@ GUEST_WEB_PORT=6080
 # --open-display: which viewer. auto = remote-viewer, else spicy, else the
 # browser (when a web port exists), else print.
 DEV_VIEWER="auto"
+# open_windows — one viewer per desktop row, detached so this script can exit and the window outlives it.
+# A keep-alive record appears once the row's qemu launches (decompress first), so wait for it.
+open_windows() {
+    local r _rank platform role env img lbl rec port opened=0 waited
+    set_device_paths 2>/dev/null || true
+    for r in "${ROWS[@]}"; do
+        IFS='|' read -r _rank platform role env img <<< "${r}"
+        lbl="${platform}/${role}"; port=""; waited=0
+        while [ "${waited}" -lt 300 ]; do
+            rec="$(device_record_path "${lbl}" 2>/dev/null)" && port="$(record_field "${rec}" display_port)"
+            [[ "${port}" =~ ^[0-9]+$ ]] && [ "${port}" -gt 0 ] && break
+            sleep 3; waited=$((waited+3))
+        done
+        [[ "${port}" =~ ^[0-9]+$ ]] && [ "${port}" -gt 0 ] || { info "--window: ${lbl} has no display door yet (not a desktop row, or it did not start)"; continue; }
+        info "--window: opening ${lbl}"
+        ( setsid nohup "$0" --open-display "${lbl}" --viewer "${DEV_VIEWER}" --work "${WORK}" >/dev/null 2>&1 & )
+        opened=$((opened+1))
+    done
+    [ "${opened}" -gt 0 ] || info "--window: nothing was opened"
+}
 # --window: --keep-alive, a SPICE display door for every row that has one, and a viewer window
 # opened on THIS workstation on each, so the desktop is visible and the mouse, keyboard and login work.
 WINDOW=false
+# --board: the board for the multi-board ARM platforms (la-frite|le-potato|...); frite defaults to la-frite.
+BOARD=""
 # What the images of THIS run are known to do on a viewer resize, forwarded to
 # every row's record as display_resize: "scale" (the picture scales to the
 # window) until an image's guest-side resize is proven, then DISPLAY_RESIZE=guest
@@ -328,6 +350,7 @@ Usage: $0 [OPTIONS]
                     --keep-alive device, published on 127.0.0.1:<ssh port>+${DISPLAY_PORT_OFFSET}
                     and locked with a per-run random password FILE (0600, named
                     in the record, never printed). auto = desktop rows only.
+  --board BOARD     board id for the multi-board ARM platforms (la-frite, le-potato, ...); frite defaults to la-frite.
   --window          bring the devices up and OPEN a window on each desktop (--keep-alive + the
                     SPICE door + --open-display): you see the greeter and log in yourself with the
                     keyboard and mouse. Pick the viewer with --viewer. Implies --keep-alive and
@@ -433,6 +456,8 @@ while [[ $# -gt 0 ]]; do
         --artifacts)    ARTIFACTS="$2"; shift 2 ;;
         --work)         WORK="$2"; shift 2 ;;
         --platform)     PLATFORM_FILTER="$2"; shift 2 ;;
+        --board)        [ $# -ge 2 ] || { echo "--board needs a board id" >&2; usage 1; }
+                        BOARD="$2"; shift 2 ;;
         --role)         ROLE_FILTER="$2"; shift 2 ;;
         --only)         ONLY="$2"; shift 2 ;;
         --only-exact)   [ $# -ge 2 ] || { echo "--only-exact needs a platform/role label" >&2; usage 1; }
@@ -1975,9 +2000,11 @@ cmd_open_display() {
         *)     how="the picture scales to the window (this image has no guest-side resize yet)" ;;
     esac
     if [ "${viewer}" = "auto" ]; then
+        # spicy cannot prompt for the password (it fails the handshake and exits), and a password on
+        # its argv would sit in ps, so a browser on the noVNC door outranks it.
         if command -v remote-viewer >/dev/null 2>&1; then viewer="remote-viewer"
-        elif command -v spicy >/dev/null 2>&1; then viewer="spicy"
         elif [ "${web}" -gt 0 ]; then viewer="browser"
+        elif command -v spicy >/dev/null 2>&1; then viewer="spicy"
         else viewer="print"
         fi
     fi
@@ -2480,6 +2507,7 @@ run_row() {
         -v "${WORK}":/work \
         "${IMAGE_TAG}" \
         --platform "${platform}" --role "${role}" --mode "${MODE}" \
+        ${BOARD:+--board "${BOARD}"} $([ -z "${BOARD}" ] && [ "${platform}" = frite ] && printf -- "--board la-frite") \
         --img "/artifacts/$(basename "${img}")" \
         --mem "${MEM}" --smp "${SMP}" --timeout "${TIMEOUT}" \
         ${ASSERT_TIMEOUT:+--assert-timeout "${ASSERT_TIMEOUT}"} \
@@ -2896,6 +2924,7 @@ start_device_row() {
             -v "${WORK}":/work \
             "${IMAGE_TAG}" \
             --platform "${platform}" --role "${role}" --mode "${MODE}" \
+        ${BOARD:+--board "${BOARD}"} $([ -z "${BOARD}" ] && [ "${platform}" = frite ] && printf -- "--board la-frite") \
             --img "/artifacts/$(basename "${img}")" \
             --mem "${MEM}" --smp "${SMP}" --timeout "${TIMEOUT}" \
             ${ASSERT_TIMEOUT:+--assert-timeout "${ASSERT_TIMEOUT}"} \
@@ -3187,6 +3216,7 @@ if ${KEEP_ALIVE}; then
         echo "  $0 --work '${WORK}' --open-display <label>     (desktop rows: a window on the guest's display)"
     fi
     echo "  $0 --work '${WORK}' --stop-all-devices"
+    if ${WINDOW}; then open_windows; fi
     [ "${DEV_FAILED}" -eq 0 ]
     exit $?
 fi
@@ -3275,20 +3305,5 @@ for r in "${ROWS[@]}"; do
 done
 echo "----------------------------------------------------------------------"
 echo "${passed}/${total} row(s) passed; results: ${RESULT_DIR}"
-if ${WINDOW}; then
-    # One viewer per device, detached so this script can exit and the window outlives it.
-    set_device_paths 2>/dev/null || true
-    _opened=0
-    for r in "${ROWS[@]}"; do
-        IFS='|' read -r _rank platform role env img <<< "${r}"
-        lbl="${platform}/${role}"
-        rec="$(device_record_path "${lbl}" 2>/dev/null)" || continue
-        port="$(record_field "${rec}" display_port)"
-        [[ "${port}" =~ ^[0-9]+$ ]] && [ "${port}" -gt 0 ] || { info "--window: ${lbl} has no display door (not a desktop row)"; continue; }
-        info "--window: opening ${lbl}"
-        ( setsid nohup "$0" --open-display "${lbl}" --viewer "${DEV_VIEWER}" --work "${WORK}" >/dev/null 2>&1 & )
-        _opened=$((_opened+1))
-    done
-    [ "${_opened}" -gt 0 ] || info "--window: no row had a display door, so nothing was opened"
-fi
+if ${WINDOW}; then open_windows; fi
 [ "${FAILED}" -eq 0 ] && [ "${passed}" -eq "${total}" ]
