@@ -308,6 +308,39 @@ def _glyph(state: str) -> str:
     return _STATUS_GLYPH.get(state, _STATUS_GLYPH["queued"])[0]
 
 
+class _HeightGrip(QtWidgets.QFrame):
+    """A thin bar that drags its target's minimum height: the monitor sits in a scrolling
+    page, so the only way to make it taller is to say how tall it should be."""
+    MIN_H = 220
+
+    def __init__(self, target: QtWidgets.QWidget, parent=None):
+        super().__init__(parent)
+        self._target = target
+        self._press_y: int | None = None
+        self._press_h = 0
+        self.setFixedHeight(4)
+        self.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
+        self.setToolTip("Drag to make the table and logs taller or shorter; "
+                        "double-click to reset.")
+        self.setFrameShape(QtWidgets.QFrame.Shape.HLine)
+
+    def mousePressEvent(self, event):              # noqa: N802 — Qt override
+        self._press_y = int(event.globalPosition().y())
+        self._press_h = self._target.height()
+
+    def mouseMoveEvent(self, event):               # noqa: N802
+        if self._press_y is None:
+            return
+        dy = int(event.globalPosition().y()) - self._press_y
+        self._target.setMinimumHeight(max(self.MIN_H, self._press_h + dy))
+
+    def mouseReleaseEvent(self, event):            # noqa: N802
+        self._press_y = None
+
+    def mouseDoubleClickEvent(self, event):        # noqa: N802
+        self._target.setMinimumHeight(self.MIN_H)
+
+
 class MeshMonitorWidget(QtWidgets.QWidget):
     """The table + note + footer. See the module docstring for the rules it keeps."""
 
@@ -330,6 +363,8 @@ class MeshMonitorWidget(QtWidgets.QWidget):
     #: MOUNTING page runs it off the GUI thread; a mount that connected nothing gets
     #: an inline refusal, never a button that silently does nothing.
     domain_action_requested = Signal(str, str)
+    #: (row key, verb): ONE row's own Start/Stop/Restart/Logs/Describe/Events.
+    unit_action_requested = Signal(str, str)
     #: an onion login address — the mounting page hands it to Tor Browser
     onion_open_requested = Signal(str)
 
@@ -344,7 +379,7 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         # setMinimumHeight is MANDATORY: the page body is a QScrollArea and a child
         # table with no minimum collapses to nothing inside it.
         headers = _MON_HEADERS_SCALING if self.scaling else _MON_HEADERS
-        self.table = make_table(headers, min_height=220)
+        self.table = make_table(headers, min_height=120)
         self.table.setSelectionBehavior(
             QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(
@@ -364,7 +399,45 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             head_item = self.table.horizontalHeaderItem(_MON_COL_SCALE)
             if head_item is not None:
                 head_item.setToolTip(_SCALE_HEADER_TIP)
-        lay.addWidget(self.table, 1)
+        # The table and the logs share one splitter, and the bar under it drags the whole
+        # block taller or shorter: the page body scrolls, so a fixed height was the only
+        # height there was.
+        self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.setMinimumHeight(220)
+        self.split.addWidget(self.table)
+        lay.addWidget(self.split, 1)
+        self.height_grip = _HeightGrip(self.split)
+        lay.addWidget(self.height_grip)
+        lay.setSpacing(3)
+        # The selected ROW's own actions. The domain strip below acts on a whole domain;
+        # this one acts on exactly the row that is highlighted, and says which.
+        self.row_box = QtWidgets.QWidget()
+        rlay = QtWidgets.QVBoxLayout(self.row_box)
+        rlay.setContentsMargins(0, 0, 0, 0)
+        rlay.setSpacing(0)
+        rrow_w, rrow = flow_box("")
+        self.row_label = QtWidgets.QLabel("Selected row: none")
+        self.row_label.setToolTip("The buttons beside act on this row only.")
+        rrow.addWidget(self.row_label)
+        self.row_btns: dict[str, QtWidgets.QPushButton] = {}
+        for verb in mesh_monitor.UNIT_VERBS:
+            b = QtWidgets.QPushButton(mesh_controls.VERB_WORDS[verb])
+            b.clicked.connect(lambda _c=False, v=verb: self._row_clicked(v))
+            rrow.addWidget(b)
+            self.row_btns[verb] = b
+        self.row_copy_btn = QtWidgets.QPushButton("Copy command")
+        self.row_copy_btn.setToolTip("Copy the exact kubectl or docker command the "
+                                     "Restart button runs for this row.")
+        self.row_copy_btn.clicked.connect(self._row_copy_clicked)
+        rrow.addWidget(self.row_copy_btn)
+        rlay.addWidget(rrow_w)
+        # The one-line "why not" lives in the label's tooltip and each button's own
+        # tooltip: a second line here costs the docked panel a table row.
+        self.row_note = _grey_note("")
+        self.row_note.setVisible(False)
+        lay.addWidget(self.row_box)
+        self._paint_row_buttons()
         # ── per-domain controls (2026-10-21) ──────────────────────────────────────
         self.domain_box = QtWidgets.QWidget()
         dlay = QtWidgets.QVBoxLayout(self.domain_box)
@@ -443,7 +516,9 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         self.logs_view.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
         llay.addWidget(self.logs_view)
         self.logs_box.setVisible(False)
-        lay.addWidget(self.logs_box)
+        self.split.addWidget(self.logs_box)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 1)
         self._domain_busy = False
         # INLINE status (the no-modals rule): scale progress, scale refusals AND door
         # refusals. Present on BOTH mounts — hidden and empty, so it costs a non-scaling
@@ -902,7 +977,66 @@ class MeshMonitorWidget(QtWidgets.QWidget):
                 f"{dom}: " + ", ".join(f"{u.name} ({u.phase})" for u in rows)
                 + ". Rows labelled 'All domains' are shared and never touched here.")
 
+    def selected_unit(self):
+        """The MeshUnit of the highlighted row, or None."""
+        sel = self.table.selectionModel().selectedRows() if self.table.selectionModel() \
+            else []
+        if not sel or self._snapshot is None:
+            return None
+        key = self.row_key(sel[0].row())
+        for u in self._snapshot.units:
+            if u.key == key:
+                return u
+        return None
+
+    def _paint_row_buttons(self) -> None:
+        u = self.selected_unit()
+        busy = getattr(self, "_domain_busy", False)
+        if u is None:
+            self.row_label.setText("Selected row: none")
+            for b in self.row_btns.values():
+                b.setEnabled(False)
+                b.setToolTip("")
+            self.row_copy_btn.setEnabled(False)
+            return
+        self.row_label.setText(f"Selected row: {u.name}")
+        reasons = []
+        for verb, b in self.row_btns.items():
+            argv, why = mesh_controls.control_argv(u, verb)
+            skip = "" if verb in ("logs", "describe", "events") else \
+                mesh_controls._wanted(u, verb)
+            b.setEnabled(not busy and not why and not skip)
+            b.setToolTip(why or skip or mesh_controls.command_text(u, verb))
+            if (why or skip) and verb in ("restart", "logs"):
+                reasons.append(f"{mesh_controls.VERB_WORDS[verb]}: {why or skip}")
+        self.row_copy_btn.setEnabled(bool(u.control.kind and u.control.name))
+        self.row_label.setToolTip("  ·  ".join(reasons) if reasons else
+                                  f"{u.lane} · {u.phase}" +
+                                  (f" · {u.reason}" if u.reason else ""))
+
+    NO_UNIT_SINK = ("This table is not wired to run a row's controls: the page that "
+                    "mounted it connected nothing to unit_action_requested. Nothing "
+                    "was run.")
+
+    def _row_clicked(self, verb: str) -> None:
+        u = self.selected_unit()
+        if u is None or getattr(self, "_domain_busy", False):
+            return
+        if not has_receiver(self, self.unit_action_requested):
+            self.set_scale_status(self.NO_UNIT_SINK)
+            return
+        self.unit_action_requested.emit(u.key, verb)
+
+    def _row_copy_clicked(self) -> None:
+        u = self.selected_unit()
+        if u is None:
+            return
+        verb = "restart" if self.row_btns["restart"].isEnabled() else "logs"
+        QtWidgets.QApplication.clipboard().setText(mesh_controls.command_text(u, verb))
+        self.set_scale_status(f"Copied the {verb} command for {u.name}.")
+
     def _follow_selection(self) -> None:
+        self._paint_row_buttons()
         sel = self.table.selectionModel().selectedRows() if self.table.selectionModel() \
             else []
         if not sel or self._snapshot is None:
@@ -932,6 +1066,7 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         self._domain_busy = bool(busy)
         self.set_scale_status(text)
         self._paint_domain_buttons()
+        self._paint_row_buttons()
 
     def show_logs(self, title: str, text: str) -> None:
         self.logs_title.setText(title)
@@ -1118,6 +1253,43 @@ class MeshDomainWorker(QtCore.QThread):
         self.done.emit(res)
 
 
+class MeshUnitWorker(QtCore.QThread):
+    """ONE row's action off the GUI thread (``mesh_controls.run_unit_action``)."""
+    done = Signal(object)
+
+    def __init__(self, generator_dir: str, node, unit, verb: str, parent=None):
+        super().__init__(parent)
+        self._dir, self._node, self._unit, self._verb = generator_dir, node, unit, verb
+
+    def run(self):                              # noqa: D102 — QThread contract
+        try:
+            res = mesh_controls.run_unit_action(self._dir, self._node, self._unit,
+                                                self._verb)
+        except Exception as e:                  # noqa: BLE001
+            res = mesh_controls.DomainResult(
+                False, f"{self._verb} {self._unit.name} failed: {type(e).__name__}: {e}")
+        res.domain, res.verb = self._unit.name, self._verb
+        self.done.emit(res)
+
+
+def start_unit_action(host, monitor, units, key: str, verb: str, node,
+                      generator_dir: str, on_done) -> bool:
+    """Shared by both mounts: run ``verb`` on the row ``key`` through the host's one
+    ``_domain_worker`` slot (a row and a domain act on the same containers, so they
+    take turns). Returns whether it started."""
+    unit = next((u for u in units if u.key == key), None)
+    if unit is None:
+        monitor.set_scale_status("That row is gone — press Refresh.")
+        return False
+    monitor.set_domain_busy(
+        True, f"{mesh_controls.VERB_WORDS.get(verb, verb)} {unit.name}…")
+    worker = own_probe(host, "_domain_worker",
+                       MeshUnitWorker(generator_dir, node, unit, verb))
+    worker.done.connect(on_done)
+    worker.start()
+    return True
+
+
 class MeshMonitorSection(QtCore.QObject):
     """The monitor, ready to drop onto a page: widget + collapsible + probe + timer +
     the ONE gate that writes ``setEnabled``, the note and the section title.
@@ -1166,6 +1338,7 @@ class MeshMonitorSection(QtCore.QObject):
         self.monitor.open_requested.connect(self._open_door)
         self.monitor.scale_requested.connect(self._scale)
         self.monitor.domain_action_requested.connect(self._domain_action)
+        self.monitor.unit_action_requested.connect(self._unit_action)
         self.monitor.onion_open_requested.connect(self._open_onion)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(self.POLL_MS)
@@ -1390,10 +1563,31 @@ class MeshMonitorSection(QtCore.QObject):
         worker.done.connect(self._domain_done)
         worker.start()
 
+    def _unit_action(self, key: str, verb: str) -> None:
+        """A press on a row's own buttons: one action, off the GUI thread."""
+        if probe_running(self, "_domain_worker") or probe_running(self, "_scale_worker"):
+            self.monitor.set_scale_status("Not run: another action is still running.")
+            return
+        snap = self.snapshot
+        if snap is None:
+            self.monitor.set_scale_status("Nothing read yet — press Refresh.")
+            return
+        node = getattr(self, "_node", None)
+        if node is None:
+            try:
+                node = self._node_factory()
+            except Exception as e:              # noqa: BLE001
+                self.monitor.set_scale_status(f"Cannot run: {type(e).__name__}: {e}")
+                return
+            self._node = node
+        start_unit_action(self, self.monitor, snap.units, key, verb, node,
+                          self.generator_dir, self._domain_done)
+
     def _domain_done(self, res) -> None:
         self.monitor.set_domain_busy(False, res.text)
-        if getattr(res, "verb", "") == "logs":
-            self.monitor.show_logs(f"Logs — {getattr(res, 'domain', '')}", res.logs)
+        if getattr(res, "verb", "") in ("logs", "describe", "events"):
+            word = mesh_controls.VERB_WORDS.get(res.verb, res.verb)
+            self.monitor.show_logs(f"{word} — {getattr(res, 'domain', '')}", res.logs or res.text)
         else:
             self.refresh("post-domain-action")
 
