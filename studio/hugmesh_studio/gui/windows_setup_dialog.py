@@ -86,6 +86,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.status_path = os.path.join(state_dir, "windows-setup", "status.jsonl")
         self._items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._end = None
+        self._scripts = 1
         self._filling = False
         self._main_action = "install"
         self._build()
@@ -274,6 +275,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
             self.note.setText(f'<span style="color:{WARN}">{html.escape(str(exc))}</span>')
             return False
         self._end = None
+        self._scripts = ws.script_count(todo)
         self.install_btn.setEnabled(False)
         self.install_btn.setText("Installing…")
         self.tree.setEnabled(False)
@@ -284,7 +286,9 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         return True
 
     def poll(self):
-        steps, end = ws.summarize(ws.read_status(self.status_path))
+        lines = ws.read_status(self.status_path)
+        steps, _ = ws.summarize(lines)
+        end = ws.overall_end(lines, self._scripts)
         for key, d in steps.items():
             node = self._items.get(key)
             if node is None:

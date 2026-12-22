@@ -714,6 +714,24 @@ def summarize(lines: list[dict]) -> tuple[dict[str, dict], dict | None]:
     return steps, end
 
 
+def script_count(keys: Iterable[str]) -> int:
+    """How many scripts :func:`launch` starts for ``keys``: one for the administrator
+    part, one for the per-user part. Each writes its own end line to the same file."""
+    return sum(1 for part in split_by_elevation(keys) if part)
+
+
+def overall_end(lines: list[dict], expected: int) -> dict | None:
+    """The end of the whole install, or None while a script is still running: every
+    one of the ``expected`` scripts has written its end line. A restart asked by any
+    of them wins, whichever ended last (the per-user Ollama script usually ends first
+    or last at random, and its "done" must not hide the other's "reboot")."""
+    ends = [d for d in lines if d.get("step") == "_end"]
+    if len(ends) < max(1, expected):
+        return None
+    reboot = any(d.get("state") == "reboot" for d in ends)
+    return {"step": "_end", "state": "reboot" if reboot else "done", "detail": ""}
+
+
 # ── remembered choices and the restart ───────────────────────────────────────────────
 
 def state_file(state_dir: str) -> str:

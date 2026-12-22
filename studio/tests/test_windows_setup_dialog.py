@@ -240,3 +240,50 @@ def test_dont_ask_is_remembered(qapp, tmp_path):
     d = _dialog(tmp_path)
     d.dont_ask.setChecked(True)
     assert ws.dismissed(str(tmp_path / "state"))
+
+
+def _status(d, *lines):
+    with open(d.status_path, "a", encoding="utf-8") as fh:
+        for step, state in lines:
+            fh.write(json.dumps({"step": step, "state": state, "detail": ""}) + "\n")
+
+
+def test_an_admin_part_and_ollama_finish_only_when_both_scripts_have(qapp, tmp_path):
+    # Ollama installs as this user, the rest through one elevation: two scripts at once,
+    # each writing its own end line to the same file. The first end must not finish the
+    # window while the other script is still installing.
+    d = _dialog(tmp_path, status=SET_UP)
+    d._items["usbipd"].setCheckState(0, Qt.CheckState.Checked)
+    d._items["ollama"].setCheckState(0, Qt.CheckState.Checked)
+    assert d.start_install()
+    _status(d, ("usbipd", "running"), ("ollama", "running"), ("ollama", "done"),
+            ("_end", "done"))
+    d.poll()
+    assert d._timer.isActive(), "one script's end finished the window"
+    assert d.install_btn.text() == "Installing…"
+    assert d._items["usbipd"].text(1) == "Installing…"
+    _status(d, ("usbipd", "done"), ("_end", "done"))
+    d.poll()
+    assert not d._timer.isActive()
+    assert d.note.text() == "Done."
+
+
+def test_a_restart_asked_by_the_first_script_to_end_is_not_lost(qapp, tmp_path):
+    d = _dialog(tmp_path)
+    d._items["ollama"].setCheckState(0, Qt.CheckState.Checked)
+    assert d.start_install()
+    _status(d, ("wsl", "done"), ("docker", "done"), ("git", "done"), ("_end", "reboot"))
+    d.poll()
+    assert d._timer.isActive()
+    _status(d, ("ollama", "done"), ("_end", "done"))
+    d.poll()
+    assert not d._timer.isActive()
+    assert not d.restart_btn.isHidden(), "the admin script's restart was overwritten"
+
+
+def test_one_script_alone_still_finishes_on_its_end(qapp, tmp_path):
+    d = _dialog(tmp_path)
+    assert d.start_install()
+    _status(d, ("wsl", "done"), ("_end", "done"))
+    d.poll()
+    assert not d._timer.isActive()
