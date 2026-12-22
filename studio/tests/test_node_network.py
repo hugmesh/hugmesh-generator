@@ -10,20 +10,20 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from hugmesh_studio.core import node_network as nn   # noqa: E402
 
-PSK = "s3cret-pass-phrase"
+PSK = " s3cret:pass\\phrase"      # a leading space, ':' and '\\': all legal in a passphrase
 
 
 def fake(argv, **kw):
     a = " ".join(argv)
     out, rc = "", 0
     if "connection show --active" in a:
-        out = "Home\\:Net:802-11-wireless\nwg-home:wireguard\nlo:loopback\n"
+        out = "Home\\:Net:802-11-wireless\nwg-home:wireguard\ncorp:vpn\nlo:loopback\n"
     elif "802-11-wireless.ssid" in a:
-        out = "802-11-wireless.ssid:Home:Net\n802-11-wireless-security.key-mgmt:wpa-psk\n"
-    elif "-s -g 802-11-wireless-security.psk" in a:
-        out = PSK + "\n"
+        out = "802-11-wireless.ssid:Home\\:Net\n802-11-wireless-security.key-mgmt:wpa-psk\n"
+    elif "-s -g 802-11-wireless-security.psk" in a:      # nmcli -g escapes unless told -e no
+        out = (PSK if "-e no" in a else PSK.replace("\\", "\\\\").replace(":", "\\:")) + "\n"
     elif "connection export" in a:
-        out = "[Interface]\nPrivateKey = k\n[Peer]\nPublicKey = p\n"
+        out, rc = ("client\nremote vpn.example.org 1194\n", 0) if a.endswith(" corp") else ("", 2)
     else:
         rc = 1
     return subprocess.CompletedProcess(argv, rc, out, "")
@@ -32,7 +32,7 @@ def fake(argv, **kw):
 def test_host_wifi_and_vpn_are_read_without_the_secret():
     w = nn.host_wifi(fake)
     assert w["ssid"] == "Home:Net" and w["security"] == "wpa-psk" and "psk" not in str(w).lower().replace("wpa-psk", "")
-    assert nn.host_vpn(fake) == {"name": "wg-home", "type": "wireguard"}
+    assert nn.host_vpn(fake) == {"name": "corp", "type": "vpn"}
 
 
 def test_stage_host_wifi_and_vpn_writes_600_files_and_returns_no_secret(tmp_path):
@@ -85,12 +85,14 @@ def test_no_host_wifi_is_a_clear_error(tmp_path):
     assert nn.host_wifi(empty) is None and nn.host_vpn(empty) is None
 
 
-def test_a_non_wireguard_host_vpn_is_refused(tmp_path):
+def test_a_host_wireguard_is_refused_with_what_to_do(tmp_path):
+    """`nmcli connection export` takes VPN-plugin connections only ("the connection is not VPN")."""
     def f(argv, **k):
         a = " ".join(argv)
-        out = "corp:vpn\n" if "--active" in a else ""
+        assert "export" not in a
+        out = "wg0:wireguard\n" if "--active" in a else ""
         return subprocess.CompletedProcess(argv, 0, out, "")
-    with pytest.raises(nn.NetworkError, match="WireGuard"):
+    with pytest.raises(nn.NetworkError, match="WireGuard.*config file"):
         nn.NodeNetwork(vpn_source="host").stage(tmp_path, runner=f)
 
 
@@ -113,3 +115,9 @@ def test_tui_commands(tmp_path, monkeypatch):
     c.platform = "frite"
     assert ns.node_network_feed(c, "wifi Home open") is None
     assert ns.node_network_feed(c, "bogus") is None
+
+
+def test_an_onion_without_a_tor_transport_is_refused(tmp_path):
+    with pytest.raises(nn.NetworkError, match="Tor"):
+        nn.NodeNetwork(discovery_onion="abc.onion").stage(tmp_path)
+    nn.NodeNetwork(discovery_onion="abc.onion", transport="lan+onion").stage(tmp_path)
