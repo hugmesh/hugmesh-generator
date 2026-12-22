@@ -78,7 +78,9 @@ json.dump({"username": sys.argv[2], "password": open(sys.argv[1]).read().strip()
 PY
   local R=(--resolve "${dom}:8443:127.0.0.1" -k -s)
   [ "$(curl "${R[@]}" -c "$T/jar" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d @"$T/login.json" "https://${dom}:8443/bff/login")" = 200 ] || fail "superadmin login"
-  if curl "${R[@]}" -b "$T/jar" "https://${dom}:8443/bff/admin/domains" | grep -q "\"${dom}\""; then echo "==> ${dom} already registered"; return 0; fi
+  # No `grep -q` here: under pipefail it exits at the first match, curl takes SIGPIPE and the
+  # pipeline reports FAILURE on a domain that WAS found (re-registering it). Read it all.
+  if curl "${R[@]}" -b "$T/jar" "https://${dom}:8443/bff/admin/domains" | grep "\"${dom}\"" >/dev/null; then echo "==> ${dom} already registered"; return 0; fi
   python3 - "${dom}" "${slug}" "$T/dom.json" <<'PY'
 import json, sys
 d, s = sys.argv[1], sys.argv[2]
