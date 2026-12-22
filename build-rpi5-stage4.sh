@@ -2568,12 +2568,23 @@ parameterize_games_domain() {
         fi
     done < <(find "${tree}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.sql' \) -print0 2>/dev/null)
     info "Games domain: parameterized games host URLs -> ${GAMES_DOMAIN} in ${n} file(s)"
+    # The host-only values ArgoCD reads (#530): the games issuer host in the
+    # apps/06-casdoor-games.yaml op (and its carrier default in the baked
+    # kustomization, so the baked copy agrees). The URL-shaped values carry a `//` and
+    # were rewritten by the loop above; the portal host follows a custom GAMES_DOMAIN
+    # below and rebrand_sysroot on the default.
+    local ga
+    for ga in "${tree}/apps/06-casdoor-games.yaml" "${tree}/manifests/casdoor-games/kustomization.yaml"; do
+        [ -f "${ga}" ] && sed -i -E \
+            "s#(games-issuer-host(, value)?: \")id\\.hugmesh\\.games\"#\\1${gid}\"#" "${ga}"
+    done
     # If the operator set a CUSTOM GAMES_DOMAIN (e.g. the real <brand>.games TLD),
     # the games PUBLIC host (the portal Ingress + the tunnel rule) must follow
     # it; the default "games.hugmesh.net" otherwise composes with rebrand.
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
-        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml"; do
+        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${hf}"
             fi

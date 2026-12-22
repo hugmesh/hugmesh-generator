@@ -309,13 +309,14 @@ data:
             "organization": ORG, "clientId": CLIENT_ID, "clientSecret": secret,
             "cert": "cert-built-in", "signingCert": "cert-built-in",
             # reconcile.py RE-PINS these redirectUris on EVERY ArgoCD PostSync, so
-            # they MUST be parameterized on GAMES_DOMAIN at build time (the stage4
-            # parameterize_games_domain() rewrites https://hugmesh.games ->
-            # https://${GAMES_DOMAIN}) — otherwise each sync reverts them to the
-            # wrong host and games OAuth breaks. Keep in sync with init-data-configmap.
+            # they follow GAMES_WEB_ORIGIN, which the Job's env carries and
+            # kustomization.yaml sets from the games-domain carrier (#530): the
+            # baked apps/06-casdoor-games.yaml op is what parameterize_games_domain()
+            # rewrites, since this file is served from git. Keep in sync with
+            # init-data-configmap.
             "redirectUris": [
-                "https://hugmesh.games/callback",
-                "https://hugmesh.games/silent-refresh.html",
+                os.environ["GAMES_WEB_ORIGIN"] + "/callback",
+                os.environ["GAMES_WEB_ORIGIN"] + "/silent-refresh.html",
             ],
             "grantTypes": ["authorization_code", "password", "client_credentials",
                            "token", "id_token"],
@@ -466,6 +467,10 @@ spec:
               value: "threewizards-app"
             - name: CASDOOR_CLIENT_ID
               value: "twclient001"
+            # The games web origin the app's redirectUris use (no trailing slash).
+            # Set at render time from the games-domain carrier (kustomization.yaml).
+            - name: GAMES_WEB_ORIGIN
+              value: "https://hugmesh.games"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

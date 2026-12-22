@@ -23,3 +23,57 @@ resources:
 # External Secrets Operator from Vault (ClusterSecretStore "hugmesh-vault", remote
 # path secret/<brand>/casdoor-games) — see manifests/external-secrets. The casdoor-games
 # Deployment keeps its existing secretKeyRef usage unchanged.
+
+# ── THE GAMES DOMAIN (issue #530) ───────────────────────────────────────────────
+# ArgoCD serves this directory from GIT, so parameterize_games_domain()'s sed over the
+# baked manifests/ copy never reached the cluster: every mesh's games realm minted
+# https://id.hugmesh.games and sent sign-ins back to https://hugmesh.games. The values
+# move HERE, at render time. games-domain is local-config (kustomize never emits it);
+# its annotations are set by one-line ops in apps/06-casdoor-games.yaml, which IS
+# baked, so parameterize_games_domain() and rebrand_sysroot() rewrite them, and the
+# replacements below copy them onto the issuer host, Casdoor's `origin`, the seed's
+# URLs and the reconcile Job's GAMES_WEB_ORIGIN. The init-data and app.conf targets
+# are '"'-separated slots of one string (as manifests/casdoor does for `origin`):
+# adding a quote before one shifts its index, and tests/scripts/test-games-domain-live.sh
+# goes red. At these defaults the render is unchanged.
+configMapGenerator:
+  - name: games-domain
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/games-issuer: "https://id.hugmesh.games"
+        platform.hugmesh.net/games-issuer-host: "id.hugmesh.games"
+        platform.hugmesh.net/games-web: "https://hugmesh.games"
+        platform.hugmesh.net/games-callback: "https://hugmesh.games/callback"
+        platform.hugmesh.net/games-silent-refresh: "https://hugmesh.games/silent-refresh.html"
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-issuer]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: casdoor-games-app-conf }
+        fieldPaths: [ "data.[app.conf.template]" ]
+        options: { delimiter: '"', index: 11 }
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-issuer-host]" }
+    targets:
+      - select: { group: networking.k8s.io, kind: Ingress, name: casdoor-games }
+        fieldPaths: [ "spec.rules.0.host" ]
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-web]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: casdoor-games-init-data }
+        fieldPaths: [ "data.[init_data.json]" ]
+        options: { delimiter: '"', index: 17 }
+      - select: { version: v1, kind: ConfigMap, name: casdoor-games-init-data }
+        fieldPaths: [ "data.[init_data.json]" ]
+        options: { delimiter: '"', index: 63 }
+      - select: { group: batch, kind: Job, name: casdoor-games-init }
+        fieldPaths: [ "spec.template.spec.containers.[name=reconcile].env.[name=GAMES_WEB_ORIGIN].value" ]
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-callback]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: casdoor-games-init-data }
+        fieldPaths: [ "data.[init_data.json]" ]
+        options: { delimiter: '"', index: 87 }
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-silent-refresh]" }
+    targets:
+      - select: { version: v1, kind: ConfigMap, name: casdoor-games-init-data }
+        fieldPaths: [ "data.[init_data.json]" ]
+        options: { delimiter: '"', index: 89 }
