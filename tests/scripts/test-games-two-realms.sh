@@ -385,6 +385,7 @@ def npath(p):
     p = posixpath.normpath(str(p).strip().strip("/")) if str(p).strip() else ""
     return "" if p == "." else p
 IDP_OP = re.compile(r"^- \{ op: replace, path: /metadata/annotations/platform\.hugmesh\.net~1idp-[a-z-]+, value: \"[^\"]*\" \}$")
+GAMES_OP = re.compile(r"^- \{ op: replace, path: /metadata/annotations/platform\.hugmesh\.net~1games-[a-z-]+, value: \"[^\"]*\" \}$")
 CLASS_OP = re.compile(r"^- \{ op: replace, path: /spec/ingressClassName, value: nginx(-internal)? \}$")
 CLASS_TARGETS = ({"group": "networking.k8s.io", "version": "v1", "kind": "Ingress", "name": "hugmesh-games-portal"},
                  {"group": "networking.k8s.io", "version": "v1", "kind": "Ingress", "name": "casdoor-games"})
@@ -396,6 +397,8 @@ def idp_trust_only(k):
             return False
         if p["target"] == {"version": "v1", "kind": "ConfigMap", "name": "idp-trust"}:
             op = IDP_OP
+        elif p["target"] == {"version": "v1", "kind": "ConfigMap", "name": "games-domain"}:
+            op = GAMES_OP
         elif p["target"] in CLASS_TARGETS:
             op = CLASS_OP
         else:
@@ -414,6 +417,10 @@ def strict_source(src, want_path, where):
     # ConfigMap, which kustomize never emits; the directory's `replacements` copy
     # them onto APP_TENANCY_* env. It cannot reach an image, a name or a namespace.
     # Pinned by tests/scripts/test-eso-remoteref-brand.sh section (7).
+    # The games-domain ops (#530) are the same kind: they set platform.hugmesh.net/games-*
+    # annotations on the local-config games-domain ConfigMap, which kustomize never
+    # emits; the directory's `replacements` copy them onto hosts, issuers and URLs
+    # (test-games-domain-live.sh). They cannot reach an image either.
     # And the ingress-class op on the two games Ingresses, which RELEASE_STATE=internal
     # rewrites to nginx-internal (test-internal-ingress-live.sh). It sets one field to
     # one of two class names and cannot reach an image, a name or a namespace either.

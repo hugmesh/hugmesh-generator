@@ -1120,6 +1120,9 @@ jobs:
           # test-optional-netpol-autosync.sh (#617) is here for kubectl kustomize: it
           # renders every git-served overlay the build's prune touched, and FAILS
           # without kubectl.
+          # test-games-domain-live.sh (#530) is here for kubectl kustomize: it renders
+          # the baked games Applications against git after parameterize_games_domain
+          # and rebrand_sysroot, and exits 2 without it.
           # test-optional-eso-live.sh (#530) is here for kubectl kustomize: it renders
           # the baked external-secrets Application against git after the optional-
           # service gate, and exits 2 without it.
@@ -1160,6 +1163,7 @@ jobs:
             tests/scripts/test-optional-eso-live.sh
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
+            tests/scripts/test-games-domain-live.sh
             tests/scripts/test-fe-bff-route-lane-parity.sh
             tests/scripts/test-internal-ingress-live.sh
           "
