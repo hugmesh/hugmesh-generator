@@ -312,6 +312,13 @@ class LocalMeshBootstrapConfig:
     auth_key: str = ""
     login_server: str = ""
     node_name: str = ""
+    # PROD ONLY: the mesh runs its OWN tailnet control server (`make stack-up
+    # HEADSCALE=1`, docs/LOCAL-MESH-HEADSCALE.md) instead of joining another tailnet
+    # with a pasted key (the operator, 2026-12-20). No key is asked for and no overlay
+    # container attaches: the mesh IS the tailnet, and other machines join it at its
+    # direct address (hs.<domain>, a DNS-only record) or over Tor (the onion's :8080).
+    # A Cloudflare tunnel cannot carry a join, so hs.<domain> is never a tunnel route.
+    own_headscale: bool = False
     brand: str = DEFAULT_BRAND
     cluster_domain: str = ""
     # WHERE the buildable repo source comes from:
@@ -635,7 +642,7 @@ class LocalMeshBootstrapConfig:
     _TUPLE_FIELDS = ("web_locales", "own_idp_domains", "domain_services_reviewed", "member_default_roles")
     #: tuples of JSON objects (the recorded domain rows, #494).
     _DICT_TUPLE_FIELDS = ("domains",)
-    _BOOL_FIELDS = ("social", "with_tor", "tor_release")
+    _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale")
     #: plain JSON objects (the superbrand block, #654).
     _DICT_FIELDS = ("superbrand", "login_look")
 
@@ -888,8 +895,28 @@ class LocalMeshBootstrap:
     def overlay_will_attach(self) -> bool:
         """The mesh overlay's tailscale service REQUIRES ``${TS_AUTHKEY:?}``, so it is
         only attached when a key is supplied — the prod path. In test/LAN-only mode
-        it is skipped (the from-scratch platform still comes up fully without a key)."""
-        return self.cfg.is_prod() and bool(self.cfg.auth_key.strip())
+        it is skipped (the from-scratch platform still comes up fully without a key),
+        and so it is for a mesh that runs its own headscale (it IS the tailnet)."""
+        return (self.cfg.is_prod() and not self.runs_own_headscale()
+                and bool(self.cfg.auth_key.strip()))
+
+    def runs_own_headscale(self) -> bool:
+        """A production mesh that runs its own tailnet control server."""
+        return self.cfg.is_prod() and bool(self.cfg.own_headscale)
+
+    def headscale_direct_url(self) -> str:
+        """The login server other machines use to join this mesh's own headscale
+        directly: ``https://hs.<domain>:<front door port>``, the Makefile's own default
+        (compose.local.yaml's login-server label). "" when the mesh runs none."""
+        if not self.runs_own_headscale():
+            return ""
+        # the port LocalStackNode publishes the front door on (a host_ports override,
+        # else its 8488 default), read without building the node
+        try:
+            port = int((self.host_ports or {}).get("PUBLIC_HTTPS_PORT") or 8488)
+        except (TypeError, ValueError):
+            port = 8488
+        return f"https://hs.{self.cfg.resolved_domain()}:{port}"
 
     # ---- composed drivers -------------------------------------------------------
     def _stack_node(self) -> LocalStackNode:
@@ -938,7 +965,9 @@ class LocalMeshBootstrap:
                               look_brands=self.look_brands(),
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
-                                 if self.host_ports else {}))
+                                 if self.host_ports else {}),
+                              **({"headscale": True}
+                                 if self.runs_own_headscale() else {}))
 
     def superbrand_look(self) -> dict:
         """What a domain with a look of its own starts from on the front door: the
@@ -1308,7 +1337,7 @@ class LocalMeshBootstrap:
                 problems.append("prod requires a public cluster domain "
                                 "(--cluster-domain) so the minted issuer/superadmin "
                                 "align with the real apex.")
-            if not self.cfg.auth_key.strip():
+            if not self.cfg.own_headscale and not self.cfg.auth_key.strip():
                 problems.append("prod requires a tailnet/headscale auth key "
                                 "(--authkey-file) to attach the mesh overlay to the "
                                 "real tailnet.")
@@ -1626,6 +1655,15 @@ class LocalMeshBootstrap:
         if overlay:
             lines.append("      ATTACHED — prod + auth key supplied; joins the real tailnet"
                          + (f" via {c.login_server}" if c.login_server.strip() else ""))
+        elif self.runs_own_headscale():
+            lines.append("      NONE — this mesh runs its OWN headscale (HEADSCALE=1); no key")
+            lines.append(f"      is asked for. Machines join directly at {self.headscale_direct_url()}")
+            lines.append("      (a DNS-only record for hs. and that port open to this computer;")
+            lines.append("      a Cloudflare tunnel cannot carry a join)"
+                         + (" or over Tor at http://<onion>:"
+                            f"{HEADSCALE_ONION_PORT} once the onion is published."
+                            if c.effective_with_tor() else
+                            ". Tor is off, so there is no Tor way in."))
         elif c.is_prod():
             # not "skipped, comes up fine": a prod start REFUSES without the key
             # (validate(), the BLOCKERS below) — the plan must not promise otherwise
@@ -1833,6 +1871,13 @@ class LocalMeshBootstrap:
             _note(f"[mesh-overlay] {'ok' if ok else 'FAILED'}: {_tail(msg)}")
             if not ok:
                 return False
+        elif self.runs_own_headscale():
+            _note(f"[headscale] this mesh runs its own tailnet. Machines join directly at "
+                  f"{self.headscale_direct_url()} (a DNS-only record for hs. and that "
+                  "port open to this computer; a Cloudflare tunnel cannot carry a join)"
+                  + (", or over Tor once the onion is published."
+                     if self.cfg.effective_with_tor() else
+                     ". Tick Tor on Mesh infrastructure to also let them join over Tor."))
         else:
             _note("[mesh-overlay] skipped (LAN-only / no auth key)")
 
@@ -1847,6 +1892,10 @@ class LocalMeshBootstrap:
             onion = self._await_onion(stack, _note, cancel)
             if onion:
                 _note(f"[tor] onion published — reachable in Tor Browser: {onion}")
+                tor_login = headscale_onion_login(onion)
+                if self.runs_own_headscale() and tor_login:
+                    _note(f"[headscale] join over Tor at {tor_login} (the joining "
+                          "machine needs a route into Tor: a SOCKS proxy for tailscaled)")
             else:
                 _note("[tor] onion still publishing — read it later with "
                       "`make stack-onion` (or tests/stack/tor-onion/hostname)")
@@ -2406,6 +2455,20 @@ def _read_authkey(args: argparse.Namespace) -> str:
     return (args.authkey or "").strip()
 
 
+#: The onion port hugmesh-tor gives headscale (TOR_ONION_HEADSCALE_PORT, the Makefile's
+#: default; docs/LOCAL-MESH-HEADSCALE.md "Over Tor").
+HEADSCALE_ONION_PORT = 8080
+
+
+def headscale_onion_login(onion: str) -> str:
+    """``http://<onion>:8080`` — the login server for joining a mesh's own headscale over
+    Tor — from the onion address or URL the stack reports. "" when it is no onion."""
+    host = re.sub(r"^[a-z]+://", "", (onion or "").strip()).split("/")[0].split(":")[0]
+    if not host.endswith(".onion"):
+        return ""
+    return f"http://{host}:{HEADSCALE_ONION_PORT}"
+
+
 #: service roles a new member may be given by default; mirrors admin-bff's allow-list
 #: (MemberDefaultRolesService.SERVICES). Never a moderator/admin role.
 MEMBER_DEFAULT_SERVICES = ("forum", "matrix", "mastodon", "games", "mesh", "owncast", "tube", "wiki")
@@ -2509,6 +2572,7 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
                   else tuple(args.services.replace(",", " ").split())),
         auth_key=_read_authkey(args),
         login_server=args.login_server, node_name=args.node_name,
+        own_headscale=bool(getattr(args, "own_headscale", False)),
         # --brand has no argparse default (None = not typed), so a typed 'hugmesh' can
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
@@ -2886,6 +2950,11 @@ def main(argv: list[str] | None = None) -> int:
                      help="the tailnet/headscale auth key inline (prefer --authkey-file).")
     p.add_argument("--node-name", default="",
                    help="optional hostname on the tailnet (prod overlay).")
+    p.add_argument("--own-headscale", action="store_true",
+                   help="prod only: run this mesh's own headscale (HEADSCALE=1) instead "
+                        "of joining another tailnet; no auth key is needed. Machines "
+                        "join at https://hs.<domain>:<port> or, with Tor, over the "
+                        "onion's :8080.")
     p.add_argument("--login-server", default="",
                    help="optional self-hosted headscale control-plane URL (prod overlay).")
     p.add_argument("--generator-dir", default=_REPO_ROOT,
