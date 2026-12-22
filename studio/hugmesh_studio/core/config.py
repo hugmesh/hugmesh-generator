@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import app_attributes, json_files, public_pages, roles
+from . import app_attributes, json_files, menu_placement, public_pages, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -3288,6 +3288,10 @@ class Domain:
     # shell reads it once at start; hugmesh-host-shell#219). OMIT-WHEN-FALSE like ``tor``,
     # so a config, record and manifest that never opt in keep their bytes.
     public_greeter: bool = False
+    # Where this domain's web shell puts its main menu: "" (the default, top) or one of
+    # core/menu_placement.PLACEMENTS. Written to the same ``shell-options.json`` as
+    # ``{"menuPlacement": ...}``. OMIT-WHEN-EMPTY, so nothing that never chooses changes bytes.
+    menu_placement: str = ""
     # The domain's PUBLIC STATIC PAGES: the menu entries its web shell lists for everyone, each
     # a ``{"slug", "title", "html"}`` dict (core/public_pages.py owns the rules). Written to the
     # domain's host-shell copy as ``assets/pages/index.json`` plus one ``<slug>.html`` each
@@ -3309,7 +3313,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 #: that does not use them is written exactly as before the field existed.
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
-                                           "signin_methods", "go_live", "public_greeter", "pages",
+                                           "signin_methods", "go_live", "public_greeter", "menu_placement", "pages",
                                            "app_attributes")
 
 
@@ -3678,6 +3682,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
         f = Domain.__dataclass_fields__[k]
         if k in ("tor", "public_greeter"):
             kw[k] = v is True
+        elif k == "menu_placement":
+            kw[k] = menu_placement.clean(v)
         elif k == "pages":
             kw[k] = public_pages.clean(v)
         elif k == "app_attributes":
@@ -4386,6 +4392,11 @@ class ImageConfig:
             raise ValueError(
                 f"domain {kw.get('name', '')!r}: public_greeter must be true or false, got {pg!r}")
         kw["public_greeter"] = pg
+        # The menu position: unset or one of the placements; junk fails loudly at load.
+        why = menu_placement.problem(kw.get("menu_placement"))
+        if why:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
+        kw["menu_placement"] = menu_placement.clean(kw.get("menu_placement"))
         # The public pages: a list of {slug, title, html}; junk fails loudly at load, with the
         # reason in words (public_pages.pages_problems), never silently dropped.
         pgs = public_pages.clean(kw.get("pages"))

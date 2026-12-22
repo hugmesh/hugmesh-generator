@@ -139,7 +139,7 @@ from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
 from ._scroll import scrollable
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
-from ...core import app_attributes, plain_words, public_pages
+from ...core import app_attributes, menu_placement, plain_words, public_pages
 from ...core import golive_ready, golive_tokens
 from ...tui.brand_step import brand_view
 from ...core.domain_services import (
@@ -375,6 +375,10 @@ class DomainServicesBody:
         #: ``_selection``: it is a field of its own, never a service slug.
         self._greeter: dict[str, bool] = {}
         self._greeter_box: QtWidgets.QCheckBox | None = None
+        #: domain name -> where its web shell puts the main menu (``Domain.menu_placement``:
+        #: "" = top, else one of core/menu_placement.PLACEMENTS). Same shape as ``_greeter``.
+        self._placement: dict[str, str] = {}
+        self._placement_combo: QtWidgets.QComboBox | None = None
         #: domain name -> its PUBLIC STATIC PAGES (``Domain.pages``: dicts of slug/title/html),
         #: kept apart from ``_selection`` like ``_tor`` (core/public_pages.py owns the rules).
         self._pages: dict[str, list[dict[str, str]]] = {}
@@ -707,6 +711,7 @@ class DomainServicesBody:
             self._reviewed = set()
             self._tor = {}
             self._greeter = {}
+            self._placement = {}
             self._pages = {}
             self._app_attrs = {}
             self._glr = {}
@@ -746,6 +751,11 @@ class DomainServicesBody:
         self._greeter = {name: (self._greeter[name] if name in self._greeter
                                 else bool(getattr(rows.get(name), "public_greeter", False)))
                          for name in self._names if name != self._own_name}
+        # The menu position, the same rule (own domain: none).
+        self._placement = {name: (self._placement[name] if name in self._placement
+                                  else menu_placement.clean(
+                                      getattr(rows.get(name), "menu_placement", "")))
+                           for name in self._names if name != self._own_name}
         # The public pages, the same rule (own domain: none; a surviving name keeps its working
         # list, a new one starts from a COPY of what the config carries).
         self._pages = {name: (self._pages[name] if name in self._pages
@@ -798,7 +808,7 @@ class DomainServicesBody:
             self._rows, self._boxes = {}, {}
             self.front_door_table.clear()
             self._tor_item = self._tor_box = None
-            self._greeter_box = None
+            self._greeter_box = self._placement_combo = None
             self.pages_box.setVisible(False)
             self.tor_note.setText("")
             self.other_table.clear()
@@ -952,7 +962,7 @@ class DomainServicesBody:
         self.table.clear()
         self._rows, self._boxes = {}, {}
         self._tor_item = self._tor_box = None
-        self._greeter_box = None
+        self._greeter_box = self._placement_combo = None
         chosen = set(self._selection.get(name, []))
         for group, slugs in grouped_domain_catalogue():
             gitem = self._group_row(group)
@@ -976,6 +986,7 @@ class DomainServicesBody:
                 f"{slug} is not domain-scoped and must not be offered per domain"
             self._front_door_row(name)
         self._greeter_row(name)
+        self._placement_row(name)
         self._pages_show(name)
         self._show_app_settings(name)
         self._paint_tor_note()
@@ -1037,6 +1048,37 @@ class DomainServicesBody:
         box.toggled.connect(self._on_greeter_toggled)
         self.front_door_table.setItemWidget(item, _COL_ON, box)
         self._greeter_box = box
+
+    def _placement_row(self, name: str) -> None:
+        """The domain's menu position: a choice of top / left / right / bottom, beside the
+        greeter row. Not offered for the mesh's OWN domain (its shell is not served by Host)."""
+        item = QtWidgets.QTreeWidgetItem(self.front_door_table)
+        item.setText(_COL_NAME, menu_placement.ROW_LABEL)
+        item.setText(_COL_SCOPE, menu_placement.SCOPE)
+        if name not in self._placement:
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            item.setText(_COL_DESC, menu_placement.OWN_DOMAIN_NOTE)
+            item.setToolTip(_COL_DESC, menu_placement.OWN_DOMAIN_NOTE)
+            return
+        item.setToolTip(_COL_DESC, menu_placement.ROW_DESC)
+        combo = QtWidgets.QComboBox()
+        for p in menu_placement.PLACEMENTS:
+            combo.addItem(p + (" (default)" if p == menu_placement.DEFAULT else ""), p)
+        combo.setCurrentIndex(combo.findData(self._placement.get(name) or menu_placement.DEFAULT))
+        combo.setAccessibleName(f"{menu_placement.ROW_LABEL} for {name}")
+        combo.setToolTip(menu_placement.ROW_DESC)
+        combo.currentIndexChanged.connect(self._on_placement_changed)
+        self.front_door_table.setItemWidget(item, _COL_DESC, combo)
+        self._placement_combo = combo
+
+    def _on_placement_changed(self, _index: int = 0) -> None:
+        """Keep the working value in step with the box (guarded like the greeter's slot)."""
+        try:
+            name = self.current_domain()
+            if name in self._placement and self._placement_combo is not None:
+                self._placement[name] = menu_placement.clean(self._placement_combo.currentData())
+        except Exception:                      # noqa: BLE001
+            pass
 
     def _on_greeter_toggled(self, checked: bool) -> None:
         """Keep the working value in step with the box. Guarded: PyQt6 qFatals on a slot
@@ -1220,6 +1262,8 @@ class DomainServicesBody:
             self._tor[name] = self._tor_box.isChecked()
         if self._greeter_box is not None and name in self._greeter:
             self._greeter[name] = self._greeter_box.isChecked()
+        if self._placement_combo is not None and name in self._placement:
+            self._placement[name] = menu_placement.clean(self._placement_combo.currentData())
 
     # ---- app settings --------------------------------------------------------------------
     def _show_app_settings(self, name: str) -> None:
@@ -1381,6 +1425,14 @@ class DomainServicesBody:
             name = self.current_domain()
         return [dict(p) for p in self._pages.get(name, [])]
 
+    def menu_placement(self, name: str | None = None) -> str:
+        """The menu position recorded for ``name`` (current domain by default); "" = top.
+        The API tests read the row through."""
+        if name is None:
+            self._capture()
+            name = self.current_domain()
+        return self._placement.get(name, "")
+
     def public_greeter(self, name: str | None = None) -> bool:
         """Whether ``name`` (the current domain by default) has the public greeter on in
         this walk — the API tests read the row through."""
@@ -1423,6 +1475,8 @@ class DomainServicesBody:
                 d.tor = bool(self._tor[name])
             if name in self._greeter:
                 d.public_greeter = bool(self._greeter[name])
+            if name in self._placement:
+                d.menu_placement = menu_placement.clean(self._placement[name])
             if name in self._pages:
                 d.pages = [dict(p) for p in self._pages[name]]
             if name in self._app_attrs:

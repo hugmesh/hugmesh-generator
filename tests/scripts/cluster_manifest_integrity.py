@@ -2399,12 +2399,12 @@ def _netpols(root):
     providers: a policy file that its own directory's kustomization does not list in
     `resources:` is never applied, so counting it as protection would let one deleted
     line re-open a route that dies in the CNI while the gate stayed green.
-
-    bootstrap/kind-local/ is left out for the same reason: bootstrap-kind.sh applies
-    its kind-edge-netpol.yaml to a kind lane only, never Argo on a real mesh, and its
-    allow-every-pod rule (#1540) would otherwise stand in for a deleted prod policy.
     """
     out = []
+    # bootstrap/kind-local is the KIND lane's own scaffolding, applied by
+    # bootstrap-kind.sh and never by Argo (kind-edge-netpol.yaml says so). Since
+    # #1540 its edge policies admit every pod in the cluster, so counting them would
+    # make every production route look protected and hide a deleted per-pod policy.
     kind_local = os.path.join(root, "bootstrap", "kind-local")
     for dirpath, _dn, filenames in os.walk(root):
         if dirpath == kind_local or dirpath.startswith(kind_local + os.sep):
