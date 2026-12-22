@@ -79,6 +79,23 @@ check "sshd is running"                            'pgrep -x sshd'
 check "ssh host keys present"                      'ls /etc/ssh/ssh_host_*_key'
 
 echo "-- mesh VPN --"
+# ── per-node network options (scripts/_node-network-lib.sh): only an image built with
+#    --wifi-*/--vpn-*/--discovery-* carries /etc/hugmesh/discovery.conf
+if [ -f /etc/hugmesh/discovery.conf ]; then
+    check "node network: net-provision, pki-discover and pki-announce installed" \
+        '[ -x /usr/sbin/hugmesh-net-provision ] && [ -x /usr/sbin/hugmesh-pki-discover ] && [ -x /usr/sbin/hugmesh-pki-announce ]'
+    check "node network: discovery methods baked" 'grep -q "^DISCOVERY_METHODS=" /etc/hugmesh/discovery.conf'
+    if [ -f /etc/hugmesh/network/wifi.conf ]; then
+        check "node network: baked Wi-Fi dir is 0700 and its secret 0600" \
+            '[ "$(stat -c %a /etc/hugmesh/network)" = 700 ] && { [ ! -f /etc/hugmesh/network/wifi.psk ] || [ "$(stat -c %a /etc/hugmesh/network/wifi.psk)" = 600 ]; }'
+        check "node network: net-provision wrote a 0600 NetworkManager keyfile with the baked SSID" \
+            '/usr/sbin/hugmesh-net-provision >/dev/null 2>&1; f=/etc/NetworkManager/system-connections/hugmesh-wifi.nmconnection; [ "$(stat -c %a $f)" = 600 ] && grep -q "^ssid=$(sed -n "s/^SSID=//p" /etc/hugmesh/network/wifi.conf)\$" $f'
+    fi
+    if grep -q "^CONTROL_NAME=." /etc/hugmesh/discovery.conf; then
+        check "node network: a discovery/announce service is in the default runlevel" \
+            '[ -L /etc/runlevels/default/hugmesh-pki-discover ] || [ -L /etc/runlevels/default/hugmesh-pki-announce ]'
+    fi
+fi
 check "headscale binary present"                  'command -v headscale'
 # WHETHER THIS NODE WAS ASKED TO RUN HEADSCALE IS A MANIFEST QUESTION, NOT A
 # HEADSCALE QUESTION.

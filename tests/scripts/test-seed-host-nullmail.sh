@@ -163,4 +163,22 @@ echo "=== X. x86 builds man-db without nls (po4a translation step fails: ./po/.p
 if grep -q '^sys-apps/man-db -nls' "$REPO/specs-x86/portage/package.use/man-db"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
 echo "=== Y. rpi5 desktop pins pinentry -gtk (no gcr:4/gtk-4/libsecret chain on the cross build) ==="
 if grep -q '^app-crypt/pinentry -gtk' "$REPO/specs-rpi5/portage/package.use/desktop"; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
+echo "=== Z. Wi-Fi: a desktop image ships it ON (auto), every other role OFF, an explicit false stays hardened ==="
+for b in "$REPO"/build-*-stage4.sh; do
+  if ! grep -q 'ENABLE_WIFI="${ENABLE_WIFI:-auto}"' "$b"; then echo "  FAIL $(basename "$b"): default is not auto"; fail=1; fi
+done
+zt=$(mktemp -d); zfn=$(sed -n '/^harden_radios() {/,/^}/p' "$REPO/build-x86-host-stage4.sh")
+zcase() { # ROLE_CLIENT ENABLE_WIFI expect(on|off)
+  rm -rf "$zt/s"; mkdir -p "$zt/s"
+  ( info() { :; }; MODPROBE_RADIO_CONF=r.conf; ROLE_CLIENT=$1; ENABLE_WIFI=$2; ENABLE_BLUETOOTH=false
+    eval "$zfn"; harden_radios "$zt/s" ) >/dev/null 2>&1
+  if grep -q 'blacklist cfg80211' "$zt/s/etc/modprobe.d/r.conf"; then got=off; else got=on; fi
+  if [ "$got" = "$3" ] && { [ "$3" = off ] || [ ! -e "$zt/s/etc/NetworkManager/conf.d/10-no-wifi.conf" ]; }; then echo "  PASS client=$1 wifi=$2 -> $got"; else echo "  FAIL client=$1 wifi=$2 -> $got (want $3)"; fail=1; fi
+}
+zcase true auto on; zcase false auto off; zcase true false off; zcase false true on; zcase true true on
+rm -rf "$zt"
+for b in "$REPO"/build-*-stage4.sh; do
+  if grep -q -- '--disable-wifi) ENABLE_WIFI=false;' "$b"; then :; else echo "  FAIL $(basename "$b"): no --disable-wifi (Studio cannot lock Wi-Fi off on a desktop)"; fail=1; fi
+done
+echo "  checked --disable-wifi in every builder"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

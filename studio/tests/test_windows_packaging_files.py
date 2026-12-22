@@ -726,7 +726,17 @@ def msi(tmp_path):
     (tables / "Property.idt").write_text(_idt(
         ["Property", "Value"],
         [["ProductVersion", "1.0.0"], ["UpgradeCode", "{7A3B6F18-2C94-4F0D-9A51-6D8E2B4C7F31}"],
-         ["ProductName", "HugMesh Image Studio"]], "Property"))
+         ["ProductName", "HugMesh Image Studio"], ["WIXUI_EXITDIALOGOPTIONALCHECKBOX", "1"],
+         ["WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT", "Open HugMesh Image Studio and set up this PC"]],
+        "Property"))
+    (tables / "CustomAction.idt").write_text(_idt(
+        ["Action", "Type", "Source", "Target"],
+        [["LaunchSetupPc", "226", "INSTALLFOLDER", '"[INSTALLFOLDER]hugmesh-studio.exe" --setup-pc']],
+        "CustomAction"))
+    (tables / "ControlEvent.idt").write_text(_idt(
+        ["Dialog_", "Control_", "Event", "Argument", "Condition"],
+        [["ExitDialog", "Finish", "DoAction", "LaunchSetupPc",
+          "WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed"]], "ControlEvent"))
     (tables / "File.idt").write_text(_idt(["File", "FileName"], [[f"f{i}", n] for i, n in enumerate(files)], "File"))
     (tables / "Shortcut.idt").write_text(_idt(
         ["Shortcut", "Target"], [["s", "[INSTALLFOLDER]hugmesh-studio.exe"]], "Shortcut"))
@@ -765,7 +775,8 @@ BREAKAGES = [
     ("file-rows", "File table has"), ("no-exe", "hugmesh-studio.exe is in the MSI"),
     ("no-exe", "is installed under"), ("extra-file", "file list equals"), ("content", "SHA-256"),
     ("shortcut", "a shortcut targets"), ("icon-stream", "Icon.AppIcon"), ("icon-bytes", "Icon.AppIcon"),
-    ("licence", "licence page"), ("external-cabinet", "cabinet is embedded")]
+    ("licence", "licence page"), ("external-cabinet", "cabinet is embedded"),
+    ("no-setup-pc", "runs hugmesh-studio.exe --setup-pc"), ("no-finish-event", "Finish button runs it")]
 
 
 @pytest.mark.parametrize("what,check_name", BREAKAGES, ids=[f"{w}->{c}" for w, c in BREAKAGES])
@@ -797,6 +808,10 @@ def test_the_verifier_turns_red_for_each_thing_it_checks(msi, what, check_name):
         p.lic.write_text("Some other licence text that is not on the page, long enough to matter\n")
     elif what == "external-cabinet":
         (p.tables / "Media.idt").write_text(_idt(["DiskId", "Cabinet"], [["1", "files.cab"]], "Media"))
+    elif what == "no-setup-pc":
+        (p.tables / "CustomAction.idt").write_text(_idt(["Action", "Target"], [], "CustomAction"))
+    elif what == "no-finish-event":
+        (p.tables / "ControlEvent.idt").unlink()
     failed = _failed(msi(version))
     assert any(check_name in message for message in failed), (
         f"breaking {what!r} should fail the '{check_name}' check; what failed: {failed}")

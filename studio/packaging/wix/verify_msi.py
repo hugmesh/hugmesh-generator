@@ -26,6 +26,8 @@ Checks (each prints PASS or FAIL; the exit status is 1 if any fails):
   * the icon stream is the icon we rendered
   * the licence page carries the repository LICENSE text
   * the cabinet is embedded, so the single .msi is the whole installer
+  * the last page opens the Studio's "Set up this PC" step (`--setup-pc`), ticked by
+    default, on a fresh install only
 """
 from __future__ import annotations
 
@@ -91,6 +93,31 @@ def longest_plain_line(license_text: str) -> str:
     return best[:60]
 
 
+SETUP_ACTION = "LaunchSetupPc"
+
+
+def setup_pc_checks(props: dict[str, str], actions: list[dict[str, str]],
+                    events: list[dict[str, str]]) -> list[tuple[bool, str]]:
+    """The finish page opens ``hugmesh-studio.exe --setup-pc`` (core/windows_setup.py):
+    the one-click install of Docker Desktop, WSL2 and Git hangs on this hand-off."""
+    act = next((a for a in actions if a.get("Action") == SETUP_ACTION), {})
+    target = act.get("Target", "")
+    ev = [e for e in events if e.get("Argument") == SETUP_ACTION]
+    return [
+        (f'"[INSTALLFOLDER]{EXE}" --setup-pc' == target,
+         "the %s action runs %s --setup-pc (found %r)" % (SETUP_ACTION, EXE, target)),
+        (any(e.get("Dialog_") == "ExitDialog" and e.get("Control_") == "Finish"
+             and e.get("Event") == "DoAction"
+             and "WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1" in e.get("Condition", "")
+             and "NOT Installed" in e.get("Condition", "") for e in ev),
+         "the finish page's Finish button runs it when its box is ticked, on a fresh "
+         "install only (%d event rows)" % len(ev)),
+        (props.get("WIXUI_EXITDIALOGOPTIONALCHECKBOX") == "1"
+         and "set up this PC" in props.get("WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT", ""),
+         "the finish page shows the set-up box, ticked by default"),
+    ]
+
+
 def verify(*, tables: str, extract: str, dist: str, version: str, package_wxs: str,
            icon: str, license_file: str) -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
@@ -154,6 +181,8 @@ def verify(*, tables: str, extract: str, dist: str, version: str, package_wxs: s
     media = read_table(tables, "Media")
     check(any(r.get("Cabinet", "").startswith("#") for r in media),
           "the cabinet is embedded in the .msi (Media: %s)" % [r.get("Cabinet") for r in media])
+    results += setup_pc_checks(props, read_table(tables, "CustomAction"),
+                               read_table(tables, "ControlEvent"))
     return results
 
 
