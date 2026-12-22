@@ -793,8 +793,9 @@ def test_a_prod_mesh_runs_its_own_headscale_by_default_and_asks_no_key(qapp):
     assert not dlg.hs_doors.isHidden()
     dlg.boot_domain.setText("example.com")
     doors = dlg.hs_doors.text()
+    hs_url = "https://hs.example.com:8488"
     urls = [u.rstrip(".") for u in re.findall(r"https?://[\w.:-]+", doors)]
-    assert "https://hs.example.com:8488" in urls and "DNS-only" in doors
+    assert any(u == hs_url for u in urls) and "DNS-only" in doors
     assert "Cloudflare tunnel" in doors and "tick tor" in doors
     cfg = dlg.collect_bootstrap()
     assert cfg.own_headscale is True
@@ -804,7 +805,7 @@ def test_a_prod_mesh_runs_its_own_headscale_by_default_and_asks_no_key(qapp):
     assert boot._stack_node()._build_env(write_overlays=False)["HEADSCALE"] == "1"
     plan = dlg.plan_view.toPlainText()
     assert "runs its OWN headscale" in plan
-    assert "https://hs.example.com:8488" in [u.rstrip(".") for u in re.findall(r"https?://[\w.:-]+", plan)]
+    assert any(u.rstrip(".") == hs_url for u in re.findall(r"https?://[\w.:-]+", plan))
     assert "auth key" not in dlg.overlay_note.text()
     # with Tor on, the Tor way in is named
     dlg.with_tor.setChecked(True)
