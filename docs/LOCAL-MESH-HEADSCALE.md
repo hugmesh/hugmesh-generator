@@ -43,17 +43,6 @@ started with `HEADSCALE=1` is stopped by a plain `make stack-down` as well. `sta
 (`down -v`) drops the tailnet database and admin-bff's API key, so the next start is a fresh
 tailnet. It does not touch the issuer key (see below).
 
-## From the Studio
-
-A **production** mesh generated on the Studio's Docker route runs its own headscale by
-default (the Tailnet connection step's first choice): the Studio passes `HEADSCALE=1`, asks for
-no auth key and attaches no overlay container, because the mesh is the tailnet. The step and
-the bring-up log give the two ways in: the direct login server `https://hs.<domain>:<port>`
-(a DNS-only record, never a Cloudflare tunnel route, see above) and, with Tor ticked, the
-onion's `http://<onion>:8080`. A test mesh never sets the knob, and an inherited `HEADSCALE`
-in the shell is dropped. The other choice, another tailnet, keeps the pasted key.
-`local_mesh_bootstrap up --own-headscale` does the same from the command line.
-
 ## What runs
 
 **`hugmesh-headscale`** (compose.local.yaml, profile `headscale`). The image is built from

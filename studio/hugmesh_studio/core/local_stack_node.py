@@ -371,8 +371,7 @@ class LocalStackNode:
                  superbrand_look=None,
                  look_brands=None,
                  project: str = _COMPOSE_PROJECT,
-                 host_ports: dict | None = None,
-                 headscale: bool = False):
+                 host_ports: dict | None = None):
         self.generator_dir = os.path.abspath(generator_dir)
         # The COMPOSE PROJECT this node drives. The default is the name the compose
         # files pin (``name: hugmesh-local``) and threads NOTHING new: the env, the
@@ -548,10 +547,6 @@ class LocalStackNode:
         # tray Start/Stop keeps serving the looks the last Studio start wrote.
         self.superbrand_look = dict(superbrand_look or {})
         self.look_brands = None if look_brands is None else tuple(look_brands)
-        # The mesh's OWN tailnet control server (HEADSCALE=1, docs/LOCAL-MESH-HEADSCALE.md):
-        # a production mesh that runs its own headscale instead of joining another
-        # tailnet with a pasted key (the operator, 2026-12-20).
-        self.headscale = bool(headscale)
         #: Why the looks could not be written at the last bring-up ("" when they were).
         #: Every `make` this node runs afterwards prints it as a "[looks] ..." line at
         #: the top of the run log (and of the returned message); the bring-up itself
@@ -1113,13 +1108,6 @@ class LocalStackNode:
         # apex the minted secrets use (Makefile: CASDOOR_ISSUER = https://id.$(DOMAIN)).
         if self.domain:
             env["DOMAIN"] = self.domain
-        # HEADSCALE=1 only for a mesh that runs its own headscale; popped otherwise, so
-        # an inherited HEADSCALE in the operator's shell cannot add a tailnet server
-        # this mesh never chose, and every other mesh's env stays byte-identical.
-        if self.headscale:
-            env["HEADSCALE"] = "1"
-        else:
-            env.pop("HEADSCALE", None)
         # "existing" source mode: build from the operator's tree, and NEVER let
         # stack-clone touch it (see __init__ — its update path git-reset --hard's
         # every checkout under STACK_SRC). Set as a pair or not at all; "clone"

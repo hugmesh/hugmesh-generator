@@ -1352,8 +1352,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "published. The safe default.")
         self.env_prod = ChoiceCard(
             "prod",
-            "A real public domain and its own tailnet (headscale), or another "
-            "tailnet's key, on the Tailnet connection step.")
+            "A real public domain, with the tailscale overlay attached. Needs a "
+            "domain and a key below.")
         self.env_group.add_card(self.env_test, 0)
         self.env_group.add_card(self.env_prod, 1)
         self.env_test.setChecked(True)
@@ -2000,26 +2000,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.boot_domain_note.setStyleSheet("color: gray;")
         self.boot_domain_note.setVisible(False)
         pg.addWidget(self.boot_domain_note)
-        # WHOSE TAILNET (the operator, 2026-12-20/21): a production mesh runs its OWN
-        # headscale by default, so no key is asked for; the other card joins another
-        # tailnet with a pasted key, as before. Machines join the mesh's own headscale
-        # both ways: the direct address and, with Tor on, the onion.
-        self.hs_own = QtWidgets.QRadioButton("This mesh's own headscale (no key needed)")
-        self.hs_own.setObjectName("localmesh_own_headscale")
-        self.hs_other = QtWidgets.QRadioButton("Another tailnet (paste its auth key)")
-        self.hs_other.setObjectName("localmesh_other_tailnet")
-        self.hs_group = QtWidgets.QButtonGroup(self)
-        self.hs_group.addButton(self.hs_own)
-        self.hs_group.addButton(self.hs_other)
-        self.hs_own.setChecked(True)
-        pg.addWidget(self.hs_own)
-        pg.addWidget(self.hs_other)
-        self.hs_doors = QtWidgets.QLabel("")
-        self.hs_doors.setObjectName("localmesh_headscale_doors")
-        self.hs_doors.setWordWrap(True)
-        self.hs_doors.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        pg.addWidget(self.hs_doors)
         self.boot_auth_key = QtWidgets.QLineEdit()
         self.boot_auth_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — connects this mesh to its tailnet)")
@@ -2048,8 +2028,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         key_row.addWidget(self.show_key)
         key_w = QtWidgets.QWidget()
         key_w.setLayout(key_row)
-        self.auth_key_row = _row("Auth key", key_w)
-        pg.addWidget(self.auth_key_row)
+        pg.addWidget(_row("Auth key", key_w))
         self.key_note = QtWidgets.QLabel("")
         self.key_note.setObjectName("localmesh_auth_key_note")
         self.key_note.setWordWrap(True)
@@ -2061,8 +2040,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._key_missing_why = ""
         self.boot_login_server = QtWidgets.QLineEdit()
         self.boot_login_server.setPlaceholderText("optional self-hosted headscale URL")
-        self.login_server_row = _row("Login server", self.boot_login_server)
-        pg.addWidget(self.login_server_row)
+        pg.addWidget(_row("Login server", self.boot_login_server))
         # Inline (never a modal), INSIDE the prod group so it hides with it: which of
         # the two prod requirements is still empty (GUI-21 — Next used to walk past
         # both with nothing said until the plan's BLOCKERS). Never echoes the key.
@@ -2610,7 +2588,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.boot_auth_key.textChanged.connect(self._refresh_plan)
         self.boot_auth_key.textChanged.connect(lambda _t: self._refresh_key_line())
         self.boot_login_server.textChanged.connect(self._refresh_plan)
-        self.hs_own.toggled.connect(self._refresh_plan)
         # the Domains step's prod-apex line follows row 0 as it is typed (GUI-21); the
         # slot is read-only (_render_domains_note). The env is switched on the step
         # BEFORE, and entering this one re-seeds row 0 and re-renders the note.
@@ -3065,9 +3042,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             cluster_domain=self.boot_domain.text().strip(),
             auth_key=self.boot_auth_key.text().strip(),
             login_server=self.boot_login_server.text().strip(),
-            # recorded for a production mesh only: a test mesh never runs it, and a
-            # test record must read the same as before the field existed
-            own_headscale=self.env_prod.isChecked() and self.own_headscale_chosen(),
             brand=self.brand.currentText().strip(),
             # the design's block, from the carrier the superbrand session writes (the one
             # writer of this field, so a design cannot be lost the way ``brand`` once was)
@@ -3153,8 +3127,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             idp_jwks=self.idp_jwks.text().strip() if ext else "",
             # whether the mesh's VPN container attaches (production + a key): what a
             # domain's own VPN choice is compared with on its Ways tab (reach_apply)
-            auth_key=self.boot_auth_key.text().strip(),
-            own_headscale=self.env_prod.isChecked() and self.own_headscale_chosen())
+            auth_key=self.boot_auth_key.text().strip())
 
     def mesh_look(self):
         """The mesh's own look model (``brand_look.Look``, design mode): what row 0's
@@ -3323,9 +3296,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             self.idp_jwks.setText(cfg.idp_jwks)
             self.boot_domain.setText(cfg.cluster_domain)
             self.boot_login_server.setText(cfg.login_server)
-            # a production record says whose tailnet; a test one keeps the default
-            (self.hs_own if (cfg.own_headscale or not cfg.is_prod())
-             else self.hs_other).setChecked(True)
             self._apply_domains(cfg)
             missing.append("auth_key")          # never stored; left as typed
             if cfg.kind_addons is None:
@@ -3976,7 +3946,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                 "its public apex domain — "
                 + ("set it in row 0 on the ‘Domains’ step (Back)"
                    if self.boot_domain.isReadOnly() else "type it in Domain above"))
-        if not self.own_headscale_chosen() and not self.boot_auth_key.text().strip():
+        if not self.boot_auth_key.text().strip():
             missing.append("a tailnet/headscale auth key in Auth key above — it "
                            "connects this mesh to its tailnet")
         if missing:
@@ -3991,7 +3961,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return                      # apply_bootstrap refreshes once at its end
         prod = self.env_prod.isChecked()
         self.prod_group.setVisible(prod)
-        self._render_tailnet_choice()
         self._render_overlay_note()
         self._refresh_key_line()
         self.src_dir.setEnabled(self.src_existing.isChecked())
@@ -6118,46 +6087,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.key_note.setVisible(True)
         self._refresh_key_line()
 
-    # ── whose tailnet: the mesh's own headscale, or another one ────────────────────
-    def own_headscale_chosen(self) -> bool:
-        return bool(self.hs_own.isChecked())
-
-    def _render_tailnet_choice(self) -> None:
-        """Hide the key, its button and the login server for the mesh's own headscale,
-        and say how machines join it (both ways in, the operator's choice)."""
-        own = self.own_headscale_chosen()
-        for w in (self.auth_key_row, self.login_server_row):
-            w.setVisible(not own)
-        if own:
-            self.key_note.setVisible(False)
-        self.hs_doors.setVisible(own)
-        if not own or not self.env_prod.isChecked():
-            return                          # the group is hidden on a test mesh anyway
-        apex = self.boot_domain.text().strip()
-        hs = f"hs.{apex}" if apex else "hs.<the public apex>"
-        try:
-            port = int(getattr(self.boot._stack_node(), "public_https_port", 8488))
-        except Exception:                   # noqa: BLE001 — a sentence only
-            port = 8488
-        tor = self.with_tor.isChecked()
-        self.hs_doors.setText(
-            "Other machines join this mesh two ways:\n"
-            f"• Directly at https://{hs}:{port}. Give {hs} a DNS-only record (not "
-            f"proxied) and open port {port} to this computer. Do not add {hs} to the "
-            "Cloudflare tunnel: a tunnel cannot carry a join.\n"
-            + (f"• Over Tor at http://<this mesh's onion>:8080. The bring-up prints the "
-               "address once the onion is published; the joining machine needs a route "
-               "into Tor."
-               if tor else
-               "• Over Tor: tick tor on the ‘Mesh infrastructure’ step to add this way in.")
-            + "\nThe web domains still go public through the Cloudflare tunnel.")
-
     def overlay_key_on_next(self) -> bool:
         """LocalMeshOverlayPage.validatePage: a prod mesh with an empty key gets ONE
         try at a key from the headscale here, and Next moves on at once (it never
         waits on docker). The key, or why there is none, shows on the last step."""
-        if (self.env_prod.isChecked() and not self.own_headscale_chosen()
-                and not self.boot_auth_key.text().strip()
+        if (self.env_prod.isChecked() and not self.boot_auth_key.text().strip()
                 and not self._key_tried_on_next):
             self._key_tried_on_next = True
             self._get_auth_key()
@@ -6167,7 +6101,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         line = getattr(self, "key_line", None)
         if line is None:
             return
-        prod = self.env_prod.isChecked() and not self.own_headscale_chosen()
+        prod = self.env_prod.isChecked()
         key = self.boot_auth_key.text().strip() if prod else ""
         why = getattr(self, "_key_missing_why", "") if prod and not key else ""
         line.setVisible(bool(key or why))
@@ -6501,9 +6435,9 @@ class LocalMeshOverlayPage(_LocalMeshStep):
     # Renamed from "Mesh overlay" (the operator, 2026-12-20): the step connects this
     # mesh to its tailnet, so it says that.
     TITLE = "Tailnet connection"
-    SUBTITLE = ("Whose tailnet this mesh is on: its own headscale (no key) or another "
-                "tailnet's key, and how machines join. Prod only — a test mesh never "
-                "sees this step.")
+    SUBTITLE = ("The tailnet key that connects this mesh to its tailnet, and the "
+                "public domain it was given on the Domains step. Prod only — a test "
+                "mesh never sees this step.")
 
     def applies_to(self, cfg) -> bool:
         """Prod only. A test mesh publishes nothing and attaches no overlay, so the

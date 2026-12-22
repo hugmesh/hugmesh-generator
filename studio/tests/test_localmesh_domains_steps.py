@@ -736,7 +736,6 @@ def test_the_overlay_step_says_which_prod_requirement_is_missing(wiz, qapp):
     ctl = _ctl(wiz)
     _to_env(wiz)
     ctl.env_prod.setChecked(True)
-    ctl.hs_other.setChecked(True)       # another tailnet: the key is then required
     _to(wiz, localmesh_mod.LocalMeshDomainsPage)
     step = _to(wiz, localmesh_mod.LocalMeshOverlayPage)
     qapp.processEvents()
