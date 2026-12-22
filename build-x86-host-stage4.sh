@@ -306,17 +306,15 @@ SKIP_KERNEL=false
 SKIP_CLEAN=false
 RESUME=false
 FROM_STEP=""          # --from-step: rerun from a late step (X86_LATE_STEPS)
-# ── Radio attack surface (hardened posture; Wi-Fi is ON for a desktop) ───
-# ENABLE_WIFI=auto (default): ON for a person-device desktop (a user has to join Wi-Fi from the
-# tray), OFF for every node role. ENABLE_WIFI=false locks it off (brand.conf / Studio) on a desktop too.
-# Bluetooth stays OFF unless enabled. For an OFF radio, at first boot
+# ── Radio attack surface (DISABLED BY DEFAULT — hardened posture) ───
+# WiFi + Bluetooth are OFF by default to shrink the attack surface: at first boot
 # rfkill blocks both radios, their kernel modules are blacklisted, and no wifi/
 # bluetooth service is enabled. ETHERNET + the Tailscale tailnet are UNAFFECTED
 # (NetworkManager still manages wired; tailscaled still runs). Re-enable per build
 # with ENABLE_WIFI=true / ENABLE_BLUETOOTH=true (env/brand.conf) or the
 # --enable-wifi / --enable-bluetooth flags. Precedence: built-in (false) <
 # brand.conf < CLI flag.
-ENABLE_WIFI="${ENABLE_WIFI:-auto}"   # auto = ON for a desktop (person-device) image, OFF for every other role; true/false force it (brand.conf / Studio lock)
+ENABLE_WIFI="${ENABLE_WIFI:-false}"
 ENABLE_BLUETOOTH="${ENABLE_BLUETOOTH:-false}"
 # Root SSH login is DISABLED by default (hardened posture: PermitRootLogin no +
 # locked root). Opt back in per build with --permit-root-login yes|prohibit-password
@@ -863,10 +861,9 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             (docs/HEADSCALE-DERP.md). (env/brand.conf: HEADSCALE_PUBLIC_DERP=true)
       --tailscale-version V Default: ${TAILSCALE_VERSION}
       --seed-url URL        amd64 stage3 index URL.
-      --enable-wifi         Re-enable WiFi (auto: ON for a desktop, else DISABLED: rfkill block +
+      --enable-wifi         Re-enable WiFi (DISABLED by default: rfkill block +
                             blacklisted modules + no service). Ethernet + the
                             tailnet are unaffected. (env/brand.conf: ENABLE_WIFI=true)
-      --disable-wifi        Lock Wi-Fi OFF even on a desktop image (the default is auto: on for a desktop).
       --enable-bluetooth    Re-enable Bluetooth (DISABLED by default: rfkill block
                             + blacklisted modules + no bluetooth service).
                             (env/brand.conf: ENABLE_BLUETOOTH=true)
@@ -1334,7 +1331,6 @@ while [[ $# -gt 0 ]]; do
         --tailscale-version) TAILSCALE_VERSION="$2"; shift 2 ;;
         --seed-url) SEED_STAGE3_URL="$2"; shift 2 ;;
         --enable-wifi) ENABLE_WIFI=true; shift ;;
-        --disable-wifi) ENABLE_WIFI=false; shift ;;
         --enable-bluetooth) ENABLE_BLUETOOTH=true; shift ;;
         --permit-root-login) PERMIT_ROOT_LOGIN="$2"; shift 2 ;;
         --enable-games) ENABLE_GAMES=true; shift ;;
@@ -3202,11 +3198,7 @@ harden_radios() {
         echo "command -v rfkill >/dev/null 2>&1 || exit 0"
     } > "${act}"
 
-    # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
-    # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
-    local _wifi="${ENABLE_WIFI}"
-    if [ "${_wifi}" = "auto" ]; then if ${ROLE_CLIENT}; then _wifi=true; else _wifi=false; fi; fi
-    if [ "${_wifi}" != "true" ]; then
+    if [ "${ENABLE_WIFI}" != "true" ]; then
         {
             echo "# WiFi disabled by default (ENABLE_WIFI=false) — hardened posture."
             echo "blacklist cfg80211"
@@ -3225,8 +3217,7 @@ harden_radios() {
             > "${sysroot}/etc/NetworkManager/conf.d/10-no-wifi.conf"
         info "WiFi DISABLED by default (rfkill block + blacklist + NM no-wifi). Re-enable with --enable-wifi."
     else
-        rm -f "${sysroot}/etc/NetworkManager/conf.d/10-no-wifi.conf"   # a --resume over a hardened sysroot
-        info "WiFi ENABLED (${ENABLE_WIFI}: --enable-wifi / ENABLE_WIFI=true, or a desktop role by default)."
+        info "WiFi ENABLED (--enable-wifi / ENABLE_WIFI=true)."
     fi
 
     if [ "${ENABLE_BLUETOOTH}" != "true" ]; then

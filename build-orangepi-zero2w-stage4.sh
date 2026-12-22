@@ -358,7 +358,7 @@ LUKS_PASS_FILE=""      # --luks-pass-file FILE : the same passphrase read from a
 # modules regardless, same posture as every other platform). USB Ethernet + the
 # tailnet are this appliance's primary, reliable network path (this board has
 # NO onboard Ethernet port — see the header's "boot chain" note).
-ENABLE_WIFI="${ENABLE_WIFI:-auto}"   # auto = ON for a desktop (person-device) image, OFF for every other role; true/false force it (brand.conf / Studio lock)
+ENABLE_WIFI="${ENABLE_WIFI:-false}"
 ENABLE_BLUETOOTH="${ENABLE_BLUETOOTH:-false}"
 # Root SSH login DISABLED by default (hardened); opt back in with --permit-root-login.
 PERMIT_ROOT_LOGIN="${PERMIT_ROOT_LOGIN:-no}"
@@ -647,7 +647,6 @@ while [[ $# -gt 0 ]]; do
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";     shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;           shift   ;;
-        --disable-wifi) ENABLE_WIFI=false;           shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;      shift   ;;
         --permit-root-login)  PERMIT_ROOT_LOGIN="$2";     shift 2 ;;
         --skip-mesh)          SKIP_MESH=true;             shift   ;;
@@ -964,11 +963,7 @@ harden_radios() {
         echo "# Radio hardening (build-orangepi-zero2w-stage4.sh). WiFi/Bluetooth OFF by default."
         echo "command -v rfkill >/dev/null 2>&1 || exit 0"
     } > "${act}"
-    # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
-    # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
-    local _wifi="${ENABLE_WIFI}"
-    if [ "${_wifi}" = "auto" ]; then case "${ROLE:-}" in desktop) _wifi=true;; *) _wifi=false;; esac; fi
-    if [ "${_wifi}" != "true" ]; then
+    if [ "${ENABLE_WIFI}" != "true" ]; then
         { echo "blacklist cfg80211"; echo "blacklist mac80211"; } >> "${bl}"
         { echo "rfkill block wifi 2>/dev/null || true"
           echo "command -v nmcli >/dev/null 2>&1 && nmcli radio wifi off 2>/dev/null || true"; } >> "${act}"
