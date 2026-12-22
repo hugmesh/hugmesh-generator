@@ -175,7 +175,8 @@
 #
 # Build ENV (baked at image creation) is just another pass-through flag:
 #   ./scripts/build-all-roles.sh --env test  --config brands/local.conf  # LAN fleet
-#   ./scripts/build-all-roles.sh --env prod                              # go-live fleet
+#   ./scripts/build-all-roles.sh --env prod --release-tag 0.5.0-beta.1   # go-live fleet
+# (--env prod needs --release-tag, the published release its images are pinned to, #530)
 # Default (no --env) is the builders' own default = test (local-first/safe).
 #
 # Env:

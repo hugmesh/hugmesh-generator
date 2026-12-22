@@ -428,13 +428,15 @@ sudo ./build-rpi5-stage4.sh --role pki -j "$(nproc)"           # Pi
 sudo ./build-x86-host-stage4.sh --role backend-gpu -j "$(nproc)"    # x86 GPU host (native amd64 Gentoo)
 
 # add ENV / brand / knobs (flags override the profile):
-sudo ./build-rpi5-stage4.sh --role backend --env prod \
+sudo ./build-rpi5-stage4.sh --role backend --env prod --release-tag 0.5.0-beta.1 \
      --config brands/acme.conf --cluster-domain acme.example \
      --optional-services "akkoma games" --grow 32G
 ```
 
 `build-all-roles.sh` passes extra args to **both** builders, e.g.
-`./scripts/build-all-roles.sh -j 16 --env prod --config brands/acme.conf`.
+`./scripts/build-all-roles.sh -j 16 --env prod --release-tag 0.5.0-beta.1 --config brands/acme.conf`.
+A prod build must name the published release its first-party images are pinned
+to (`--release-tag`); there is no default.
 
 Full flag reference: `./build-rpi5-stage4.sh --help` and
 `./build-x86-host-stage4.sh --help`. The most-used flags:

@@ -291,9 +291,9 @@ Goal: a Matrix + games appliance (no Mastodon, no forum), on **both** arches.
 
 ```sh
 # x86 host (backend-gpu)
-sudo ./build-x86-host-stage4.sh --env prod --optional-services "tuwunel games"
+sudo ./build-x86-host-stage4.sh --env prod --release-tag 0.5.0-beta.1 --optional-services "tuwunel games"
 # Pi5 backend
-sudo ./build-rpi5-stage4.sh     --env prod --optional-services "tuwunel games"
+sudo ./build-rpi5-stage4.sh     --env prod --release-tag 0.5.0-beta.1 --optional-services "tuwunel games"
 ```
 
 Verify the baked tree (under `…/sysroot/var/lib/hugmesh/cluster`):
