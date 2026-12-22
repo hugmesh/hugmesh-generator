@@ -106,15 +106,6 @@ BACKGROUNDS: Tuple[Tuple[str, str, str, str], ...] = (
     ("waves", "Waves", "vanta-waves", "WebGL rolling waves."),
     ("net", "Net", "vanta-net", "WebGL connected-node net."),
     ("globe", "Globe", "vanta-globe", "WebGL wireframe globe."),
-    # Canvas-2D: no WebGL, so they also work where the WebGL ones fall back.
-    ("stars", "Stars", "canvas-stars", "Twinkling stars (canvas, no WebGL)."),
-    ("sparkles", "Sparkles", "canvas-sparkles", "Drifting sparkles (canvas, no WebGL)."),
-    ("bubbles", "Bubbles", "canvas-bubbles", "Rising bubbles (canvas, no WebGL)."),
-    ("hearts", "Hearts", "canvas-hearts", "Floating hearts (canvas, no WebGL)."),
-    ("snow", "Snow", "canvas-snow", "Falling snow (canvas, no WebGL)."),
-    ("rain", "Rain", "canvas-rain", "Gentle rain (canvas, no WebGL)."),
-    ("aurora", "Aurora", "canvas-aurora", "Slow aurora ribbons (canvas, no WebGL)."),
-    ("grid", "Grid", "canvas-grid", "Pulsing grid (canvas, no WebGL)."),
 )
 
 #: High-contrast presets: saturated accents chosen for maximum separation, no motion

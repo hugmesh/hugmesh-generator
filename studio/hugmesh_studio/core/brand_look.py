@@ -200,14 +200,6 @@ EFFECT_LABELS = {
     "vanta-waves": "Vanta waves (animated WebGL)",
     "vanta-net": "Vanta net (animated WebGL)",
     "vanta-globe": "Vanta globe (animated WebGL)",
-    "canvas-stars": "Stars (animated canvas, no WebGL)",
-    "canvas-sparkles": "Sparkles (animated canvas, no WebGL)",
-    "canvas-bubbles": "Bubbles (animated canvas, no WebGL)",
-    "canvas-hearts": "Hearts (animated canvas, no WebGL)",
-    "canvas-snow": "Snow (animated canvas, no WebGL)",
-    "canvas-rain": "Rain (animated canvas, no WebGL)",
-    "canvas-aurora": "Aurora (animated canvas, no WebGL)",
-    "canvas-grid": "Grid (animated canvas, no WebGL)",
 }
 STYLE_LABELS = {
     "soft": "Soft — gently rounded, hairline border (shipped)",
