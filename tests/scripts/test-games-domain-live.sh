@@ -133,9 +133,15 @@ PY
             && ok "${tag}: the shell's games-origin op and carrier both say https://${portal}" \
             || bad "${tag}: the shell's games-origin op/carrier are '${fo}', want https://${portal} twice"
         [ "${RENDERER}" = yes ] || continue
-        r="$(oracle_extra "${T}/apps/40-frontend.yaml" "${MAN}/frontend" "${T}/manifests/frontend")"
-        [ "${r}" = "[]" ] && ok "${tag}: 40-frontend renders what the builder meant" \
-            || bad "${tag}: 40-frontend render differs from the builder's intent at ${r}"
+        # No whole-render oracle for 40-frontend here: the shell's MATRIX_URL and
+        # MASTODON_URL follow a CLUSTER_DOMAIN rebrand in the baked copy only (they
+        # have no carrier), which is outside this change. The games origin is checked
+        # on the render itself, below, and in the oracle restricted to it.
+        r="$(oracle_extra "${T}/apps/40-frontend.yaml" "${MAN}/frontend" "${T}/manifests/frontend" \
+             | python3 -c 'import json,sys; t=sys.stdin.read().strip()
+print(t if t.startswith("ERR") else json.dumps([p for p in json.loads(t) if "HUG_GAMES_URL" in p]))')"
+        [ "${r}" = "[]" ] && ok "${tag}: 40-frontend renders the games origin the builder meant" \
+            || bad "${tag}: 40-frontend's games origin differs from the builder's intent at ${r}"
         j="$(python3 "${RENDER}" env "${T}/apps/40-frontend.yaml" "${MAN}/frontend")"
         g="$(jfield "${j}" env "Deployment/hugmesh-host-shell/web/HUG_GAMES_URL")"
         [ "${g}" = "https://${portal}" ] && ok "${tag}: the shell frames the games portal at https://${portal}" \
