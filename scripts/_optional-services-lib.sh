@@ -107,7 +107,6 @@ gate_optional_services() {
             akkoma)
                 rm -f "${apps}/30-akkoma.yaml"
                 rm -rf "${tree}/manifests/akkoma"
-                _opt_drop_served_eso "${tree}" akkoma-externalsecrets.yaml
                 rm -f "${tree}/manifests/external-secrets/akkoma-externalsecrets.yaml"
                 _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" akkoma-externalsecrets.yaml
                 _opt_drop_route "${apps}/20-gateway-be.yaml" mastodon-oauth mastodon-api mastodon-web
@@ -117,7 +116,6 @@ gate_optional_services() {
             tuwunel)
                 rm -f "${apps}/30-tuwunel.yaml"
                 rm -rf "${tree}/manifests/tuwunel"
-                _opt_drop_served_eso "${tree}" tuwunel-externalsecrets.yaml
                 rm -f "${tree}/manifests/external-secrets/tuwunel-externalsecrets.yaml"
                 _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" tuwunel-externalsecrets.yaml
                 _opt_drop_route "${apps}/20-gateway-be.yaml" matrix-api matrix-wellknown matrix
@@ -227,7 +225,6 @@ gate_optional_services() {
                 # its fe/be route-access rows. When deselected the tube panel greys out.
                 rm -f "${apps}/53-tube.yaml"
                 rm -rf "${tree}/manifests/tube"
-                _opt_drop_served_eso "${tree}" tube-externalsecrets.yaml
                 rm -f "${tree}/manifests/external-secrets/tube-externalsecrets.yaml"
                 _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" tube-externalsecrets.yaml
                 _opt_drop_route "${apps}/20-gateway-fe.yaml" hugmesh-tube-bff-api tube-content
@@ -303,7 +300,6 @@ gate_optional_services() {
                 # Headwind entry greys out (installed-services "false").
                 rm -f "${apps}/23-headwind.yaml"
                 rm -rf "${tree}/manifests/headwind"
-                _opt_drop_served_eso "${tree}" headwind-externalsecrets.yaml
                 rm -f "${tree}/manifests/external-secrets/headwind-externalsecrets.yaml"
                 _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" headwind-externalsecrets.yaml
                 _opt_drop_route "${apps}/22-gateway-superadmin.yaml" headwind-console headwind-checkin
@@ -320,7 +316,6 @@ gate_optional_services() {
                 # out (installed-services "false").
                 rm -f "${apps}/24-attestation-server.yaml"
                 rm -rf "${tree}/manifests/attestation-server"
-                _opt_drop_served_eso "${tree}" attestation-server-externalsecrets.yaml
                 rm -f "${tree}/manifests/external-secrets/attestation-server-externalsecrets.yaml"
                 _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" attestation-server-externalsecrets.yaml
                 _opt_drop_route "${apps}/22-gateway-superadmin.yaml" attestation-auditor attestation-status attestation-console
@@ -423,69 +418,6 @@ _opt_fix_trailing_comma() {
             for (i=1;i<=NR;i++) print lines[i]
         }
     ' "${f}" > "${f}.tmp" && mv "${f}.tmp" "${f}"
-}
-# ESO objects of a deselected service, on the LIVE cluster (#530 audit item 1).
-# apps/04-external-secrets-config.yaml is applied from this baked tree, but it serves
-# manifests/external-secrets from GIT, so the rm + kustomization-line drop above it
-# only edit a copy ArgoCD never reads: every ExternalSecret (and Vault generator) of
-# a deselected service was still applied. This inserts one `$patch: delete` entry
-# per object of <file> into the baked Application's kustomize.patches, read from the
-# baked copy of <file> before it is removed. Each entry selects its object by
-# group, kind and name only: rebrand_sysroot runs later and rewrites `hugmesh-*`
-# namespaces in this baked file but not in git, and a target that then matches
-# nothing is a no-op, where a named delete that matches nothing fails the render.
-# The suite checks that no name selects more than its one object. A file the kustomization does not list
-# is not rendered from git either, so it gets no entry (a delete of an object the
-# render lacks would fail the whole render). Only called for a deselected service,
-# so the default Application stays byte-identical. Idempotent on the marker line.
-# Pinned by tests/scripts/test-optional-eso-live.sh.
-_opt_drop_served_eso() {  # tree file
-    local tree="$1" file="$2"
-    local app="${tree}/apps/04-external-secrets-config.yaml"
-    local src="${tree}/manifests/external-secrets/${file}"
-    local kz="${tree}/manifests/external-secrets/kustomization.yaml"
-    local marker="OPTIONAL SERVICE NOT SELECTED: ${file}"
-    [ -f "${app}" ] && [ -f "${src}" ] && [ -f "${kz}" ] || return 0
-    grep -qE "^[[:space:]]*-[[:space:]]+${file//./\\.}([[:space:]].*)?\$" "${kz}" || return 0
-    grep -qF -- "${marker}" "${app}" && return 0
-    grep -qE '^      patches:[[:space:]]*$' "${app}" || {
-        warn "${app}: no kustomize.patches list; the ${file} objects stay live"
-        return 0
-    }
-    local blk
-    blk="$(awk -v marker="${marker}" '
-        function flush() {
-            if (kind != "" && name != "") {
-                grp = api; sub(/\/[^\/]*$/, "", grp)
-                printf "        # %s (gate_optional_services, #530)\n", marker
-                printf "        - target: { group: %s, kind: %s, name: %s }\n", grp, kind, name
-                printf "          patch: |-\n"
-                printf "            $patch: delete\n"
-                printf "            apiVersion: %s\n", api
-                printf "            kind: %s\n", kind
-                printf "            metadata: { name: %s }\n", name
-            }
-            api = kind = name = ns = ""; inmeta = 0
-        }
-        /^---/ { flush(); next }
-        /^apiVersion:/ { api = $2; inmeta = 0; next }
-        /^kind:/ { kind = $2; inmeta = 0; next }
-        /^metadata:[[:space:]]*\{/ {
-            l = $0
-            if (match(l, /name:[[:space:]]*[^,} ]+/)) { v = substr(l, RSTART, RLENGTH); sub(/^name:[[:space:]]*/, "", v); name = v }
-            if (match(l, /namespace:[[:space:]]*[^,} ]+/)) { v = substr(l, RSTART, RLENGTH); sub(/^namespace:[[:space:]]*/, "", v); ns = v }
-            inmeta = 0; next
-        }
-        /^metadata:[[:space:]]*$/ { inmeta = 1; next }
-        /^[^[:space:]#]/ { inmeta = 0 }
-        inmeta && /^  name:/ { name = $2 }
-        inmeta && /^  namespace:/ { ns = $2 }
-        END { flush() }' "${src}")"
-    [ -n "${blk}" ] || return 0
-    BLK="${blk}" awk '
-        !done && /^      patches:[[:space:]]*$/ { print; print ENVIRON["BLK"]; done=1; next }
-        { print }' "${app}" > "${app}.tmp" && mv "${app}.tmp" "${app}"
-    info "OPTIONAL_SERVICES: ${file} objects deleted from the served external-secrets render"
 }
 _opt_drop_kustomize_line() {
     local f="$1" res="$2"
