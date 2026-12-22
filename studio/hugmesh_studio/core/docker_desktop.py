@@ -17,6 +17,9 @@ from . import platform_info
 START_TIMEOUT_S = 300
 POLL_S = 3
 
+#: DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: Docker Desktop must outlive the Studio.
+OWN_PROCESS = 0x00000008 | 0x00000200
+
 ISOLATED_ENV = "HUGMESH_STUDIO_NO_ELEVATION"
 
 
@@ -45,7 +48,8 @@ def start_and_wait(exe: str, *, popen: Callable | None = None, probe: Callable |
     probe = probe or platform_info.docker_probe
     try:
         (popen or subprocess.Popen)([exe], stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=OWN_PROCESS)
     except OSError as exc:
         return f"Windows could not start Docker Desktop: {exc}"
     end = clock() + timeout
