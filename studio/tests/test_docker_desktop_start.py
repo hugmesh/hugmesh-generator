@@ -36,6 +36,13 @@ def test_it_starts_docker_and_waits_until_the_engine_answers():
     assert clock.t == 2 * dd.POLL_S
 
 
+def test_docker_is_started_detached_so_it_outlives_the_studio():
+    flags = []
+    dd.start_and_wait("x", popen=lambda a, **k: flags.append(k["creationflags"]),
+                      probe=lambda: pi.DOCKER_OK, env={})
+    assert flags == [0x208]
+
+
 def test_an_engine_that_never_answers_ends_with_a_sentence():
     out, _, clock = _start(iter(lambda: pi.DOCKER_DOWN, None), timeout=60)
     assert "did not finish starting within 1 minutes" in out and clock.t >= 60
