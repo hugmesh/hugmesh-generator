@@ -44,3 +44,10 @@ def test_every_preset_carries_what_a_port_needs():
     for p in json.loads(_once())["presets"]:
         assert p["id"] and p["primary"].startswith("#") and p["secondary"].startswith("#")
         assert isinstance(p["stripes"], list)
+
+
+def test_the_runtime_part_carries_no_test_data():
+    out = subprocess.run([sys.executable, str(SCRIPT), "data"], check=True, capture_output=True, text=True).stdout
+    data = json.loads(out)
+    assert set(data) == {"modes", "ramps", "presets"}
+    assert len(out) < 400_000, "the part that ships to browsers must stay small"

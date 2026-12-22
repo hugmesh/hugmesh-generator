@@ -5,7 +5,11 @@ A member's chosen theme is derived in the browser (hugmesh-generator#1583), so t
 second implementation. This file is how it is kept honest: it carries everything the port needs as
 DATA (each preset's colours and stripes, the ramps) plus the Studio's exact output to test against.
 
-    python3 scripts/tooling/export-theme-golden.py > ../hugmesh-host-shell/src/app/background/theme-golden.json
+    python3 scripts/tooling/export-theme-golden.py data   > ../hugmesh-host-shell/src/app/background/theme-data.json
+    python3 scripts/tooling/export-theme-golden.py golden > ../hugmesh-host-shell/src/app/background/theme-golden.json
+
+`data` ships to browsers (modes, ramps, presets); `golden` is for tests only (digests, full). With no
+argument the output is both, which is what the generator's own test reads.
 
 Output:
   presets  every preset: id, label, primary, secondary, stripes, effect, font
@@ -38,6 +42,13 @@ for p in tp.PRESETS:
         digests[f"{p.preset_id}/{mode}"] = hashlib.sha256(canonical(tokens).encode()).hexdigest()[:20]
         if p.preset_id in SAMPLE:
             full[f"{p.preset_id}/{mode}"] = tokens
-out = {"modes": list(tp.MODES), "ramps": tp.RAMPS, "presets": presets, "digests": digests, "full": full}
+part = sys.argv[1] if len(sys.argv) > 1 else "all"
+if part not in ("all", "data", "golden"):
+    sys.exit("usage: export-theme-golden.py [all|data|golden]")
+out = {}
+if part in ("all", "data"):
+    out.update({"modes": list(tp.MODES), "ramps": tp.RAMPS, "presets": presets})
+if part in ("all", "golden"):
+    out.update({"digests": digests, "full": full})
 json.dump(out, sys.stdout, sort_keys=True, ensure_ascii=False, indent=None, separators=(",", ":"))
 sys.stdout.write("\n")
