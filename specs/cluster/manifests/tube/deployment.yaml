@@ -101,7 +101,7 @@ spec:
         # ── tube-media — Nginx sidecar serving signed-URL-gated content ──────────
         # Serves /tube/content/** from /var/tube-content. Every request is decided by
         # an auth_request subrequest to tube-bff-api's GET /bff/tube/media/verify
-        # (same pod, 127.0.0.1:8080), which performs the real constant-time HMAC-SHA256
+        # (same pod, 127.0.0.1:8082, the bff's port), which performs the real constant-time HMAC-SHA256
         # + expiry check over (sub, domain, path, exp). nginx holds NO key and makes no
         # authorisation decision of its own. The gateway additionally requires
         # ROLE_TUBE, and the owner two-wall is enforced at SIGN time in tube-bff-api.
@@ -147,12 +147,17 @@ metadata:
   namespace: hugmesh-tube
 data:
   default.conf: |
-    # tube-bff-api, same pod, same network namespace.
+    # tube-bff-api, same pod, same network namespace, on ITS port: 8082 (the bff
+    # container's SERVER_PORT above). WAS 127.0.0.1:8080, which in this pod is tube-ui:
+    # its SPA fallback (try_files ... /index.html) answers /bff/tube/media/verify with
+    # 200 for ANY query, so every request passed the gate and any ROLE_TUBE user could
+    # read any other user's media by path. Pinned by tests/stack/test-tube-media-signed-gate.sh
+    # (the upstream must be the bff container's own port, never another container's).
     # Declared as an upstream because proxy_pass below interpolates variables: with a
     # variable in the URL nginx resolves the host at request time and would demand a
     # `resolver`, UNLESS the host names a declared upstream. It does.
     upstream tube_bff_verify {
-      server 127.0.0.1:8080;
+      server 127.0.0.1:8082;
     }
 
     server {
