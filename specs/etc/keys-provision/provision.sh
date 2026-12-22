@@ -1741,6 +1741,10 @@ headscale_tls_sans() {
         for ((i = 0; i < n; i++)); do
             [ "$(jqm ".nodes[$i].role")" = "pki" ] && { jqm ".nodes[$i].ip"; jqm ".nodes[$i].name"; }
         done
+        # The stable control name on every transport: hugmesh-pki-discover checks for it on the
+        # LAN too, where server_url is the LAN address.
+        resolve_mesh_control_name 2>/dev/null
+        sed -n 's/^CONTROL_NAME=//p' "${DISCOVERY_CONF:-/etc/hugmesh/discovery.conf}" 2>/dev/null | head -1
         # The in-cluster name of the selector-less headscale Service
         # (specs/cluster/manifests/headscale), so an in-cluster https client can verify it.
         printf '%s\n' headscale.hugmesh-pki.svc.cluster.local headscale.hugmesh-pki.svc
@@ -4014,6 +4018,31 @@ provision_storage_pool() {
     return 0
 }
 
+# ── This node's own Wi-Fi / VPN from the stick (--wifi-delivery usb, --vpn-delivery usb) ──
+# KEYS/network/{wifi.conf,wifi.psk,vpn.conf} -> /etc/hugmesh/network-keys (0700, files 0600), then
+# hugmesh-net-provision applies it. A COPY, because the stick is unmounted when this script ends;
+# hugmesh-net-provision reads that directory before the baked one, so the stick wins.
+provision_node_network() {
+    local src="${BASE}/network" dst="${NODE_NETWORK_KEYS_DIR:-/etc/hugmesh/network-keys}" np="${NET_PROVISION:-/usr/sbin/hugmesh-net-provision}" f n=0
+    [ -f "${src}/wifi.conf" ] || [ -f "${src}/vpn.conf" ] || return 0
+    if [ ! -x "${np}" ]; then
+        warn "node network: KEYS/network/ is on the stick but this image has no hugmesh-net-provision (build it with a --wifi-*/--vpn-* option) — ignored"
+        return 0
+    fi
+    ( umask 077; rm -rf "${dst}"; mkdir -p "${dst}" ) || { warn "node network: could not create ${dst}"; return 0; }
+    for f in wifi.conf wifi.psk vpn.conf; do
+        [ -f "${src}/${f}" ] || continue
+        ( umask 077; cp "${src}/${f}" "${dst}/${f}" ) && chmod 0600 "${dst}/${f}" && n=$((n + 1))
+    done
+    log "node network: ${n} file(s) taken from KEYS/network/"
+    "${np}" || warn "node network: hugmesh-net-provision reported a problem (see above)"
+    # NetworkManager is already running on this boot, and the mesh join below needs the link.
+    if [ -f "${dst}/wifi.conf" ] && have nmcli; then
+        timeout 45 nmcli -w 40 connection up hugmesh-wifi >/dev/null 2>&1 \
+            || warn "node network: Wi-Fi is configured but did not connect yet; NetworkManager keeps trying"
+    fi
+}
+
 # ── Egress VPN — provider configs (per-domain, own-domain-only, 0600) ──
 # Installs the provider-downloaded VPN configs (ProtonVPN WireGuard `.conf`
 # FIRST-CLASS; OpenVPN `.ovpn` fallback) the egress-VPN OpenRC service
@@ -5080,6 +5109,23 @@ selinux_map_root_login() {
     log "SELinux: root login mapped to ${seuser} (${range:-s0}); the relabel gives /root user_home_dir_t"
 }
 
+# A graphical session needs allow_execmem + allow_execstack (scripts/_selinux-policy-lib.sh
+# slx_set_desktop_booleans). x86 and frite persist both at build time; the cross-built Pi image can only
+# build its store here. -N: no reload, the store's policy is what the next boot loads.
+selinux_desktop_booleans() {
+    local type="$1" b err role f="${SELINUX_STORE:-/var/lib/selinux}/$1/active/booleans.local"
+    role="$(cat "${NODE_ROLE_FILE:-/etc/hugmesh/role}" 2>/dev/null)"
+    case "${role}" in desktop|laptop|chromebook) ;; *) return 0 ;; esac
+    # The headless Frite (--desktop none) carries the role "desktop" too: no display server, no exception.
+    [ -x "${DISPLAY_SERVER_BIN:-/usr/bin/Xorg}" ] || return 0
+    for b in allow_execmem allow_execstack; do
+        grep -Eq "^${b}[[:space:]]*=[[:space:]]*(1|true)[[:space:]]*$" "${f}" 2>/dev/null && continue
+        have semanage || { warn "SELinux: no semanage — ${b} stays off, and the desktop will not draw under enforcing"; return 0; }
+        if err="$(semanage boolean -S "${type}" -N -m -1 "${b}" 2>&1)"; then log "SELinux: ${b}=1 (desktop image)"
+        else warn "SELinux: could not set ${b}: $(printf '%s' "${err}" | tr '\n' ' ')"; fi
+    done
+}
+
 provision_selinux() {
     local aware=0
     selinux_image_aware && aware=1
@@ -5223,6 +5269,7 @@ EOF
     # After the store is built and loaded, BEFORE the relabel: the mapping changes
     # file_contexts.homedirs, which the relabel then applies to /root.
     selinux_map_root_login "${type}" "${aware}"
+    selinux_desktop_booleans "${type}"
     log "Relabelling filesystem (this can take a while)"
     local relabel_ok=1
     # LIVE OVERLAY ROOT: SKIP THE FULL WALK (#503, D3). On the live ISO / is a tmpfs
@@ -5529,6 +5576,7 @@ main() {
     provision_dial_user         # BFF SSH dial account (unprivileged, no sudo) — the staged ssh/<dial_user>.authorized_keys has no owner without it
     provision_device_password   # superadmin client variant: set device password from KEYS hash
     provision_network
+    provision_node_network      # the stick's network/ (this node's Wi-Fi and VPN), before anything needs a link
     provision_files
     provision_certs      # KEYS/certs -> system trust store, for EVERY manifest (no `files` gate)
     provision_truststore
