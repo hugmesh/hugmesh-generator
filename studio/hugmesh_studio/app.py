@@ -1039,6 +1039,12 @@ def main(argv=None) -> int:
     # window the operator asked for by hand, and second-guessing that would be rude.
     from .core import instance
     from .gui import shell as shell_mod
+    # --setup-pc shows its window BEFORE the handshake. The MSI's last page and the
+    # RunOnce reopen after a restart pass it, and either can run while a Studio (or its
+    # autostarted tray) is already open; after the handshake that launch would only ask
+    # "already running?" and exit, and the window would never appear.
+    if args.setup_pc:
+        _offer_windows_setup(True)
     coordinates = not (args.tray or args.stack_tray or args.go_live or args.fleet)
     # Claim the endpoint ONLY on the coordinating launch. A --tray/--go-live/--fleet
     # process that grabbed it without draining commands would be a black hole: a later
@@ -1047,6 +1053,8 @@ def main(argv=None) -> int:
     server = instance.InstanceServer() if coordinates else None
     primary = server.start() if server is not None else True
     if coordinates and not primary:
+        if args.setup_pc:
+            return 0        # the setup window was shown; the open Studio carries on
         # A live Studio answered. Ask, then have IT do the work — one process keeps
         # owning every build, which is what makes the tray's roster complete and what
         # "builds continue in the background" actually means.
@@ -1061,8 +1069,8 @@ def main(argv=None) -> int:
     # Before the checkout chooser and the first window: on Windows the Studio cannot
     # build anything without Docker Desktop, WSL2 and Git, and people who installed the
     # MSI could not install those by hand. A tray-only autostart never asks.
-    if not tray_only or args.setup_pc:
-        _offer_windows_setup(args.setup_pc)
+    if not tray_only and not args.setup_pc:
+        _offer_windows_setup(False)
     # After the handshake, so a second DEFAULT launch is never asked. --go-live/--fleet
     # skip the handshake and still ask: their window runs the checkout's scripts and the
     # operator is right there. See _asks_for_the_checkout for the tray-only case.

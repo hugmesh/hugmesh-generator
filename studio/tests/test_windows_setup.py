@@ -402,5 +402,4 @@ def test_app_offers_the_step_on_windows_and_skips_a_set_up_pc(monkeypatch):
 def test_the_setup_pc_flag_parses():
     from hugmesh_studio import app
     src = open(app.__file__, encoding="utf-8").read()
-    assert '"--setup-pc"' in src
-    assert "_offer_windows_setup(args.setup_pc)" in src
+    assert '"--setup-pc"' in src     # its order against the handshake: test_generator_dir.py
