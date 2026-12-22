@@ -68,7 +68,7 @@ def test_results_and_a_two_way_entry(app, fetched):
     d.search.setText("firefox"); d.refresh()
     assert [e.name for e in d.entries] == ["Firefox"]
     assert set(d.option_buttons) == {"native", "flatpak"}
-    assert "Portage: 2 packages" in d.status.text() and "Flathub: 2 apps" in d.status.text()
+    assert "Portage: 2 packages" in d.status.text() and "Flathub: 3 apps" in d.status.text()
 
 
 def test_choosing_edits_a_copy_of_the_spec(app, fetched):

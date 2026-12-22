@@ -52,29 +52,12 @@ class _Fetcher(QtCore.QObject):
         threading.Thread(target=work, daemon=True).start()
 
 
-class _ResultRow(QtWidgets.QWidget):
-    def __init__(self, entry: sc.Entry, installed: list[str]):
-        super().__init__()
-        lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(theme_kit.SPACE["s"], theme_kit.SPACE["xs"], theme_kit.SPACE["s"], theme_kit.SPACE["xs"])
-        lay.setSpacing(1)
-        top = QtWidgets.QHBoxLayout()
-        name = QtWidgets.QLabel(f"<b>{_esc(entry.name)}</b>")
-        top.addWidget(name)
-        for how in entry.sources:
-            chip = QtWidgets.QLabel("Native" if how == "native" else "Flatpak")
-            chip.setStyleSheet(f"color: {theme_kit.accent(self.palette()).name()}; font-size: 10px;")
-            top.addWidget(chip)
-        if installed:
-            added = QtWidgets.QLabel("✓ added")
-            added.setStyleSheet("font-size: 10px;")
-            top.addWidget(added)
-        top.addStretch(1)
-        lay.addLayout(top)
-        summ = QtWidgets.QLabel(_esc(entry.summary or "(no description)"))
-        summ.setStyleSheet(f"color: {theme_kit.muted_color(self.palette()).name()};")
-        summ.setWordWrap(False)
-        lay.addWidget(summ)
+def _row_text(entry: sc.Entry, installed: list[str]) -> str:
+    """Two plain lines (name + ways + added mark / summary): plain text, so the style draws
+    selection colours that stay readable on every theme."""
+    ways = " · ".join("Native" if h == "native" else "Flatpak" for h in entry.sources)
+    mark = "   ✓ added" if installed else ""
+    return f"{entry.name}    [{ways}]{mark}\n{entry.summary or '(no description)'}"
 
 
 def _esc(s: str) -> str:
@@ -137,6 +120,7 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
 
         self.results = QtWidgets.QListWidget()
         self.results.setUniformItemSizes(False)
+        self.results.setSpacing(2)
         self.results.currentRowChanged.connect(self._select)
         self.detail = QtWidgets.QScrollArea()
         self.detail.setWidgetResizable(True)
@@ -150,6 +134,11 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
         self.split.addWidget(self.detail)
         self.split.setStretchFactor(0, 2)
         self.split.setStretchFactor(1, 3)
+        self.split.setSizes([400, 600])
+        self.split.setChildrenCollapsible(False)
+        self.results.setMinimumWidth(300)
+        self.detail.setMinimumWidth(380)
+        self.detail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.stack = QtWidgets.QStackedLayout()
         holder = QtWidgets.QWidget()
         holder.setLayout(self.stack)
@@ -202,11 +191,7 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
                                  limit=_RESULT_LIMIT)
         self.results.clear()
         for e in self.entries:
-            item = QtWidgets.QListWidgetItem()
-            row = _ResultRow(e, sc.spec_installed(self.spec, e))
-            item.setSizeHint(row.sizeHint())
-            self.results.addItem(item)
-            self.results.setItemWidget(item, row)
+            self.results.addItem(QtWidgets.QListWidgetItem(_row_text(e, sc.spec_installed(self.spec, e))))
         if not self.entries:
             self.empty_text.setText("Nothing matches that search.")
             self.stack.setCurrentWidget(self.empty)
@@ -224,6 +209,8 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
         while self.detail_lay.count():
             w = self.detail_lay.takeAt(0).widget()
             if w:
+                w.hide()
+                w.setParent(None)          # gone NOW: a pending deleteLater still paints over the new rows
                 w.deleteLater()
 
     def _select(self, row: int) -> None:
@@ -291,6 +278,7 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
         for k, v in facts:
             lab = QtWidgets.QLabel(f"<b>{k}</b>&nbsp;&nbsp;{v}")
             lab.setWordWrap(True)
+            lab.setMinimumWidth(1)          # let a long URL / atom wrap inside the pane
             lab.setOpenExternalLinks(True)
             lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             self.detail_lay.addWidget(lab)
@@ -320,9 +308,7 @@ class SoftwareCatalogDialog(QtWidgets.QDialog):
         # redraw this row's "added" chip and the buttons
         item = self.results.item(row)
         if item is not None:
-            w = _ResultRow(e, sc.spec_installed(self.spec, e))
-            item.setSizeHint(w.sizeHint())
-            self.results.setItemWidget(item, w)
+            item.setText(_row_text(e, sc.spec_installed(self.spec, e)))
         self._select(row)
 
     # ── refetch ──
