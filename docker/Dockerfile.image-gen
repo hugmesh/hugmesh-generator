@@ -72,6 +72,13 @@ ENV GENERATOR_DIR=/opt/hugmesh-generator
 ARG GIT_SHA=
 ENV GENERATOR_REV=${GIT_SHA}
 
+# OPTIONAL published release tag (e.g. 0.5.0-beta.1) that build-image.sh passes
+# to the builders as --release-tag: an ENV=prod build pins every floating
+# first-party image to it and has no default (#530). Empty by default, like
+# GIT_SHA; the Job env can set RELEASE_TAG instead.
+ARG RELEASE_TAG=
+ENV RELEASE_TAG=${RELEASE_TAG}
+
 # No custom ENTRYPOINT: the Job always overrides `command` explicitly to
 # ["/bin/sh","/builder/build-image.sh"]. CMD here just makes the image
 # runnable stand-alone (`docker run --privileged -e ... image-gen`) for local

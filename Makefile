@@ -237,6 +237,12 @@ endif
 # invocation. --env is a real builder flag, so it overrides any profile default.
 ENV_FLAGS := --env $(ENV)
 
+# RELEASE_TAG — the published release (e.g. 0.5.0-beta.1) an ENV=prod build pins
+# every first-party image to (#530). No default: `make prod RELEASE_TAG=...`. Threaded
+# as --release-tag to the x86 and Pi builders, the two cluster-tree builders here.
+RELEASE_TAG ?=
+RELEASE_FLAGS := $(if $(strip $(RELEASE_TAG)),--release-tag $(RELEASE_TAG))
+
 # BRAND_ENV — leading VAR=val env assignments for things the builders read from
 # the profile/env rather than a CLI flag (the brand's own mesh control server).
 BRAND_ENV :=
@@ -264,7 +270,7 @@ endif
 # BRAND_PASS — brand make-vars forwarded into the in-container `make` re-invoke
 # (the Docker dispatch path) so BRAND_FLAGS/BRAND_ENV are rebuilt identically
 # inside the builder image. brands/ is mounted at /src/brands via -v $(CURDIR):/src.
-BRAND_PASS := BRAND='$(BRAND)' DOMAIN='$(DOMAIN)' HEADSCALE_URL='$(HEADSCALE_URL)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' PKI_LAN_IP='$(PKI_LAN_IP)' MESH_CONTROL_TRANSPORT='$(MESH_CONTROL_TRANSPORT)' MESH_CONTROL_ONION_MINT='$(MESH_CONTROL_ONION_MINT)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' ENV='$(ENV)' PERMIT_ROOT_LOGIN='$(PERMIT_ROOT_LOGIN)'
+BRAND_PASS := BRAND='$(BRAND)' DOMAIN='$(DOMAIN)' HEADSCALE_URL='$(HEADSCALE_URL)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' PKI_LAN_IP='$(PKI_LAN_IP)' MESH_CONTROL_TRANSPORT='$(MESH_CONTROL_TRANSPORT)' MESH_CONTROL_ONION_MINT='$(MESH_CONTROL_ONION_MINT)' HEADSCALE_PUBLIC_DERP='$(HEADSCALE_PUBLIC_DERP)' ENV='$(ENV)' RELEASE_TAG='$(RELEASE_TAG)' PERMIT_ROOT_LOGIN='$(PERMIT_ROOT_LOGIN)'
 
 # ── Docker-vs-native dispatch ─────────────────────────────────────────────────
 # IMAGE        the builder image tag (build it with `make docker-image`).
@@ -388,8 +394,8 @@ RPI_BOARD ?= rpi5
 # BRAND_ENV prefixes the brand's own-mesh env (HEADSCALE_URL); BRAND_FLAGS adds
 # --config brands/<BRAND>.conf (+ --cluster-domain DOMAIN). build-all-roles.sh
 # passes BRAND_FLAGS through to BOTH builders via its "$@" passthrough.
-RPI := $(BRAND_ENV) $(SUDO) ./build-rpi5-stage4.sh -w $(WORK_DIR) -j $(JOBS) --board $(RPI_BOARD) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
-X86 := $(BRAND_ENV) $(SUDO) ./build-x86-host-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
+RPI := $(BRAND_ENV) $(SUDO) ./build-rpi5-stage4.sh -w $(WORK_DIR) -j $(JOBS) --board $(RPI_BOARD) $(IMG_FLAGS) $(ENV_FLAGS) $(RELEASE_FLAGS) $(BRAND_FLAGS)
+X86 := $(BRAND_ENV) $(SUDO) ./build-x86-host-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(RELEASE_FLAGS) $(BRAND_FLAGS)
 FRITE_BUILD := $(BRAND_ENV) $(SUDO) ./build-frite-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
 JETSON_BUILD := $(BRAND_ENV) $(SUDO) ./build-jetson-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
 ORANGEPI5_BUILD := $(BRAND_ENV) $(SUDO) ./build-orangepi5-stage4.sh -w $(WORK_DIR) -j $(JOBS) $(IMG_FLAGS) $(ENV_FLAGS) $(BRAND_FLAGS)
@@ -532,7 +538,7 @@ help: ## list targets
 	@echo "  Build ENV:  ENV=test (DEFAULT, baked) = LAN-only (cluster wildcard DNS; no"
 	@echo "              Cloudflare/OAuth/SMTP). ENV=prod = real public domain (announced)."
 	@echo "              Shortcuts:  make local   (ENV=test BRAND=local -> hugmesh.test)"
-	@echo "                          make prod    (ENV=prod, real domain — creds from keys USB)"
+	@echo "                          make prod RELEASE_TAG=0.5.0-beta.1   (ENV=prod, real domain — creds from keys USB)"
 	@echo "  Output:     products land in ./out (WORK_DIR=$(CURDIR)/out; local + gitignored)."
 	@echo "              Per-arch build trees: ./out/snap-build-pi5 + ./out/snap-build-x86"
 	@echo "              + ./out/snap-build-frite + ./out/snap-build-jetson + ./out/snap-build-orangepi5"
@@ -690,10 +696,11 @@ local: ## build the LAN .test fleet (ENV=test, BRAND=local -> hugmesh.test; no i
 	@echo "    After boot, point your router/clients DNS at the backend node:53 (see docs/LOCAL-TESTING.md)."
 	$(MAKE) build-all ENV=test BRAND=local
 
-prod: ## build the PROD fleet (ENV=prod, REAL domain) — announced; creds from the keys USB
+prod: ## build the PROD fleet (ENV=prod, REAL domain; RELEASE_TAG=<release> required) — announced; creds from the keys USB
 	@echo -e "\033[1;31m==> PROD build: ENV=prod. This bakes the REAL public domain and expects"
 	@echo -e "    Cloudflare/OAuth/SMTP creds from the keys USB. For a LAN test use 'make local'.\033[0m"
-	$(MAKE) build-all ENV=prod
+	@[ -n "$(strip $(RELEASE_TAG))" ] || { echo "ERROR: make prod needs RELEASE_TAG=<published release>, e.g. make prod RELEASE_TAG=0.5.0-beta.1 (#530: every first-party image is pinned to it)" >&2; exit 1; }
+	$(MAKE) build-all ENV=prod RELEASE_TAG='$(RELEASE_TAG)'
 
 # go-live wizard — DEV PREVIEW of the on-device superadmin go-live wizard. This
 # is the repo-side CLI op (the thin front-end pattern in Makefile form) over the
@@ -1294,7 +1301,7 @@ docker-image: ## build the self-contained Gentoo builder image (LONG first time:
 IMAGE_GEN_TAG ?= registry.hugmesh.net/hugmesh/image-gen:latest
 GIT_SHA ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 image-gen-docker-image: ## build the admin-bff-api image-gen Job worker (needs $(IMAGE) built first)
-	docker build -f docker/Dockerfile.image-gen --build-arg GIT_SHA=$(GIT_SHA) -t $(IMAGE_GEN_TAG) .
+	docker build -f docker/Dockerfile.image-gen --build-arg GIT_SHA=$(GIT_SHA) --build-arg RELEASE_TAG=$(RELEASE_TAG) -t $(IMAGE_GEN_TAG) .
 
 ## ── flash / emulate / test ────────────────────────────────────────────
 # These run HOST-side. flash writes /dev/sdX (inherently privileged -> SUDO).

@@ -3920,7 +3920,7 @@ class ImageConfig:
     superdomain: str = ""            # Tailscale root domain all mesh nodes join; "" = derived <brand>.internal. Emitted as --superdomain for MESH builds (WS-SUPER-B: baked to <etc>/superdomain + headscale MagicDNS); permanently internal, never go-live-flipped (I7)
     games_domain: str = ""             # --games-domain (games.<domain> host + OIDC issuer; x86+rpi5)
     release_state: str = ""            # --release-state internal|public (x86+rpi5; "" = builder default)
-    release_tag: str = ""              # --release-tag: the tag ENV=prod pins first-party :dev images to (x86 + rpi5 + Orange Pi node roles; "" = builder default, the UTC build date)
+    release_tag: str = ""              # --release-tag: the tag ENV=prod pins first-party :dev images to (x86 + rpi5 + Orange Pi node roles; no default: an ENV=prod build refuses "")
     version: str = ""                  # -v/--version image stamp (all)
     person_role: str = ""              # --person-role user|mod|admin|superadmin (x86 CLIENT roles; "" = derive)
     hostname: str = ""                 # -H/--hostname baked host identity (all)

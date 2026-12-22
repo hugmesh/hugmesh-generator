@@ -276,10 +276,11 @@ ENV="test"
 # public: the above restrictions are lifted (rebuild-time go-live).
 RELEASE_STATE="internal"
 # Pinned first-party release tag for ENV=prod. The prod tag-rewrite in
-# gate_env_apps replaces every floating `:dev` first-party image tag with this so
-# the prod-hygiene gate (scripts/validate-prod-hygiene.sh) finds no floating tag.
-# Default = a deterministic build stamp; override with --release-tag.
-RELEASE_TAG="${RELEASE_TAG:-$(date -u +%Y%m%d)}"
+# gate_env_apps replaces every floating `:dev` first-party image tag with this,
+# and prod_gate_pin_served_images pins every floating first-party image the live
+# cluster serves from git (newTag main/beta/latest, chart image.tag) to it (#530).
+# No default: an ENV=prod build must name one (--release-tag), e.g. 0.5.0-beta.1.
+RELEASE_TAG="${RELEASE_TAG:-}"
 CONFIG_FILE=""
 TIMEZONE="UTC"
 DEFAULT_USER="snap"
@@ -838,12 +839,14 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             pruned; OAuth/SMTP optional). prod = real public domain
                             (Cloudflare/ACME allowed; creds from keys USB) — prints
                             a LOUD announced banner before building.
-      --release-tag TAG     The tag --env prod pins first-party :dev image tags to.
-                            Letters, digits, . _ - only, and not dev/main/latest
-                            (since #964 '+', '/' and other characters are refused;
-                            none is valid in an image tag). With --env prod a bad
-                            tag is refused before the build starts. Default: the
-                            UTC build date (YYYYMMDD).
+      --release-tag TAG     The tag --env prod pins every floating first-party
+                            image to (baked :dev tags and the images the live
+                            cluster serves from git), e.g. 0.5.0-beta.1. Must be
+                            a published tag. Letters, digits, . _ - only, and not
+                            dev/main/latest/beta (since #964 '+', '/' and other
+                            characters are refused; none is valid in an image
+                            tag). Required with --env prod: a missing or bad tag
+                            is refused before the build starts. No default.
       --cluster-domain D    Default: ${CLUSTER_DOMAIN}
       --superdomain D       Orchestration superdomain (mesh MagicDNS suffix) baked to
                             /etc/<brand>/superdomain + headscale base_domain. Mesh only;
@@ -6111,6 +6114,13 @@ else
     gate_backing_services     # MANAGED backing services: prune in-mesh datastore + repoint consumer at hosted endpoint (empty selection = no-op)
     rebrand_sysroot           # rewrites hugmesh.net -> ${CLUSTER_DOMAIN} (incl. lan-dns/cloudflared/games)
     apply_idp_external        # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating + README-IDP.md; casdoor default = no-op
+    # ENV=prod: pin every served first-party image to the release tag in the baked
+    # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
+    # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
+    if [ "${ENV}" = "prod" ]; then
+        prod_gate_pin_served_images "${SYSROOT}/var/lib/hugmesh/cluster" "${SHARED_SPECS}/cluster" "${RELEASE_TAG}" \
+            || { err "ENV=prod: a served first-party image could not be pinned to ${RELEASE_TAG} (see above); refusing to build a prod image"; exit 1; }
+    fi
 fi
 
 # Identity, locale, CNI dirs
