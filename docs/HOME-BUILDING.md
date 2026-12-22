@@ -61,17 +61,51 @@ The Studio builds an ESPHome firmware image for the domain: the domain's Wi-Fi d
 - **TVs:** through the Home Assistant integrations for the TV's make. The app shows a TV as a media player with a "show this room" action.
 - **Cameras:** added by an RTSP or ONVIF address, or found on the network. Streaming goes through go2rtc (which Home Assistant already bundles), so a browser can play it. Recording and object detection are a later, separate service.
 
-## Access
+## Roles and which rooms a person can use
 
-Roles follow the rest of the mesh: a member sees their rooms, a building manager sees every room of a building, and only a superadmin adds buildings or kiosks. Camera feeds need their own role so they can be given out sparingly. The exact role names are decided with the first slice.
+Roles follow the rest of the mesh and are seeded in Casdoor with the others:
+
+| Role | Who it is for |
+|---|---|
+| `ROLE_HOME` | a home or building user: sees and controls the rooms they are given |
+| `ROLE_HOME_MANAGER` | looks after a building: every room of the buildings they manage, and its terminals |
+| `ROLE_HOME_CAMERA` | may open camera feeds; kept apart so it can be given out sparingly |
+| `ROLE_HOME_KIOSK` | a wall terminal's own account, for one room only |
+
+A role says *that* someone may use the app. **Which rooms** is a second, finer grant, and it is kept in Casdoor too: one Casdoor group per room, named `home:<building>:<room>`, and a person is in the groups for the rooms they may use. A manager's building is a group per building, `home:<building>`, which covers every room in it.
+
+The building BFF reads the person's groups from Casdoor on each request and checks the room of every device, scene or camera against them, so removing someone from a room takes effect at once. The UI hides what a person may not use, but the BFF is what refuses it. A superadmin edits these groups from the admin console (and from the Studio for a first setup); a building manager can grant rooms inside their own buildings.
+
+## Voice profiles
+
+A person can have **one voice profile**. It is opt-in: nothing is recorded until they enrol, and they can delete it at any time.
+
+- At a terminal, the profile lets the mesh tell who is speaking, so the right rooms and scenes apply without typing. If the voice is not recognised, the terminal asks the person to sign in instead.
+- The profile (the enrolment samples and the voice fingerprint made from them) is stored by the building BFF, encrypted at rest, tied to the Casdoor account, and never leaves the mesh. It is never written to a log, a saved config or a manifest.
+- A voice alone never unlocks a door, disarms an alarm or opens a camera. Those still need a signed-in session.
+- Speech itself (wake word, speech to text, text to speech) uses Home Assistant's voice pipeline. Telling speakers apart is a separate small service HugMesh adds, since Home Assistant does not do it on its own.
+
+## Boards
+
+Home and building management has two halves, and they run on different boards.
+
+- **The service** (Home Assistant, the BFF and the UI) runs on any mesh node that runs the other optional services: x86-64 and arm64 boards. It needs the same memory the other services do, so the smallest boards are fine as sensor or terminal hosts but not as the node that runs it.
+- **The wall terminal** runs on boards that have a display output and enough memory for a browser: Frite, Raspberry Pi 5, Orange Pi 3 LTS, 4 LTS and 5, Jetson, and x86-64. The other Orange Pi boards (Zero 2, Zero 2W and Zero 3) are supported as sensor and relay hosts, and as terminals where a display is attached; the exact list is confirmed board by board when the kiosk profile is built, and the Studio only offers the profile where it works.
+
+The option lands in every build channel at once, as the build matrix requires: the command line, `make`, the text menu and the Studio, with a row in the matrix. Armv7 and RISC-V have no image builder yet, so they are out of scope until they do.
+
+## Access to cameras and the kiosk
+
+Camera feeds need `ROLE_HOME_CAMERA` and the room grant. A kiosk account can see and control only its own room and cannot reach the admin console.
 
 ## Plan
 
-1. The service: a catalogue entry, a cluster app for Home Assistant and its secrets, gateway routes and roles, a per-domain Studio option (GUI and text face), and the option in the admin console.
-2. The building BFF and UI: sign-in, rooms, devices and scenes.
+1. The service: a catalogue entry, a cluster app for Home Assistant and its secrets, gateway routes, the four roles and the room groups in Casdoor, and the per-domain option in all four build channels, the Studio (GUI and text face) and the admin console.
+2. The building BFF and UI: sign-in, rooms, devices and scenes, with the room check.
 3. Buildings and addresses.
-4. The kiosk desktop profile and terminal registration.
-5. ESP32 images.
-6. Cameras, then TVs.
+4. The kiosk desktop profile and terminal registration, board by board.
+5. Voice profiles.
+6. ESP32 images.
+7. Cameras, then TVs.
 
 Open questions are listed on the epic, not here.
