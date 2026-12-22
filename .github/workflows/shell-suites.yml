@@ -1119,6 +1119,9 @@ jobs:
           # test-games-domain-live.sh (#530) is here for kubectl kustomize: it renders
           # the baked games Applications against git after parameterize_games_domain
           # and rebrand_sysroot, and exits 2 without it.
+          # test-optional-eso-live.sh (#530) is here for kubectl kustomize: it renders
+          # the baked external-secrets Application against git after the optional-
+          # service gate, and exits 2 without it.
           # test-gateway-vanity-domains.sh (hugmesh-generator#582) is here for helm:
           # it renders the fe-gateway chart with `vanityDomains[i]` parameters exactly
           # as ArgoCD does, and FAILS (never skips) without helm.
@@ -1152,6 +1155,7 @@ jobs:
             tests/scripts/test-kind-tor.sh
             tests/scripts/test-tor-onion-ingress.sh
             tests/scripts/test-optional-netpol-autosync.sh
+            tests/scripts/test-optional-eso-live.sh
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
             tests/scripts/test-games-domain-live.sh
