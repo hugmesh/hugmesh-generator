@@ -194,14 +194,9 @@ DOMAIN_NAME_ANNOTATION = "hugmesh.net/domain-name"
 #: What a shared unit is labelled — the gateway, Casdoor, the databases every domain
 #: reads, the one tor container that carries every onion.
 ALL_DOMAINS = "All domains"
-PLATFORM_HOST = "Platform host"
 
 #: The four per-domain verbs, in button order.
 CONTROL_VERBS = ("start", "stop", "restart", "logs")
-#: What the per-ROW strip offers: the four above, plus the two read-only looks a person
-#: reaches for next (kubectl describe / kubectl get events, docker inspect). The
-#: per-domain strip still iterates CONTROL_VERBS only.
-UNIT_VERBS = CONTROL_VERBS + ("describe", "events")
 
 
 @dataclass(frozen=True)
@@ -295,10 +290,6 @@ class MeshUnit:
     domain_why: str = ""
     #: What the Start / Stop / Restart / Logs controls act on, or why they refuse.
     control: "UnitControl" = field(default_factory=lambda: UnitControl())
-    #: An Ingress host the Studio's config does not list as a domain of this mesh (the
-    #: stock default brand host on a mesh built for its own domains). Shown, never a
-    #: domain: it is not in the Domain combo and no per-domain button acts on it.
-    platform_host: str = ""
 
     @property
     def key(self) -> str:
@@ -311,8 +302,6 @@ class MeshUnit:
             return self.domain
         if self.shared_by:
             return "Shared: " + ", ".join(self.shared_by)
-        if self.platform_host:
-            return PLATFORM_HOST
         return ALL_DOMAINS
 
 
@@ -1773,45 +1762,12 @@ def snapshot(generator_dir: str, node, *, want_compose: bool = True,
                             or "")
         except Exception:                             # noqa: BLE001 — a name, not a fact
             view_lane = ""
-    units = _demote_unconfigured_domains(_name_kind_slugs(units, hints), hints)
+    units = _name_kind_slugs(units, hints)
     units.sort(key=lambda u: (u.lane, u.namespace, u.name))
     return MonitorSnapshot(
         taken_at=time.strftime("%H:%M:%S"), compose=compose, kind=kind,
         units=tuple(units), errors=tuple(errors), notes=tuple(notes),
         view_doors=tuple(sorted(live)), view_lane=view_lane, onions=tuple(onions))
-
-
-def configured_domains(hints: DomainHints | None) -> frozenset[str]:
-    """Every domain the Studio's own config says this mesh serves, lower-cased."""
-    if hints is None:
-        return frozenset()
-    out = {str(n).strip().lower() for n in (hints.names or {}).values()}
-    for names in (hints.service_domains or {}).values():
-        out.update(str(n).strip().lower() for n in names)
-    if hints.own_domain:
-        out.add(hints.own_domain.strip().lower())
-    out.discard("")
-    return frozenset(out)
-
-
-def _demote_unconfigured_domains(units: list[MeshUnit], hints: DomainHints | None
-                                 ) -> list[MeshUnit]:
-    """An Ingress host names a domain only when the Studio's config lists it.
-
-    Without this a mesh built for its own domain also showed the stock default brand
-    host as a domain (with Start/Stop/Restart acting on it). With no configuration at
-    all (the emulation pages pass no hints) every Ingress host still counts, as before."""
-    known = configured_domains(hints)
-    if not known:
-        return units
-    out: list[MeshUnit] = []
-    for u in units:
-        if u.name.startswith("ingress/") and u.domain and u.domain.lower() not in known:
-            u = replace(u, domain="", platform_host=u.domain,
-                        domain_why=f"Ingress host of {u.domain}, which this mesh's "
-                                   "configuration does not list as a domain")
-        out.append(u)
-    return out
 
 
 def _name_kind_slugs(units: list[MeshUnit], hints: DomainHints | None
