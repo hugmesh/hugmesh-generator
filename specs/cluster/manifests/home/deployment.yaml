@@ -7,7 +7,8 @@
 # on any mesh. It ships now so the image pin, storage and hardening are reviewed once.
 #
 # Only the building BFF talks to Home Assistant. Home Assistant has no ingress of its
-# own: its Service is ClusterIP and the gateway never routes to it.
+# own: its Service is ClusterIP, the gateway never routes to it, and network-policy.yaml
+# admits only the BFF pod to it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,6 +25,8 @@ spec:
   template:
     metadata: { labels: { app: home-assistant } }
     spec:
+      # Home Assistant never calls the Kubernetes API.
+      automountServiceAccountToken: false
       securityContext:
         seLinuxOptions:
           type: container_t

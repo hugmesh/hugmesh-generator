@@ -586,7 +586,7 @@ REGISTRY_SERVICES = (
     "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
     "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
-    "observability", "service-catalog-builder", "optional-services-operator")
+    "observability", "service-catalog-builder", "optional-services-operator", "home")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",

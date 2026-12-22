@@ -1987,5 +1987,32 @@ analysis|akkoma tuwunel games edge-ai edge-ai-analysis|kept
 AICASES
 fi
 
+# ── home: Home Assistant is reachable from the building BFF only, and holds no API token ──
+# With an empty /config it serves its first-run setup without a login, so any other pod that
+# can open :8123 could create the owner account.
+if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" 2>&1 <<'PY'
+import os, sys, yaml
+d = sys.argv[1]
+docs = [x for f in yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))["resources"]
+        for x in yaml.safe_load_all(open(os.path.join(d, f))) if x]
+pod = next(x for x in docs if x["kind"] == "Deployment")["spec"]["template"]
+if pod["spec"].get("automountServiceAccountToken") is not False:
+    sys.exit("the pod mounts a service account token")
+labels = pod["metadata"]["labels"].items()
+rules = [r for x in docs if x["kind"] == "NetworkPolicy" and "Ingress" in x["spec"].get("policyTypes", [])
+         and x["spec"]["podSelector"].get("matchLabels", {}).items() <= labels
+         for r in x["spec"].get("ingress") or [None]]
+want = {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
+                  "podSelector": {"matchLabels": {"app": "hugmesh-home-bff-api"}}}],
+        "ports": [{"protocol": "TCP", "port": 8123}]}
+if rules != [want]:
+    sys.exit("ingress rules selecting the pod are %r, expected only the BFF on 8123" % rules)
+PY
+)"; then
+  ok "home: only the building BFF may reach Home Assistant, and its pod mounts no API token"
+else
+  bad "home: ${_home}"
+fi
+
 echo "== RESULT: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

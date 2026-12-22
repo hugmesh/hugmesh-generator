@@ -4,6 +4,7 @@ namespace: hugmesh-home
 resources:
   - namespace.yaml
   - pvc.yaml
+  - network-policy.yaml
   - deployment.yaml
 
 images:
