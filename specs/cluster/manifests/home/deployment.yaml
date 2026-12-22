@@ -1,0 +1,59 @@
+# Home Assistant Core: the device brain behind home and building management
+# (docs/HOME-BUILDING.md). Core only, never the Supervisor or its add-on store: the
+# extra services HugMesh needs are their own cluster apps.
+#
+# NOT DEPLOYED YET. No Application in apps/ points here and the registry row is
+# `gate: none` until the building BFF and UI exist, so nothing renders this directory
+# on any mesh. It ships now so the image pin, storage and hardening are reviewed once.
+#
+# Only the building BFF talks to Home Assistant. Home Assistant has no ingress of its
+# own: its Service is ClusterIP and the gateway never routes to it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hugmesh-home-assistant
+  namespace: hugmesh-home
+  labels:
+    app: home-assistant
+    app.kubernetes.io/part-of: hugmesh.net
+spec:
+  replicas: 1
+  # One writer on the config volume: a rolling update would run two at once.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: home-assistant } }
+  template:
+    metadata: { labels: { app: home-assistant } }
+    spec:
+      securityContext:
+        seLinuxOptions:
+          type: container_t
+          level: "s0:c94"
+      containers:
+        - name: home-assistant
+          image: ghcr.io/home-assistant/home-assistant
+          ports:
+            - { name: http, containerPort: 8123, protocol: TCP }
+          env:
+            - { name: TZ, value: UTC }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits:   { cpu: "2",  memory: 2Gi }
+          volumeMounts:
+            - { name: config, mountPath: /config }
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - name: config
+          persistentVolumeClaim: { claimName: home-assistant-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: home-assistant
+  namespace: hugmesh-home
+  labels: { app: home-assistant }
+spec:
+  type: ClusterIP
+  selector: { app: home-assistant }
+  ports:
+    - { name: http, port: 8123, targetPort: http, protocol: TCP }
