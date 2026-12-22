@@ -102,13 +102,18 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
     # C. control: drop the ops from the gated apps; the render must diverge.
     C="${WORK}/control-${b}"
     mkdir -p "${C}"
-    grep -v 'op: replace, path: /spec/ingressClassName' "${T}/apps/50-games.yaml" >"${C}/50-games.yaml"
+    # Drop the whole Ingress entry (target, patch and op), so the control renders
+    # cleanly and differs only by the missing class change.
+    awk '/- target: .*kind: Ingress/ { skip = 3 } skip > 0 { skip--; next } { print }' \
+        "${T}/apps/50-games.yaml" >"${C}/50-games.yaml"
     grep -v 'kubernetes.io~1metadata.name' "${T}/apps/08-networkpolicy.yaml" \
         | sed '/patch: |-$/d; /- target: .*NetworkPolicy/d' >"${C}/08-networkpolicy.yaml"
     r="$(oracle_diff "${C}/50-games.yaml" "${GIT}/games" "${T}/manifests/games")"
+    case "${r}" in ERR*) r=0 ;; esac   # a render error is a broken control, not a pass
     [ "${r}" != 0 ] && ok "C control: without the op the games portal keeps the public class (diff ${r})" \
         || bad "C control: removing the games op changed nothing (the suite cannot see the bug)"
     r="$(oracle_diff "${C}/08-networkpolicy.yaml" "${GIT}/networkpolicy" "${T}/manifests/networkpolicy")"
+    case "${r}" in ERR*) r=0 ;; esac
     [ "${r}" != 0 ] && ok "C control: without the ops the policies keep the public namespace (diff ${r})" \
         || bad "C control: removing the netpol ops changed nothing"
 
