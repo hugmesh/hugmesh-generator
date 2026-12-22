@@ -84,7 +84,46 @@ configMapGenerator:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-tenancy-issuer: "https://id.hugmesh.net=default"
         platform.hugmesh.net/idp-tenancy-jwks: "https://id.hugmesh.net=http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
+  # ── THE GAMES DOMAIN (issue #530) ─────────────────────────────────────────────
+  # The same baked-vs-git split for the games realm's own names: the portal host and
+  # the games issuer the BFF trusts. Set by one-line ops in apps/50-games.yaml, which
+  # parameterize_games_domain() and rebrand_sysroot() rewrite; copied below onto the
+  # portal Ingress host and the games-realm half (index 0) of the tenancy env, plus
+  # the two whole issuer envs. It must agree with manifests/casdoor-games' origin.
+  # At these defaults the render is unchanged. Pinned by
+  # tests/scripts/test-games-domain-live.sh.
+  - name: games-domain
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/games-host: "games.hugmesh.net"
+        platform.hugmesh.net/games-issuer: "https://id.hugmesh.games"
+        platform.hugmesh.net/games-tenancy-issuer: "https://id.hugmesh.games=default"
+        platform.hugmesh.net/games-tenancy-jwks: "https://id.hugmesh.games=http://casdoor-games.hugmesh-games.svc.cluster.local:8000/.well-known/jwks"
 replacements:
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-host]" }
+    targets:
+      - select: { group: networking.k8s.io, kind: Ingress, name: hugmesh-games-portal }
+        fieldPaths: [ "spec.rules.0.host" ]
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-issuer]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-games }
+        fieldPaths:
+          - spec.template.spec.containers.[name=games].env.[name=APP_SECURITY_GAMES_REALM_ISSUERS].value
+          - spec.template.spec.containers.[name=games].env.[name=CASDOOR_ISSUER_URI].value
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-tenancy-issuer]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-games }
+        fieldPaths:
+          - spec.template.spec.containers.[name=games].env.[name=APP_TENANCY_ISSUERS].value
+        options: { delimiter: ",", index: 0 }
+  - source: { version: v1, kind: ConfigMap, name: games-domain, fieldPath: "metadata.annotations.[platform.hugmesh.net/games-tenancy-jwks]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-games }
+        fieldPaths:
+          - spec.template.spec.containers.[name=games].env.[name=APP_TENANCY_JWKS_URIS].value
+        options: { delimiter: ",", index: 0 }
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-tenancy-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-games }

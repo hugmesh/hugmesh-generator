@@ -13,8 +13,9 @@
 # Runs the REAL functions (extracted from the builders / loaded through the node
 # role loader) over a scratch copy of specs/cluster. No root, no network.
 set -uo pipefail
-# Hermetic: an exported RELEASE_TAG would stand in for the builders' UTC-date default
-# and for the tag the Orange Pi node bake pins to (every case sets its own).
+# Hermetic: an exported RELEASE_TAG would stand in for a missing --release-tag (the
+# builders have no default since #530) and for the tag the Orange Pi node bake pins
+# to (every case sets its own).
 unset RELEASE_TAG
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -141,6 +142,7 @@ echo "== the REAL builders check --release-tag at argument parsing (ENV=prod onl
 # --release-state / --grow), which proves the run went beyond the tag check
 # without starting a build. A different stop reason fails the case (no vacuous pass).
 TAGMSG="is not a pinned tag"
+NOTAGMSG="ENV=prod needs --release-tag"
 # builder_stop <want-regex> <label> <builder> [args...]
 builder_stop() {
     local want="$1"
@@ -152,7 +154,8 @@ builder_stop() {
     out="$(cd "${WORK}" && timeout 120 bash "${REPO}/${b}" -w "${WORK}/bw" "$@" </dev/null 2>&1)"
     rc=$?
     if [ "${rc}" -ne 0 ] && printf '%s\n' "${out}" | grep -E -- "${want}" >/dev/null \
-        && { [ "${want}" = "${TAGMSG}" ] || ! printf '%s\n' "${out}" | grep -F -- "${TAGMSG}" >/dev/null; }; then
+        && { [ "${want}" = "${TAGMSG}" ] || ! printf '%s\n' "${out}" | grep -F -- "${TAGMSG}" >/dev/null; } \
+        && { [ "${want}" = "${NOTAGMSG}" ] || ! printf '%s\n' "${out}" | grep -F -- "${NOTAGMSG}" >/dev/null; }; then
         ok "${b}: ${label}"
     else
         bad "${b}: ${label} (rc=${rc}): $(printf '%s' "${out}" | grep -E 'ERROR|FATAL' | tail -2 | tr '\n' ' ')"
@@ -176,24 +179,29 @@ builder_stop "grow must be" "node role, --env prod accepts a pinned --release-ta
     build-orangepi5-stage4.sh --role pki --ram-gb 8 --env prod --release-tag 20261110 --grow bogus
 builder_stop "grow must be" "node role, --env prod accepts a pinned --release-tag" \
     build-orangepi4-lts-stage4.sh --role frontend --ram-gb 4 --env prod --release-tag 20261110 --grow bogus
-# An explicit EMPTY --release-tag is refused on every builder (rpi5/x86 always did:
-# they default the tag before parsing and check it unconditionally). The Orange Pi
-# node roles used to skip the check for an empty tag and silently take the date.
-builder_stop "${TAGMSG}" "node role, --env prod with an empty --release-tag is refused" \
+# An explicit EMPTY --release-tag, and no --release-tag at all, are refused on every
+# builder with the "needs --release-tag" message: since #530 there is no date
+# default, a prod build must name the published release its images are pinned to.
+builder_stop "${NOTAGMSG}" "node role, --env prod with an empty --release-tag is refused" \
     build-orangepi5-stage4.sh --role pki --ram-gb 8 --env prod --release-tag ''
-builder_stop "${TAGMSG}" "node role, --env prod with an empty --release-tag is refused" \
+builder_stop "${NOTAGMSG}" "node role, --env prod with an empty --release-tag is refused" \
     build-orangepi4-lts-stage4.sh --role frontend --ram-gb 4 --env prod --release-tag ''
-builder_stop "${TAGMSG}" "--env prod with an empty --release-tag is refused" \
+builder_stop "${NOTAGMSG}" "--env prod with an empty --release-tag is refused" \
     build-rpi5-stage4.sh --role pki --env prod --release-tag ''
-# No --release-tag at all: the UTC-date default is a pinned tag and gets past the check.
-builder_stop "grow must be" "node role, --env prod with no --release-tag takes the date default" \
+builder_stop "${NOTAGMSG}" "--env prod with an empty --release-tag is refused" \
+    build-x86-host-stage4.sh --role pki --env prod --release-tag ''
+builder_stop "${NOTAGMSG}" "node role, --env prod with no --release-tag is refused (no date default)" \
     build-orangepi5-stage4.sh --role pki --ram-gb 8 --env prod --grow bogus
-builder_stop "grow must be" "node role, --env prod with no --release-tag takes the date default" \
+builder_stop "${NOTAGMSG}" "node role, --env prod with no --release-tag is refused (no date default)" \
     build-orangepi4-lts-stage4.sh --role frontend --ram-gb 4 --env prod --grow bogus
-builder_stop "release-state must be" "--env prod with no --release-tag takes the date default" \
+builder_stop "${NOTAGMSG}" "--env prod with no --release-tag is refused (no date default)" \
     build-rpi5-stage4.sh --role pki --env prod --release-state bogus
-builder_stop "release-state must be" "--env prod with no --release-tag takes the date default" \
+builder_stop "${NOTAGMSG}" "--env prod with no --release-tag is refused (no date default)" \
     build-x86-host-stage4.sh --role pki --env prod --release-state bogus
+builder_stop "${TAGMSG}" "--env prod --release-tag beta (a floating GHCR tag) is refused" \
+    build-x86-host-stage4.sh --role pki --env prod --release-tag beta
+builder_stop "release-state must be" "--env test needs no --release-tag" \
+    build-rpi5-stage4.sh --role pki --env test --release-state bogus
 builder_stop "cluster choices only apply to a cluster node role" "the desktop refuses --release-tag like every cluster choice" \
     build-orangepi5-stage4.sh --env prod --release-tag 20261110
 builder_stop "cluster choices only apply to a cluster node role" "the desktop refuses --release-tag like every cluster choice" \
@@ -209,6 +217,7 @@ if out="$(SCRIPT_DIR="${REPO}" SYSROOT="${s}" bash -c '
         set -euo pipefail
         SHARED_SPECS="${SCRIPT_DIR}/specs"
         ENV=prod RELEASE_STATE=public BRAND=hugmesh BRAND_TITLE="HugMesh Systems" ORG=hugmesh CLUSTER_DOMAIN=hugmesh.net
+        RELEASE_TAG=20261110
         ROLE=frontend ROLE_CLIENT=false NODE_ROLE=true
         banner() { :; }; info() { :; }; warn() { :; }; err() { echo "ERR $1" >&2; }
         . "${SCRIPT_DIR}/scripts/_optional-services-lib.sh"

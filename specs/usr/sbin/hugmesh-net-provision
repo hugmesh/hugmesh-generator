@@ -3,9 +3,10 @@
 #
 # The options reach the node by either route (both are supported, per device):
 #   baked   the builder wrote them into /etc/hugmesh/network/ (--wifi-delivery bake)
-#   stick   they sit on the KEYS stick under network/ (--wifi-delivery usb), mounted by
-#           keys-provision at /run/keys
-# The first directory that holds a file wins, so a stick can override a baked default.
+#   stick   they sit on the KEYS stick under network/ (--wifi-delivery usb); keys-provision
+#           copies them to /etc/hugmesh/network-keys and runs this script again, because the
+#           stick is unmounted when it finishes
+# The first directory that holds a file wins, and the stick's comes first, so it overrides a baked one.
 #
 # wifi.conf   SSID=<name>  SECURITY=wpa-psk|open  HIDDEN=0|1  COUNTRY=<cc>  PSK_FILE=<file in the same dir>
 # vpn.conf    a WireGuard or OpenVPN config, handed to hugmesh-egress-vpn as active.conf
@@ -14,9 +15,11 @@
 # The passphrase is only ever read from a file and written into a mode-600 NetworkManager keyfile
 # (never a command line, so never the process table) and is never printed.
 set -uo pipefail
-NET_DIRS="${HUGMESH_NET_DIRS:-/etc/hugmesh/network /run/keys/network}"
+NET_DIRS="${HUGMESH_NET_DIRS:-/etc/hugmesh/network-keys /etc/hugmesh/network}"
 NM_DIR="${NM_CONNECTIONS_DIR:-/etc/NetworkManager/system-connections}"
 VPN_ETC="${VPN_ETC:-/etc/hugmesh/vpn}"
+EGRESS_ETC="${EGRESS_ETC:-/etc/hugmesh/egress}"
+VPN_MODE_FILE="${VPN_MODE_FILE:-/etc/hugmesh/node-vpn}"
 NMCLI="${NMCLI:-nmcli}"
 RFKILL="${RFKILL:-rfkill}"
 log()  { echo "[net-provision] $*"; }
@@ -30,6 +33,12 @@ find_file() {   # first dir with $1 present
 }
 conf_get() {    # conf_get FILE KEY  (KEY=value lines only; never sourced, so a value cannot run code)
     sed -n "s/^${2}=//p" "$1" | head -1 | tr -d '\r'
+}
+# A NetworkManager keyfile value: a backslash starts an escape there and leading spaces are dropped.
+kf_escape() {
+    local v="${1//\\/\\\\}" lead=""
+    while [ "${v# }" != "${v}" ]; do v="${v# }"; lead="${lead}\\s"; done
+    printf '%s%s' "${lead}" "${v}"
 }
 
 do_wifi() {
@@ -54,10 +63,10 @@ do_wifi() {
     ( umask 077
       {
         printf '[connection]\nid=hugmesh-wifi\nuuid=%s\ntype=wifi\nautoconnect=true\n\n' "${uuid}"
-        printf '[wifi]\nmode=infrastructure\nssid=%s\n' "${ssid}"
+        printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$(kf_escape "${ssid//;/\\;}")"
         [ "${hidden}" = 1 ] && printf 'hidden=true\n'
         printf '\n'
-        [ "${sec}" = wpa-psk ] && printf '[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "${psk}"
+        [ "${sec}" = wpa-psk ] && printf '[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$(kf_escape "${psk}")"
         printf '[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
       } > "${out}.tmp" && mv "${out}.tmp" "${out}" )
     chmod 600 "${out}"
@@ -73,8 +82,18 @@ do_wifi() {
 }
 
 do_vpn() {
-    local d
+    local d name=hugmesh-vpn.conf
     d="$(find_file vpn.conf)" || { log "no vpn.conf: no per-node VPN"; return 0; }
+    # A person's device: hand it to NetworkManager (06-node-vpn.start brings it up). A cluster node:
+    # active.conf for the hugmesh-egress-vpn service the builder linked.
+    if [ "$(cat "${VPN_MODE_FILE}" 2>/dev/null)" = desktop ]; then
+        grep -qE '^\[Interface\]' "${d}/vpn.conf" || name=hugmesh-vpn.ovpn
+        ( umask 077; mkdir -p "${EGRESS_ETC}" && rm -f "${EGRESS_ETC}"/hugmesh-vpn.* \
+            && cp "${d}/vpn.conf" "${EGRESS_ETC}/${name}" ) || { warn "could not install vpn.conf"; return 1; }
+        chmod 700 "${EGRESS_ETC}"; chmod 600 "${EGRESS_ETC}/${name}"
+        log "VPN config from ${d} installed for NetworkManager"
+        return 0
+    fi
     mkdir -p "${VPN_ETC}" && chmod 700 "${VPN_ETC}" 2>/dev/null
     ( umask 077; cp "${d}/vpn.conf" "${VPN_ETC}/active.conf.tmp" && mv "${VPN_ETC}/active.conf.tmp" "${VPN_ETC}/active.conf" ) \
         || { warn "could not install vpn.conf"; return 1; }

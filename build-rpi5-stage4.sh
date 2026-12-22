@@ -355,8 +355,9 @@ ENV="test"
 RELEASE_STATE="internal"
 # Pinned first-party release tag for ENV=prod: gate_env_apps replaces every
 # floating `:dev` first-party image tag in the baked tree with it, so the static
-# prod-hygiene gate finds none. Same default and flag as build-x86-host-stage4.sh.
-RELEASE_TAG="${RELEASE_TAG:-$(date -u +%Y%m%d)}"
+# prod-hygiene gate finds none. Same flag as build-x86-host-stage4.sh, and no
+# default: an ENV=prod build must name one (#530).
+RELEASE_TAG="${RELEASE_TAG:-}"
 CONFIG_FILE=""                      # optional drop-in brand profile (sourced)
 DEFAULT_USER="pi"
 # NO baked default password. Real creds come from the KEYS USB ($6$ hashes in
@@ -1081,9 +1082,11 @@ OPTIONS
                --release-tag, and fails the build if the static prod-hygiene
                check (scripts/validate-prod-hygiene.sh) finds anything left.
     --release-tag TAG
-        The tag ENV=prod pins first-party :dev image tags to. Letters, digits,
-        . _ - only, and not dev/main/latest; with --env prod a bad tag is
-        refused before the build starts. Default: the UTC build date (YYYYMMDD).
+        The tag ENV=prod pins every floating first-party image to (baked :dev
+        tags and the images the live cluster serves from git), e.g.
+        0.5.0-beta.1; it must be a published tag. Letters, digits, . _ - only,
+        and not dev/main/latest/beta. Required with --env prod: a missing or bad tag
+        is refused before the build starts. No default.
 
   Per-domain identity provider (issue #47)
     --domain-idp DOMAIN=own|superdomain
@@ -2590,12 +2593,23 @@ parameterize_games_domain() {
         fi
     done < <(find "${tree}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.sql' \) -print0 2>/dev/null)
     info "Games domain: parameterized games host URLs -> ${GAMES_DOMAIN} in ${n} file(s)"
+    # The host-only values ArgoCD reads (#530): the games issuer host in the
+    # apps/06-casdoor-games.yaml op (and its carrier default in the baked
+    # kustomization, so the baked copy agrees). The URL-shaped values carry a `//` and
+    # were rewritten by the loop above; the portal host follows a custom GAMES_DOMAIN
+    # below and rebrand_sysroot on the default.
+    local ga
+    for ga in "${tree}/apps/06-casdoor-games.yaml" "${tree}/manifests/casdoor-games/kustomization.yaml"; do
+        [ -f "${ga}" ] && sed -i -E \
+            "s#(games-issuer-host(, value)?: \")id\\.hugmesh\\.games\"#\\1${gid}\"#" "${ga}"
+    done
     # If the operator set a CUSTOM GAMES_DOMAIN (e.g. the real <brand>.games TLD),
     # the games PUBLIC host (the portal Ingress + the tunnel rule) must follow
     # it; the default "games.hugmesh.net" otherwise composes with rebrand.
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
-        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml"; do
+        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${hf}"
             fi
@@ -2613,10 +2627,10 @@ gate_env_apps() {
         # Prune the ENV=test e2e harness, pin :dev tags and run the static
         # prod-hygiene self-check (scripts/_prod-gate-lib.sh). This used to exist
         # on x86 only, so ENV=prod Pi and Orange Pi node images shipped the
-        # tier:test test-runner Application. RELEASE_TAG has a default here
-        # because the Orange Pi node builders load this function without it.
+        # tier:test test-runner Application. RELEASE_TAG was checked right
+        # after argument parsing (every builder that loads this function).
         prod_gate_cluster_tree "${SYSROOT}/var/lib/hugmesh/cluster" \
-            "${RELEASE_TAG:-$(date -u +%Y%m%d)}" \
+            "${RELEASE_TAG}" \
             "${SCRIPT_DIR}/scripts/validate-prod-hygiene.sh" \
             || { err "ENV=prod: the baked cluster tree is not clean for prod (see above); refusing to build a prod image"; exit 1; }
     else
@@ -2666,6 +2680,14 @@ gate_env_apps() {
         done
         info "RELEASE_STATE=internal: be/fe gateways repointed className nginx -> nginx-internal"
         # The games portal and the games-realm issuer have their own Ingresses.
+        # ArgoCD renders them from git, so the live change is the one-line op in
+        # each baked Application (#530); the manifest edit below only keeps the
+        # baked copy honest for anything that applies it directly.
+        local ga
+        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml"; do
+            [ -f "${ga}" ] && sed -i -E \
+                's/(op: replace, path: \/spec\/ingressClassName, value: )nginx( \})/\1nginx-internal\2/' "${ga}"
+        done
         local gi
         for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
             if [ -f "${gi}" ]; then
@@ -2678,6 +2700,12 @@ gate_env_apps() {
         #    controller gone, admit from ingress-nginx-internal instead (the
         #    pki namespace already carries this exact carve-out — see (a)/(b)
         #    above and 22-gateway-superadmin.yaml).
+        #    ArgoCD renders these policies from git, so the live change is the
+        #    `replace` ops in the baked apps/08-networkpolicy.yaml (#530); the
+        #    `test` ops beside them keep asserting the public name's position.
+        [ -f "${apps}/08-networkpolicy.yaml" ] && sed -i -E \
+            's/(op: replace, path: [^,]*kubernetes\.io~1metadata\.name, value: )ingress-nginx( \})/\1ingress-nginx-internal\2/' \
+            "${apps}/08-networkpolicy.yaml"
         [ -f "${netpol}" ] && sed -i -E \
             -e 's/(kubernetes\.io\/metadata\.name: )ingress-nginx( \} \})/\1ingress-nginx-internal\2/' \
             -e 's/# public facade/# internal facade (RELEASE_STATE=internal)/' \
@@ -4445,6 +4473,13 @@ rebrand_sysroot
 # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating +
 # README-IDP.md. casdoor default = guaranteed no-op (byte-identity).
 apply_idp_external
+# ENV=prod: pin every served first-party image to the release tag in the baked
+# Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
+# rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
+if [ "${ENV}" = "prod" ]; then
+    prod_gate_pin_served_images "${SYSROOT}/var/lib/hugmesh/cluster" "${SHARED_SPECS}/cluster" "${RELEASE_TAG}" \
+        || { err "ENV=prod: a served first-party image could not be pinned to ${RELEASE_TAG} (see above); refusing to build a prod image"; exit 1; }
+fi
 
 mkdir -p "${SYSROOT}/etc/local.d"
 [ -f "${SHARED_SPECS}/etc/local.d/01-firstboot.start.tmpl" ] || {

@@ -691,11 +691,11 @@ ever syncs the right one for the baked ENV.
 
 ```bash
 make local                                  # ENV=test + brands/local.conf (hugmesh.test) — LAN fleet
-make prod                                   # ENV=prod, real domain (announced)
+make prod RELEASE_TAG=0.5.0-beta.1         # ENV=prod, real domain (announced); images pinned to the release
 make build-all ENV=test BRAND=acme          # any brand, test
-make build-all ENV=prod BRAND=acme DOMAIN=acme.example
+make build-all ENV=prod RELEASE_TAG=0.5.0-beta.1 BRAND=acme DOMAIN=acme.example
 ./build-x86-host-stage4.sh --env test --config brands/local.conf --role backend-gpu
-./scripts/build-all-roles.sh --env prod
+./scripts/build-all-roles.sh --env prod --release-tag 0.5.0-beta.1
 ```
 
 > Full reference: [`docs/LOCAL-TESTING.md`](docs/LOCAL-TESTING.md).

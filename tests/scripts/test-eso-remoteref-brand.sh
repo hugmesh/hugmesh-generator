@@ -409,7 +409,6 @@ command -v helm >/dev/null 2>&1 || bad "helm missing: the four gateway charts ca
 EXT_ISS="https://sso.example.net:8443/realms/mesh"
 EXT_JWKS="https://sso.example.net:8443/realms/mesh/protocol/openid-connect/certs"
 GAMES_REALM_ISS="https://id.hugmesh.games"
-GAMES_REALM_JWKS="http://casdoor-games.hugmesh-games.svc.cluster.local:8000/.well-known/jwks"
 
 # app|git dir|env key (Kind/name/container/ENV)|role. EVERY env that carries the
 # mesh issuer or an in-cluster Casdoor JWKS pin in a load-bearing served directory.
@@ -466,6 +465,7 @@ IDP_CENSUS=(
   "akkoma/akkoma.yaml|moved"
   "casdoor/app-conf-configmap.yaml|minter"
   "casdoor-games/app-conf-configmap.yaml|off-path"
+  "casdoor-games/kustomization.yaml|off-path"
   "casdoor-domain/app-conf-configmap.yaml|prose"
   "casdoor-domain/deployment.yaml|prose"
   "casdoor-domain/ingress.yaml|prose"
@@ -550,7 +550,11 @@ expect_for() { # role -> expected value on an external-IdP mesh
     issuer) printf '%s' "${EXT_ISS}" ;;
     jwks)   printf '%s' "${EXT_JWKS}" ;;
     tenancy-issuer) printf '%s' "${GAMES_REALM_ISS}=default,${EXT_ISS}=default" ;;
-    tenancy-jwks)   printf '%s' "${GAMES_REALM_ISS}=${GAMES_REALM_JWKS},${EXT_ISS}=${EXT_JWKS}" ;;
+    # The games-realm half follows the baked apps/50-games.yaml op since #530's games
+    # domain carrier, and rewrite_idp_sysroot's first rule (https?://casdoor...jwks)
+    # rewrites that op too. Harmless: the games realm's Casdoor is gated off on an
+    # external-IdP mesh, so no token names it; the mesh half is the load-bearing one.
+    tenancy-jwks)   printf '%s' "${GAMES_REALM_ISS}=${EXT_JWKS},${EXT_ISS}=${EXT_JWKS}" ;;
   esac
 }
 jget() { python3 -c 'import json,sys;d=json.loads(sys.argv[1]);v=d
@@ -663,6 +667,9 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
     mkdir -p "${C}" "${SYSROOT}/etc/hugmesh"
     cp -r "${REPO}/specs/cluster/apps" "${REPO}/specs/cluster/manifests" "${REPO}/specs/cluster/charts" "${C}/"
     if [ "${label}" = "default" ]; then title="HugMesh Systems"; games=hugmesh.games; else title="Acme Mesh"; games=acme.games; fi
+    # The games realm's issuer follows the games-domain op (#530), which
+    # rebrand_sysroot rewrites to https://id.<GAMES_DOMAIN> on a non-default build.
+    GAMES_REALM_ISS="https://id.${games}"
     BRAND="${brand}" ORG="${org}" BRAND_TITLE="${title}" CLUSTER_DOMAIN="${dom}" GAMES_DOMAIN="${games}" rebrand_sysroot
     IDP=oidc IDP_ISSUER="${EXT_ISS}" IDP_JWKS="${EXT_JWKS}" CLUSTER_DOMAIN="${dom}" rewrite_idp_sysroot
     tag="${b} ${label}"
@@ -687,14 +694,12 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
       if [ "${label}" = "default" ]; then
         o="$(python3 "${IDP_RENDER}" oracle "${C}/apps/${app}" "${MAN}/${dir}" "${C}/manifests/${dir}")"
         d="$(jget "${o}" diff)"
-        # Exceptions, each deliberate: harbor's script carries a Python fallback
-        # default that its env overrides; games' APP_TENANCY_JWKS_URIS keeps the
-        # games REALM half (casdoor-games), which the builder's first sed rule also
-        # rewrites. That realm's Casdoor is gated off on an external-IdP mesh, so
-        # no token names it; only the mesh half (,<issuer>=<jwks>) is load-bearing.
+        # Exception, deliberate: harbor's script carries a Python fallback default
+        # that its env overrides.
         want="[]"
         [ "${dir}" = "harbor" ] && want='["ConfigMap/harbor-provision-script.data.reconcile.py"]'
-        [ "${dir}" = "games" ] && want='["Deployment/hugmesh-games.spec.template.spec.containers[games].env[APP_TENANCY_JWKS_URIS].value"]'
+        # games' realm half used to be an exception here (a git literal the builder's
+        # sed could not reach); the games-domain carrier now carries it, so none.
         [ "${d}" = "${want}" ] \
           && ok "${tag} ${app}: ArgoCD's render == the builder's intent (oracle; exceptions ${want})" \
           || bad "${tag} ${app}: ArgoCD's render differs from the builder's intent at ${d} (want ${want})"
@@ -769,6 +774,7 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
     mkdir -p "${C}" "${SYSROOT}/etc/hugmesh"
     cp -r "${REPO}/specs/cluster/apps" "${C}/"
     BRAND="${brand}" ORG="${org}" BRAND_TITLE="Acme Mesh" CLUSTER_DOMAIN="${dom}" GAMES_DOMAIN=acme.games rebrand_sysroot
+    GAMES_REALM_ISS="https://id.acme.games"   # rebrand_sysroot's games rule, via the games-domain op (#530)
     IDP=casdoor IDP_ISSUER="" IDP_JWKS="" CLUSTER_DOMAIN="${dom}" rewrite_idp_sysroot
     tag="${b} ${label} casdoor"
     o="$(origin_of "${C}/apps/${MINTER_APP}" "${MAN}/${MINTER_DIR}")"

@@ -428,13 +428,15 @@ sudo ./build-rpi5-stage4.sh --role pki -j "$(nproc)"           # Pi
 sudo ./build-x86-host-stage4.sh --role backend-gpu -j "$(nproc)"    # x86 GPU host (native amd64 Gentoo)
 
 # add ENV / brand / knobs (flags override the profile):
-sudo ./build-rpi5-stage4.sh --role backend --env prod \
+sudo ./build-rpi5-stage4.sh --role backend --env prod --release-tag 0.5.0-beta.1 \
      --config brands/acme.conf --cluster-domain acme.example \
      --optional-services "akkoma games" --grow 32G
 ```
 
 `build-all-roles.sh` passes extra args to **both** builders, e.g.
-`./scripts/build-all-roles.sh -j 16 --env prod --config brands/acme.conf`.
+`./scripts/build-all-roles.sh -j 16 --env prod --release-tag 0.5.0-beta.1 --config brands/acme.conf`.
+A prod build must name the published release its first-party images are pinned
+to (`--release-tag`); there is no default.
 
 Full flag reference: `./build-rpi5-stage4.sh --help` and
 `./build-x86-host-stage4.sh --help`. The most-used flags:
@@ -452,13 +454,13 @@ Full flag reference: `./build-rpi5-stage4.sh --help` and
 | `-w, --work-dir` | `./out` | products dir |
 | `-j, --jobs N` | `$(nproc)` | parallel emerge/make jobs |
 | `--skip-mesh` / `--skip-tailscale` / `--skip-kernel` / `--skip-clean` / `--resume` | off | phases. `--resume` reuses the build system an earlier run left (`<work dir>/snap-build-*/sysroot`) instead of extracting the stage3 again. On x86 it is refused, in one sentence, when that build system is not root's, when the static libraries every build's clean step deletes cannot be put back from the seed the build system came from, when that cached seed no longer verifies against its signed DIGESTS, or when it cannot link a C program; then rebuild **without** `--resume` (see Troubleshooting). `--skip-clean` skips only the size clean (docs, locales, static libraries, symbols, firmware pruning); on x86 the build-only sudoers grant for the portage user is removed on every build and checked before every pack either way |
-| `--enable-wifi` / `--enable-bluetooth` | **off** | WiFi + Bluetooth are **disabled by default** (rfkill block + blacklisted modules + no service); these re-enable them. Ethernet + the tailnet are unaffected. (env/brand.conf: `ENABLE_WIFI` / `ENABLE_BLUETOOTH`) |
+| `--enable-wifi` / `--disable-wifi` / `--enable-bluetooth` | Wi-Fi **on** for a desktop image, **off** for every other; Bluetooth **off** | A radio that is off gets an rfkill block, blacklisted modules and no service. `--disable-wifi` locks Wi-Fi off on a desktop (Studio: *Lock Wi-Fi off*); a headless Frite (`--desktop none`) counts as "every other". Ethernet + the tailnet are unaffected. (env/brand.conf: `ENABLE_WIFI` / `ENABLE_BLUETOOTH`) |
 | Pi: `--pcie-gen3`, `-c/--cpu`, `-d/--defconfig` | off / cortex-a76 / bcm2712 | board tuning |
 | x86: `--installer-iso`, `--no-live-iso`, `--no-tar` | off / live ISO on / tar on | x86 artifacts |
 
-> **Hardened radio defaults:** both builders disable **WiFi and Bluetooth** by
-> default, to shrink the attack surface. At first boot a `/etc/local.d` action
-> `rfkill`-blocks both radios, their kernel modules are blacklisted
+> **Hardened radio defaults:** every image ships with **Bluetooth** off, and every image
+> except a desktop ships with **WiFi** off, to shrink the attack surface. At first boot a `/etc/local.d` action
+> `rfkill`-blocks a radio that is off, its kernel modules are blacklisted
 > (`/etc/modprobe.d/hugmesh-radio-blacklist.conf`), and no WiFi/Bluetooth
 > service is enabled. **Ethernet + the Tailscale tailnet are never touched.**
 > Re-enable per build with `--enable-wifi` / `--enable-bluetooth` (or

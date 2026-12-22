@@ -13,7 +13,8 @@
 set -uo pipefail
 CONF="${DISCOVERY_CONF:-/etc/hugmesh/discovery.conf}"
 STATE="${DISCOVERY_STATE:-/run/hugmesh}"
-CA="${MESH_CA:-/etc/hugmesh/ca.crt}"
+# keys-provision (provision_certs) installs the KEYS stick's mesh CA here.
+CA="${MESH_CA:-/usr/local/share/ca-certificates/cluster-ca.crt}"
 CURL="${CURL:-curl}"
 AVAHI_BROWSE="${AVAHI_BROWSE:-avahi-browse}"
 SOCKS="${TOR_SOCKS:-127.0.0.1:9050}"
@@ -23,13 +24,15 @@ METHODS="${DISCOVERY_METHODS:-$(cget DISCOVERY_METHODS)}"; METHODS="${METHODS:-m
 ADDR="${DISCOVERY_ADDR:-$(cget DISCOVERY_ADDR)}"
 ONION="${DISCOVERY_ONION:-$(cget DISCOVERY_ONION)}"
 NAME="${CONTROL_NAME:-$(cget CONTROL_NAME)}"
-PORT="${CONTROL_PORT:-$(cget CONTROL_PORT)}"; PORT="${PORT:-7443}"
+PORT="${CONTROL_PORT:-$(cget CONTROL_PORT)}"; PORT="${PORT:-7443}"      # the control onion's port
+LAN_PORT="${LAN_PORT:-$(cget LAN_PORT)}"; LAN_PORT="${LAN_PORT:-8080}"   # headscale on the LAN
 [ -n "${NAME}" ] || { log "no CONTROL_NAME (the name the PKI's certificate carries)"; exit 2; }
 [ -r "${CA}" ]   || { log "no mesh CA at ${CA}: refusing to trust anything"; exit 2; }
 
 # probe HOST PORT [socks]: a TLS 1.3 handshake that validates for the control name.
 probe() {
     local host="$1" port="$2" socks="${3:-}"
+    case "${host}" in *:*) host="[${host}]" ;; esac      # curl takes an IPv6 address in brackets only
     local args=(-sS -o /dev/null --max-time 8 --tlsv1.3 --tls-max 1.3 --cacert "${CA}")
     if [ -n "${socks}" ]; then args+=(--socks5-hostname "${socks}"); fi
     args+=(--connect-to "${NAME}:${PORT}:${host}:${port}" "https://${NAME}:${PORT}/")
@@ -46,20 +49,26 @@ accept() {   # accept METHOD HOST PORT
 
 try_mdns() {
     command -v "${AVAHI_BROWSE}" >/dev/null 2>&1 || { log "mdns: avahi-browse not installed"; return 1; }
-    local line host port addr
+    local host port addr proto h
     while IFS=';' read -r _ _ proto _ _ _ host addr port _; do
         [ "${proto}" = IPv4 ] || [ "${proto}" = IPv6 ] || continue
         for h in "${addr}" "${host}"; do
-            [ -n "${h}" ] && probe "${h}" "${port:-${PORT}}" && accept mdns "${h}" "${port:-${PORT}}"
+            [ -n "${h}" ] && probe "${h}" "${port:-${LAN_PORT}}" && accept mdns "${h}" "${port:-${LAN_PORT}}"
         done
     done < <("${AVAHI_BROWSE}" -rpt _hugmesh-pki._tcp 2>/dev/null | grep '^=')
     return 1
 }
 try_addr() {
     [ -n "${ADDR}" ] || { log "addr: no DISCOVERY_ADDR"; return 1; }
-    local h="${ADDR%%:*}" p="${PORT}"
-    case "${ADDR}" in \[*\]*) h="${ADDR%%]*}"; h="${h#[}" ;; esac
-    case "${ADDR}" in *:*[!0-9]*|\[*) ;; *:*) p="${ADDR##*:}" ;; esac
+    local h="${ADDR}" p=""
+    case "${ADDR}" in
+        \[*\]:*) h="${ADDR%%]*}"; h="${h#[}"; p="${ADDR##*]:}" ;;   # [v6]:port
+        \[*\])   h="${ADDR#[}"; h="${h%]}" ;;                       # [v6]
+        *:*:*)   ;;                                                 # a bare v6 address
+        *:*)     h="${ADDR%%:*}"; p="${ADDR##*:}" ;;                # host:port
+    esac
+    p="${p:-${LAN_PORT}}"
+    case "${p}" in *[!0-9]*) log "addr: bad port in ${ADDR}"; return 1 ;; esac
     probe "${h}" "${p}" && accept addr "${h}" "${p}"; return 1
 }
 try_onion() {

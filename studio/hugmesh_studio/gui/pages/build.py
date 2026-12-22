@@ -721,7 +721,7 @@ class BuildPage(QtWidgets.QWizardPage):
         self.version = QtWidgets.QLineEdit()
         self.version.setPlaceholderText("-v/--version image stamp (empty = builder default)")
         self.release_tag = QtWidgets.QLineEdit()
-        self.release_tag.setPlaceholderText("--release-tag: ENV=prod image pin, e.g. 2026.07-rc1 (empty = the UTC build date)")
+        self.release_tag.setPlaceholderText("--release-tag: ENV=prod image pin, a published tag e.g. 0.5.0-beta.1 (required for ENV=prod)")
         im.addWidget(_row("Version stamp", self.version))
         # the ROW is what gets gated (label + field as one unit): hiding only the line
         # edit left a bare "Release tag" label on every builder that takes no tag.
@@ -737,8 +737,8 @@ class BuildPage(QtWidgets.QWizardPage):
             "image size \"(role default)\" lets the builder size the root from its "
             "measured role payload; an empty growth policy is the builder's "
             "\"fill\" (the root grows to fill the disk on first boot); an empty "
-            "Version stamp uses the builder's pinned release version; an empty "
-            "Release tag pins an ENV=prod build's images to the UTC build date.")
+            "Version stamp uses the builder's pinned release version. Release tag "
+            "has no default: an ENV=prod build refuses to start without one.")
         im.addWidget(self.image_defaults_hint)
         # Expanded and never auto-folded: it carries the per-mode musts (the Packages…
         # entry point, the installer-UI honesty combo) and the unaffiliated bundle note.

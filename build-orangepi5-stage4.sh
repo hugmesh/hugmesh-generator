@@ -280,10 +280,11 @@ NODE_ROLE=false                                 # true for a cluster NODE role (
 ROLE_CLIENT=true                                # the Pi gate functions read this: false on a node role
 CLUSTER_ARGS_GIVEN=""                           # cluster-choice flags given (--release-state, --idp, ...); a desktop refuses them
 # Pinned first-party release tag for an ENV=prod NODE role (--release-tag): the Pi
-# gate_env_apps pins the baked tree's floating `:dev` images to it. Same default and
-# check as build-rpi5-stage4.sh / build-x86-host-stage4.sh, so an explicit empty
-# --release-tag is refused here exactly as it is there.
-RELEASE_TAG="${RELEASE_TAG:-$(date -u +%Y%m%d)}"
+# gate_env_apps pins the baked tree's floating `:dev` images to it, and
+# prod_gate_pin_served_images the images the live cluster serves from git. Same
+# check as build-rpi5-stage4.sh / build-x86-host-stage4.sh, and no default: an
+# ENV=prod node role must name one (#530).
+RELEASE_TAG="${RELEASE_TAG:-}"
 GROW_POLICY="fill"
 COMPRESS_IMG=false
 COMPRESS_LEVEL=9        # xz preset --compress uses (0-9); --compress-level N
@@ -444,10 +445,11 @@ OPTIONS
 
   Branding / env / system  (same knobs as the other builders)
     --brand / --brand-title / --org / --cluster-domain / --env test|prod
-    --release-tag TAG   NODE roles only, used by --env prod: the tag the baked
-        cluster tree's first-party :dev images are pinned to. Letters, digits,
-        . _ - only, and not dev/main/latest; a bad tag is refused before the
-        build starts. Default: the UTC build date (YYYYMMDD).
+    --release-tag TAG   NODE roles only, required by --env prod: the tag every
+        floating first-party image is pinned to (baked :dev tags and the images
+        the live cluster serves from git), e.g. 0.5.0-beta.1; it must be a
+        published tag. Letters, digits, . _ - only, and not dev/main/latest/beta; a
+        missing or bad tag is refused before the build starts. No default.
     --domain-idp DOMAIN=own|superdomain   (repeatable) Casdoor for DOMAIN's sign-in:
         own = a dedicated instance, superdomain = the mesh's (default; bakes
         nothing). Only `own` is baked: /etc/hugmesh/domain-idp. DOMAIN must be
@@ -792,7 +794,7 @@ if ${NODE_ROLE}; then
     # does not carry (tor, egress-vpn, domain-registry-bridge) is refused.
     node_role_resolve_cluster_choices orangepi5 || exit 1
     # ENV=prod pins the baked tree's first-party :dev image tags to RELEASE_TAG
-    # (--release-tag, or the UTC-date default above); refuse a floating or
+    # (--release-tag, required: no default); refuse a missing, floating or
     # malformed tag now, not after the emerge phase (scripts/_prod-gate-lib.sh).
     if [ "${ENV}" = "prod" ]; then
         prod_gate_validate_release_tag "${RELEASE_TAG}" || exit 1
@@ -2139,6 +2141,13 @@ fi
 rebrand_sysroot
 if ${NODE_ROLE}; then
     apply_idp_external
+    # ENV=prod: pin every served first-party image to the release tag in the baked
+    # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
+    # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
+    if [ "${ENV}" = "prod" ]; then
+        prod_gate_pin_served_images "${SYSROOT}/var/lib/hugmesh/cluster" "${SHARED_SPECS}/cluster" "${RELEASE_TAG}" \
+            || { err "ENV=prod: a served first-party image could not be pinned to ${RELEASE_TAG} (see above); refusing to build a prod image"; exit 1; }
+    fi
     bake_vault_conf
 fi
 

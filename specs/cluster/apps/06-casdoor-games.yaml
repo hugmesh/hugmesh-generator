@@ -20,6 +20,31 @@ spec:
     repoURL: https://github.com/hugmesh/hugmesh-generator.git
     targetRevision: main
     path: specs/cluster/manifests/casdoor-games
+    kustomize:
+      # THE INGRESS CLASS (issue #530). This Application is applied from the
+      # image's BAKED tree, but the Ingress comes from git, so a build-time edit of
+      # the baked manifest never reaches the cluster. gate_env_apps() in the stage4
+      # builders rewrites this value to nginx-internal for RELEASE_STATE=internal.
+      # ONE-LINE op so the value stays sed-anchorable; at the public default the
+      # render is unchanged. Pinned by tests/scripts/test-internal-ingress-live.sh.
+      patches:
+        - target: { group: networking.k8s.io, version: v1, kind: Ingress, name: casdoor-games }
+          patch: |-
+            - { op: replace, path: /spec/ingressClassName, value: nginx }
+        # THE GAMES DOMAIN (issue #530): the issuer this Casdoor mints, its public
+        # host and the web origin sign-ins return to. parameterize_games_domain()
+        # rewrites these for GAMES_DOMAIN and rebrand_sysroot() for CLUSTER_DOMAIN; the
+        # git-served kustomization.yaml copies them onto app.conf's `origin`, the
+        # Ingress host, the seed and the reconcile Job. They must agree with
+        # apps/50-games.yaml. ONE-LINE ops; at these defaults the render is unchanged.
+        # Pinned by tests/scripts/test-games-domain-live.sh.
+        - target: { version: v1, kind: ConfigMap, name: games-domain }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-issuer, value: "https://id.hugmesh.games" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-issuer-host, value: "id.hugmesh.games" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-web, value: "https://hugmesh.games" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-callback, value: "https://hugmesh.games/callback" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-silent-refresh, value: "https://hugmesh.games/silent-refresh.html" }
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-games

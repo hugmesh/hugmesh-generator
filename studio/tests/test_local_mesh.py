@@ -11,6 +11,7 @@ installed (the pure-core LocalMeshConfig/LocalMeshNode assertions still need the
 import, which does not require Qt, but they live here beside the GUI ones for locality).
 """
 import os
+import re
 
 import pytest
 
@@ -229,6 +230,7 @@ def test_bootstrap_plan_preview_populates_and_hides_prod_group(qapp):
     # switching to prod reveals the overlay group + re-renders the plan for prod
     dlg.env_prod.setChecked(True)
     assert dlg.prod_group.isHidden() is False
+    dlg.hs_other.setChecked(True)       # another tailnet: the key path below
     # GUI-21: with no apex typed yet a prod plan names NO domain and NO issuer (it
     # used to print the brand default's https://id.hugmesh.net above the blocker
     # saying none was given), and the group's own red note says what is missing —
@@ -776,3 +778,50 @@ def test_the_overlay_step_is_called_tailnet_connection(qapp):
     dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
     assert dlg.prod_group.title() == "Tailnet connection (prod only)"
     assert "overlay" not in localmesh_mod.LocalMeshOverlayPage.SUBTITLE.lower()
+
+
+
+def test_a_prod_mesh_runs_its_own_headscale_by_default_and_asks_no_key(qapp):
+    """The operator (2026-12-20/21): a production mesh runs its own headscale, the key
+    step goes away, and the step shows both ways in (direct and, with Tor, the onion).
+    A Cloudflare tunnel cannot carry a join, so the step says to keep hs. off it."""
+    from hugmesh_studio.core.local_stack_node import LocalStackNode
+    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
+    dlg.env_prod.setChecked(True)
+    assert dlg.hs_own.isChecked()
+    assert dlg.auth_key_row.isHidden() and dlg.login_server_row.isHidden()
+    assert not dlg.hs_doors.isHidden()
+    dlg.boot_domain.setText("example.com")
+    doors = dlg.hs_doors.text()
+    hs_url = "https://hs.example.com:8488"
+    urls = [u.rstrip(".") for u in re.findall(r"https?://[\w.:-]+", doors)]
+    assert any(u == hs_url for u in urls) and "DNS-only" in doors
+    assert "Cloudflare tunnel" in doors and "tick tor" in doors
+    cfg = dlg.collect_bootstrap()
+    assert cfg.own_headscale is True
+    boot = dlg.boot.__class__(dlg.generator_dir, cfg)
+    assert not any("auth key" in p for p in boot.validate())
+    assert boot.overlay_will_attach() is False
+    assert boot._stack_node()._build_env(write_overlays=False)["HEADSCALE"] == "1"
+    plan = dlg.plan_view.toPlainText()
+    assert "runs its OWN headscale" in plan
+    assert any(u.rstrip(".") == hs_url for u in re.findall(r"https?://[\w.:-]+", plan))
+    assert "auth key" not in dlg.overlay_note.text()
+    # with Tor on, the Tor way in is named
+    dlg.with_tor.setChecked(True)
+    assert "http://<this mesh's onion>:8080" in dlg.hs_doors.text()
+    # another tailnet: the key is back, and HEADSCALE is not set
+    dlg.hs_other.setChecked(True)
+    assert not dlg.auth_key_row.isHidden() and dlg.hs_doors.isHidden()
+    cfg = dlg.collect_bootstrap()
+    assert cfg.own_headscale is False
+    env = dlg.boot.__class__(dlg.generator_dir, cfg)._stack_node()._build_env(
+        write_overlays=False)
+    assert "HEADSCALE" not in env
+    # a TEST mesh never runs it, whatever the choice says
+    dlg.hs_own.setChecked(True)
+    dlg.env_test.setChecked(True)
+    cfg = dlg.collect_bootstrap()
+    env = dlg.boot.__class__(dlg.generator_dir, cfg)._stack_node()._build_env(
+        write_overlays=False)
+    assert "HEADSCALE" not in env
