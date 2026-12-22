@@ -86,5 +86,21 @@ echo "${MLOG}" | grep "does not match" >/dev/null && ok "mismatch prints a clear
 OLOG="$(bash "${GEN}" "${W}/out-one" --ca-cert "${CADIR}/root.crt" 2>&1)"; orc=$?
 [ "${orc}" -ne 0 ] && echo "${OLOG}" | grep "provide BOTH" >/dev/null && ok "single-half input -> 'provide BOTH' error" || bad "single-half input not rejected"
 
+# ── 4) An Ed25519 CA (Vault 1.21 takes one; Studio now accepts it) ─────────
+# Signing with an Ed25519 key takes no digest flag; the leaf chain must still verify.
+ECA="${W}/ed-ca"; mkdir -p "${ECA}"
+openssl req -x509 -newkey ed25519 -nodes -days 30 -keyout "${ECA}/ca.key" -out "${ECA}/ca.crt" \
+  -subj "/CN=Ed25519 Test CA" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+ELOG="$(bash "${GEN}" "${W}/out-ed" --ca-cert "${ECA}/ca.crt" --ca-key "${ECA}/ca.key" 2>&1)"; erc=$?
+[ "${erc}" -eq 0 ] && ok "an Ed25519 CA is accepted (rc=0)" || { bad "an Ed25519 CA failed (rc=${erc}): $(echo "${ELOG}" | tail -2)"; }
+EPW="${W}/out-ed/keystores/passwords.json"
+if [ -s "${EPW}" ]; then
+  eks="$(ls "${W}"/out-ed/keystores/*-api.keystore.jks 2>/dev/null | head -1)"; esvc="$(basename "${eks}" .keystore.jks)"
+  keytool -exportcert -keystore "${eks}" -storepass "$(pw "${EPW}" "${esvc}")" -alias "${esvc}" -rfc 2>/dev/null > "${W}/eleaf.pem"
+  openssl verify -CAfile "${ECA}/ca.crt" "${W}/eleaf.pem" >/dev/null 2>&1 \
+    && ok "${esvc}: leaf verifies against the Ed25519 CA" || bad "${esvc}: leaf does NOT verify against the Ed25519 CA"
+else bad "no passwords.json from the Ed25519 CA run"; fi
+
 echo "== RESULT: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
