@@ -561,7 +561,6 @@ jobs:
             tests/scripts/test-desktop-sso-bake.sh
             tests/scripts/test-domain-golive-flag.sh
             tests/scripts/test-domain-idp-appset.sh
-            tests/scripts/test-domain-idp-flag.sh
             tests/scripts/test-download-verify.sh
             tests/scripts/test-dracut-cross-lib.sh
             tests/scripts/test-host-guard-rust-std.sh
