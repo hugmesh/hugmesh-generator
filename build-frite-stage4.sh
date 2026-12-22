@@ -2040,6 +2040,8 @@ greeter-session=lightdm-gtk-greeter
 session-wrapper=/etc/lightdm/Xsession
 user-session=LXDE
 LIGHTDM
+    # Studio Desktop step: default session, extra local accounts, Flatpak apps.
+    dc_bake_desktop "${SYSROOT}" "build-frite" || { err "Desktop-step bake failed (see above)"; exit 1; }
     # One-click Terminal + Text Browser launchers (LXDE menu / pcmanfm / panel read
     # xdg applications). xterm, lynx and w3m come from the desktop package list.
     mkdir -p "${SYSROOT}/usr/share/applications"
@@ -2064,8 +2066,6 @@ Terminal=false
 Categories=Network;WebBrowser;
 MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 DESK
-    # Studio Desktop step: default session, extra local accounts, Flatpak apps.
-    dc_bake_desktop "${SYSROOT}" "build-frite" || { err "Desktop-step bake failed (see above)"; exit 1; }
     # Emulated-desktop display (QEMU runner --display spice): the session-side
     # autofit applier (xrandr --auto on a virtio-gpu/qxl preferred-mode change) and
     # the boot-time spice-vdagentd starter (only when the SPICE virtio port exists,
