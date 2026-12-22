@@ -1,8 +1,8 @@
 # LocalTube — tube-bff-api + tube-ui + tube-media Nginx sidecar.
 # GPU-gated x86 optional service (DEFAULT-OFF). All containers share one
 # Deployment so they co-locate on the amd64 GPU worker (yt-dlp transcoding
-# benefits from GPU headroom). tube-media and tube-bff share /var/tube-content
-# (emptyDir for dev; swap for a node-pinned PV for persistence).
+# benefits from GPU headroom). tube-media and tube-bff share /var/tube-content,
+# the node-pinned tube-content claim in pvc.yaml (hugmesh-tube-bff-api#11).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -120,7 +120,10 @@ spec:
 
       volumes:
         - name: tube-content
-          emptyDir: {}   # dev default; replace with a node-pinned PVC
+          # Node-pinned local PV on the GPU worker (pvc.yaml). WAS emptyDir, which lost
+          # every downloaded video on each pod restart (hugmesh-tube-bff-api#11).
+          persistentVolumeClaim:
+            claimName: tube-content
         - name: tube-media-conf
           configMap:
             name: tube-media-nginx-conf
