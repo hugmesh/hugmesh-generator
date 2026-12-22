@@ -27,30 +27,6 @@ spec:
     repoURL: https://github.com/hugmesh/hugmesh-generator.git
     targetRevision: main
     path: specs/cluster/manifests/networkpolicy
-    kustomize:
-      # WHICH INGRESS CONTROLLER may reach the web tiers (issue #530). This
-      # Application is applied from the image's BAKED tree, but the policies it
-      # points at come from git, so a build-time edit of the baked
-      # manifests/networkpolicy/tier-ingress.yaml never reaches the cluster.
-      # These ops are what RELEASE_STATE=internal changes: gate_env_apps() in the
-      # stage4 builders rewrites each `replace` value to ingress-nginx-internal.
-      # Each `test` pins the list position first, so a reordered from-list fails
-      # the render instead of overwriting another namespace's entry. ONE-LINE ops
-      # so each value stays sed-anchorable. At the public default the render is
-      # unchanged. Pinned by tests/scripts/test-internal-ingress-live.sh.
-      patches:
-        - target: { group: networking.k8s.io, version: v1, kind: NetworkPolicy, name: tier-ingress, namespace: hugmesh-backend }
-          patch: |-
-            - { op: test, path: /spec/ingress/0/from/3/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
-            - { op: replace, path: /spec/ingress/0/from/3/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
-        - target: { group: networking.k8s.io, version: v1, kind: NetworkPolicy, name: tier-ingress, namespace: hugmesh-frontend }
-          patch: |-
-            - { op: test, path: /spec/ingress/0/from/2/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
-            - { op: replace, path: /spec/ingress/0/from/2/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
-        - target: { group: networking.k8s.io, version: v1, kind: NetworkPolicy, name: games-ingress-doors, namespace: hugmesh-games }
-          patch: |-
-            - { op: test, path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
-            - { op: replace, path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name, value: ingress-nginx }
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
