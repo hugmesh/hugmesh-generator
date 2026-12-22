@@ -866,6 +866,7 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
       --enable-wifi         Re-enable WiFi (auto: ON for a desktop, else DISABLED: rfkill block +
                             blacklisted modules + no service). Ethernet + the
                             tailnet are unaffected. (env/brand.conf: ENABLE_WIFI=true)
+      --disable-wifi        Lock Wi-Fi OFF even on a desktop image (the default is auto: on for a desktop).
       --enable-bluetooth    Re-enable Bluetooth (DISABLED by default: rfkill block
                             + blacklisted modules + no bluetooth service).
                             (env/brand.conf: ENABLE_BLUETOOTH=true)
@@ -1333,6 +1334,7 @@ while [[ $# -gt 0 ]]; do
         --tailscale-version) TAILSCALE_VERSION="$2"; shift 2 ;;
         --seed-url) SEED_STAGE3_URL="$2"; shift 2 ;;
         --enable-wifi) ENABLE_WIFI=true; shift ;;
+        --disable-wifi) ENABLE_WIFI=false; shift ;;
         --enable-bluetooth) ENABLE_BLUETOOTH=true; shift ;;
         --permit-root-login) PERMIT_ROOT_LOGIN="$2"; shift 2 ;;
         --enable-games) ENABLE_GAMES=true; shift ;;

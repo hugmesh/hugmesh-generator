@@ -177,4 +177,8 @@ zcase() { # ROLE_CLIENT ENABLE_WIFI expect(on|off)
 }
 zcase true auto on; zcase false auto off; zcase true false off; zcase false true on; zcase true true on
 rm -rf "$zt"
+for b in "$REPO"/build-*-stage4.sh; do
+  if grep -q -- '--disable-wifi) ENABLE_WIFI=false;' "$b"; then :; else echo "  FAIL $(basename "$b"): no --disable-wifi (Studio cannot lock Wi-Fi off on a desktop)"; fail=1; fi
+done
+echo "  checked --disable-wifi in every builder"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

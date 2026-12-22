@@ -1305,6 +1305,7 @@ while [[ $# -gt 0 ]]; do
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";  shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;        shift   ;;
+        --disable-wifi) ENABLE_WIFI=false;        shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;   shift   ;;
         --permit-root-login)  PERMIT_ROOT_LOGIN="$2";  shift 2 ;;
         --enable-games)       ENABLE_GAMES=true;       shift   ;;
