@@ -1478,6 +1478,9 @@ kind-up: ## bring up the kind SSO slice (KIND_PROFILE=sso bootstrap: apps + Vaul
 	$(if $(filter 0,$(KIND_DOMAINS)),@echo "==> KIND_DOMAINS=0: the per-domain look door is skipped",bash scripts/kind-local-domains.sh up || echo "WARN: the per-domain look door did not come up (the mesh itself is up): see the message above, then run \`make kind-domains\`")
 	@case ",$(KIND_ADDONS)," in *,media,*|*,all,*) bash scripts/kind-poisoner.sh up || echo "WARN: the AI media cloak did not come up (the mesh itself is up): run 'make kind-poisoner-status'" ;; esac
 
+kind-extras: ## forum + moderation apps, and (HS_HOST=hs.<domain>) a headscale pod with its Vault keys seeded
+	bash scripts/kind-extras.sh all
+
 kind-lean: ## HPA minReplicas 1 on every kind Application (saves ~1 GB on a one-node lane; bootstrap does it unless KIND_LEAN=0)
 	python3 specs/cluster/bootstrap/kind-local/kind-lean.py
 
