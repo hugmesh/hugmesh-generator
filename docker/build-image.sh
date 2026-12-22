@@ -459,6 +459,14 @@ PROGRESS_CURL_TIMEOUT="${PROGRESS_CURL_TIMEOUT:-2}"
 # OPTIONAL generator revision, reported (not consumed) in the spec-channel
 # terminal message. Empty unless the image build/Job supplies it.
 GENERATOR_REV="${GENERATOR_REV:-}"
+# RELEASE_TAG (OPTIONAL, image ENV or Job env): the published release an ENV=prod
+# build pins every floating first-party image to (#530). The builders have no
+# default for it any more: an ENV=prod x86 / rpi5 / Orange Pi node-role build
+# without one is refused in seconds. dispatch_builder appends it, LAST, to the
+# builders that take --release-tag, so it wins over a spec-carried release_tag.
+# Unset => nothing is appended (argv byte-identical) and only a spec that carries
+# its own release_tag can build those platforms at ENV=prod.
+RELEASE_TAG="${RELEASE_TAG:-}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 2)}"
 
 # ── ingest report state (single terminal call — see send_ingest) ────────────
@@ -1402,6 +1410,20 @@ run_orangepi4lts_build() {
   dispatch_builder ./build-orangepi4-lts-stage4.sh "$@"
 }
 
+# builder_takes_release_tag BUILDER ARG... — rc=0 when BUILDER parses --release-tag:
+# x86 and rpi5 always; the Orange Pi 5 / 4 LTS builders only for a cluster node
+# role (their desktop refuses every cluster choice, --release-tag included).
+builder_takes_release_tag() {
+  case "$1" in
+    */build-x86-host-stage4.sh|*/build-rpi5-stage4.sh) return 0 ;;
+    */build-orangepi5-stage4.sh|*/build-orangepi4-lts-stage4.sh)
+      shift
+      for _a in "$@"; do [ "$_a" = "--role" ] && return 0; done
+      return 1 ;;
+  esac
+  return 1
+}
+
 # dispatch_builder ARGV... — execute the fully-assembled builder command, OR
 # (BUILD_IMAGE_SH_PRINT_ONLY) print it, one token per line, framed by markers,
 # and return WITHOUT executing. One-token-per-line survives values with spaces
@@ -1413,6 +1435,9 @@ run_orangepi4lts_build() {
 # TOR_ONION=true adds --with-tor on x86). In a real build (PRINT_ONLY unset) it just
 # execs the assembled command, byte-identically to a direct `./build-*.sh "$@"`.
 dispatch_builder() {
+  if [ -n "$RELEASE_TAG" ] && builder_takes_release_tag "$@"; then
+    set -- "$@" --release-tag "$RELEASE_TAG"
+  fi
   if [ "$PRINT_ONLY" = "1" ]; then
     printf '__BUILDER_ARGV_BEGIN__\n'
     printf '%s\n' "$@"

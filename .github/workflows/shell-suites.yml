@@ -482,6 +482,7 @@ jobs:
             tests/build-image-progress.sh
             tests/build-image-spec-guards.sh
             tests/build-image-spec-parity.sh
+            tests/build-image-release-tag.sh
             tests/build-image-tor-onion.sh
             tests/build-package-completeness.sh
             tests/cloud-deploy/test-cloud-deploy-driver.sh
@@ -1113,6 +1114,9 @@ jobs:
           # test-tor-onion-ingress.sh (hugmesh-generator#614) is here for helm: it
           # renders the fe-gateway chart with the node agent's ingress.onionHosts
           # parameters exactly as ArgoCD does, and FAILS (never skips) without helm.
+          # test-prod-pin-served-images.sh (#530) is here for kubectl kustomize and
+          # helm: it renders every baked Application the way ArgoCD does after the
+          # ENV=prod image pins, and exits 2 without them.
           # test-optional-netpol-autosync.sh (#617) is here for kubectl kustomize: it
           # renders every git-served overlay the build's prune touched, and FAILS
           # without kubectl.
@@ -1155,6 +1159,7 @@ jobs:
             tests/scripts/test-kind-tor.sh
             tests/scripts/test-tor-onion-ingress.sh
             tests/scripts/test-optional-netpol-autosync.sh
+            tests/scripts/test-prod-pin-served-images.sh
             tests/scripts/test-optional-eso-live.sh
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
