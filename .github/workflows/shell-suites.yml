@@ -505,6 +505,7 @@ jobs:
             tests/go-live/test-go-live-at-ready.sh
             tests/keystores/test-keystores-external-ca.sh
             tests/keystores/test-keystores.sh
+            tests/keystores/test-keystores-ed25519.sh
             tests/menu/build_menu_cmd_test.sh
             tests/no-openrc-virtual-shadow.sh
             tests/node-storage/test-bake-coverage.sh
