@@ -735,3 +735,44 @@ def _read_env(path):
 def _stopped():
     from hugmesh_studio.core.mesh_node import MeshStatus
     return MeshStatus(running=False, detail="not started")
+
+
+def test_the_identity_provider_is_open_and_shows_only_the_fields_it_needs(qapp):
+    """The operator (2026-12-20): the IdP keeps its own step, open, not folded. The
+    external fields show only for an external provider, what blocks the start shows
+    as it is typed, and a line says which domains the provider signs in."""
+    from hugmesh_studio.core.config import Domain
+    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
+    assert dlg.idp_box.parentWidget() is not None
+    assert not dlg.idp_box.isHidden()
+    for r in dlg.idp_ext_rows:
+        assert r.isHidden()                              # built-in Casdoor takes none
+    assert dlg.idp_check.isHidden()
+    assert "the built-in Casdoor" in dlg.idp_domains.text()
+    dlg.idp.setCurrentIndex(dlg.idp.findData("entra"))
+    for r in dlg.idp_ext_rows:
+        assert not r.isHidden()
+    assert not dlg.idp_check.isHidden()
+    assert "issuer URL" in dlg.idp_check.text()
+    assert dlg.idp_check.text() == "Before this mesh can start: " + " ".join(
+        dlg.boot.idp_problems())
+    assert set(dlg.boot.idp_problems()) <= set(dlg.boot.validate())
+    dlg.idp_issuer.setText("https://login.example.com/tenant/v2.0")
+    dlg.idp_client_id.setText("abc-123")
+    assert dlg.idp_check.isHidden() and dlg.idp_check.text() == ""
+    # who it signs in: inheriting domains and ones with their own sign-in
+    dlg.mesh_domains.domains.extend([
+        Domain(name="a.example.org"),
+        Domain(name="b.example.org", idp="own")])
+    dlg._refresh_plan()
+    text = dlg.idp_domains.text()
+    assert "Signs in through Azure Entra ID: a.example.org." in text, text
+    assert "b.example.org (its own Casdoor)" in text, text
+
+
+def test_the_overlay_step_is_called_tailnet_connection(qapp):
+    """The operator (2026-12-20) chose "Tailnet connection" over "Mesh overlay"."""
+    assert localmesh_mod.LocalMeshOverlayPage.TITLE == "Tailnet connection"
+    dlg = localmesh_mod.LocalMeshDialog(GENERATOR_DIR)
+    assert dlg.prod_group.title() == "Tailnet connection (prod only)"
+    assert "overlay" not in localmesh_mod.LocalMeshOverlayPage.SUBTITLE.lower()

@@ -95,6 +95,28 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseFile)" />
 
+    <!-- ONE-CLICK SETUP. The MSI itself stays per-user (no administrator, no UAC): it
+         carries the Studio with its own Python runtime and libraries. What the Studio
+         needs from Windows (Docker Desktop, WSL2 with its kernel, Git, and optional
+         extras) needs an administrator and a hardware-virtualization check, so the last
+         page opens the Studio's "Set up this PC" window (hugmesh-studio.exe with its
+         setup-pc flag, core/windows_setup.py): a tree of checkboxes, required parts checked
+         and greyed, the virtualization check and its warning, then one Windows
+         permission prompt and quiet installs with no console windows. The box is ticked
+         by default; it is shown on a fresh install only (not on removal). -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT"
+              Value="Open HugMesh Image Studio and set up this PC (installs Docker Desktop, WSL2 and Git)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <CustomAction Id="LaunchSetupPc"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]hugmesh-studio.exe&quot; --setup-pc"
+                  Return="asyncNoWait"
+                  Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchSetupPc"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+
     <!-- LAUNCH CONDITION, deliberately absent.
          The Studio does NOT require Docker to install or to start: it opens, scans
          the machine, previews build commands and edits configuration without it, and

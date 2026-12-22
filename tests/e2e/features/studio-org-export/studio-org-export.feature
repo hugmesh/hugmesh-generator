@@ -64,7 +64,7 @@ Feature: The Studio exports a domain's repositories to its GitHub org
   @interface:studio
   Scenario: Plan lists every repository and the site and creates and pushes nothing @interface:studio
     When I walk the Go-Live wizard to the export step for a saved mesh naming the org "exampleorg" and press Plan
-    Then the export step appeared after Generate for the candidate "mesh.example -> exampleorg"
+    Then going live has no export step and the export window offers the candidate "mesh.example -> exampleorg"
     And the plan lists the targets "exampleorg/example-actions, exampleorg/example-build-config, exampleorg/example-parent, exampleorg/example-commons, exampleorg/example-auth-core, exampleorg/example-generator, exampleorg/mesh.example.github.io"
     And the stand-in GitHub holds no repository and every gh call during the plan was a repo view
     And git was not asked to push anything during the plan

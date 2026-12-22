@@ -87,7 +87,9 @@ spec:
           # NO --enable=receive-pack anywhere: fetch-only, by construction.
           args:
             - |
-              apk add --no-cache git-daemon
+              # bootstrap-kind.sh builds git-daemon into a first-party image and `kind load`s it (HOST network,
+              # so no pod egress is needed); the apk fetch below is only the fallback when that build failed.
+              git daemon --help >/dev/null 2>&1 || apk add --no-cache git-daemon
               # The kind hostPath mount carries the operator's own uid (1002),
               # but this container runs as root, so git's ownership check
               # refuses the repo:

@@ -66,12 +66,12 @@ from ..core.domain_services import (
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
     reviewed_names, tor_row_state,
 )
-from ..core import app_attributes, plain_words, public_pages
+from ..core import app_attributes, menu_placement, plain_words, public_pages
 from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
 __all__ = ["DomainServicesScreen", "service_table", "other_scope_table",
-           "scope_legend", "front_door_table", "TOR_COMMAND", "GREETER_COMMAND",
+           "scope_legend", "front_door_table", "TOR_COMMAND", "GREETER_COMMAND", "MENU_COMMAND",
            "SELECTION_HEADER"]
 
 #: The header of the column that says whether a row is ticked — the GUI page's
@@ -141,6 +141,8 @@ def service_table(domain) -> tuple[list[str], list[list[str]]]:
 #: (catalogue + carried-over slugs) never shift under it.
 TOR_COMMAND = "t"
 GREETER_COMMAND = "g"
+#: ``m``: cycle the domain's menu position (top, left, right, bottom).
+MENU_COMMAND = "m"
 #: ``pg ...``: the domain's public static pages (core/public_pages.py owns the commands)
 PAGES_COMMAND = "pg"
 #: ``as list|set|reset ...``: the apps' editable settings (core/app_attributes.py owns them)
@@ -156,13 +158,20 @@ def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[st
     if own:
         row = ["", "", TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_OWN_DOMAIN_NOTE]
         greeter = ["", "", GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_OWN_DOMAIN_NOTE]
+        place = ["", "", menu_placement.ROW_LABEL, menu_placement.SCOPE,
+                 menu_placement.OWN_DOMAIN_NOTE]
     else:
         row = [TOR_COMMAND, "on" if getattr(domain, "tor", False) else "-",
                TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_ROW_DESC]
         greeter = [GREETER_COMMAND, "on" if getattr(domain, "public_greeter", False) else "-",
                    GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_ROW_DESC]
+        # The selection column says on/off like every row; the position itself is in the words.
+        pos = getattr(domain, "menu_placement", "")
+        place = [MENU_COMMAND, "on" if pos else "-", menu_placement.ROW_LABEL,
+                 menu_placement.SCOPE,
+                 f"{menu_placement.ROW_DESC} Now: {pos or menu_placement.DEFAULT}."]
     return (["cmd", SELECTION_HEADER, "front door", "scope",
-             "what it does for this domain"], [row, greeter])
+             "what it does for this domain"], [row, greeter, place])
 
 
 def _offered(domain) -> list[str]:
@@ -410,6 +419,7 @@ class DomainServicesScreen:
         out.append("commands: NUMBER=toggle that service · "
                    + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
                       f"{GREETER_COMMAND}=toggle the public greeter · "
+                      f"{MENU_COMMAND}=cycle the menu position · "
                       f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · ")
                    + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
@@ -619,6 +629,15 @@ class DomainServicesScreen:
             d.public_greeter = not bool(getattr(d, "public_greeter", False))
             j.status = (f"{d.name}: {GREETER_ROW_LABEL} -> "
                         f"{'on' if d.public_greeter else 'off'}")
+            return
+        if verb == MENU_COMMAND:
+            # the menu position: Domain.menu_placement, cycled top -> left -> right -> bottom.
+            if d.name == _own_name(self.cfg(j)):
+                j.status = (f"{d.name} is this mesh's own domain — {menu_placement.OWN_DOMAIN_NOTE}")
+                return
+            d.menu_placement = menu_placement.next_after(getattr(d, "menu_placement", ""))
+            j.status = (f"{d.name}: {menu_placement.ROW_LABEL} -> "
+                        f"{d.menu_placement or menu_placement.DEFAULT}")
             return
         offered = _offered(d)
         try:

@@ -62,12 +62,18 @@ def _tui_at_added(name="chat.example.org", **dom):
     return j
 
 
+def mp_own_note():
+    from hugmesh_studio.core import menu_placement as mp
+    return mp.OWN_DOMAIN_NOTE
+
+
 def test_tui_front_door_row_toggles_domain_tor_not_the_services(_isolated_state_dir):
     j = _tui_at_added()
     d = j.cfg.domains[0]
     headers, rows = domain_services_step.front_door_table(d)
     assert rows[0] == ["t", "-", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_ROW_DESC]
-    assert len(rows) == 2 and rows[1][0] == "g"          # the public greeter is the other row
+    assert len(rows) == 3 and rows[1][0] == "g"          # the public greeter and menu position follow
+    assert rows[2][0] == "m"
     before = list(d.optional_services)
     j.feed("t")
     assert d.tor is True and d.optional_services == before
@@ -108,7 +114,8 @@ def test_tui_own_domain_front_door_row_is_rendered_as_data():
     headers, rows = domain_services_step.front_door_table(d, own=True)
     assert headers == domain_services_step.front_door_table(d)[0]
     assert rows == [["", "", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_OWN_DOMAIN_NOTE],
-                    ["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE]]
+                    ["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE],
+                    ["", "", "Menu position", "web shell", mp_own_note()]]
     assert domain_services_step.TOR_COMMAND not in rows[0]
     assert domain_services_step.GREETER_COMMAND not in rows[1]   # data, never a toggle
     # and an added domain's row is the toggle, whatever its tor flag
@@ -202,8 +209,8 @@ def _page_at_added(wiz, **dom):
 def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
     qt = _qt()
     page = _page_at_added(wiz)
-    # the infra rows (today the Tor front door) plus the public-greeter row
-    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 1
+    # the infra rows (today the Tor front door) plus the greeter and menu-position rows
+    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 2
     item = page.front_door_table.topLevelItem(0)
     assert page._tor_box is None
     assert page._greeter_box is None                # the own domain has no greeter control
@@ -308,7 +315,7 @@ def test_gui_services_table_offers_no_infra_slug(wiz):
     page._step(1)
     for infra in INFRA_SERVICES_CHOICES:
         assert infra not in page._boxes, infra
-    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 1 == 2   # + greeter
+    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 2 == 3   # + greeter, menu position
     # the rule the page's assert enforces: a domain-scoped service, or tor — and no
     # other infra slug, ever (decision 68 made ONE exception)
     assert page_mod._offerable("tor") and page_mod._offerable("tuwunel")
@@ -551,3 +558,45 @@ def test_tui_settings_command_edits_the_domains_app_settings_and_nothing_else(_i
     j.feed("as reset akkoma instance_name")
     assert d.app_attributes == {} and (list(d.optional_services), d.tor, d.public_greeter) == before
     assert "as list|set|reset=app settings" in "\n".join(j.lines())
+
+
+def test_gui_the_menu_position_is_a_row_with_a_choice_and_the_walk_records_it(wiz):
+    from hugmesh_studio.core import menu_placement as mp
+    from hugmesh_studio.gui.pages import domain_services as page_mod
+    page = _page_at_added(wiz)
+    page._step(1)
+    assert page.current_domain() == "acme.example"
+    item = page.front_door_table.topLevelItem(len(ds.PER_DOMAIN_INFRA) + 1)
+    assert item.text(page_mod._COL_NAME) == mp.ROW_LABEL
+    combo = page._placement_combo
+    assert combo is not None and combo.accessibleName() == "Menu position for acme.example"
+    assert [combo.itemData(i) for i in range(combo.count())] == list(mp.PLACEMENTS)
+    assert combo.currentData() == "top" and page.menu_placement() == ""     # the default is stored as ""
+    combo.setCurrentIndex(combo.findData("left"))
+    page.validatePage()
+    d = wiz.cfg.domains[0]
+    assert d.menu_placement == "left" and d.public_greeter is False and d.tor is False
+    combo.setCurrentIndex(combo.findData("top"))
+    page.validatePage()
+    assert wiz.cfg.domains[0].menu_placement == ""
+
+
+def test_gui_the_own_domain_has_no_menu_position_control(wiz):
+    page = _page_at_added(wiz)
+    assert page._placement_combo is None
+
+
+def test_tui_menu_command_cycles_the_position_and_nothing_else(_isolated_state_dir):
+    j = _tui_at_added()
+    d = j.cfg.domains[0]
+    before = (list(d.optional_services), d.tor, d.public_greeter)
+    seen = []
+    for _ in range(4):
+        j.feed("m")
+        seen.append(d.menu_placement or "top")
+    assert seen == ["left", "right", "bottom", "top"]
+    assert (list(d.optional_services), d.tor, d.public_greeter) == before
+    assert "Menu position -> top" in j.status
+    assert "m=cycle the menu position" in "\n".join(j.lines())
+    assert domain_services_step.front_door_table(d)[1][2][1] == "-"       # back at the default
+    assert "Now: top." in domain_services_step.front_door_table(d)[1][2][4]

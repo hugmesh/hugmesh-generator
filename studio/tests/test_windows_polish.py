@@ -180,7 +180,7 @@ def _org_export_page(golive):
 def golive(qapp, monkeypatch):
     from hugmesh_studio.gui.pages import golive as gui_golive
     monkeypatch.setattr(gui_golive.GoLiveDriver, "status_text", lambda self: "pinned")
-    w = gui_golive.GoLiveWizard(GENERATOR_DIR)
+    w = gui_golive.OrgExportWizard(GENERATOR_DIR)
     yield w
     w.close()
     w.deleteLater()

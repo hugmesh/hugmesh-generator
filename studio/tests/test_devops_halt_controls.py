@@ -528,6 +528,9 @@ def test_the_page_passes_the_halted_state_through(qapp):
     page = localmesh.LocalMeshPage.__new__(localmesh.LocalMeshPage)
     page.monitor = _Mon()
     page._sync_monitor_gate = lambda: None
+    # A lane change also re-asks the tunnel's state (Go live follows the running
+    # lane); that probe has its own tests and needs a whole page, not this shell.
+    page._probe_public = lambda: None
     localmesh.LocalMeshPage._on_monitor(page, _Snap())
     assert seen["running"] is True
     assert seen["halted"] is True, "LaneState.halted never reached the gate"

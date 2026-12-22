@@ -269,27 +269,39 @@ try:
 except ValueError:
     pass
 
-# THE WIRE. Capture what devops_up actually hands to make.
-seen = {}
+# THE WIRE. Capture what devops_up actually hands to make. Every call is kept in
+# order, by target: devops_up runs `kind-up` and then `kind-images`, and the
+# selection belongs on the kind-up call (bootstrap-kind.sh reads KIND_ADDONS),
+# so a recorder that kept only the LAST call would read kind-images' env.
+calls = []
+def fake_make(target, timeout, extra_env=None, on_line=None, cancel=None):
+    calls.append((target, extra_env))
+    return True, ""
+def env_of(target):
+    for t, e in calls:
+        if t == target:
+            return e
+    return None
 node = LocalStackNode(".", kind_addons=("keda",))
 node.devops_available = lambda: []
 node.devops_repo_access = lambda: []
-node._make = lambda target, timeout, extra_env=None, on_line=None, cancel=None: (
-    seen.update({"target": target, "env": extra_env}) or (True, ""))
+node._make = fake_make
+node._write_looks = lambda brands=None: None
 node.devops_up(on_line=lambda s: None)
-check(seen.get("target") == "kind-up", "devops_up no longer runs `make kind-up`")
-check(seen.get("env") == {"KIND_ADDONS": "keda"},
-      "devops_up did not thread the selection into make's env: %r" % (seen.get("env"),))
+targets = [t for t, _ in calls]
+check(targets[:1] == ["kind-up"], "devops_up no longer runs `make kind-up` first: %r" % (targets,))
+check(env_of("kind-up") == {"KIND_ADDONS": "keda"},
+      "devops_up did not thread the selection into make's env: %r" % (env_of("kind-up"),))
 
-seen.clear()
+calls.clear()
 node2 = LocalStackNode(".")
 node2.devops_available = lambda: []
 node2.devops_repo_access = lambda: []
-node2._make = lambda target, timeout, extra_env=None, on_line=None, cancel=None: (
-    seen.update({"env": extra_env}) or (True, ""))
+node2._make = fake_make
+node2._write_looks = lambda brands=None: None
 node2.devops_up(on_line=lambda s: None)
-check(seen.get("env") == {},
-      "an unselected node must add NOTHING to make's env, got %r" % (seen.get("env"),))
+check(env_of("kind-up") == {},
+      "an unselected node must add NOTHING to make's env, got %r" % (env_of("kind-up"),))
 
 # The GUI's collector must exist and be catalogue-ordered; the page keeps the
 # boxes, but the tuple it produces is what reaches the config.

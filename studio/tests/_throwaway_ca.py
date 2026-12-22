@@ -11,7 +11,7 @@ import os
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
@@ -28,6 +28,8 @@ def key(kind: str = "ec", bits: int = 2048):
         return rsa.generate_private_key(public_exponent=65537, key_size=bits)
     if kind == "ed25519":
         return ed25519.Ed25519PrivateKey.generate()
+    if kind == "ed448":
+        return ed448.Ed448PrivateKey.generate()
     if kind == "secp256k1":
         return ec.generate_private_key(ec.SECP256K1())
     return ec.generate_private_key(ec.SECP256R1())
@@ -52,7 +54,7 @@ def cert(subject_key, cn: str, *, issuer_key=None, issuer_cert=None, ca=True,
         data_encipherment=False, key_agreement=False, key_cert_sign=key_cert_sign,
         crl_sign=key_cert_sign, encipher_only=False, decipher_only=False),
         critical=True)
-    if isinstance(signer, ed25519.Ed25519PrivateKey):
+    if isinstance(signer, (ed25519.Ed25519PrivateKey, ed448.Ed448PrivateKey)):
         hash_alg = None
     return b.sign(signer, hash_alg)
 

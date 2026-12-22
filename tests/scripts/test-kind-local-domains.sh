@@ -16,7 +16,9 @@
 #                                       objects, waits for the rollout, probes each host
 #                                       with --resolve to 127.0.0.1, rc 0
 #   4. a door that answers 404       -> rc 1 and the failing host named (never "ok")
-#   5. KIND_SAMPLE_DOMAINS=0 and nothing recorded -> rc 1, kubectl never applies
+#   5. KIND_SAMPLE_DOMAINS=0 and nothing recorded -> rc 0 (the mesh answers on its own
+#      name; a Studio start must not report the door as failed), kubectl never applies, and
+#      an earlier door is removed by label only
 #   6. `down`                        -> ONE delete, selected by the label, no object names
 #   7. an unknown verb               -> usage, rc 2
 # Needs bash + python3 (no PyYAML, no Qt).
@@ -109,10 +111,13 @@ grep -q "FAIL .*acme.localhost: https" "${WORK}/out.txt" && grep -q "FAIL .*acme
   && ok "names both the https and the http leg" || bad "a leg was not reported"
 grep -q 'ok    http' "${WORK}/out.txt" && bad "reported ok for a 404" || ok "no false ok"
 
-echo "== 5. samples off and nothing recorded -> nothing to serve"
+echo "== 5. samples off and nothing recorded -> own name only, not a failure"
 reset; rc="$(KIND_SAMPLE_DOMAINS=0 run up)"
-[ "${rc}" = 1 ] && ok "rc 1" || bad "rc ${rc}, want 1"
+[ "${rc}" = 0 ] && ok "rc 0" || bad "rc ${rc}, want 0"
 [ "$(applied)" = 0 ] && ok "nothing applied" || bad "applied"
+grep -q "own name only" "${WORK}/out.txt" && ok "says the mesh answers on its own name" || bad "no own-name line"
+d5="$(grep ' delete ' "${STUB_LOG}" || true)"
+case "${d5}" in *"-l hugmesh.net/local-domains=true"*) ok "earlier door removed by label" ;; *) bad "no labelled delete: ${d5}" ;; esac
 
 echo "== 6. down deletes by label only"
 reset; rc="$(run down)"

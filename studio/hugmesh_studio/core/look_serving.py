@@ -52,7 +52,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
-from . import brand_look, public_pages
+from . import brand_look, menu_placement, public_pages
 from .config import default_brand_id
 
 #: Generated folder, relative to the generator checkout. Gitignored.
@@ -80,7 +80,10 @@ PAGES_REL = os.path.join(PAGES_DIRNAME, "pages")
 
 def shell_options_text(brand: "ServedBrand") -> str:
     """The domain's shell options as the shell reads them: only what is switched on."""
-    return json.dumps({"publicGreeter": bool(brand.public_greeter)}, indent=2) + "\n"
+    opts: dict = {"publicGreeter": bool(brand.public_greeter)}
+    if brand.menu_placement:
+        opts["menuPlacement"] = brand.menu_placement
+    return json.dumps(opts, indent=2) + "\n"
 #: The committed pieces whose presence is what makes the sentence "served" true.
 TLS_FRONT_CONF_REL = os.path.join("tests", "stack", "tls-front", "default.conf")
 LOOKS_COMPOSE_REL = os.path.join("tests", "stack", "compose.looks.yaml")
@@ -129,13 +132,15 @@ class ServedBrand:
     look: dict = field(default_factory=dict)   # ONLY the fields it changes
     port: int = 0                   # its make view loopback port
     public_greeter: bool = False    # its anonymous landing page is the public greeter
+    menu_placement: str = ""        # where its shell puts the main menu ("" = top)
     pages: tuple = ()               # its public static pages, each (slug, title, html, audience)
 
     @property
     def serves_from_disk(self) -> bool:
         """Does the door answer anything for this Host itself: its own look, or the
         shell options that turn the public greeter on."""
-        return self.has_own_look or self.public_greeter or bool(self.pages)
+        return (self.has_own_look or self.public_greeter or bool(self.menu_placement)
+                or bool(self.pages))
 
     @property
     def has_own_look(self) -> bool:
@@ -180,7 +185,40 @@ def served_brands(domains: Iterable[Any] | None, own_name: str = "") -> list[Ser
         out.append(ServedBrand(name=name, bid=bid, look=look,
                                port=VIEW_PORT_BASE + len(out),
                                public_greeter=_get(row, "public_greeter") is True,
+                               menu_placement=menu_placement.clean(_get(row, "menu_placement")),
                                pages=_served_pages(_get(row, "pages"))))
+    return out
+
+
+#: The kind lane's manifests are written for this name, so it needs no door of its own there.
+KIND_BUILTIN_NAME = "hugmesh.net"
+
+
+def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
+                    mesh_look: Mapping[str, Any] | None) -> list[ServedBrand]:
+    """``brands`` plus the mesh's OWN domain, carrying the mesh's whole look, for the kind
+    lane's look door.
+
+    On the Docker lane the mesh's own name needs no door: its sign-in page takes the
+    mesh's look from HUG_THEME_CSS. The kind lane's sign-in page is the shipped one on
+    ``hugmesh.net`` and takes no theme, so a mesh set up as mesh.example came up
+    looking like hugmesh (operator report 2026-12-20). Served through the door like an
+    added domain, the own name answers with the mesh's look. Nothing is added for an
+    empty or invalid name, for the kind lane's built-in ``hugmesh.net``, or for a name a
+    recorded domain already serves."""
+    out = list(brands)
+    own = (own_name or "").strip().lower()
+    if (not own or own == KIND_BUILTIN_NAME or not _DNS_NAME_RE.fullmatch(own)
+            or any(b.name == own for b in out)):
+        return out
+    taken = {b.bid for b in out} | {"default", HOSTS_DIRNAME}
+    base = default_brand_id(own)
+    bid, n = base, 2
+    while bid in taken or not _ID_RE.fullmatch(bid):
+        bid = f"{base[:50]}-{n}"
+        n += 1
+    look = dict(mesh_look) if isinstance(mesh_look, Mapping) else {}
+    out.append(ServedBrand(name=own, bid=bid, look=look, port=VIEW_PORT_BASE + len(out)))
     return out
 
 
@@ -301,11 +339,11 @@ def write(generator_dir: str, superbrand_look: Mapping[str, Any] | None,
             elif os.path.isfile(dst):       # it no longer has a look of its own
                 os.remove(dst)
         opts = os.path.join(folder, SHELL_OPTIONS_NAME)
-        if b.public_greeter:
+        if b.public_greeter or b.menu_placement:
             with open(opts, "w", encoding="utf-8") as fh:
                 fh.write(shell_options_text(b))
             written.append(opts)
-        elif os.path.isfile(opts):          # the greeter was switched off
+        elif os.path.isfile(opts):          # no shell option is on any more
             os.remove(opts)
         _write_pages(folder, b, written)
     p = os.path.join(d, VIEW_NAME)

@@ -24,7 +24,7 @@ path into wizard steps:
     node knobs into a LocalMeshConfig, driving LocalMeshNode start/stop/logs.
   - GENERATE & START a NEW local mesh FROM SCRATCH is nine steps, in the order this
     surface has always had its sections — Environment & brand -> Domains -> Domain
-    services -> Repo source -> Services -> Identity provider -> Mesh overlay (prod
+    services -> Repo source -> Services -> Identity provider -> Tailnet connection (prod
     only) -> Saved meshes & review -> Bring-up & monitor. It mints ALL credentials
     and brings up the full platform stack seeded with a fresh superadmin, via
     LocalMeshBootstrap. Nothing runs on mere selection: the read-only plan preview
@@ -122,7 +122,8 @@ from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from ..flow_layout import flow_box
 from ...core import brand_look, mesh_controls, plain_words, platform_info, saved_meshes, vaults
 from ...core.config import (IDP_CHOICES, IDP_ISSUER_HINTS, IDP_JWKS_HINTS, IDP_LABELS,
-                            github_org_problem, idp_effective_jwks)
+                            github_org_problem, has_external_signin, idp_effective_jwks,
+                            runs_own_casdoor)
 from ...core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN,
                             OPTIONAL_SERVICES_CHOICES, Domain)
 from ...core.domain_services import ACTION_MESH_START, gate_reason, record_reviewed
@@ -174,6 +175,7 @@ from ._code_folders_widget import CodeFoldersWidget
 from ._saved_meshes_widget import (SavedMeshProbe, SavedMeshesWidget,
                                    native_windows_running_mesh)
 from ._scroll import scrollable
+from ._generate_key import GenerateKeyField
 from ._widgets import _row, collapsible, label_finish_as_exit, own_probe, probe_running
 from .brand_picker import BrandPicker
 from .superbrand import SuperbrandStep
@@ -1289,7 +1291,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "The pre-auth key the node's tailscale container joins with (staged as "
             "TS_AUTHKEY). Never saved to disk by this page beyond the local compose "
             "project's .env.")
-        lay.addWidget(_row("Auth key", self.auth_key))
+        lay.addWidget(_row("Auth key", GenerateKeyField(self.auth_key, "localmesh_join")))
 
         self.node_name = QtWidgets.QLineEdit()
         self.node_name.setPlaceholderText("optional hostname on the tailnet (default: hugmesh-node)")
@@ -1433,7 +1435,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "The first row is this mesh's OWN domain: on a test mesh the brand-default "
             "apex (fixed — a test mesh publishes nothing), on a prod mesh the public apex, "
             "typed here (it is what the minted issuer and superadmin align with; the "
-            "Mesh overlay step shows it read-only). Add every OTHER domain this mesh "
+            "Tailnet connection step shows it read-only). Add every OTHER domain this mesh "
             "serves below. ‘Sign-in’ = Superdomain (the mesh's central sign-in) or Own "
             "(its own: by default a Casdoor of its own beside the central one — host "
             "ports 8001, 8002, … in row order — or its own Entra, Cognito or OIDC "
@@ -1938,14 +1940,32 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_issuer = QtWidgets.QLineEdit()
         self.idp_issuer.setToolTip("External OIDC issuer URL (https://…) — must "
                                    "byte-match the token `iss` claim.")
-        ib.addWidget(_row("Issuer URL", self.idp_issuer))
         self.idp_client_id = QtWidgets.QLineEdit()
         self.idp_client_id.setPlaceholderText("the provider's client id (public — never a secret)")
-        ib.addWidget(_row("Client ID", self.idp_client_id))
         self.idp_jwks = QtWidgets.QLineEdit()
         self.idp_jwks.setToolTip("Optional JWKS URL override; empty derives the "
                                  "provider's documented default from the issuer.")
-        ib.addWidget(_row("JWKS URL", self.idp_jwks))
+        # The three external fields show only for an external provider (the built-in
+        # Casdoor takes none): rows, so the label goes with its field.
+        self.idp_ext_rows = [_row("Issuer URL", self.idp_issuer),
+                             _row("Client ID", self.idp_client_id),
+                             _row("JWKS URL", self.idp_jwks)]
+        for _r in self.idp_ext_rows:
+            ib.addWidget(_r)
+        # What still blocks the start, as typed: the same lines the plan's blockers name
+        # (LocalMeshBootstrap.idp_problems). Inline, never a modal.
+        self.idp_check = QtWidgets.QLabel("")
+        self.idp_check.setObjectName("idp_check")
+        self.idp_check.setWordWrap(True)
+        self.idp_check.setStyleSheet("color: #c62828;")
+        self.idp_check.setVisible(False)
+        ib.addWidget(self.idp_check)
+        # Which domains this provider signs in: the ones on ‘Superdomain’ inherit it,
+        # a domain with its own sign-in does not (chosen on its Identity tab).
+        self.idp_domains = QtWidgets.QLabel("")
+        self.idp_domains.setObjectName("idp_domains")
+        self.idp_domains.setWordWrap(True)
+        ib.addWidget(self.idp_domains)
         self.idp_note = QtWidgets.QLabel(
             "HONEST LIMIT: the local compose stack pins its own two-issuer Casdoor "
             "split, so an external IdP here is VALIDATION-ONLY config (threaded as "
@@ -1954,8 +1974,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.idp_note.setWordWrap(True)
         self.idp_note.setStyleSheet("color: gray;")
         ib.addWidget(self.idp_note)
-        lay.addWidget(collapsible("Identity provider (Casdoor built-in / external OIDC)",
-                                  self.idp_box, expanded=False))
+        # OPEN on its own step (the operator, 2026-12-20: a page whose only content
+        # starts folded was a page of nothing). The step IS the identity provider.
+        lay.addWidget(self.idp_box)
         lay.addStretch(1)
         return w
 
@@ -1964,7 +1985,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         # prod-only overlay group.
-        self.prod_group = QtWidgets.QGroupBox("Mesh overlay (prod only)")
+        self.prod_group = QtWidgets.QGroupBox("Tailnet connection (prod only)")
         pg = QtWidgets.QVBoxLayout(self.prod_group)
         self.boot_domain = QtWidgets.QLineEdit()
         self.boot_domain.setPlaceholderText("public apex domain, e.g. example.com (required in prod)")
@@ -1974,14 +1995,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # is shown again. A host with no steps (LocalMeshDialog) keeps it editable.
         self.boot_domain_note = QtWidgets.QLabel(
             "Set on the ‘Domains’ step (the first row, this mesh's own domain); shown "
-            "here read-only so the overlay and the domains table can never disagree.")
+            "here read-only so this step and the domains table can never disagree.")
         self.boot_domain_note.setWordWrap(True)
         self.boot_domain_note.setStyleSheet("color: gray;")
         self.boot_domain_note.setVisible(False)
         pg.addWidget(self.boot_domain_note)
         self.boot_auth_key = QtWidgets.QLineEdit()
         self.boot_auth_key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — attaches the overlay)")
+        self.boot_auth_key.setPlaceholderText("tskey-… (required in prod — connects this mesh to its tailnet)")
         # GET A KEY (the operator's ask, 2026-12-14): a tailnet key cannot be made up —
         # it must come from the control server — so the button asks the headscale
         # running in Docker on THIS computer (core.mesh_token.mint_preauth_key, the
@@ -1991,7 +2012,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         key_row = QtWidgets.QHBoxLayout()
         key_row.setContentsMargins(0, 0, 0, 0)
         key_row.addWidget(self.boot_auth_key, 1)
-        self.get_key_btn = QtWidgets.QPushButton("Get a key")
+        self.get_key_btn = QtWidgets.QPushButton("Generate key")
         self.get_key_btn.setObjectName("localmesh_get_auth_key")
         self.get_key_btn.setToolTip(
             "Make a single-use pre-auth key in the headscale running in Docker on this "
@@ -2085,6 +2106,24 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.offline_btn.setVisible(False)
         pub.addWidget(self.offline_btn)
         lay.addLayout(pub)
+        # The GitHub org export, beside Go live but not part of it (operator,
+        # 2026-12-20): publishing a mesh needs only its tunnel token; copying the
+        # domain's repositories to its GitHub org is separate setup with its own window.
+        gh_row = QtWidgets.QHBoxLayout()
+        gh_note = QtWidgets.QLabel("GitHub org: copy a domain's repositories into its "
+                                   "GitHub organisation (separate from going live).")
+        gh_note.setWordWrap(True)
+        gh_note.setStyleSheet("color: gray;")
+        gh_row.addWidget(gh_note, 1)
+        self.org_export_btn = QtWidgets.QPushButton("Export to GitHub org…")
+        self.org_export_btn.setObjectName("localmesh_org_export")
+        self.org_export_btn.setToolTip(
+            "Plan, then (after typing the org name) apply a copy of this domain's "
+            "repositories into its GitHub org. Runs git and gh as you; nothing is "
+            "published until you apply.")
+        self.org_export_btn.clicked.connect(self._open_org_export)
+        gh_row.addWidget(self.org_export_btn)
+        lay.addLayout(gh_row)
         self._public_state = None
         # The tailnet auth key, shown again here with the addresses (the operator's
         # ask): hidden until Show is ticked, never put in the plan or a log.
@@ -2396,7 +2435,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             _box.setToolTip(_addon.note + "  Applied by 'Start DevOps lane' "
                             "(KIND_ADDONS); the docker mesh above ignores it.")
             self.kind_addon_boxes[_addon.slug] = _box
-            brow.addWidget(_box)
+            # Not among the buttons (operator, 2026-12-20: "the option check boxes
+            # should show in that menu and not with buttons"): the Start a mesh…
+            # dialog shows them under its DevOps lane choice and writes the answer
+            # back here, where Start DevOps lane and the saved record read it.
+            _box.setParent(self)
+            _box.setVisible(False)
         self.devops_down_btn = QtWidgets.QPushButton("Delete DevOps lane")
         self.devops_down_btn.setToolTip(
             "Delete the local Kubernetes cluster. Destroys the DevOps lane ONLY "
@@ -2554,6 +2598,43 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         holder = QtWidgets.QWidget()
         holder.setLayout(inner_layout)
         return holder
+
+    # ── the Identity provider step: what blocks it, and who it signs in ─────────────
+    def _render_idp_state(self) -> None:
+        try:
+            probs = self.boot.idp_problems()
+        except Exception as exc:                 # noqa: BLE001 — a note only
+            probs = [f"could not be checked ({type(exc).__name__})"]
+        self.idp_check.setText(("Before this mesh can start: " + " ".join(probs))
+                               if probs else "")
+        self.idp_check.setVisible(bool(probs))
+        self.idp_domains.setText(self._idp_domains_text())
+
+    def _idp_domains_text(self) -> str:
+        """One sentence: which domains sign in through this provider and which chose
+        their own (a domain's Identity tab on the ‘Domain services’ step)."""
+        sel = self.selected_idp()
+        prov = "the built-in Casdoor" if sel == "casdoor" else IDP_LABELS.get(sel, sel)
+        inherit, own = [], []
+        for d in getattr(self.mesh_domains, "domains", None) or ():
+            name = (getattr(d, "name", "") or "").strip()
+            if not name:
+                continue
+            if runs_own_casdoor(d):
+                own.append(f"{name} (its own Casdoor)")
+            elif has_external_signin(d):
+                p = str((getattr(d, "idp_settings", None) or {}).get("provider") or "")
+                own.append(f"{name} (its own {IDP_LABELS.get(p, p or 'provider')})")
+            else:
+                inherit.append(name)
+        if not inherit and not own:
+            return (f"Every domain of this mesh signs in through {prov} unless it picks "
+                    "its own sign-in on its Identity tab (the ‘Domain services’ step).")
+        out = (f"Signs in through {prov}: " + ", ".join(inherit) + "."
+               if inherit else f"No domain signs in through {prov}.")
+        if own:
+            out += " Their own sign-in: " + ", ".join(own) + "."
+        return out + " A domain changes this on its Identity tab (the ‘Domain services’ step)."
 
     # ── default member roles: only for services this mesh runs ───────────────────
     def _remember_member_role(self, role: str, on: bool) -> None:
@@ -3427,6 +3508,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if not ok:
             # a start that failed or was cancelled never goes live on its own later
             self._go_live_after_start = ()
+            self._go_live_after_lane = ""
         # FLUSH BEFORE SETTLING: up to one drain interval of output can still be
         # banked when the verb finishes, and those are exactly the lines that say
         # HOW it finished. Draining after _settle_run would file them under a run
@@ -3460,6 +3542,9 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._tick.stop()          # unconditionally: an idle page must own no clock
         self._settle_run(ok)
         self._refresh_status()
+        if ok and getattr(self, "_go_live_after_lane", "") == "kind":
+            # a Start a mesh… on the DevOps lane that asked to go live: now it is up
+            self._go_live_once_up(lane="kind")
         try:
             self._refresh_code_folders()    # the verb may have created the checkouts
         except Exception:                   # noqa: BLE001 — never skip the re-read below
@@ -3846,7 +3931,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                   record_id=getattr(self, "_loaded_record_id", "") or "")
 
     def _render_overlay_note(self) -> None:
-        """The Mesh overlay step's inline note: which of the two prod requirements
+        """The Tailnet connection step's inline note: which of the two prod requirements
         (the public apex, the auth key) is still empty, and where it is set. Hidden
         on a test mesh and once both are given. A note, not a refusal — the same
         rule as the Domains step's (``_render_domains_note``). It reads only whether
@@ -3862,7 +3947,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                    if self.boot_domain.isReadOnly() else "type it in Domain above"))
         if not self.boot_auth_key.text().strip():
             missing.append("a tailnet/headscale auth key in Auth key above — it "
-                           "attaches the mesh overlay")
+                           "connects this mesh to its tailnet")
         if missing:
             self.overlay_note.setText(
                 "A prod mesh needs " + "; and ".join(missing) + ". The mesh cannot "
@@ -3884,6 +3969,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         ext = self.selected_idp() != "casdoor"
         for w in (self.idp_issuer, self.idp_client_id, self.idp_jwks):
             w.setEnabled(ext)
+        for r in self.idp_ext_rows:
+            r.setVisible(ext)
         self.idp_issuer.setPlaceholderText(
             IDP_ISSUER_HINTS.get(self.selected_idp(), "") if ext
             else "built-in Casdoor — nothing to configure")
@@ -3894,6 +3981,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # goes away with that changes the config, so collect once more
         if self._sync_member_roles(self.boot.cfg.effective_services()):
             self.boot = LocalMeshBootstrap(self.generator_dir, self.collect_bootstrap())
+        self._render_idp_state()
         # live, never-rounded-up coverage for the existing-tree mode
         if self.src_existing.isChecked():
             found, missing = self.boot.source_coverage()
@@ -4245,11 +4333,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         """(mesh key, names to publish once it runs) once the operator pressed Start
         in the dialog, or None. Nothing starts without it, on any page."""
         choices, selected = self._start_choices()
+        addons = [(slug, box.text(), box.isChecked(), box.toolTip())
+                  for slug, box in self.kind_addon_boxes.items()]
         dlg = self.start_dialog_cls(choices, running_text=self._running_now_text(),
-                                    selected=selected, parent=self)
+                                    selected=selected, parent=self,
+                                    lanes=self._start_lanes(),
+                                    lane=getattr(self, "_last_start_lane", "docker"),
+                                    kind_addons=addons)
         self._start_dialog = dlg
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return None
+        lane = getattr(dlg, "chosen_lane", lambda: "docker")()
+        self._last_start_lane = lane
+        for slug, on in getattr(dlg, "chosen_addons", dict)().items():
+            if slug in self.kind_addon_boxes:
+                self.kind_addon_boxes[slug].setChecked(on)
         # a tunnel token typed once in the dialog is saved before anything starts, so a
         # token that is refused (spaces, empty) stops the start instead of a half-start
         token = getattr(dlg, "go_live_token", lambda: "")()
@@ -4259,23 +4357,41 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             except ValueError as e:
                 self._refuse(str(e))
                 return None
-        return dlg.chosen_key(), dlg.go_live_domains()
+        return dlg.chosen_key(), dlg.go_live_domains(), lane
 
-    def _go_live_once_up(self) -> None:
+    def _start_lanes(self):
+        """The lanes Start a mesh… lists, each with the sentence that greys it here."""
+        from ._start_mesh_dialog import DEFAULT_LANES, StartLane
+        kind_why = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane") or ""
+        out = []
+        for ln in DEFAULT_LANES:
+            if ln.key == "kind" and kind_why:
+                ln = StartLane(ln.key, ln.title, ln.note, kind_why)
+            out.append(ln)
+        return tuple(out)
+
+    def _go_live_once_up(self, lane: str | None = None) -> None:
         """Called whenever the mesh reads as running: when the Start dialog asked to
         go live after the start, publish the planned names once, with the token saved
-        by an earlier Go live…; never asked again for the same start."""
+        by an earlier Go live…; never asked again for the same start. A start on the
+        DevOps lane publishes when its verb finishes (``lane="kind"``, from _verb_done),
+        never on a Docker state change."""
         domains = tuple(getattr(self, "_go_live_after_start", ()) or ())
         if not domains:
             return
+        waiting_for = getattr(self, "_go_live_after_lane", "") or "stack"
+        if (lane or "stack") != waiting_for:
+            return
         self._go_live_after_start = ()
+        self._go_live_after_lane = ""
         if not docker_golive.has_token(self.generator_dir):
             self._refuse("Not published: going live after the start needs a public "
                          "domain and a saved tunnel token (use Go live…).")
             return
         argv, env = docker_golive.up_command(self.generator_dir, domains,
                                              access_confirmed=True,
-                                             https_port=self._public_https_port())
+                                             https_port=self._public_https_port(),
+                                             lane=waiting_for)
         self._run_tunnel(argv, env, "Going live after the start…")
 
     def _bootstrap_up(self):
@@ -4302,8 +4418,21 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         answer = self._confirm_start()
         if answer is None:
             return
-        key, go_live = answer
+        key, go_live, lane = (tuple(answer) + ("docker",))[:3]
         self._go_live_after_start = ()
+        self._go_live_after_lane = ""
+        if lane == "kind":
+            if key != "form":
+                rec = next((r for r in self.saved_meshes.records() if r.id == key), None)
+                if rec is None:
+                    self._refuse("Cannot start: that saved mesh is no longer on disk.")
+                    return
+                self._load_saved(rec)      # the DevOps lane starts what the form holds
+            self._devops_up()
+            if self._running and go_live:
+                self._go_live_after_start = tuple(go_live)
+                self._go_live_after_lane = "kind"
+            return
         self._start_chosen(key)
         if self._running:
             # the names to publish once it runs (() = start without going live); set
@@ -5419,6 +5548,15 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                        getattr(_kind, "detail", "") or ""),
                                    halted=getattr(_kind, "halted", None))
         self._sync_monitor_gate()
+        # Go live follows whichever lane runs (_tunnel_lane): the kind lane's answer
+        # comes from THIS snapshot, so a lane that came up or went away re-asks the
+        # tunnel's state (and re-arms Go live) instead of waiting for a Docker change.
+        lane = self._tunnel_lane()
+        if lane != getattr(self, "_public_lane_seen", None):
+            self._public_lane_seen = lane
+            probe_public = getattr(self, "_probe_public", None)
+            if callable(probe_public):
+                probe_public()
 
     def _on_monitor_toggled(self, on: bool):
         """Expanding refreshes once and starts the poll; collapsing stops it. Fires on
@@ -5773,18 +5911,29 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._public_label.setText(f"Public: {why}")
         return True
 
+    def _tunnel_lane(self) -> str | None:
+        """Which running mesh Go live publishes: the Docker mesh when it is up, else the
+        DevOps (kind) lane when that is running, else None. Go live used to know only the
+        Docker mesh, so on the kind lane the button stayed grey whatever token was saved."""
+        if getattr(self, "_mesh_up", None):
+            return "stack"
+        if self._kind_lane_running():
+            return "kind"
+        return None
+
     def _probe_public(self) -> None:
         if self._sync_golive_gate():
             return
         if getattr(self, "_public_worker", None) is not None:
             return
-        if not getattr(self, "_mesh_up", None):
+        lane = self._tunnel_lane()
+        if lane is None:
             # nothing to publish and nothing to ask docker: no thread for a stopped mesh
             self._on_public_state(docker_golive.LiveState(
                 False, "The mesh is not running, so it is not public."))
             return
         self._public_worker = keep(StateWorker(self.generator_dir,
-                                               self._public_https_port()))
+                                               self._public_https_port(), lane=lane))
         self._public_worker.done.connect(self._on_public_state)
         self._public_worker.finished.connect(self._public_worker_gone)
         self._public_worker.start()
@@ -5807,7 +5956,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._public_label.setText("\n".join(lines))
         live = bool(st.live)
         self.offline_btn.setVisible(live or st.live is False and "not connected" in st.detail)
-        up = bool(getattr(self, "_mesh_up", None))
+        up = self._tunnel_lane() is not None
         self.go_live_btn.setEnabled(up and not self._running)
         self.go_live_btn.setText("Change names…" if live else "Go live…")
         if not up:
@@ -5819,20 +5968,32 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         if why:
             self._refuse(why)
             return
+        lane = self._tunnel_lane()
+        if lane is None:
+            self._refuse("Start the mesh first: the tunnel publishes a running mesh's "
+                         "front door.")
+            return
         dlg = DockerGoLiveDialog(self.generator_dir, self._public_domains(),
-                                 is_prod=self.boot.cfg.is_prod(), parent=self)
+                                 is_prod=self.boot.cfg.is_prod(), parent=self,
+                                 lane=lane, https_port=self._public_https_port())
         self._golive_dialog = dlg
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
         argv, env = docker_golive.up_command(
             self.generator_dir, dlg.chosen_domains(),
             access_confirmed=dlg.statement.isChecked(),
-            https_port=self._public_https_port())
+            https_port=self._public_https_port(), lane=lane)
         self._run_tunnel(argv, env, "Going live…")
+
+    def _open_org_export(self) -> None:
+        from .golive import open_org_export
+        self._org_export_wiz = open_org_export(
+            self.generator_dir, current=getattr(self, "_org_export_wiz", None))
 
     def _take_offline(self) -> None:
         argv, env = docker_golive.down_command(self.generator_dir,
-                                               https_port=self._public_https_port())
+                                               https_port=self._public_https_port(),
+                                               lane=self._tunnel_lane() or "stack")
         self._run_tunnel(argv, env, "Taking the mesh offline…")
 
     def _run_tunnel(self, argv, env, what: str) -> None:
@@ -5860,7 +6021,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # the script's own words: each refusal names its fix
             tail = [ln for ln in out.splitlines() if ln.strip()][-4:]
             self._public_label.setText("Public: not changed.\n" + "\n".join(tail))
-            self.go_live_btn.setEnabled(bool(getattr(self, "_mesh_up", None)))
+            self.go_live_btn.setEnabled(self._tunnel_lane() is not None)
             return
         self._probe_public()
 
@@ -6245,8 +6406,10 @@ class LocalMeshIdpPage(_LocalMeshStep):
 
 class LocalMeshOverlayPage(_LocalMeshStep):
     SECTION = "overlay"
-    TITLE = "Mesh overlay"
-    SUBTITLE = ("The tailnet key that attaches this mesh to the overlay, and the "
+    # Renamed from "Mesh overlay" (the operator, 2026-12-20): the step connects this
+    # mesh to its tailnet, so it says that.
+    TITLE = "Tailnet connection"
+    SUBTITLE = ("The tailnet key that connects this mesh to its tailnet, and the "
                 "public domain it was given on the Domains step. Prod only — a test "
                 "mesh never sees this step.")
 
