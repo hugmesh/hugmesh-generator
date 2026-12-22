@@ -310,7 +310,7 @@ data:
             "cert": "cert-built-in", "signingCert": "cert-built-in",
             # reconcile.py RE-PINS these redirectUris on EVERY ArgoCD PostSync, so
             # they follow GAMES_WEB_ORIGIN, which the Job's env carries and
-            # kustomization.yaml sets from the games-domain carrier (#530): the
+            # kustomization.yaml sets from the games domain values (#530): the
             # baked apps/06-casdoor-games.yaml op is what parameterize_games_domain()
             # rewrites, since this file is served from git. Keep in sync with
             # init-data-configmap.

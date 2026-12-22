@@ -16,7 +16,7 @@
 #           the builder meant), so render and intent can agree;
 #   render  (kubectl/kustomize) ArgoCD's render through the baked Application equals
 #           the baked copy rendered as if it were read, apart from the rebranded
-#           part-of label, which is outside this change; and the issuer, hosts and
+#           part-of label and registry host, which are outside this change; and the issuer, hosts and
 #           Casdoor origin read what the case wants;
 #   control without the ops the render keeps the git literals.
 # Exits 2 when it cannot render.
@@ -86,14 +86,18 @@ jfield() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d
 for k in sys.argv[2:]: v=(v or {}).get(k) if isinstance(v, dict) else v
 print(v if isinstance(v, str) else json.dumps(v))' "$@"; }
 
-# oracle_extra <app> <git-dir> <baked-dir> -> the diff paths other than part-of labels, or ERR
+# oracle_extra <app> <git-dir> <baked-dir> -> the diff paths other than part-of labels
+# and image refs, or ERR
 oracle_extra() {
     python3 "${RENDER}" oracle "$1" "$2" "$3" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 if d["error"]:
     print("ERR " + d["error"][:300]); sys.exit()
-print(json.dumps([p for p in d["diff"] if not p.endswith("labels.app.kubernetes.io/part-of")]))'
+# Outside this change: rebrand_sysroot also moves the part-of label and the registry
+# host in image refs (registry.hugmesh.net) to CLUSTER_DOMAIN in the baked copy only.
+print(json.dumps([p for p in d["diff"]
+                  if not p.endswith("labels.app.kubernetes.io/part-of") and not p.endswith(".image")]))'
 }
 
 strip_ops() { # in out: drop the games-domain entries from an Application
