@@ -233,9 +233,6 @@ GUEST_WEB_PORT=6080
 # --open-display: which viewer. auto = remote-viewer, else spicy, else the
 # browser (when a web port exists), else print.
 DEV_VIEWER="auto"
-# --window: --keep-alive, a SPICE display door for every row that has one, and a viewer window
-# opened on THIS workstation on each, so the desktop is visible and the mouse, keyboard and login work.
-WINDOW=false
 # What the images of THIS run are known to do on a viewer resize, forwarded to
 # every row's record as display_resize: "scale" (the picture scales to the
 # window) until an image's guest-side resize is proven, then DISPLAY_RESIZE=guest
@@ -328,9 +325,6 @@ Usage: $0 [OPTIONS]
                     --keep-alive device, published on 127.0.0.1:<ssh port>+${DISPLAY_PORT_OFFSET}
                     and locked with a per-run random password FILE (0600, named
                     in the record, never printed). auto = desktop rows only.
-  --window          bring the devices up and OPEN a window on each desktop (--keep-alive + the
-                    SPICE door + --open-display): you see the greeter and log in yourself with the
-                    keyboard and mouse. Pick the viewer with --viewer. Implies --keep-alive.
   --display-web     also publish a noVNC browser fallback on 127.0.0.1:<ssh
                     port>+${WEB_PORT_OFFSET} (scale-to-fit only; VNC auth is weak, so
                     opt-in; skipped with a WARN if the runner image has no
@@ -478,7 +472,6 @@ while [[ $# -gt 0 ]]; do
         --display)      [ $# -ge 2 ] || { echo "--display needs auto, spice or none" >&2; usage 1; }
                         DISPLAY_MODE="$2"; shift 2 ;;
         --display-web)  DISPLAY_WEB=true; shift ;;
-        --window)       WINDOW=true; KEEP_ALIVE=true; shift ;;
         --open-display) [ $# -ge 2 ] || { echo "--open-display needs a device label" >&2; usage 1; }
                         DEV_ACTION="open-display"; DEV_LABEL="$2"; shift 2 ;;
         --viewer)       [ $# -ge 2 ] || { echo "--viewer needs auto, remote-viewer, spicy, browser or print" >&2; usage 1; }
@@ -3274,20 +3267,4 @@ for r in "${ROWS[@]}"; do
 done
 echo "----------------------------------------------------------------------"
 echo "${passed}/${total} row(s) passed; results: ${RESULT_DIR}"
-if ${WINDOW}; then
-    # One viewer per device, detached so this script can exit and the window outlives it.
-    set_device_paths 2>/dev/null || true
-    _opened=0
-    for r in "${ROWS[@]}"; do
-        IFS='|' read -r _rank platform role env img <<< "${r}"
-        lbl="${platform}/${role}"
-        rec="$(device_record_path "${lbl}" 2>/dev/null)" || continue
-        port="$(record_field "${rec}" display_port)"
-        [[ "${port}" =~ ^[0-9]+$ ]] && [ "${port}" -gt 0 ] || { info "--window: ${lbl} has no display door (not a desktop row)"; continue; }
-        info "--window: opening ${lbl}"
-        ( setsid nohup "$0" --open-display "${lbl}" --viewer "${DEV_VIEWER}" --work "${WORK}" >/dev/null 2>&1 & )
-        _opened=$((_opened+1))
-    done
-    [ "${_opened}" -gt 0 ] || info "--window: no row had a display door, so nothing was opened"
-fi
 [ "${FAILED}" -eq 0 ] && [ "${passed}" -eq "${total}" ]
