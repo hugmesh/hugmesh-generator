@@ -3,7 +3,8 @@
 # `ingress-nginx` namespace for hugmesh-frontend / hugmesh-backend / hugmesh-games and
 # deliberately leave the internal (LAN/VPN) one out; kind has no public controller, so
 # with the policy profile on (KIND_ADDONS=all) every door request timed out upstream.
-# NetworkPolicies only add allows, so this never narrows anything. Applied by
+# NetworkPolicies only add allows, so this never narrows anything (it does start a default
+# deny where no other policy exists, hence the all-pods rule in each block). Applied by
 # bootstrap-kind.sh, NOT by Argo, and it is not in any prod path.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -18,6 +19,11 @@ spec:
         # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
         # from a pod, so the namespaceSelector alone matches nothing.
         - ipBlock: { cidr: 10.244.0.1/32 }
+        # A policy that selects every pod turns the namespace default-deny for ingress, and with
+        # the policy profile off (the kind default) nothing else allows pod-to-pod traffic: the
+        # APIs timed out on their databases. Admit every pod in the cluster too; extra allows
+        # never narrow a prod tier-ingress policy, and kind has no policy to preserve here.
+        - namespaceSelector: {}
         - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }
 ---
 apiVersion: networking.k8s.io/v1
@@ -33,6 +39,11 @@ spec:
         # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
         # from a pod, so the namespaceSelector alone matches nothing.
         - ipBlock: { cidr: 10.244.0.1/32 }
+        # A policy that selects every pod turns the namespace default-deny for ingress, and with
+        # the policy profile off (the kind default) nothing else allows pod-to-pod traffic: the
+        # APIs timed out on their databases. Admit every pod in the cluster too; extra allows
+        # never narrow a prod tier-ingress policy, and kind has no policy to preserve here.
+        - namespaceSelector: {}
         - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }
 ---
 apiVersion: networking.k8s.io/v1
@@ -48,4 +59,9 @@ spec:
         # as coming from the NODE (the pod-CIDR gateway or the node's own address), never
         # from a pod, so the namespaceSelector alone matches nothing.
         - ipBlock: { cidr: 10.244.0.1/32 }
+        # A policy that selects every pod turns the namespace default-deny for ingress, and with
+        # the policy profile off (the kind default) nothing else allows pod-to-pod traffic: the
+        # APIs timed out on their databases. Admit every pod in the cluster too; extra allows
+        # never narrow a prod tier-ingress policy, and kind has no policy to preserve here.
+        - namespaceSelector: {}
         - ipBlock: { cidr: NODE_IP_PLACEHOLDER/32 }
