@@ -26,7 +26,11 @@ from urllib.parse import urlparse
 
 from . import portage_catalog, state_paths
 
-APPSTREAM_URL = "https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz"
+APPSTREAM_URLS = {
+    "x86_64": "https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz",
+    "aarch64": "https://dl.flathub.org/repo/appstream/aarch64/appstream.xml.gz",
+}
+APPSTREAM_URL = APPSTREAM_URLS["x86_64"]
 STALE_AFTER_S = 7 * 24 * 3600
 MAX_DOWNLOAD = 200 * 1024 * 1024   # the real file is ~15 MB compressed
 
@@ -37,7 +41,8 @@ CREATE TABLE IF NOT EXISTS apps (
     license TEXT NOT NULL DEFAULT '', homepage TEXT NOT NULL DEFAULT '',
     categories TEXT NOT NULL DEFAULT '', screenshots TEXT NOT NULL DEFAULT '[]',
     icon TEXT NOT NULL DEFAULT '', latest TEXT NOT NULL DEFAULT '',
-    released TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '');
+    released TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '',
+    arches TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS apps_name ON apps(name);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -92,9 +97,20 @@ def parse_appstream(data: bytes) -> list[dict]:
     return out
 
 
-def build_index(xml_bytes: bytes, db: str | None = None) -> int:
+def build_index(xml_bytes: bytes | dict[str, bytes], db: str | None = None) -> int:
+    """*xml_bytes* is one AppStream file (taken as x86_64) or ``{arch: file}``; an app's
+    ``arches`` lists every feed it appears in (what the install options check)."""
     db = db or index_path()
-    apps = parse_appstream(xml_bytes)
+    feeds = xml_bytes if isinstance(xml_bytes, dict) else {"x86_64": xml_bytes}
+    merged: dict[str, dict] = {}
+    for arch, data in feeds.items():
+        for a in parse_appstream(data):
+            cur = merged.setdefault(a["app_id"], {**a, "arches": []})
+            cur["arches"].append(arch)
+    apps = []
+    for a in merged.values():
+        a["arches"] = " ".join(sorted(a["arches"]))
+        apps.append(a)
     tmp = db + ".part"
     os.makedirs(os.path.dirname(db), exist_ok=True)
     if os.path.exists(tmp):
@@ -103,7 +119,7 @@ def build_index(xml_bytes: bytes, db: str | None = None) -> int:
     try:
         con.executescript(_SCHEMA)
         cols = ("app_id", "name", "summary", "description", "developer", "license", "homepage",
-                "categories", "screenshots", "icon", "latest", "released", "ref")
+                "categories", "screenshots", "icon", "latest", "released", "ref", "arches")
         con.executemany(f"INSERT OR REPLACE INTO apps ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                         [tuple(a[k] for k in cols) for a in apps])
         con.execute("INSERT OR REPLACE INTO meta VALUES ('indexed_at', ?)", (str(int(time.time())),))
@@ -115,21 +131,27 @@ def build_index(xml_bytes: bytes, db: str | None = None) -> int:
     return len(apps)
 
 
-def refetch(on_line: Callable[[str], None] | None = None, *, url: str = APPSTREAM_URL, opener=None) -> int:
-    """Download the AppStream file and re-index. A failed download keeps the old index."""
-    if not url.startswith("https://"):
-        raise ValueError("the Flathub catalog is fetched over https only")
-    if on_line:
-        on_line(f"==> Fetching {url}")
+def refetch(on_line: Callable[[str], None] | None = None, *, urls: dict[str, str] | None = None,
+            url: str | None = None, opener=None) -> int:
+    """Download the AppStream feeds (x86_64 and aarch64) and re-index. A failed download
+    keeps the old index. *url* (one feed, taken as x86_64) is kept for callers that pass it."""
+    feeds = {"x86_64": url} if url else dict(urls or APPSTREAM_URLS)
+    for u in feeds.values():
+        if not u.startswith("https://"):
+            raise ValueError("the Flathub catalog is fetched over https only")
     op = opener or (lambda u: urllib.request.urlopen(u, timeout=60))   # noqa: S310 (https checked above)
-    try:
-        with op(url) as r:
-            raw = r.read(MAX_DOWNLOAD + 1)
-    except OSError as e:
-        raise RuntimeError(f"could not fetch the Flathub catalog ({e}); the previous catalog was kept") from e
-    if len(raw) > MAX_DOWNLOAD:
-        raise RuntimeError("the Flathub catalog download is larger than expected; refused")
-    data = gzip.GzipFile(fileobj=io.BytesIO(raw)).read() if raw[:2] == b"\x1f\x8b" else raw
+    data: dict[str, bytes] = {}
+    for arch, u in feeds.items():
+        if on_line:
+            on_line(f"==> Fetching {u}")
+        try:
+            with op(u) as r:
+                raw = r.read(MAX_DOWNLOAD + 1)
+        except OSError as e:
+            raise RuntimeError(f"could not fetch the Flathub catalog ({e}); the previous catalog was kept") from e
+        if len(raw) > MAX_DOWNLOAD:
+            raise RuntimeError("the Flathub catalog download is larger than expected; refused")
+        data[arch] = gzip.GzipFile(fileobj=io.BytesIO(raw)).read() if raw[:2] == b"\x1f\x8b" else raw
     n = build_index(data)
     if on_line:
         on_line(f"==> Flathub: {n} apps indexed")
@@ -178,6 +200,7 @@ def search(query: str = "", *, category: str | None = None, limit: int = 200, of
         for r in con.execute(sql, args):
             d = dict(r)
             d["screenshots"] = json.loads(d["screenshots"] or "[]")
+            d["arches"] = d["arches"].split()
             rows.append(d)
         return rows
     finally:
@@ -194,6 +217,7 @@ def info(app_id: str, db: str | None = None) -> dict | None:
         return None
     d = dict(r)
     d["screenshots"] = json.loads(d["screenshots"] or "[]")
+    d["arches"] = d["arches"].split()
     return d
 
 

@@ -75,6 +75,8 @@ def test_refetch_https_only_and_gzip(tmp_path, monkeypatch):
     seen = []
     n = fc.refetch(seen.append, opener=lambda u: R(gzip.compress(XML)))
     assert n == 2 and seen[-1] == "==> Flathub: 2 apps indexed" and fc.status()["count"] == 2
+    assert sum(1 for l in seen if l.startswith("==> Fetching")) == 2       # x86_64 and aarch64
+    assert fc.info("org.mozilla.firefox")["arches"] == ["aarch64", "x86_64"]
 
 
 def test_failed_fetch_keeps_the_old_index(tmp_path, monkeypatch):
@@ -86,3 +88,12 @@ def test_failed_fetch_keeps_the_old_index(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="previous catalog was kept"):
         fc.refetch(opener=boom)
     assert fc.status()["count"] == 2
+
+
+def test_arches_record_which_feeds_an_app_is_in(tmp_path):
+    arm_only = XML.replace(b"org.gimp.GIMP", b"org.arm.Only")
+    db = str(tmp_path / "a.sqlite")
+    fc.build_index({"x86_64": XML, "aarch64": arm_only}, db)
+    assert fc.info("org.mozilla.firefox", db)["arches"] == ["aarch64", "x86_64"]
+    assert fc.info("org.gimp.GIMP", db)["arches"] == ["x86_64"]
+    assert fc.info("org.arm.Only", db)["arches"] == ["aarch64"]
