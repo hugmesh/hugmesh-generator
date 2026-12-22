@@ -1119,7 +1119,11 @@ class MeshMonitorWidget(QtWidgets.QWidget):
             # whole): a 70-character onion must not set the width of the Tor half
             addr = _ElidedAddress(o.login)
             argv = mesh_controls.tor_browser_argv(o.login)
-            open_b = QtWidgets.QPushButton("Open in Tor Browser")
+            # "Open in Tor", not "Open in Tor Browser": with the "New address…" column the
+            # longer label made the Tor half wider than its half of the row, which wrapped
+            # the domain note below the six-row fit (test_dock_running_mesh_fits). The
+            # tooltip still names Tor Browser.
+            open_b = QtWidgets.QPushButton("Open in Tor")
             if argv:
                 open_b.setToolTip(_ONION_OPEN_TIP.format(login=o.login, cmd=argv[0]))
             else:
