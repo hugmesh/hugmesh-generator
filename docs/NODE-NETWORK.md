@@ -6,21 +6,28 @@ setup. Nothing is implied for other images: a part left off is simply absent.
 | Option | Builder flags | Studio |
 |---|---|---|
 | Wi-Fi | `--wifi-ssid NAME` with `--wifi-psk-file FILE` or `--wifi-open`; `--wifi-hidden`, `--wifi-country CC` | Network page: none, this computer's current Wi-Fi, or typed; TUI `wifi` |
-| VPN (this image only) | `--vpn-conf-file FILE` (WireGuard or OpenVPN) | none, this computer's active WireGuard VPN, or a file; TUI `vpn` |
+| VPN (this image only) | `--vpn-conf-file FILE` (WireGuard or OpenVPN) | none, this computer's active OpenVPN connection, or a file (NetworkManager cannot export a WireGuard connection: give its `.conf`); TUI `vpn` |
 | Delivery of either | `--wifi-delivery bake\|usb`, `--vpn-delivery bake\|usb`, `--network-stage-dir DIR` | TUI `deliver` |
 | How a node syncs | `--mesh-control-transport lan\|lan+onion\|onion` (LAN only, LAN then Tor, Tor only) | Network page |
 | Finding the PKI | `--discovery-methods mdns,addr,onion`, `--discovery-addr H[:P]`, `--discovery-onion N.onion` | TUI `discovery`, `pki-addr`, `pki-onion` |
 
 **Delivery.** `bake` writes the files into `/etc/hugmesh/network` of the image (the secret then sits in the
-image file). `usb` writes them to `--network-stage-dir` for the KEYS stick (`network/`); the node reads the stick
-at boot, and a stick file overrides a baked one.
+image file). `usb` writes them to `--network-stage-dir` for the KEYS stick (`network/`); on the boot that reads the stick,
+keys-provision keeps a root-only copy in `/etc/hugmesh/network-keys` and applies it, and a stick file overrides a baked
+one. A rebuild on a reused build system (`--resume`) removes whatever an earlier build baked.
+
+**The VPN** starts at every boot. On a desktop it is a NetworkManager connection that carries the device's internet
+traffic (an OpenVPN config needs an x86 image); it cannot be combined with `--egress-vpn`. On a cluster node it is the
+split-tunnel `hugmesh-egress-vpn` service: only traffic marked for the VPN uses it, and the rest leaves on the node's
+own address.
 
 **Secrets** are read from files (never an argument), written mode 600, and never printed. The Wi-Fi passphrase
 becomes a mode-600 NetworkManager keyfile written by `hugmesh-net-provision`.
 
 **Finding the PKI.** `hugmesh-pki-discover` tries the methods in order. mDNS browses `_hugmesh-pki._tcp`
-(announced by `hugmesh-pki-announce` on the PKI node); `addr` dials the known address; `onion` goes through the
-node's own Tor. A candidate is accepted only after a TLS 1.3 handshake that validates for the control name
+(announced by `hugmesh-pki-announce` on the PKI node); `addr` dials the known address (port 8080, headscale's
+own, unless you give one; write an IPv6 address with a port as `[fd00::1]:8080`); `onion` goes through the node's own
+Tor, so it needs `--mesh-control-transport lan+onion` or `onion`. A candidate is accepted only after a TLS 1.3 handshake that validates for the control name
 against the mesh CA, so a rogue answer on the network is ignored. The discovery services are enabled only where a
 control name exists (a mesh image).
 
