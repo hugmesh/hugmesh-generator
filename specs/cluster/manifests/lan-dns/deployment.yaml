@@ -42,10 +42,6 @@ spec:
         - name: coredns
           image: registry.k8s.io/coredns/coredns:v1.11.3
           args: ["-conf", "/etc/coredns/Corefile"]
-          env:
-            # The zone the Corefile answers for ({$LAN_DNS_ZONE}). Set from the baked
-            # apps/09-lan-dns.yaml by kustomization.yaml's replacements (issue #530).
-            - { name: LAN_DNS_ZONE, value: "hugmesh.net" }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

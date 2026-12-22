@@ -27,17 +27,6 @@ spec:
     repoURL: https://github.com/hugmesh/hugmesh-generator.git
     targetRevision: main
     path: specs/cluster/manifests/lan-dns
-    kustomize:
-      # THE ZONE lan-dns ANSWERS FOR (issue #530). This Application is applied from
-      # the image's BAKED tree; the manifests it points at come from git.
-      # rebrand_sysroot() in the stage4 builders rewrites the domain below on a
-      # custom-domain build, and the git-served kustomization.yaml copies it onto the
-      # Corefile's {$LAN_DNS_ZONE}. A ONE-LINE op so the value stays sed-anchorable.
-      # Pinned by tests/scripts/test-lan-dns-zone.sh.
-      patches:
-        - target: { version: v1, kind: ConfigMap, name: lan-dns-zone }
-          patch: |-
-            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1lan-dns-zone, value: "hugmesh.net" }
   destination:
     server: https://kubernetes.default.svc
     namespace: kube-system

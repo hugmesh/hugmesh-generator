@@ -6,13 +6,10 @@
 # 80/443). Anything NOT under the brand domain is forwarded to upstream resolvers.
 #
 # Two templated values:
-#   - the brand domain — the zone below is {$LAN_DNS_ZONE}, which CoreDNS fills
-#     from the container's environment when it reads this file. ArgoCD serves this
-#     directory from GIT, so the builder's rebrand_sysroot sed over the baked copy
-#     never reached it, and a custom-domain mesh kept answering for hugmesh.net
-#     (issue #530, audit item 7). The value now comes from the baked
-#     apps/09-lan-dns.yaml (see kustomization.yaml), which rebrand_sysroot does
-#     rewrite.
+#   - the brand domain — authored as hugmesh.net here so the builder's
+#     rebrand_sysroot rewrites it to the brand's domain (e.g. hugmesh.test) in
+#     the baked tree. The CoreDNS `template` regex therefore matches the concrete
+#     brand domain at apply time.
 #   - __LAN_INGRESS_IP__ — the backend ingress node InternalIP, PATCHED into this
 #     ConfigMap by specs/cluster/bootstrap/bootstrap.sh (the IP is per-deployment,
 #     mirroring how the headscale Endpoints PKI_IP is injected). Until it is
@@ -32,10 +29,9 @@ data:
     # The server block scopes the template plugin to this zone (apex + every
     # subdomain), so NO `match` regex is needed — every A query under the brand
     # domain is answered with the LAN ingress IP. (Avoiding a `match` regex also
-    # keeps the zone rebrand-safe: only the zone name on the line below depends on
-    # the domain, not an escaped-dot regex.) {$LAN_DNS_ZONE} is CoreDNS's
-    # environment substitution: the Deployment sets it from the baked Application.
-    {$LAN_DNS_ZONE} {
+    # keeps the zone rebrand-safe: the build's domain rewrite only has to touch
+    # the zone name on the line below, not an escaped-dot regex.)
+    hugmesh.net {
         errors
         # Every A query in this zone -> the LAN ingress IP.
         template IN A {
