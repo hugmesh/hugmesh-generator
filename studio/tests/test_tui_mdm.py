@@ -84,6 +84,8 @@ def test_the_phone_card_lands_on_the_phone_screen_and_back_returns_to_the_menu()
 
 
 def test_the_verb_sets_are_the_gui_pages_verb_sets():
+    # the GUI pages import Qt; the pure-Python job has none, the qt jobs run this
+    pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
     from hugmesh_studio.gui.pages.phone import PhonePage  # noqa: PLC0415
     from hugmesh_studio.gui.pages.quest import QuestPage  # noqa: PLC0415
     assert [v for v, _ in mdm.PHONE_VERBS] == [v for _, v, _ in PhonePage._VERBS]
