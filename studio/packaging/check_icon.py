@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Fail if the rendered application icon is blank.
+"""Fail if the rendered application icon has no letter in it.
 
-gen_icons.py exports Mochi (assets/mochi.png) at every size. If the artwork file were
-missing from the checkout or the bundle, the generator would fall back to a placeholder
-and an installer built from a blank or transparent icon would ship with no usable icon.
-Mochi fills well over half of the centre of the 256px icon with opaque pixels; an empty
-or transparent image has about none.
+gen_icons.py draws the mark with Qt. Under Qt's ``offscreen`` platform there are no
+fonts, so the "S" comes out as an empty box and an installer built from it would carry
+a blank icon. An empty box has about 0 white pixels in the middle of the 256px icon, a
+bold sans "S" several thousand (build-msi-wine.sh applies the same guard under Wine).
 
     python packaging/check_icon.py build/icons/icon-256.png
 """
@@ -13,10 +12,10 @@ from __future__ import annotations
 
 import sys
 
-MIN_OPAQUE = 8000
+MIN_WHITE = 1000
 
 
-def opaque_centre(path: str) -> int:
+def white_centre(path: str) -> int:
     from PIL import Image
 
     im = Image.open(path).convert("RGBA")
@@ -26,15 +25,15 @@ def opaque_centre(path: str) -> int:
         1
         for x in range(int(w * 0.3), int(w * 0.7))
         for y in range(int(h * 0.3), int(h * 0.7))
-        if px[x, y][3] > 200
+        if px[x, y][3] > 200 and min(px[x, y][:3]) > 200
     )
 
 
 def main(argv: list[str]) -> int:
     path = argv[1] if len(argv) > 1 else "build/icons/icon-256.png"
-    opaque = opaque_centre(path)
-    print(f"opaque pixels in the centre of {path}: {opaque} (need more than {MIN_OPAQUE})")
-    return 0 if opaque > MIN_OPAQUE else 1
+    white = white_centre(path)
+    print(f"white pixels in the centre of {path}: {white} (need more than {MIN_WHITE})")
+    return 0 if white > MIN_WHITE else 1
 
 
 if __name__ == "__main__":

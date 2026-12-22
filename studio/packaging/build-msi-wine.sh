@@ -515,12 +515,12 @@ from PIL import Image
 im = Image.open("build/icons/icon-256.png").convert("RGBA")
 w, h = im.size
 px = im.load()
-opaque = sum(1 for x in range(int(w * .3), int(w * .7)) for y in range(int(h * .3), int(h * .7))
-             if px[x, y][3] > 200)
-print("opaque pixels in the icon centre:", opaque)
-sys.exit(0 if opaque > 8000 else 1)
+white = sum(1 for x in range(int(w * .3), int(w * .7)) for y in range(int(h * .3), int(h * .7))
+            if px[x, y][3] > 200 and min(px[x, y][:3]) > 200)
+print("white pixels in the icon centre:", white)
+sys.exit(0 if white > 3000 else 1)
 ' 2>/dev/null | tr -d '\r' | grep -v '^wineserver' | sed 's/^/    /' >&2 \
-    || die "the rendered icon is blank (Mochi fills the centre; a missing mochi.png gives the small fallback mark); not freezing an installer with the wrong icon. See render_icon_wine.py."
+    || die "the rendered icon's letter is missing or not bold (an empty box is 0 pixels, a thin serif ~2000, the bold sans mark ~4800); not freezing an installer with the wrong icon. See render_icon_wine.py."
 
   say "pyinstaller --noconfirm --clean packaging/hugmesh-studio.spec"
   wine_run cmd /c 'set HUGMESH_STUDIO_ICON=build/icons/hugmesh-studio.ico&& C:\Python312\python.exe -m PyInstaller --noconfirm --clean packaging/hugmesh-studio.spec' \
