@@ -482,6 +482,7 @@ jobs:
             tests/build-image-progress.sh
             tests/build-image-spec-guards.sh
             tests/build-image-spec-parity.sh
+            tests/build-image-release-tag.sh
             tests/build-image-tor-onion.sh
             tests/build-package-completeness.sh
             tests/cloud-deploy/test-cloud-deploy-driver.sh
@@ -1104,15 +1105,27 @@ jobs:
           # same reason: it renders the baked ArgoCD Application against the git
           # manifests through real kustomize, and it exits 2 rather than reporting a
           # pass when kubectl/kustomize or PyYAML is absent.
+          # test-lan-dns-zone.sh (#530) is here for the same reason: it renders the
+          # baked apps/09-lan-dns.yaml against the git lan-dns directory through
+          # kubectl kustomize, and exits 2 without it.
           # test-kind-tor.sh (hugmesh-generator#577) is here for helm + make: it
           # renders the fe-gateway chart with the kind onion's extraHost parameter
           # and reads `make -n` for its targets, and exits 2 without helm.
           # test-tor-onion-ingress.sh (hugmesh-generator#614) is here for helm: it
           # renders the fe-gateway chart with the node agent's ingress.onionHosts
           # parameters exactly as ArgoCD does, and FAILS (never skips) without helm.
+          # test-prod-pin-served-images.sh (#530) is here for kubectl kustomize and
+          # helm: it renders every baked Application the way ArgoCD does after the
+          # ENV=prod image pins, and exits 2 without them.
           # test-optional-netpol-autosync.sh (#617) is here for kubectl kustomize: it
           # renders every git-served overlay the build's prune touched, and FAILS
           # without kubectl.
+          # test-games-domain-live.sh (#530) is here for kubectl kustomize: it renders
+          # the baked games Applications against git after parameterize_games_domain
+          # and rebrand_sysroot, and exits 2 without it.
+          # test-optional-eso-live.sh (#530) is here for kubectl kustomize: it renders
+          # the baked external-secrets Application against git after the optional-
+          # service gate, and exits 2 without it.
           # test-gateway-vanity-domains.sh (hugmesh-generator#582) is here for helm:
           # it renders the fe-gateway chart with `vanityDomains[i]` parameters exactly
           # as ArgoCD does, and FAILS (never skips) without helm.
@@ -1121,6 +1134,9 @@ jobs:
           # this job adds layer (b), the kustomize-RENDERED admin-bff/mod-bff
           # Deployments plus the six render controls. FE_BFF_PARITY_REQUIRE_RENDER=1
           # (set on the run step below) makes a missing kubectl a FAIL, not a NOTE.
+          # test-internal-ingress-live.sh (#530) is here for kubectl kustomize: it
+          # renders the baked games and networkpolicy Applications against the git
+          # manifests after the RELEASE_STATE gate, and exits 2 without it.
           missing=""
           for b in bash jq openssl python3 git helm kubectl checkpolicy make curl awk; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
           [ -z "$missing" ] || { echo "::error::preflight: missing$missing — suites would silently skip"; exit 1; }
@@ -1138,13 +1154,18 @@ jobs:
             tests/stack/test-gateway-mfa-env.sh
             tests/stack/test-mdm-manifests-render.sh
             tests/scripts/test-eso-remoteref-brand.sh
+            tests/scripts/test-lan-dns-zone.sh
             tests/managed-services/test-managed-services-git-served.sh
             tests/scripts/test-kind-tor.sh
             tests/scripts/test-tor-onion-ingress.sh
             tests/scripts/test-optional-netpol-autosync.sh
+            tests/scripts/test-prod-pin-served-images.sh
+            tests/scripts/test-optional-eso-live.sh
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
+            tests/scripts/test-games-domain-live.sh
             tests/scripts/test-fe-bff-route-lane-parity.sh
+            tests/scripts/test-internal-ingress-live.sh
           "
           rc=0; failed=""; ran=0
           for t in $SUITES; do

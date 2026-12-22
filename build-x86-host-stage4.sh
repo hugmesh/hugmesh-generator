@@ -276,10 +276,11 @@ ENV="test"
 # public: the above restrictions are lifted (rebuild-time go-live).
 RELEASE_STATE="internal"
 # Pinned first-party release tag for ENV=prod. The prod tag-rewrite in
-# gate_env_apps replaces every floating `:dev` first-party image tag with this so
-# the prod-hygiene gate (scripts/validate-prod-hygiene.sh) finds no floating tag.
-# Default = a deterministic build stamp; override with --release-tag.
-RELEASE_TAG="${RELEASE_TAG:-$(date -u +%Y%m%d)}"
+# gate_env_apps replaces every floating `:dev` first-party image tag with this,
+# and prod_gate_pin_served_images pins every floating first-party image the live
+# cluster serves from git (newTag main/beta/latest, chart image.tag) to it (#530).
+# No default: an ENV=prod build must name one (--release-tag), e.g. 0.5.0-beta.1.
+RELEASE_TAG="${RELEASE_TAG:-}"
 CONFIG_FILE=""
 TIMEZONE="UTC"
 DEFAULT_USER="snap"
@@ -838,12 +839,14 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             pruned; OAuth/SMTP optional). prod = real public domain
                             (Cloudflare/ACME allowed; creds from keys USB) — prints
                             a LOUD announced banner before building.
-      --release-tag TAG     The tag --env prod pins first-party :dev image tags to.
-                            Letters, digits, . _ - only, and not dev/main/latest
-                            (since #964 '+', '/' and other characters are refused;
-                            none is valid in an image tag). With --env prod a bad
-                            tag is refused before the build starts. Default: the
-                            UTC build date (YYYYMMDD).
+      --release-tag TAG     The tag --env prod pins every floating first-party
+                            image to (baked :dev tags and the images the live
+                            cluster serves from git), e.g. 0.5.0-beta.1. Must be
+                            a published tag. Letters, digits, . _ - only, and not
+                            dev/main/latest/beta (since #964 '+', '/' and other
+                            characters are refused; none is valid in an image
+                            tag). Required with --env prod: a missing or bad tag
+                            is refused before the build starts. No default.
       --cluster-domain D    Default: ${CLUSTER_DOMAIN}
       --superdomain D       Orchestration superdomain (mesh MagicDNS suffix) baked to
                             /etc/<brand>/superdomain + headscale base_domain. Mesh only;
@@ -1566,8 +1569,8 @@ case "${MESH_CONTROL_TRANSPORT}" in
     lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
     *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
 esac
+NN_NM_OPENVPN=true   # NetworkManager's OpenVPN plugin builds natively here
 nn_validate || exit 1
-PKGS_NN_EXTRA="$(nn_packages)"
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
@@ -3701,6 +3704,16 @@ parameterize_games_domain() {
         fi
     done < <(find "${tree}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.sql' \) -print0 2>/dev/null)
     info "Games domain: parameterized games host URLs -> ${GAMES_DOMAIN} in ${n} file(s)"
+    # The host-only values ArgoCD reads (#530): the games issuer host in the
+    # apps/06-casdoor-games.yaml op (and its carrier default in the baked
+    # kustomization, so the baked copy agrees). The URL-shaped values carry a `//` and
+    # were rewritten by the loop above; the portal host follows a custom GAMES_DOMAIN
+    # below and rebrand_sysroot on the default.
+    local ga
+    for ga in "${tree}/apps/06-casdoor-games.yaml" "${tree}/manifests/casdoor-games/kustomization.yaml"; do
+        [ -f "${ga}" ] && sed -i -E \
+            "s#(games-issuer-host(, value)?: \")id\\.hugmesh\\.games\"#\\1${gid_e}\"#" "${ga}"
+    done
     # The games PUBLIC host literal (the portal Ingress + the tunnel rule) is
     # "games.hugmesh.net" so it composes with the hugmesh.net ->
     # CLUSTER_DOMAIN rebrand into games.<CLUSTER_DOMAIN> = the DEFAULT GAMES_DOMAIN.
@@ -3709,7 +3722,8 @@ parameterize_games_domain() {
     # BEFORE rebrand (which would otherwise only map the hugmesh.net suffix).
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
-        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml"; do
+        for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${gd_e}#g" "${hf}"
             fi
@@ -3772,6 +3786,14 @@ gate_env_apps() {
         done
         info "RELEASE_STATE=internal: be/fe gateways repointed className nginx -> nginx-internal"
         # The games portal and the games-realm issuer have their own Ingresses.
+        # ArgoCD renders them from git, so the live change is the one-line op in
+        # each baked Application (#530); the manifest edit below only keeps the
+        # baked copy honest for anything that applies it directly.
+        local ga
+        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml"; do
+            [ -f "${ga}" ] && sed -i -E \
+                's/(op: replace, path: \/spec\/ingressClassName, value: )nginx( \})/\1nginx-internal\2/' "${ga}"
+        done
         local gi
         for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
             if [ -f "${gi}" ]; then
@@ -3784,6 +3806,12 @@ gate_env_apps() {
         #    controller gone, admit from ingress-nginx-internal instead (the
         #    pki namespace already carries this exact carve-out — see (a)/(b)
         #    above and 22-gateway-superadmin.yaml).
+        #    ArgoCD renders these policies from git, so the live change is the
+        #    `replace` ops in the baked apps/08-networkpolicy.yaml (#530); the
+        #    `test` ops beside them keep asserting the public name's position.
+        [ -f "${apps}/08-networkpolicy.yaml" ] && sed -i -E \
+            's/(op: replace, path: [^,]*kubernetes\.io~1metadata\.name, value: )ingress-nginx( \})/\1ingress-nginx-internal\2/' \
+            "${apps}/08-networkpolicy.yaml"
         [ -f "${netpol}" ] && sed -i -E \
             -e 's/(kubernetes\.io\/metadata\.name: )ingress-nginx( \} \})/\1ingress-nginx-internal\2/' \
             -e 's/# public facade/# internal facade (RELEASE_STATE=internal)/' \
@@ -6111,6 +6139,13 @@ else
     gate_backing_services     # MANAGED backing services: prune in-mesh datastore + repoint consumer at hosted endpoint (empty selection = no-op)
     rebrand_sysroot           # rewrites hugmesh.net -> ${CLUSTER_DOMAIN} (incl. lan-dns/cloudflared/games)
     apply_idp_external        # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating + README-IDP.md; casdoor default = no-op
+    # ENV=prod: pin every served first-party image to the release tag in the baked
+    # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
+    # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
+    if [ "${ENV}" = "prod" ]; then
+        prod_gate_pin_served_images "${SYSROOT}/var/lib/hugmesh/cluster" "${SHARED_SPECS}/cluster" "${RELEASE_TAG}" \
+            || { err "ENV=prod: a served first-party image could not be pinned to ${RELEASE_TAG} (see above); refusing to build a prod image"; exit 1; }
+    fi
 fi
 
 # Identity, locale, CNI dirs
@@ -6630,7 +6665,9 @@ _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" && info "Tor NODE s
 # control onion), when the tor optional service did not already add it.
 [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ] && ! _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" \
     && info "Mesh control over Tor (${MESH_CONTROL_TRANSPORT}): ${TOR_NODE_PACKAGES[*]} as the control-plane client"
-# Per-node network options: avahi for the mDNS announce/browse (scripts/_node-network-lib.sh).
+# Per-node network options: the VPN's userland, avahi for the mDNS announce/browse
+# (scripts/_node-network-lib.sh). Asked HERE, where ROLE_CLIENT is known: a desktop's VPN differs.
+PKGS_NN_EXTRA="$(nn_packages | tr '\n' ' ')"
 [ -n "${PKGS_NN_EXTRA:-}" ] && PKGS="${PKGS} ${PKGS_NN_EXTRA}" && info "node network: ${PKGS_NN_EXTRA}"
 # Network/host security stack: Squid+Privoxy (desktops), Snort (all), AIDE (opt-in).
 # WANT_PROXY_STACK was resolved at the SVCS step above.
@@ -7839,6 +7876,11 @@ else
     # Base (role-independent) hardening+k8s fragment; append the DRM driver block
     # ONLY for GPU roles. Headless roles keep just the virtio-gpu console FB.
     cp "${SPECS_DIR}/kernel/hardened-k8s.config" "${SYSROOT}/tmp/k.config"
+    # A cluster node's own VPN (--vpn-conf-file); the desktop arm below has its own WireGuard case.
+    if ! ${ROLE_CLIENT} && [ -n "${NN_VPN_FILE}" ] && [ -f "${SPECS_DIR}/kernel/wireguard.config" ]; then
+        cat "${SPECS_DIR}/kernel/wireguard.config" >> "${SYSROOT}/tmp/k.config"
+        info "Kernel: appending WireGuard fragment (CONFIG_WIREGUARD) for --vpn-conf-file"
+    fi
     if ${GPU}; then
         cat "${SPECS_DIR}/kernel/gpu.config" >> "${SYSROOT}/tmp/k.config"
         info "Kernel: appending GPU/DRM fragment (gpu.config)"
@@ -7870,7 +7912,7 @@ else
             info "Kernel: appending ecryptfs fragment (CONFIG_ECRYPT_FS) for the per-user home layer"
         fi
         # WireGuard egress VPN needs the in-kernel module (NM drives it natively).
-        case "${EGRESS_VPN_FILE}" in
+        case "${EGRESS_VPN_FILE:-${NN_VPN_FILE}}" in
             *.ovpn) : ;;   # OpenVPN is userspace (tun), no kernel fragment needed
             "")     : ;;
             *) if [ -f "${SPECS_DIR}/kernel/wireguard.config" ]; then

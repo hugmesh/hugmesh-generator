@@ -27,6 +27,25 @@ spec:
           patch: |-
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-tenancy-issuer, value: "https://id.hugmesh.net=default" }
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-tenancy-jwks, value: "https://id.hugmesh.net=http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
+        # THE GAMES DOMAIN (issue #530): the portal host and the games issuer.
+        # parameterize_games_domain() rewrites these values for GAMES_DOMAIN and
+        # rebrand_sysroot() for CLUSTER_DOMAIN; the git-served kustomization.yaml copies
+        # them onto the portal Ingress and the BFF's env. They must agree with the ops
+        # in apps/06-casdoor-games.yaml. ONE-LINE ops; at these defaults the render is
+        # unchanged. Pinned by tests/scripts/test-games-domain-live.sh.
+        - target: { version: v1, kind: ConfigMap, name: games-domain }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-host, value: "games.hugmesh.net" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-issuer, value: "https://id.hugmesh.games" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-tenancy-issuer, value: "https://id.hugmesh.games=default" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-tenancy-jwks, value: "https://id.hugmesh.games=http://casdoor-games.hugmesh-games.svc.cluster.local:8000/.well-known/jwks" }
+        # THE INGRESS CLASS of the games portal (issue #530). Same baked-vs-git split:
+        # gate_env_apps() rewrites this value to nginx-internal for
+        # RELEASE_STATE=internal. ONE-LINE op; the public default renders unchanged.
+        # Pinned by tests/scripts/test-internal-ingress-live.sh.
+        - target: { group: networking.k8s.io, version: v1, kind: Ingress, name: hugmesh-games-portal }
+          patch: |-
+            - { op: replace, path: /spec/ingressClassName, value: nginx }
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-games

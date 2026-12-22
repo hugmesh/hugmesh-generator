@@ -79,3 +79,17 @@ def test_usb_delivery_gets_a_stage_dir():
     f = pathlib.Path(os.environ.get("TMPDIR", "/tmp")) / "nnb-vpn.conf"; f.write_text("[Interface]\nPrivateKey=x\n")
     b.vpn_file.setText(str(f)); b.vpn_delivery.setCurrentIndex(b.vpn_delivery.findData("usb"))
     c = _cfg(); assert b.apply(c) is True and c.network_stage_dir and c.vpn_delivery == "usb"
+
+
+def test_a_saved_wifi_country_survives_the_page_and_a_bad_one_is_refused():
+    b = nb.NodeNetworkBox(); c = _cfg(wifi_ssid="Home", wifi_open=True, wifi_country="US")
+    b.load(c)
+    assert b.apply(c) is True and c.wifi_country == "US" and "--wifi-country" in c.to_cli_args()
+    b.wifi_country.setText("1x")
+    assert b.apply(c) is False and "two-letter" in b.note.text()
+
+
+def test_an_onion_needs_a_tor_transport():
+    b = nb.NodeNetworkBox(); b.d_onion_text.setText("abc.onion")
+    assert b.apply(_cfg(), "lan") is False and "Tor" in b.note.text()
+    c = _cfg(); assert b.apply(c, "lan+onion") is True and c.discovery_onion == "abc.onion"
