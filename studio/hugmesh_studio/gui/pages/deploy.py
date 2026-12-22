@@ -41,7 +41,8 @@ from __future__ import annotations
 import threading
 import types
 
-from ..qt import QtCore, QtGui, QtWidgets
+from ..qt import Qt, QtCore, QtGui, QtWidgets
+from ..styles import WARN
 from .. import console
 from ...core.cloud_deploy import CloudDeploy, CloudDeployOptions
 from ...core.config import IDP_CHOICES, IDP_ISSUER_HINTS, IDP_LABELS
@@ -89,6 +90,16 @@ class DeployPage(QtWidgets.QWizardPage):
             "driver confirms each.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
+
+        # Why nothing here can run on this PC, above the form rather than under it: on
+        # Windows the reason sat below the fold, after a dozen fields worth filling in.
+        self.blocked = QtWidgets.QLabel("")
+        self.blocked.setObjectName("deployBlocked")
+        self.blocked.setTextFormat(Qt.TextFormat.PlainText)
+        self.blocked.setWordWrap(True)
+        self.blocked.setStyleSheet(f"color: {WARN}; font-weight: bold;")
+        self.blocked.setVisible(False)
+        lay.addWidget(self.blocked)
 
         # Provider — fed LIVE from the driver's own registry (`list`, THE parseable
         # API). An absent driver leaves the combo empty and the status names why.
@@ -364,7 +375,9 @@ class DeployPage(QtWidgets.QWizardPage):
         self.provider.clear()
         rows = self.cd.providers()
         if not rows:
-            self.provider.addItem("<no providers — is the deploy driver present?>", "")
+            self.provider.addItem(
+                "<no providers — is the deploy driver present?>" if self.cd.available()[0]
+                else "<not available on this PC: see above>", "")
         for pid, pstatus, desc in rows:
             label = f"{pid} — {desc}" if desc else pid
             if pstatus and pstatus != "full":
@@ -380,6 +393,8 @@ class DeployPage(QtWidgets.QWizardPage):
 
     def _refresh_available(self):
         ok, why = self.cd.available()
+        self.blocked.setText("" if ok else why)
+        self.blocked.setVisible(not ok)
         if not ok:
             self.status.setText(why)
         self._set_verbs_enabled(ok and not self._running)

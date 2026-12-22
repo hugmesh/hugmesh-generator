@@ -479,7 +479,17 @@ $status = '__STATUS__'
 $script:reboot = $false
 function Say($step, $state, $detail) {
   $line = @{ step = $step; state = $state; detail = "$detail" } | ConvertTo-Json -Compress
-  Add-Content -LiteralPath $status -Value $line -Encoding UTF8
+  # The administrator script and the per-user one append to the same file. Add-Content
+  # lets both have it open and one line then overwrites the other, with no error; this
+  # open refuses a second writer (readers are let in), so wait for our turn.
+  $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($line + "`n")
+  for ($i = 0; $i -lt 200; $i++) {
+    try {
+      $f = [IO.File]::Open($status, 'Append', 'Write', 'Read')
+      try { $f.Write($bytes, 0, $bytes.Length) } finally { $f.Close() }
+      return
+    } catch { Start-Sleep -Milliseconds 25 }
+  }
 }
 function Code($c, $step) {
   if ($c -eq 3010 -or $c -eq 1641) { $script:reboot = $true; Say $step 'done' 'restart needed'; return $true }
@@ -643,8 +653,9 @@ def _shell_execute_runas(exe: str, params: str) -> int:   # pragma: no cover - W
                     ("hProcess", wintypes.HANDLE)]
     sei = SEI(cbSize=ctypes.sizeof(SEI), fMask=0x00000040,   # SEE_MASK_NOCLOSEPROCESS
               lpVerb="runas", lpFile=exe, lpParameters=params, nShow=SW_HIDE)
-    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
-        err = ctypes.GetLastError()
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+        err = ctypes.get_last_error()
         if err == ERROR_CANCELLED:
             raise LaunchRefused("Windows asked for permission and it was not given, so "
                                 "nothing was installed. Press Install to ask again.")
@@ -677,6 +688,84 @@ def launch(keys: Iterable[str], status_path: str, *, user: str | None = None,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=_hidden()))
     return started
+
+
+def _handle_running(handle: int) -> bool:   # pragma: no cover - Windows
+    import ctypes
+    from ctypes import wintypes
+    wait = ctypes.WinDLL("kernel32").WaitForSingleObject
+    wait.argtypes, wait.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
+    return wait(handle, 0) == 0x102          # WAIT_TIMEOUT
+
+
+def any_running(started: Iterable, *, handle_running: Callable | None = None) -> bool:
+    """Is a script that :func:`launch` started still alive? ``started`` is its result:
+    Popen objects and process handles. A handle of 0 cannot be asked, so it counts as
+    running."""
+    for p in started:
+        if hasattr(p, "poll"):
+            if p.poll() is None:
+                return True
+        elif not p or (handle_running or _handle_running)(p):
+            return True
+    return False
+
+
+STOPPED = "the installer stopped before it finished"
+
+
+def close_out(lines: list[dict], keys: Iterable[str]) -> list[dict]:
+    """``lines`` for scripts that died without their end line: every planned part that
+    had not finished is failed, so the window can say so and offer Install again."""
+    steps, _ = summarize(lines)
+    return lines + [{"step": k, "state": "failed", "detail": STOPPED} for k in keys
+                    if steps.get(k, {}).get("state") not in ("done", "failed")]
+
+
+# ── the PATH this process started with ───────────────────────────────────────────────
+
+_PATH_KEYS = (("HKEY_LOCAL_MACHINE",
+               r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+              ("HKEY_CURRENT_USER", "Environment"))
+
+
+def _registry_paths(winreg_mod=None) -> list[str]:
+    try:
+        winreg = winreg_mod or __import__("winreg")
+    except ImportError:
+        return []
+    out = []
+    for hive, key in _PATH_KEYS:
+        try:
+            with winreg.OpenKey(getattr(winreg, hive), key) as k:
+                out.append(str(winreg.QueryValueEx(k, "Path")[0]))
+        except OSError:
+            continue
+    return out
+
+
+def refresh_path(environ=None, *, registry: Callable[[], list[str]] = _registry_paths,
+                 exists: Callable = os.path.exists) -> list[str]:
+    """Add to PATH what installers have put there since this process started; returns
+    what was added. An installer changes the registry, never a running program, so a
+    Studio that had just installed Docker went on to say "docker.exe was not found".
+    Entries are only appended: the PATH this Studio was given keeps its order."""
+    environ = os.environ if environ is None else environ
+    have = [p for p in environ.get("PATH", "").split(os.pathsep) if p]
+    seen = {os.path.normcase(os.path.normpath(p)) for p in have}
+    wanted = [os.path.expandvars(p.strip().strip('"')) for text in registry()
+              for p in text.split(os.pathsep) if p.strip()]
+    wanted += [os.path.dirname(p) for paths in known_paths(environ).values()
+               for p in paths if exists(p)]
+    added = []
+    for p in wanted:
+        norm = os.path.normcase(os.path.normpath(p))
+        if norm not in seen:
+            seen.add(norm)
+            added.append(p)
+    if added:
+        environ["PATH"] = os.pathsep.join(have + added)
+    return added
 
 
 def _whoami(env) -> str:
@@ -712,6 +801,24 @@ def summarize(lines: list[dict]) -> tuple[dict[str, dict], dict | None]:
         else:
             steps[str(d.get("step"))] = d
     return steps, end
+
+
+def script_count(keys: Iterable[str]) -> int:
+    """How many scripts :func:`launch` starts for ``keys``: one for the administrator
+    part, one for the per-user part. Each writes its own end line to the same file."""
+    return sum(1 for part in split_by_elevation(keys) if part)
+
+
+def overall_end(lines: list[dict], expected: int) -> dict | None:
+    """The end of the whole install, or None while a script is still running: every
+    one of the ``expected`` scripts has written its end line. A restart asked by any
+    of them wins, whichever ended last (the per-user Ollama script usually ends first
+    or last at random, and its "done" must not hide the other's "reboot")."""
+    ends = [d for d in lines if d.get("step") == "_end"]
+    if len(ends) < max(1, expected):
+        return None
+    reboot = any(d.get("state") == "reboot" for d in ends)
+    return {"step": "_end", "state": "reboot" if reboot else "done", "detail": ""}
 
 
 # ── remembered choices and the restart ───────────────────────────────────────────────
