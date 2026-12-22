@@ -651,6 +651,8 @@ jobs:
             tests/scripts/test-tor-export-sync.sh
             tests/scripts/test-node-agent-logrotate.sh
             tests/scripts/test-node-report-token.sh
+            tests/scripts/test-node-network-lib.sh
+            tests/scripts/test-net-provision-discover.sh
             tests/scripts/test-tor-node-contract.sh
             tests/scripts/test-tor-node-rotation.sh
             tests/scripts/test-trust-ca-flag.sh

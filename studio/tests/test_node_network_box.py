@@ -9,6 +9,10 @@ import subprocess
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import pytest                                                        # noqa: E402
+
+# CI's Qt-free leg has no binding: skip there, as the other GUI test files do
+pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding (PySide6/PyQt6) installed")
 from hugmesh_studio.gui.qt import QtWidgets                          # noqa: E402
 from hugmesh_studio.gui.pages import _node_network_box as nb         # noqa: E402
 from hugmesh_studio.core import config as C, node_network            # noqa: E402
