@@ -88,7 +88,9 @@ def sync_argv(tree: str | None = None, *, image: str = DEFAULT_IMAGE, engine: st
 
 
 def find_engine() -> str | None:
-    return shutil.which("docker") or shutil.which("podman")
+    # docker only: it is the build backend everywhere else in the Studio, and inside the
+    # Flatpak core/flatpak_host.py routes exactly the tools in HOST_TOOLS to the host.
+    return shutil.which("docker")
 
 
 def sync(on_line: Callable[[str], None] | None = None, *, image: str = DEFAULT_IMAGE,
@@ -98,7 +100,7 @@ def sync(on_line: Callable[[str], None] | None = None, *, image: str = DEFAULT_I
     *argv_runner* (tests) replaces the subprocess: ``fn(argv) -> (rc, [lines])``."""
     engine = engine or find_engine()
     if argv_runner is None and not engine:
-        raise RuntimeError("no container engine (docker or podman) to run emerge --sync in")
+        raise RuntimeError("no docker to run emerge --sync in")
     tree = tree_dir()
     os.makedirs(tree, exist_ok=True)
     argv = sync_argv(tree, image=image, engine=engine or "docker")
