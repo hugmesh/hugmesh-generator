@@ -22,10 +22,10 @@ property of the images.
 
 | # | Location | Usage | Old | New (default) | PQC-ready? | Notes / migration path |
 |---|----------|-------|-----|---------------|------------|------------------------|
-| 1 | `scripts/gen-keystores.sh` | Cluster CA + per-service mTLS leaf **key** | RSA-2048 | **RSA-4096** (knob `KEY_TYPE=ec` → EC P-384) | No (classical) | Raised, never lowered. Centralised: `KEY_TYPE`/`KEY_BITS`/`EC_CURVE`. PQC signatures (ML-DSA/SLH-DSA) are still blocked on keytool and JVM X.509 support. Evidence: "True PQC certificate signatures" below. |
+| 1 | `scripts/gen-keystores.sh` | Cluster CA + per-service mTLS leaf **key** | RSA-2048 | **RSA-4096** (knob `KEY_TYPE=ec` → EC P-384, `KEY_TYPE=ed25519` → Ed25519) | No (classical) | Raised, never lowered. Centralised: `KEY_TYPE`/`KEY_BITS`/`EC_CURVE`. Ed25519 is for this internal mTLS chain only (browsers refuse Ed25519 server certificates); its leaves carry `keyUsage=digitalSignature`, and `SIG_HASH` does not apply to it. A JVM TLS 1.3 mTLS handshake between two generated Ed25519 identities is tested in `tests/keystores/test-keystores-ed25519.sh` (#1177). PQC signatures (ML-DSA/SLH-DSA) are still blocked on keytool and JVM X.509 support. Evidence: "True PQC certificate signatures" below. |
 | 2 | `scripts/gen-keystores.sh` | CA + leaf X.509 **signature digest** | default SHA-256 | **SHA-384** (`SIG_HASH`) — `sha384WithRSAEncryption` / `ecdsa-with-SHA384` | n/a (digest) | `SIG_HASH=sha3-384` is an opt-in only; the default is unchanged because a real mTLS handshake fails with it. Evidence: "SHA-3 inside X.509 certificate signatures" below. |
 | 3 | `scripts/gen-keystores.sh` | Internal key↔cert **fingerprint** compare | `openssl sha256` | **SHA3-512** (`FP_HASH`, auto-falls back to SHA-512 if the host openssl lacks sha3) | Yes (hash) | No interop constraint (local compare only), so the highest-bit SHA-3 is used directly. |
-| 4 | `specs/cluster/manifests/vault-pki/pki-init-configmap.yaml` | Vault `pki_int` self-gen root **key** | `key_type=rsa key_bits=2048` | **RSA-4096** (`PKI_KEY_TYPE`/`PKI_KEY_BITS`; `ec`/`384` supported) | No (classical) | Kept in lockstep with row 1 so issued certs match the offline truststore. The same ML-DSA/SLH-DSA blocker as row 1 applies. |
+| 4 | `specs/cluster/manifests/vault-pki/pki-init-configmap.yaml` | Vault `pki_int` self-gen root **key** | `key_type=rsa key_bits=2048` | **RSA-4096** (`PKI_KEY_TYPE`/`PKI_KEY_BITS`; `ec`/`384` and `ed25519` supported) | No (classical) | Kept in lockstep with row 1 so issued certs match the offline truststore. With `ed25519` the job sends Vault `key_bits=0 signature_bits=0`, and the two roles that serve a public name (`harbor`, `coturn`) are issued EC P-384 instead (`PKI_EDGE_*`), because browsers and TURN clients refuse Ed25519 server certificates. The same ML-DSA/SLH-DSA blocker as row 1 applies. |
 | 5 | `specs/cluster/manifests/vault-pki/pki-init-configmap.yaml` | Vault issuing **roles** key + signature | `key_type=rsa key_bits=2048` (no `signature_bits`) | **RSA-4096 + `signature_bits=384`** (`PKI_SIG_BITS`) | n/a (digest) | `server_flag`/`client_flag`/`allowed_domains` unchanged. The SHA-3 signature path has the same gate as row 2: still blocked at the real-mTLS-handshake layer, not just the raw-crypto layer. |
 | 6 | `specs/cluster/charts/hugmesh-gateway/templates/deployment.yaml` | In-pod keystore + TLS server config | PKCS12, no protocol floor | PKCS12 + **`server.ssl.enabled-protocols=TLSv1.3`** (`keystore.tlsProtocols`) | Path ready | TLS 1.3 is the prerequisite for PQC hybrid KEX (row 7). The PKCS12 store is unchanged (Spring-native). |
 | 7 | `specs/cluster/charts/hugmesh-gateway/values.yaml` | TLS **key exchange** group | classical (X25519/secp384r1) implicit | classical default + **gated `keystore.pqcGroups`** (e.g. `X25519MLKEM768`) | **Yes, gated** | Empty by default, so no PQC is forced onto a JVM that cannot do it. Set the value once the JVM or proxy advertises the hybrid group; the classical fallback is kept. Still gated OFF. Evidence: "PQC hybrid TLS key exchange" below. |
@@ -69,12 +69,12 @@ Override these to re-tune the whole chain. No logic edits are needed.
 
 | Knob | File | Default | Effect |
 |------|------|---------|--------|
-| `KEY_TYPE` | `gen-keystores.sh` (env/`brand.conf`) | `rsa` | `rsa` or `ec` for the CA + every leaf |
+| `KEY_TYPE` | `gen-keystores.sh` (env/`brand.conf`) | `rsa` | `rsa`, `ec` or `ed25519` for the CA + every leaf (`ed25519`: internal mTLS only) |
 | `KEY_BITS` | `gen-keystores.sh` | `4096` | RSA modulus bits |
 | `EC_CURVE` | `gen-keystores.sh` | `P-384` | named curve when `KEY_TYPE=ec` |
 | `SIG_HASH` | `gen-keystores.sh` | `sha384` | X.509 signature digest (set `sha3-384` to trial SHA-3 certs) |
 | `FP_HASH` | `gen-keystores.sh` | `sha3-512`→`sha512` | internal fingerprint digest |
-| `PKI_KEY_TYPE` / `PKI_KEY_BITS` / `PKI_SIG_BITS` | `pki-init-configmap.yaml` (Job env) | `rsa` / `4096` / `384` | Vault-issued cert strength |
+| `PKI_KEY_TYPE` / `PKI_KEY_BITS` / `PKI_SIG_BITS` | `pki-init-configmap.yaml` (Job env) | `rsa` / `4096` / `384` | Vault-issued cert strength (`PKI_KEY_TYPE=ed25519` keeps the public-name roles on EC P-384) |
 | `keystore.tlsProtocols` | gateway `values.yaml` | `TLSv1.3` | served TLS protocol floor |
 | `keystore.pqcGroups` | gateway `values.yaml` | `""` (off) | PQC hybrid KEX group(s) |
 | `PH_KDF` | `scripts/_passhash-lib.sh` (env) | auto (`yescrypt`→`sha512crypt`) | /etc/shadow password KDF; `sha512crypt` forces the `$6$` fallback |

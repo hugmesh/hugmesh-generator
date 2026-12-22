@@ -1566,8 +1566,8 @@ case "${MESH_CONTROL_TRANSPORT}" in
     lan+onion|onion) info "mesh control transport ${MESH_CONTROL_TRANSPORT}: baking tor + the node-local control relay" ;;
     *) err "MESH_CONTROL_TRANSPORT must be lan, lan+onion or onion (got '${MESH_CONTROL_TRANSPORT}')"; exit 1 ;;
 esac
+NN_NM_OPENVPN=true   # NetworkManager's OpenVPN plugin builds natively here
 nn_validate || exit 1
-PKGS_NN_EXTRA="$(nn_packages)"
 
 # Comma tolerance: accept "akkoma,tuwunel" (the CSV spelling GUIs/configs tend to
 # emit) as well as the native space-separated list — normalized HERE, right after
@@ -6644,7 +6644,9 @@ _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" && info "Tor NODE s
 # control onion), when the tor optional service did not already add it.
 [ "${MESH_CONTROL_TRANSPORT:-lan}" != lan ] && ! _tor_node_selected && PKGS="${PKGS} ${TOR_NODE_PACKAGES[*]}" \
     && info "Mesh control over Tor (${MESH_CONTROL_TRANSPORT}): ${TOR_NODE_PACKAGES[*]} as the control-plane client"
-# Per-node network options: avahi for the mDNS announce/browse (scripts/_node-network-lib.sh).
+# Per-node network options: the VPN's userland, avahi for the mDNS announce/browse
+# (scripts/_node-network-lib.sh). Asked HERE, where ROLE_CLIENT is known: a desktop's VPN differs.
+PKGS_NN_EXTRA="$(nn_packages | tr '\n' ' ')"
 [ -n "${PKGS_NN_EXTRA:-}" ] && PKGS="${PKGS} ${PKGS_NN_EXTRA}" && info "node network: ${PKGS_NN_EXTRA}"
 # Network/host security stack: Squid+Privoxy (desktops), Snort (all), AIDE (opt-in).
 # WANT_PROXY_STACK was resolved at the SVCS step above.
@@ -7853,6 +7855,11 @@ else
     # Base (role-independent) hardening+k8s fragment; append the DRM driver block
     # ONLY for GPU roles. Headless roles keep just the virtio-gpu console FB.
     cp "${SPECS_DIR}/kernel/hardened-k8s.config" "${SYSROOT}/tmp/k.config"
+    # A cluster node's own VPN (--vpn-conf-file); the desktop arm below has its own WireGuard case.
+    if ! ${ROLE_CLIENT} && [ -n "${NN_VPN_FILE}" ] && [ -f "${SPECS_DIR}/kernel/wireguard.config" ]; then
+        cat "${SPECS_DIR}/kernel/wireguard.config" >> "${SYSROOT}/tmp/k.config"
+        info "Kernel: appending WireGuard fragment (CONFIG_WIREGUARD) for --vpn-conf-file"
+    fi
     if ${GPU}; then
         cat "${SPECS_DIR}/kernel/gpu.config" >> "${SYSROOT}/tmp/k.config"
         info "Kernel: appending GPU/DRM fragment (gpu.config)"
@@ -7884,7 +7891,7 @@ else
             info "Kernel: appending ecryptfs fragment (CONFIG_ECRYPT_FS) for the per-user home layer"
         fi
         # WireGuard egress VPN needs the in-kernel module (NM drives it natively).
-        case "${EGRESS_VPN_FILE}" in
+        case "${EGRESS_VPN_FILE:-${NN_VPN_FILE}}" in
             *.ovpn) : ;;   # OpenVPN is userspace (tun), no kernel fragment needed
             "")     : ;;
             *) if [ -f "${SPECS_DIR}/kernel/wireguard.config" ]; then

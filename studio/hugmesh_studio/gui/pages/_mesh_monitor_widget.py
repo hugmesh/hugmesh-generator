@@ -405,7 +405,10 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         # height there was.
         self.split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         self.split.setChildrenCollapsible(False)
-        self.split.setMinimumHeight(220)
+        # 208, not 220: at the default window size the docked tab must show the domain strip's
+        # whole note without scrolling (test_dock_running_mesh_fits), and in the CI fonts 220
+        # left its last line 1px below the fold. Six whole rows still fit.
+        self.split.setMinimumHeight(208)
         self.split.addWidget(self.table)
         lay.addWidget(self.split, 1)
         self.height_grip = _HeightGrip(self.split)

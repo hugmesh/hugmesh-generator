@@ -987,7 +987,8 @@ harden_radios() {
     # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
     # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
     local _wifi="${ENABLE_WIFI}"
-    if [ "${_wifi}" = "auto" ]; then case "${ROLE:-}" in desktop) _wifi=true;; *) _wifi=false;; esac; fi
+    # DESKTOP, not ROLE: this builder's ROLE is "desktop" even for the headless --desktop none image.
+    if [ "${_wifi}" = "auto" ]; then case "${DESKTOP:-}" in light) _wifi=true;; *) _wifi=false;; esac; fi
     if [ "${_wifi}" != "true" ]; then
         { echo "blacklist cfg80211"; echo "blacklist mac80211"; } >> "${bl}"
         { echo "rfkill block wifi 2>/dev/null || true"
@@ -2865,7 +2866,7 @@ frite_qemu_stage || { err "SELinux build-time labelling needs the qemu-aarch64 c
 # login. slx_map_root_login maps root to __default__'s user/range BEFORE setfiles.
 slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
-    && slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot \
+    && { [ "${DESKTOP}" != light ] || slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot; } \
     && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
     && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
     && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \
@@ -3054,19 +3055,31 @@ build_live_medium() {
     # Stage the dmsquash-live initramfs next to the kernel (extlinux INITRD line).
     cp "${FRITE_LIVE_INITRD}" "${live_root}/initrd.img"
 
+    # The squashfs is the INSTALLED layout's sysroot, whose /etc/fstab names LABEL=FRITE_BOOT (vfat) and
+    # LABEL=FRITE_ROOT (ext4). Neither label exists on a live medium (FRITE_LIVE), so the OpenRC `fsck`
+    # step failed ("Filesystems couldn't be fixed"), `rc` aborted, and the boot never reached the default
+    # runlevel: no display manager, only a serial/tty login (seen in QEMU 2026-12-22). The live root is
+    # mounted by dracut, so its fstab carries only the tmpfs entries; the installed fstab is put back after.
+    LIVE_FSTAB_BAK="${SYSROOT}/etc/fstab.installed-layout"
+    cp -a "${SYSROOT}/etc/fstab" "${LIVE_FSTAB_BAK}"
+    grep -E '^(tmpfs|#)' "${LIVE_FSTAB_BAK}" > "${SYSROOT}/etc/fstab"
     info "Squashing the rootfs (LIVE) ..."
-    if command -v mksquashfs >/dev/null; then
+    squash_rc=0
+    { if command -v mksquashfs >/dev/null; then
         mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" \
-            -noappend -comp xz -e boot/dtb 2>/dev/null \
-            || mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" -noappend
+            -noappend -comp xz -e boot/dtb -e etc/fstab.installed-layout 2>/dev/null \
+            || mksquashfs "${SYSROOT}" "${live_root}/LiveOS/squashfs.img" -noappend -e etc/fstab.installed-layout
     else
         # squashfs-tools-ng fallback: tar stream with the same boot/dtb exclude.
         # --xattrs: mksquashfs keeps xattrs (security.selinux) by default, GNU tar
         # stores NONE unless told to — same flags at both fallback sites (live +
         # installer), matching the stage4/fs.tar packs.
-        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' -cpf - . \
+        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' --exclude='./etc/fstab.installed-layout' -cpf - . \
             | tar2sqfs -q -c xz -j "${JOBS}" "${live_root}/LiveOS/squashfs.img"
-    fi
+    fi; } || squash_rc=$?
+    # put the installed layout back FIRST: the installer image (and a --resume) read this sysroot next
+    mv -f "${LIVE_FSTAB_BAK}" "${SYSROOT}/etc/fstab"
+    [ "${squash_rc}" -eq 0 ] || { err "LIVE image: squashing the rootfs failed (rc ${squash_rc})"; return 1; }
 
     # extlinux for the LIVE boot: emit the INITRD line so u-boot loads the
     # dmsquash-live initramfs, which then mounts LiveOS/squashfs.img as the
