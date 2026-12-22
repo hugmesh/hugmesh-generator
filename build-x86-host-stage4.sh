@@ -8363,7 +8363,6 @@ SLX_TYPE="$(slx_policy_type "${SYSROOT}")"
 info "Labelling the sysroot (SELinux ${SLX_TYPE}: store install -> root login mapping -> config -> setfiles -> gate)"
 slx_store_install_modules "${SYSROOT}" "${SLX_TYPE}" chroot \
     && slx_map_root_login "${SYSROOT}" "${SLX_TYPE}" chroot \
-    && { ! ${ROLE_CLIENT} || slx_set_desktop_booleans "${SYSROOT}" "${SLX_TYPE}" chroot; } \
     && slx_write_selinux_config "${SYSROOT}" "${SLX_TYPE}" \
     && slx_label_tree "${SYSROOT}" "${SLX_TYPE}" \
     && slx_write_probe_table "${SYSROOT}" "${SLX_TYPE}" "${SLX_PROBE_TABLE}" \

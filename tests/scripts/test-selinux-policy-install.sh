@@ -1300,43 +1300,6 @@ mk_rootmap "${RM}"; rm -f "${RM}/usr/sbin/semanage"
 rootmap good "${RM}" && bad "root mapping passed with no semanage inside the sysroot" || ok "root mapping: no semanage inside the sysroot fails (never the host's)"
 mk_rootmap "${RM}"; rootmap good "${RM}" user_home_dir_t host && bad "root mapping accepted the host runner" || ok "root mapping: only the chroot runner is accepted"
 
-# ── C-bool) slx_set_desktop_booleans EXECUTED (chroot/semanage stubbed) ──
-# A desktop image under enforcing: refpolicy ships allow_execmem/allow_execstack OFF, so
-# plasmashell/kwin_x11/Xorg were denied execmem and the screen stayed black after login.
-echo "-- C-bool) slx_set_desktop_booleans executed against a fake store --"
-BL="${TMP}/boolmap"
-mk_bool() { rm -rf "$1"; mkdir -p "$1/var/lib/selinux/mcs/active" "$1/usr/sbin"; printf '#!/bin/sh\n' > "$1/usr/sbin/semanage"; chmod +x "$1/usr/sbin/semanage"; : > "$1/calls"; }
-cat > "${TMP}/bool-stubs.sh" <<'EOS'
-chroot() { local r="$1"; shift; SR_ROOT="${r}" "$@"; }
-semanage() {
-  echo "semanage $*" >> "${SR_ROOT}/calls"
-  case "${BMODE}" in
-    good) printf '%s=1\n' "${5#-1}" >/dev/null; printf '%s=1\n' "${@: -1}" >> "${SR_ROOT}/var/lib/selinux/mcs/active/booleans.local" ;;
-    lie)  ;;
-    half) [ "${@: -1}" = allow_execmem ] && printf 'allow_execmem=1\n' >> "${SR_ROOT}/var/lib/selinux/mcs/active/booleans.local" ;;
-    fail) echo "semanage: boom" >&2; return 1 ;;
-  esac
-  return 0
-}
-EOS
-bools() { BMODE="$1" bash -c '. "$1"; . "$2"; slx_set_desktop_booleans "$3" mcs "$4"' _ "${LIB}" "${TMP}/bool-stubs.sh" "$2" "${3:-chroot}" > "${TMP}/bool.out" 2>&1; }
-mk_bool "${BL}"
-if bools good "${BL}" && grep -qx 'semanage boolean -S mcs -N -m -1 allow_execmem' "${BL}/calls" \
-   && grep -qx 'semanage boolean -S mcs -N -m -1 allow_execstack' "${BL}/calls"; then
-    ok "desktop booleans: semanage boolean -S mcs -N -m -1 for allow_execmem and allow_execstack, then passes"
-else bad "desktop booleans good path: $(cat "${TMP}/bool.out") calls: $(cat "${BL}/calls")"; fi
-mk_bool "${BL}"; bools lie "${BL}" && bad "desktop booleans: a semanage that exits 0 and writes NOTHING passed" \
-                                     || ok "desktop booleans: postcondition is read from booleans.local, not semanage's exit status"
-mk_bool "${BL}"; bools half "${BL}" && bad "desktop booleans passed with allow_execstack never persisted" \
-                                     || ok "desktop booleans: each boolean is checked on its own"
-mk_bool "${BL}"; bools fail "${BL}" && bad "desktop booleans: a failing semanage passed" || ok "desktop booleans: a failing semanage fails, loudly"
-mk_bool "${BL}"; rm -f "${BL}/usr/sbin/semanage"; bools good "${BL}" && bad "desktop booleans passed with no semanage inside the sysroot" || ok "desktop booleans: no semanage inside the sysroot fails (never the host's)"
-mk_bool "${BL}"; bools good "${BL}" host && bad "desktop booleans accepted the host runner" || ok "desktop booleans: only the chroot runner is accepted"
-grep -q 'slx_set_desktop_booleans' "${GEN}/build-x86-host-stage4.sh" && grep -q 'slx_set_desktop_booleans' "${GEN}/build-frite-stage4.sh" \
-    && ok "x86 (desktop roles only) and Frite call slx_set_desktop_booleans before labelling" || bad "a builder does not call slx_set_desktop_booleans"
-grep -q '! \${ROLE_CLIENT} || slx_set_desktop_booleans' "${GEN}/build-x86-host-stage4.sh" \
-    && ok "x86 sets the booleans only for a client (desktop) role" || bad "x86 sets the exec booleans on node roles too"
-
 echo "-- D) specs/etc/init.d/selinux-enforce-gate (static) --"
 grep -qE 'command -v ausearch >/dev/null 2>&1 \|\| return 0' "${SVC}" \
     && bad "check_avc_clean is vacuous without ausearch ('command -v ausearch || return 0': an image with no audit tools passes the AVC check by construction)" \

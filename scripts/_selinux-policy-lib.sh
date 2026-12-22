@@ -996,36 +996,6 @@ slx_map_root_login() {
     _slx_say "root login mapping: /root -> user_home_dir_t ($(grep -cE '^/root' "${homedirs}") .homedirs line(s))"
 }
 
-# ── slx_set_desktop_booleans <sysroot> <type> [chroot] ───────────────────────
-# A GRAPHICAL SESSION NEEDS allow_execmem + allow_execstack. refpolicy ships both
-# booleans OFF, so under enforcing every Qt Quick / KDE / Xorg / browser process was
-# denied { execmem } (and { execstack }) as unconfined_t / xserver_t: plasmashell,
-# kwin_x11 and the QSG render thread died right after a correct login and the screen
-# stayed black (measured 2026-12-21 in QEMU: ~450 denials in one login; setting the two
-# booleans took the same image from a black screen to a working Plasma panel).
-# Persisted into the store with semanage (-N: no reload of a running policy; there is
-# none at build time). Only a DESKTOP image calls this; node images keep them off.
-# Postcondition is read from the store's booleans.local, never from an exit code.
-slx_set_desktop_booleans() {
-    local sysroot="${1:?slx_set_desktop_booleans: sysroot required}" type="${2:?type required}" runner="${3:-chroot}"
-    local b out f found
-    [ "${runner}" = chroot ] || { _slx_fail "desktop booleans: only the chroot runner is supported (got '${runner}')"; return 1; }
-    [ -x "${sysroot}/usr/sbin/semanage" ] || [ -x "${sysroot}/usr/bin/semanage" ] \
-        || { _slx_fail "desktop booleans: no semanage inside ${sysroot} (policycoreutils[python] not merged?)"; return 1; }
-    for b in allow_execmem allow_execstack; do
-        _slx_say "desktop booleans: chroot semanage boolean -S ${type} -N -m -1 ${b}"
-        out="$(chroot "${sysroot}" semanage boolean -S "${type}" -N -m -1 "${b}" 2>&1)" || {
-            _slx_fail "desktop booleans: semanage failed for ${b}:"; printf '%s\n' "${out}" | tail -n 10 >&2; return 1; }
-        found=no
-        for f in "${sysroot}/var/lib/selinux/${type}/active/booleans.local" "${sysroot}/etc/selinux/${type}/policy/booleans.local"; do
-            [ -r "${f}" ] && grep -Eq "^${b}[[:space:]]*=[[:space:]]*(1|true)[[:space:]]*$" "${f}" && { found=yes; break; }
-        done
-        [ "${found}" = yes ] \
-            || { _slx_fail "desktop booleans: ${b} is not set to 1 in the ${type} store's booleans.local after semanage"; return 1; }
-    done
-    _slx_say "desktop booleans: allow_execmem=1 allow_execstack=1 in the ${type} store"
-}
-
 # ── slx_write_selinux_config <sysroot> <type> ────────────────────────────────
 # The image's /etc/selinux/config is OURS, not the stock selinux-base file.
 # SELINUX=${HUGMESH_SELINUX_MODE:-permissive}; only enforcing|permissive accepted
