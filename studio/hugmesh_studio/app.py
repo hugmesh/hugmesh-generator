@@ -75,6 +75,31 @@ def _asks_for_the_checkout(tray_only: bool, tray_available: bool) -> bool:
     return not tray_only or not tray_available
 
 
+def _offer_windows_setup(explicit: bool, *, osname: str | None = None,
+                         dialog=None) -> bool:
+    """Open the "Set up this PC" window (core/windows_setup.py) when this Windows PC
+    lacks something the Studio needs, or always for ``--setup-pc`` (the MSI's last page
+    passes it). A set-up PC pays one ``wsl --version`` and two path checks, not the
+    PowerShell probe. True when the window was shown."""
+    from .core import state_paths, windows_setup as ws
+    if (osname or os.name) != "nt":
+        if explicit:
+            print("--setup-pc installs Windows programs; this is not Windows.",
+                  file=sys.stderr)
+        return False
+    sd = state_paths.state_dir()
+    if not explicit and (ws.dismissed(sd) or ws.required_present_quick()):
+        return False
+    facts = ws.probe_virtualization()
+    status = ws.detect(facts)
+    if not ws.should_offer(status, sd, osname="nt", explicit=explicit):
+        return False
+    if dialog is None:
+        from .gui.windows_setup_dialog import WindowsSetupDialog as dialog
+    dialog(sd, facts=facts, status=status).exec()
+    return True
+
+
 def _choose_generator_dir(current: str, QtWidgets) -> str:  # noqa: N803
     """Ask for the checkout when ``current`` is not one, and remember the answer. A
     cancel keeps ``current``: the pages then say what is missing, as they always did.
@@ -311,6 +336,9 @@ def main(argv=None) -> int:
                          "source tree, $HUGMESH_GENERATOR_DIR, the current folder, the "
                          "folder chosen last time, or the copy this install carries)")
     ap.add_argument("--tray", action="store_true", help="run only the mesh-node tray controller")
+    ap.add_argument("--setup-pc", action="store_true",
+                    help="Windows: open the Set up this PC window (installs Docker "
+                         "Desktop, WSL2, Git and optional extras), then the Studio")
     ap.add_argument("--stack-tray", action="store_true",
                     help="run only the local dev-stack (make stack-up) tray controller")
     ap.add_argument("--go-live", action="store_true",
@@ -1030,6 +1058,11 @@ def main(argv=None) -> int:
         return 0
 
     tray_only = args.tray or args.stack_tray
+    # Before the checkout chooser and the first window: on Windows the Studio cannot
+    # build anything without Docker Desktop, WSL2 and Git, and people who installed the
+    # MSI could not install those by hand. A tray-only autostart never asks.
+    if not tray_only or args.setup_pc:
+        _offer_windows_setup(args.setup_pc)
     # After the handshake, so a second DEFAULT launch is never asked. --go-live/--fleet
     # skip the handshake and still ask: their window runs the checkout's scripts and the
     # operator is right there. See _asks_for_the_checkout for the tray-only case.
