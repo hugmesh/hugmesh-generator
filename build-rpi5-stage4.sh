@@ -391,7 +391,7 @@ PCIE_GEN3=false
 # Re-enable per build with ENABLE_WIFI=true / ENABLE_BLUETOOTH=true (env/brand.conf)
 # or --enable-wifi / --enable-bluetooth. Precedence: built-in (false) < brand.conf
 # < CLI flag. (On the Pi 5 the onboard radio is the brcmfmac/Cypress chip.)
-ENABLE_WIFI="${ENABLE_WIFI:-false}"
+ENABLE_WIFI="${ENABLE_WIFI:-auto}"   # auto = ON for a desktop (person-device) image, OFF for every other role; true/false force it (brand.conf / Studio lock)
 ENABLE_BLUETOOTH="${ENABLE_BLUETOOTH:-false}"
 # Root SSH login DISABLED by default (hardened); opt back in with --permit-root-login.
 PERMIT_ROOT_LOGIN="${PERMIT_ROOT_LOGIN:-no}"
@@ -1305,6 +1305,7 @@ while [[ $# -gt 0 ]]; do
         --mesh-control-transport) MESH_CONTROL_TRANSPORT="$2"; shift 2 ;;
         --tailscale-version)  TAILSCALE_VERSION="$2";  shift 2 ;;
         --enable-wifi)        ENABLE_WIFI=true;        shift   ;;
+        --disable-wifi) ENABLE_WIFI=false;        shift   ;;
         --enable-bluetooth)   ENABLE_BLUETOOTH=true;   shift   ;;
         --permit-root-login)  PERMIT_ROOT_LOGIN="$2";  shift 2 ;;
         --enable-games)       ENABLE_GAMES=true;       shift   ;;
@@ -2124,7 +2125,11 @@ harden_radios() {
         echo "command -v rfkill >/dev/null 2>&1 || exit 0"
     } > "${act}"
 
-    if [ "${ENABLE_WIFI}" != "true" ]; then
+    # ENABLE_WIFI=auto: a desktop user must be able to join Wi-Fi from the tray; only an explicit
+    # ENABLE_WIFI=false (brand.conf / Studio "lock radios") keeps it hardened-off on a desktop.
+    local _wifi="${ENABLE_WIFI}"
+    if [ "${_wifi}" = "auto" ]; then case "${ROLE:-}" in desktop) _wifi=true;; *) _wifi=false;; esac; fi
+    if [ "${_wifi}" != "true" ]; then
         {
             echo "# WiFi disabled by default (ENABLE_WIFI=false) — hardened posture."
             echo "blacklist cfg80211"
