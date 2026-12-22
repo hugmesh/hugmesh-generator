@@ -207,3 +207,4 @@ tests/.ungated-lane/
 # The generator seed the Flatpak bundles (studio/packaging/make_generator_seed.py
 # writes it here right before flatpak-builder; a release artefact, never committed).
 /studio/packaging/flatpak/generator-seed/
+specs/cluster/bootstrap/kind-local/__pycache__/
