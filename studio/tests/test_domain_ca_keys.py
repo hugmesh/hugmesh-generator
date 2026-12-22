@@ -172,7 +172,7 @@ def test_expired_or_not_yet_valid_is_refused(tmp_path, days, needle):
 
 @pytest.mark.parametrize("kind, needle", [("rsa1024", "1024-bit RSA key"),
                                           ("secp256k1", "secp256k1 curve"),
-                                          ("ed25519", "RSA or ECDSA only")])
+                                          ("ed448", "Vault's PKI engine cannot import an Ed448")])
 def test_a_weak_or_unsupported_key_is_refused(tmp_path, kind, needle):
     k = tca.key("rsa", 1024) if kind == "rsa1024" else tca.key(kind)
     c = tca.cert(k, "weak")
@@ -180,6 +180,31 @@ def test_a_weak_or_unsupported_key_is_refused(tmp_path, kind, needle):
     _refused(lambda: dca.import_signing(
         st, OWN, True, cert_path=tca.write(tmp_path, "w.crt", tca.pem(c)),
         key_path=tca.write(tmp_path, "w.key", tca.key_pem(k))), needle)
+
+
+def test_an_ed25519_chain_is_accepted(tmp_path):
+    """Vault 1.21 imports an Ed25519 CA and issues RSA, ECDSA and Ed25519 leaves from it
+    (tried against the real image), so Studio must take an Ed25519 root and signing CA."""
+    rk, sk = tca.key("ed25519"), tca.key("ed25519")
+    root = tca.cert(rk, "ed Root CA")
+    signing = tca.cert(sk, "ed Signing CA", issuer_key=rk, issuer_cert=root)
+    st = _st()
+    dca.import_root(st, OWN, True, tca.write(tmp_path, "r.crt", tca.pem(root)))
+    entry = dca.import_signing(
+        st, OWN, True, cert_path=tca.write(tmp_path, "s.crt", tca.pem(signing)),
+        key_path=tca.write(tmp_path, "s.key", tca.key_pem(sk)))
+    assert entry is not None
+
+
+def test_post_quantum_keys_are_refused_with_the_reason(tmp_path):
+    """ML-DSA / SLH-DSA are parsed (so the operator sees WHY) but Vault cannot load
+    them; when cryptography cannot even build one, the test has nothing to check."""
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    if not hasattr(mldsa, "MLDSA65PrivateKey"):
+        pytest.skip("this python-cryptography has no ML-DSA")
+    pub = mldsa.MLDSA65PrivateKey.generate().public_key()
+    msg = dca._key_strength_problem(pub, "signing CA")
+    assert "lattice-based" in msg and "Ed25519" in msg
 
 
 def test_a_sha1_signature_is_refused(tmp_path):
