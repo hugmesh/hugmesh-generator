@@ -1127,6 +1127,9 @@ jobs:
           # this job adds layer (b), the kustomize-RENDERED admin-bff/mod-bff
           # Deployments plus the six render controls. FE_BFF_PARITY_REQUIRE_RENDER=1
           # (set on the run step below) makes a missing kubectl a FAIL, not a NOTE.
+          # test-internal-ingress-live.sh (#530) is here for kubectl kustomize: it
+          # renders the baked games and networkpolicy Applications against the git
+          # manifests after the RELEASE_STATE gate, and exits 2 without it.
           missing=""
           for b in bash jq openssl python3 git helm kubectl checkpolicy make curl awk; do command -v "$b" >/dev/null 2>&1 || missing="$missing $b"; done
           [ -z "$missing" ] || { echo "::error::preflight: missing$missing — suites would silently skip"; exit 1; }
@@ -1153,6 +1156,7 @@ jobs:
             tests/scripts/test-gateway-vanity-domains.sh
             tests/scripts/test-games-two-realms.sh
             tests/scripts/test-fe-bff-route-lane-parity.sh
+            tests/scripts/test-internal-ingress-live.sh
           "
           rc=0; failed=""; ran=0
           for t in $SUITES; do

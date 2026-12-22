@@ -2666,6 +2666,14 @@ gate_env_apps() {
         done
         info "RELEASE_STATE=internal: be/fe gateways repointed className nginx -> nginx-internal"
         # The games portal and the games-realm issuer have their own Ingresses.
+        # ArgoCD renders them from git, so the live change is the one-line op in
+        # each baked Application (#530); the manifest edit below only keeps the
+        # baked copy honest for anything that applies it directly.
+        local ga
+        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml"; do
+            [ -f "${ga}" ] && sed -i -E \
+                's/(op: replace, path: \/spec\/ingressClassName, value: )nginx( \})/\1nginx-internal\2/' "${ga}"
+        done
         local gi
         for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
             if [ -f "${gi}" ]; then
@@ -2678,6 +2686,12 @@ gate_env_apps() {
         #    controller gone, admit from ingress-nginx-internal instead (the
         #    pki namespace already carries this exact carve-out — see (a)/(b)
         #    above and 22-gateway-superadmin.yaml).
+        #    ArgoCD renders these policies from git, so the live change is the
+        #    `replace` ops in the baked apps/08-networkpolicy.yaml (#530); the
+        #    `test` ops beside them keep asserting the public name's position.
+        [ -f "${apps}/08-networkpolicy.yaml" ] && sed -i -E \
+            's/(op: replace, path: [^,]*kubernetes\.io~1metadata\.name, value: )ingress-nginx( \})/\1ingress-nginx-internal\2/' \
+            "${apps}/08-networkpolicy.yaml"
         [ -f "${netpol}" ] && sed -i -E \
             -e 's/(kubernetes\.io\/metadata\.name: )ingress-nginx( \} \})/\1ingress-nginx-internal\2/' \
             -e 's/# public facade/# internal facade (RELEASE_STATE=internal)/' \
