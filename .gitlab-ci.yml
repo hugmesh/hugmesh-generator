@@ -1446,6 +1446,19 @@ lint:kind-addon-channel:
   script:
     - bash tests/scripts/test-kind-addon-channel.sh
 
+# Per-node Wi-Fi, VPN and PKI discovery (#1554): the builders' flag library and its
+# bake, and the on-node hugmesh-net-provision / hugmesh-pki-discover scripts with
+# every external tool stubbed. No build, no network.
+lint:node-network:
+  stage: lint
+  image: alpine:3
+  tags: [hugmesh-x86]
+  before_script:
+    - apk add --no-cache bash coreutils curl
+  script:
+    - bash tests/scripts/test-node-network-lib.sh
+    - bash tests/scripts/test-net-provision-discover.sh
+
 # A curated kind profile must also DEPLOY every in-cluster Service its own applied
 # gateway ROUTES point at. KIND_PROFILE=sso applied apps/20-gateway-fe.yaml — route
 # table included — but never apps/47-user-ui.yaml, so

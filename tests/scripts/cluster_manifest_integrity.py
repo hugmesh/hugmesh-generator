@@ -2401,7 +2401,14 @@ def _netpols(root):
     line re-open a route that dies in the CNI while the gate stayed green.
     """
     out = []
+    # bootstrap/kind-local is the KIND lane's own scaffolding, applied by
+    # bootstrap-kind.sh and never by Argo (kind-edge-netpol.yaml says so). Since
+    # #1540 its edge policies admit every pod in the cluster, so counting them would
+    # make every production route look protected and hide a deleted per-pod policy.
+    kind_local = os.path.join(root, "bootstrap", "kind-local")
     for dirpath, _dn, filenames in os.walk(root):
+        if dirpath == kind_local or dirpath.startswith(kind_local + os.sep):
+            continue
         has_kz, resources = _kustomization_resources(dirpath)
         defns = None
         kz = os.path.join(dirpath, "kustomization.yaml")

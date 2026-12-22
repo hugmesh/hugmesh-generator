@@ -419,3 +419,14 @@ def test_a_kind_start_runs_the_devops_lane_and_keeps_the_addons(lm_page, monkeyp
 def test_the_addon_boxes_are_not_among_the_buttons(lm_page):
     for box in lm_page.kind_addon_boxes.values():
         assert box.isHidden()
+
+
+def test_the_everything_box_ticks_every_addon_and_unticking_restores_the_choice(qapp):
+    from hugmesh_studio.gui.pages._start_mesh_dialog import StartMeshDialog
+    addons = [("forum", "Forum", False, ""), ("games", "Games", False, ""), ("metrics-server", "Metrics", True, "")]
+    dlg = StartMeshDialog(_choices(), running_text="Running now: no mesh", kind_addons=addons)
+    assert dlg.chosen_addons() == {"forum": False, "games": False, "metrics-server": True}
+    dlg.all_addons_box.setChecked(True)
+    assert all(dlg.chosen_addons().values())
+    dlg.all_addons_box.setChecked(False)
+    assert dlg.chosen_addons() == {"forum": False, "games": False, "metrics-server": True}

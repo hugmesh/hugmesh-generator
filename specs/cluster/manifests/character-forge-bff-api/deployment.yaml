@@ -108,6 +108,14 @@ spec:
             - { name: SSL_TRUST_STORE_TYPE, value: "PKCS12" }
             - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/stores/" }
             # OAuth2 resource server: validate the cluster Casdoor JWT itself.
+            # APP_TENANCY_ISSUERS: never map CASDOOR_ISSUER_URI below to anything but
+            # "default" here (hugmesh-generator#344). Every domain-scoped row this service
+            # holds is stamped domain='default', and it has no re-stamp migration (only
+            # wiki-bff does: its 007 changelog). Mapping this issuer to a brand makes
+            # domainOf() return that brand, so every `WHERE domain = ?` read stops matching
+            # the existing rows, with no 401 and no error, and a ban or suspension row left
+            # at 'default' silently stops applying. Extra brands may be ADDED beside
+            # "<this issuer>=default". Pinned by tests/scripts/test-tenancy-default-domain.sh.
             - { name: CASDOOR_ISSUER_URI, value: "https://id.hugmesh.net" }
             # Key fetch stays IN-CLUSTER: the public issuer host need not resolve
             # here (on kind it does not: hugmesh-generator#693). The issuer URI above

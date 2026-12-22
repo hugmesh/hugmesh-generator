@@ -432,6 +432,13 @@ Where it lives: `studio/hugmesh_studio/core/look_serving.py` (`seed_samples`, `k
 `scripts/kind-local-domains.sh` (kind). Guards: `studio/tests/test_look_kind_bundle.py`,
 `tests/scripts/test-kind-local-domains.sh`.
 
+**Menu position (per domain).** A domain's `menu_placement` (the Studio's Domain services page, row "Menu position", or
+the `m` command in the text face, which cycles it) is `top` (the default and what an unset domain gets), `left`,
+`right` or `bottom`. It rides in the same `by-host/<domain>/shell-options.json` as `{"menuPlacement": "left"}`; a
+domain with only a non-default position gets the file too. The shell makes `left` and `right` a sidebar on wide
+screens (a narrow screen keeps the collapsing top bar) and pins `bottom` under the page. The mesh's own domain has
+no row: its shell is not served by Host.
+
 **Public greeter (per domain).** A domain with `public_greeter` on (the Studio's Domain services
 page, row "Public greeter", or the `g` command in the text face) gets `by-host/<domain>/shell-options.json`
 with `{"publicGreeter": true}`; the front door answers `/assets/shell-options.json` from there by Host and
