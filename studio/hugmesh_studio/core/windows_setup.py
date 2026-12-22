@@ -479,11 +479,16 @@ $status = '__STATUS__'
 $script:reboot = $false
 function Say($step, $state, $detail) {
   $line = @{ step = $step; state = $state; detail = "$detail" } | ConvertTo-Json -Compress
-  # The administrator script and the per-user one append to the same file, and
-  # Add-Content fails while the other has it open: try again rather than lose a line.
-  for ($i = 0; $i -lt 100; $i++) {
-    try { Add-Content -LiteralPath $status -Value $line -Encoding UTF8 -ErrorAction Stop; return }
-    catch { Start-Sleep -Milliseconds 50 }
+  # The administrator script and the per-user one append to the same file. Add-Content
+  # lets both have it open and one line then overwrites the other, with no error; this
+  # open refuses a second writer (readers are let in), so wait for our turn.
+  $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($line + "`n")
+  for ($i = 0; $i -lt 200; $i++) {
+    try {
+      $f = [IO.File]::Open($status, 'Append', 'Write', 'Read')
+      try { $f.Write($bytes, 0, $bytes.Length) } finally { $f.Close() }
+      return
+    } catch { Start-Sleep -Milliseconds 25 }
   }
 }
 function Code($c, $step) {
