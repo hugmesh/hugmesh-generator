@@ -1093,8 +1093,10 @@ OPTIONS
         Repeatable. Which Casdoor serves DOMAIN's sign-in: own = a dedicated
         instance, superdomain = the mesh's (the default; bakes nothing). Only
         `own` is recorded, as DOMAIN=own in /etc/hugmesh/domain-idp. DOMAIN
-        must be a lowercase DNS name and cannot be --cluster-domain. See
-        docs/DOMAIN-IDP.md.
+        must be a lowercase DNS name and cannot be --cluster-domain. On a node
+        role each own domain also becomes a casdoor-domains ApplicationSet
+        element (its own Casdoor in <id>-pki); own:<id> sets the id, default =
+        the name with '.' as '-'. See docs/DOMAIN-IDP.md.
 
   Go live when ready (issue #1201)
     --domain-go-live DOMAIN=PROVIDER
@@ -4473,6 +4475,9 @@ rebrand_sysroot
 # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating +
 # README-IDP.md. casdoor default = guaranteed no-op (byte-identity).
 apply_idp_external
+# #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
+# ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
+domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
 # ENV=prod: pin every served first-party image to the release tag in the baked
 # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
 # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
