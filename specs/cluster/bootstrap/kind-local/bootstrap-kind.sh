@@ -794,6 +794,9 @@ esac
 log "Namespaces"
 kubectl apply -f "${CLUSTER_DIR}/namespaces/namespaces.yaml"
 
+# CoreDNS: answer the host search domain "lan" with NXDOMAIN (a timing-out host resolver breaks nginx/apk lookups).
+python3 "${SCRIPT_DIR}/kind-dns-fix.py" || log "WARN: kind-dns-fix did not apply (in-cluster lookups may stall on the host search domain)"
+
 # kind runs only ingress-nginx-internal (hostNetwork); the policy profile's tier-ingress
 # names the public controller, so without this every door request times out upstream.
 log "Admitting the kind edge controller through the tier-ingress policies"
@@ -1109,7 +1112,20 @@ ensure_repo_access() {
     return 0
   fi
   log "Tokenless local sync: serving this checkout to ArgoCD via an in-cluster read-only git daemon"
-  sed "s/namespace: devops/namespace: ${ARGOCD_NS}/g" "${SCRIPT_DIR}/gitops-repo-server.yaml" \
+  # git-daemon baked into a local image (the manifest's own advice): a pod restart then needs no internet,
+  # which a host firewall or resolver can take away (it did, 2026-12-21). Falls back to the apk path.
+  GD_IMG="hugmesh-gitops-git-daemon:local"
+  GD_BASE="$(grep -m1 'image: alpine/git' "${SCRIPT_DIR}/gitops-repo-server.yaml" | awk '{print $2}')"
+  if ! docker image inspect "${GD_IMG}" >/dev/null 2>&1; then
+    printf 'FROM %s\nRUN apk add --no-cache git-daemon\n' "${GD_BASE}" \
+      | docker build --network host -q -t "${GD_IMG}" - >/dev/null 2>&1 \
+      || warn "could not build ${GD_IMG}; gitops-repo-server falls back to apk at pod start"
+  fi
+  GD_SED=""
+  if docker image inspect "${GD_IMG}" >/dev/null 2>&1 && kind load docker-image --name "${CLUSTER_NAME:-hugmesh-local}" "${GD_IMG}" >/dev/null 2>&1; then
+    GD_SED="s#image: alpine/git:.*#image: ${GD_IMG}#"
+  fi
+  sed "s/namespace: devops/namespace: ${ARGOCD_NS}/g${GD_SED:+;${GD_SED}}" "${SCRIPT_DIR}/gitops-repo-server.yaml" \
     | kubectl apply -f - >/dev/null
   kubectl -n "${ARGOCD_NS}" rollout status deploy/gitops-repo-server --timeout=180s >/dev/null \
     || { echo "gitops-repo-server never became ready — ArgoCD has nothing to fetch from. Diagnose: kubectl -n ${ARGOCD_NS} describe deploy/gitops-repo-server" >&2; exit 1; }
@@ -1565,6 +1581,11 @@ fi
 #    config also lands) is a separate validation pass; this just gives
 #    visibility into how far things got.
 # ─────────────────────────────────────────────────────────────────────────
+# KIND_LEAN (default on): one node needs no second replica of every API/UI — see kind-lean.py.
+if [ "${KIND_LEAN:-1}" != 0 ]; then
+  log "KIND_LEAN: HPA minReplicas -> 1 on every git-served Application (KIND_LEAN=0 keeps the shipped 2)"
+  python3 "${SCRIPT_DIR}/kind-lean.py" || log "WARN: kind-lean did not apply (the lane still works, with more replicas)"
+fi
 APP_NAMES=(vault vault-pki external-secrets external-secrets-config ingress-nginx-internal casdoor harbor harbor-provision)
 if [ "${KIND_PROFILE}" = "sso" ]; then
   # cassandra-init belongs here, not just in SSO_APPS. It is what actually makes

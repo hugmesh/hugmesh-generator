@@ -84,6 +84,7 @@ from ._gating import (
     scope_allows,
     scope_allows_flow,
 )
+from ._node_network_box import NodeNetworkBox
 from ._widgets import _file_picker, _row, collapsible
 # one sentence and one rule for both faces (the TUI Network step shows the same)
 from ...tui.network_step import brand_mirror_text, brand_mirrored
@@ -856,6 +857,12 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.mesh_section = collapsible("Headscale / Mesh Networking", self.mesh_box)
         lay.addWidget(self.mesh_section)
 
+        # ---- this image's Wi-Fi, VPN and PKI discovery (x86 + rpi5 builders) ------------
+        self.node_network = NodeNetworkBox()
+        self.node_network_section = collapsible("Wi-Fi, VPN and PKI discovery for this image",
+                                                self.node_network, expanded=False)
+        lay.addWidget(self.node_network_section)
+
         # ---- egress VPN ----------------------------------------------------------
         self.egress = QtWidgets.QLineEdit()
         ebtn = _file_picker(self, self.egress, "Egress VPN conf", "VPN (*.conf *.ovpn *.nmconnection)")
@@ -1433,6 +1440,8 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.mesh_control_transport.setCurrentIndex(max(idx, 0))
         self.mesh_control_mint.setChecked(bool(c.mesh_control_onion_mint))
         self._mesh_control_changed()
+        self.node_network.load(c)
+        self.node_network_section.setVisible((c.platform or 'x86') in ('x86', 'rpi5'))
         self.brand_profile.setText(c.brand_profile)
         self.brand.setText(c.brand)
         self.brand_title.setText(c.brand_title)
@@ -2170,6 +2179,9 @@ class NetworkPage(QtWidgets.QWizardPage):
         # superdomain is user-set ONLY in mesh (editable); in cloud the field shows the
         # DERIVED value read-only — never write it back (would pin the derived string).
         pki_refused = False
+        # Wi-Fi / VPN / PKI discovery of this image (x86 + rpi5 only; refuses Next inline like the rest)
+        if (c.platform or "x86") in ("x86", "rpi5") and not self.node_network.apply(c):
+            pki_refused = True
         if c.mode == "mesh":
             c.superdomain = self.superdomain.text().strip()
             # The pki LAN address: a malformed one refuses Next, inline, and is never

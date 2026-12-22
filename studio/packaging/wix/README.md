@@ -175,6 +175,17 @@ stays behind: the package has no component for the company folder. A `RemoveFold
 was tried and changed nothing under Wine's installer (which deletes folders before the files),
 so the package was left as it was; whether Windows Installer removes it is unverified.
 
+## The finish page opens "Set up this PC"
+
+The MSI stays per-user, so it cannot install Docker Desktop, WSL2 or Git (each needs an
+administrator) and has no way to check hardware virtualization first. Its last page
+(`ExitDialog`) therefore carries a box, ticked by default, that runs
+`hugmesh-studio.exe --setup-pc` on Finish, on a fresh install only (`LaunchSetupPc`,
+type 226). That window (`core/windows_setup.py`) does the rest under one UAC prompt; see
+docs/STUDIO-INSTALLERS.md. `verify_msi.py` checks the action, the Finish event and the
+box's default; `tests/test_msi_setup_pc_handoff.py` builds a real MSI with WiX 6.0.2 where
+WiX is installed and reads the rows back.
+
 ## The UpgradeCode is permanent
 
 `7a3b6f18-2c94-4f0d-9a51-6d8e2b4c7f31` identifies the product across all versions.

@@ -152,6 +152,34 @@ refuses a machine the app runs on only teaches people to switch checks off.
 The MSI installs **per-user**, under `%LOCALAPPDATA%\HugMesh\Image Studio`. It needs
 no administrator rights and shows no UAC prompt.
 
+**One-click setup.** The MSI carries the Studio with its own Python runtime and
+libraries, so nothing else is needed to open it. Its last page has a box, ticked by
+default, that opens the Studio's **Set up this PC** window (`hugmesh-studio.exe
+--setup-pc`); a Studio started on Windows with Docker Desktop, WSL2 or Git missing
+opens it too, until you tick "Don't open this when the Studio starts". The window shows
+a tree of checkboxes. The required parts (the bundled Python, WSL2 with its Linux kernel
+and the Virtual Machine Platform, Docker Desktop, Git for Windows) are checked and greyed;
+the optional extras (QEMU with the Windows Hypervisor Platform, usbipd-win, Ollama) can be
+ticked. Each line says what the part is for.
+
+Before anything is installed it checks hardware virtualization: whether the processor
+has it (VT-x or AMD-V, and SLAT), whether it is turned on in the firmware, whether a
+hypervisor already runs, and whether Windows is new enough for WSL2 (build 19041). When
+Docker cannot run, the window says why, how to turn virtualization on in the BIOS/UEFI,
+and what the Studio still does without it, and leaves Docker, WSL2, QEMU and usbipd-win
+out of the plan, so nothing is installed half way.
+
+Install asks Windows for permission **once** (one UAC prompt) and runs every install
+quietly in a hidden PowerShell: winget with `--silent`, `--accept-package-agreements`,
+`--accept-source-agreements` and `--disable-interactivity`, Docker Desktop with
+`--quiet --accept-license --backend=wsl-2`, `dism /norestart` for the Windows features.
+Without winget, Docker Desktop and Git come from their vendors' download, used only with
+a valid Authenticode signature from that vendor. Ollama installs per-user, with no
+prompt. Pressing Install accepts each program's licence; the window says so and links
+the Docker Subscription Service Agreement. When WSL2 needs a restart the window offers
+"Restart now" and reopens after the restart. Logic and tests: `core/windows_setup.py`,
+`gui/windows_setup_dialog.py`, `tests/test_windows_setup*.py`.
+
 It does not include the hugmesh-generator build scripts yet. So on first start the
 Studio shows *Choose your hugmesh-generator folder*. Clone the repository
 (`git clone https://github.com/hugmesh/hugmesh-generator`), pick that folder, and the

@@ -698,7 +698,7 @@ export_msi() {
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq >/dev/null
       apt-get install -y -qq --no-install-recommends msitools >/dev/null
-      for t in Property File Component Directory Feature FeatureComponents Shortcut Icon Media Upgrade Registry RemoveFile Control; do
+      for t in Property File Component Directory Feature FeatureComponents Shortcut Icon Media Upgrade Registry RemoveFile Control CustomAction ControlEvent; do
         msiinfo export "$MSI" "$t" > "/out/tables/$t.idt" || : > "/out/tables/$t.idt"
       done
       msiinfo suminfo "$MSI" > /out/tables/suminfo.txt
