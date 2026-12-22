@@ -149,7 +149,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.tree.setHeaderLabels(["Part", "Status"])
         self.tree.setUniformRowHeights(False)
         self.tree.setRootIsDecorated(True)
-        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(
             1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)

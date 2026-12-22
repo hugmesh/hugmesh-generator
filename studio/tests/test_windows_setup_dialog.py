@@ -401,3 +401,17 @@ def test_an_extra_can_be_ticked_from_the_keyboard(qapp, tmp_path):
     press(Qt.Key.Key_Space, " ")
     assert d.install_btn.text() == "Install (1)"
     _shot(d, "setup-keyboard.png")
+
+
+def test_the_current_row_is_marked_and_follows_the_arrow_keys(qapp, tmp_path):
+    # With NoSelection the Windows 11 style drew nothing on the current row, so a
+    # keyboard user could not see where Space would land (seen in the real-font render).
+    d = _dialog(tmp_path, status=EXTRAS_MISSING)
+    d.show()
+    QtWidgets.QApplication.processEvents()
+    assert d._items["usbipd"].isSelected()
+    d.tree.setFocus()
+    _key(d.tree, Qt.Key.Key_Down)
+    QtWidgets.QApplication.processEvents()
+    assert d.tree.currentItem() is d._items["ollama"]
+    assert d._items["ollama"].isSelected() and not d._items["usbipd"].isSelected()
