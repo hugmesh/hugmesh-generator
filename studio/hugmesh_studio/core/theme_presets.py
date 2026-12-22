@@ -309,6 +309,24 @@ PRESETS = PRESETS + tuple(
     _p(pid, label, group, primary, secondary, note=note, effect=effect, font=font)
     for pid, label, group, primary, secondary, note, effect, font in _catalogue.rows())
 
+#: Backgrounds crossed with every pride flag (the flag keeps its stripes and colours; only the
+#: backdrop moves). Canvas ones need no WebGL, so a flag theme animates on every device.
+_PRIDE_BACKGROUNDS = (
+    ("sparkles", "Sparkles", "canvas-sparkles"),
+    ("hearts", "Hearts", "canvas-hearts"),
+    ("stars", "Stars", "canvas-stars"),
+    ("aurora", "Aurora", "canvas-aurora"),
+    ("bubbles", "Bubbles", "canvas-bubbles"),
+    ("flat", "Flat", "none"),
+)
+
+PRESETS = PRESETS + tuple(
+    _p(f"{flag.preset_id}-{suffix}", f"{flag.label} · {label}", flag.group, flag.primary,
+       flag.secondary, flag.stripes, note=" ".join(x for x in (flag.note, f"{label} backdrop.") if x),
+       effect=effect)
+    for flag in HAND_PRESETS if flag.group == "Pride flags"
+    for suffix, label, effect in _PRIDE_BACKGROUNDS)
+
 _BY_ID: Dict[str, ThemePreset] = {p.preset_id: p for p in PRESETS}
 if len(_BY_ID) != len(PRESETS):  # a duplicate id would silently shadow a preset
     raise RuntimeError("duplicate theme preset id in the catalogue")
