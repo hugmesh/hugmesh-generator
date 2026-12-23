@@ -193,6 +193,41 @@ sys.exit(1)
 PY
 grep -c 'FAIL tube-media container was handed' /dev/null >/dev/null 2>&1 || true
 
+# ── the verify upstream must be the BFF's OWN port in this pod ───────────────
+# All three containers share one network namespace, so 127.0.0.1:<port> reaches
+# whichever container listens there. The upstream used to be 127.0.0.1:8080, which
+# is tube-ui: its SPA fallback answers /bff/tube/media/verify with 200 for any
+# query, so the gate above "verified" every request. Every static check passed and
+# the stub leg below passed too, because the stub sat on the same wrong port.
+echo "-- 2b) the verify upstream is tube-bff-api's port, not another container's --"
+python3 - "${DEPLOY}" "${WORK}/default.conf" <<'PY'
+import re, sys, yaml
+deploy = [d for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8"))
+          if d and d.get("kind") == "Deployment"][0]
+conf = re.sub(r'(?m)#.*$', '', open(sys.argv[2], encoding="utf-8").read())
+ports = {}
+for c in deploy["spec"]["template"]["spec"]["containers"]:
+    ports[c["name"]] = {p["containerPort"] for p in c.get("ports", [])}
+    env = {e["name"]: e.get("value") for e in c.get("env", [])}
+    if env.get("SERVER_PORT"):
+        ports[c["name"]].add(int(env["SERVER_PORT"]))
+up = re.search(r'upstream\s+tube_bff_verify\s*\{([^}]*)\}', conf)
+if not up:
+    print("FAIL no upstream tube_bff_verify block"); sys.exit(1)
+servers = re.findall(r'(?m)^\s*server\s+127\.0\.0\.1:(\d+)\s*;', up.group(1))
+if len(servers) != 1:
+    print("FAIL tube_bff_verify must name exactly one 127.0.0.1:<port> server, found %r" % servers); sys.exit(1)
+port = int(servers[0])
+bff = ports.get("tube-bff-api", set())
+others = {n for n, ps in ports.items() if n != "tube-bff-api" and port in ps}
+if port not in bff:
+    print("FAIL verify upstream 127.0.0.1:%d is not a tube-bff-api port %s" % (port, sorted(bff))); sys.exit(1)
+if others:
+    print("FAIL verify upstream 127.0.0.1:%d is also a port of %s" % (port, sorted(others))); sys.exit(1)
+print("PASS verify upstream 127.0.0.1:%d is tube-bff-api's own port" % port)
+PY
+if [ $? -eq 0 ]; then ok "verify upstream is tube-bff-api's own port"; else bad "verify upstream does not reach tube-bff-api"; fi
+
 # ── 3) COMPOSE-LANE DRIFT ─────────────────────────────────────────────────────
 # The compose lane must not grow a SECOND, weaker copy of this gate. Today it ships
 # no tube-media service at all (a documented limitation) — that is fine. What is not
@@ -235,7 +270,7 @@ else
   # nginx delegates and forwards, not how the BFF computes its answer.
   cat >"${CD}/zz-stub-verifier.conf" <<'STUB'
 server {
-  listen 127.0.0.1:8080;
+  listen 127.0.0.1:8082;
   server_name _;
   location = /bff/tube/media/verify {
     set $v "${arg_path}|${arg_sig}|${arg_exp}|${arg_sub}|${arg_domain}";

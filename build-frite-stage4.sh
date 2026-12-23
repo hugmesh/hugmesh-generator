@@ -2042,6 +2042,30 @@ user-session=LXDE
 LIGHTDM
     # Studio Desktop step: default session, extra local accounts, Flatpak apps.
     dc_bake_desktop "${SYSROOT}" "build-frite" || { err "Desktop-step bake failed (see above)"; exit 1; }
+    # One-click Terminal + Text Browser launchers (LXDE menu / pcmanfm / panel read
+    # xdg applications). xterm, lynx and w3m come from the desktop package list.
+    mkdir -p "${SYSROOT}/usr/share/applications"
+    cat > "${SYSROOT}/usr/share/applications/hugmesh-terminal.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Open a shell
+Exec=xterm -fa Monospace -fs 11 -sb
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+DESK
+    cat > "${SYSROOT}/usr/share/applications/hugmesh-text-browser.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Text Browser
+Comment=Browse the web (lynx in a terminal)
+Exec=xterm -fa Monospace -fs 11 -sb -e lynx
+Icon=text-html
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+DESK
     # Emulated-desktop display (QEMU runner --display spice): the session-side
     # autofit applier (xrandr --auto on a virtio-gpu/qxl preferred-mode change) and
     # the boot-time spice-vdagentd starter (only when the SPICE virtio port exists,
@@ -2230,7 +2254,7 @@ REQUIRED_BINS=(NetworkManager nmcli sshd nano)
 # Light desktop: the display server + LXDE session + the lightdm display manager
 # (the runlevel enables `display-manager` only when DESKTOP=light — see above).
 if [ "${DESKTOP}" = "light" ]; then
-    REQUIRED_BINS+=(Xorg openbox lxsession pcmanfm lightdm)
+    REQUIRED_BINS+=(Xorg openbox lxsession pcmanfm lightdm xterm lynx w3m)
 fi
 # Bootable flavors (LIVE or INSTALLER): dracut must be present to GENERATE the
 # dmsquash-live initramfs that both media boot from.

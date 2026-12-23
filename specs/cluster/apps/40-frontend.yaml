@@ -23,6 +23,13 @@ spec:
         - target: { version: v1, kind: ConfigMap, name: idp-trust }
           patch: |-
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-issuer, value: "https://id.hugmesh.net" }
+        # THE GAMES ORIGIN the shell gives the 3D chat room (issue #470). Same
+        # shape: a custom GAMES_DOMAIN is written here by parameterize_games_domain()
+        # and the default follows rebrand_sysroot(); kustomization.yaml copies it
+        # onto HUG_GAMES_URL. Pinned by tests/scripts/test-games-domain-live.sh.
+        - target: { version: v1, kind: ConfigMap, name: games-origin }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1games-origin, value: "https://games.hugmesh.net" }
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-frontend
