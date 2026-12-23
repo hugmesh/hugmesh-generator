@@ -107,6 +107,23 @@ class _OwnDomainView:
     def pages(self, value) -> None:
         self._cfg.cluster_pages = list(value or [])
 
+    @property
+    def public_greeter(self) -> bool:
+        """``cfg.cluster_public_greeter`` (hugmesh-generator#1662)."""
+        return bool(getattr(self._cfg, "cluster_public_greeter", False))
+
+    @public_greeter.setter
+    def public_greeter(self, value) -> None:
+        self._cfg.cluster_public_greeter = bool(value)
+
+    @property
+    def menu_placement(self) -> str:
+        return menu_placement.clean(getattr(self._cfg, "cluster_menu_placement", ""))
+
+    @menu_placement.setter
+    def menu_placement(self, value) -> None:
+        self._cfg.cluster_menu_placement = menu_placement.clean(value)
+
 
 def _named(cfg) -> list:
     """Every domain the walk visits, in the GUI page's order: the implicit own domain
@@ -426,9 +443,9 @@ class DomainServicesScreen:
             out.append(f"All {len(doms)} domain"
                        f"{'s' if len(doms) != 1 else ''} configured.")
         out.append("commands: NUMBER=toggle that service · "
-                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
-                      f"{GREETER_COMMAND}=toggle the public greeter · "
-                      f"{MENU_COMMAND}=cycle the menu position · ")
+                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · ")
+                   + f"{GREETER_COMMAND}=toggle the public greeter · "
+                   + f"{MENU_COMMAND}=cycle the menu position · "
                    + f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · "
                    + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
@@ -625,20 +642,15 @@ class DomainServicesScreen:
                 line.partition(" ")[2])
             return
         if verb == GREETER_COMMAND:
-            # the public greeter: Domain.public_greeter, never optional_services. The mesh's
-            # own domain has none to toggle (its shell is not served by Host).
-            if d.name == _own_name(self.cfg(j)):
-                j.status = (f"{d.name} is this mesh's own domain — {GREETER_OWN_DOMAIN_NOTE}")
-                return
+            # the public greeter: Domain.public_greeter (the own domain's: cluster_public_greeter,
+            # through its view), never optional_services.
             d.public_greeter = not bool(getattr(d, "public_greeter", False))
             j.status = (f"{d.name}: {GREETER_ROW_LABEL} -> "
                         f"{'on' if d.public_greeter else 'off'}")
             return
         if verb == MENU_COMMAND:
-            # the menu position: Domain.menu_placement, cycled top -> left -> right -> bottom.
-            if d.name == _own_name(self.cfg(j)):
-                j.status = (f"{d.name} is this mesh's own domain — {menu_placement.OWN_DOMAIN_NOTE}")
-                return
+            # the menu position: Domain.menu_placement (the own domain's: cluster_menu_placement),
+            # cycled top -> left -> right -> bottom.
             d.menu_placement = menu_placement.next_after(getattr(d, "menu_placement", ""))
             j.status = (f"{d.name}: {menu_placement.ROW_LABEL} -> "
                         f"{d.menu_placement or menu_placement.DEFAULT}")

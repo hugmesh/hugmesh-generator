@@ -41,7 +41,13 @@ PAGES = {
   "domain_services",
   "domains"
  ],
+ "cluster_menu_placement": [
+  "domain_services"
+ ],
  "cluster_pages": [
+  "domain_services"
+ ],
+ "cluster_public_greeter": [
   "domain_services"
  ],
  "configure_users": [
