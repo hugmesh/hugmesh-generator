@@ -361,6 +361,25 @@ Built in by default (desktop kernels), no option needed:
 `--enable-bluetooth` (Studio: the two checkboxes above the driver list) to switch them on. The
 drivers and firmware are present either way.
 
+### Joining a network on the ARM desktops
+
+The x86 desktop has a graphical network tray (`nm-applet`). The ARM desktops (rpi5, frite,
+jetson, orangepi5, orangepi4-lts) ship without one on purpose: `nm-applet` needs GTK 4, which
+does not cross-build for these boards. They use NetworkManager's own text tools instead, which
+are in every ARM desktop image. Open a terminal (`xterm`, in the desktop menu) and run:
+
+```sh
+nmtui                                   # menu: Activate a connection, Edit a connection
+nmcli device wifi list                  # nearby Wi-Fi networks
+nmcli --ask device wifi connect "MySSID"   # asks for the passphrase, never echoes it
+nmcli connection show                   # saved connections
+```
+
+`nmtui` is a full-screen menu driven with the arrow keys, Tab and Enter. A connection made
+there is saved and comes back on the next boot, the same as one made in `nm-applet`. If no
+networks show, check that the image was built with `--enable-wifi`: radios stay blocked
+without it, as described above.
+
 Driver sets: `wifi-intel-legacy`, `wifi-atheros-legacy`, `wifi-usb-legacy`, `wifi-ralink-pci`,
 `wifi-sdio`, `wifi-ti-wlcore`, `bt-uart`, `camera-mipi`, `camera-usb-legacy`, `touchpad-extra`,
 `logitech-extra`. Out-of-tree vendor Wi-Fi drivers (e.g. Broadcom `wl`, DKMS Realtek) are not in

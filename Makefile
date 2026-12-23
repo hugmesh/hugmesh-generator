@@ -331,8 +331,18 @@ SRC_REF      ?= origin/main
 SRC_MOUNT     = $(if $(filter 1,$(SRC_SNAPSHOT)),$(shell '$(CURDIR)/scripts/snapshot-src.sh' '$(CURDIR)' '$(WORK_DIR)' '$(SRC_REF)'),$(CURDIR))
 # HUGMESH_PORTAGE_SYNC=0 / HUGMESH_PORTAGE_MAX_AGE_H are read by scripts/sync-portage-tree.sh in
 # the builder: every image refreshes the Gentoo tree in its chroot before emerging anything.
+# SHARED_ASSETS_DIR=<host dir>  ONE persistent shared asset root for every build (stage3 seed cache, fleet
+# distfiles, per-BOARD binpkg pools: docs/SHARED-BINPKG.md). Without it the builder's root is
+# <WORK_DIR>/shared, so a loop that gives each target a fresh WORK_DIR starts every image from an EMPTY
+# pool and recompiles the whole system. The dir is created here (never by docker, which would make it
+# root-owned), mounted read-write at /shared and handed to the builder through HUGMESH_SHARED_ASSETS,
+# which every builder already honours (scripts/_shared-assets-lib.sh). Unset = unchanged behaviour.
+# One build at a time may write a pool (sa_pool_hold); a second concurrent build waits on that lock.
+SHARED_ASSETS_DIR ?=
+SHARED_DOCKER = $(if $(SHARED_ASSETS_DIR),$(shell mkdir -p '$(abspath $(SHARED_ASSETS_DIR))') -v '$(abspath $(SHARED_ASSETS_DIR))':/shared -e HUGMESH_SHARED_ASSETS=/shared,)
 DOCKER_RUN = docker run --rm --privileged \
   -v $(SRC_MOUNT):/src -v $(WORK_DIR):/out -w /src \
+  $(SHARED_DOCKER) \
   -e HUGMESH_PORTAGE_SYNC -e HUGMESH_PORTAGE_MAX_AGE_H \
   -e HOST_UID=$(HOST_UID) -e HOST_GID=$(HOST_GID) \
   -e STANDALONE_FLAGS -e STANDALONE_THIN_FLAGS -e STANDALONE_THICK_FLAGS \
