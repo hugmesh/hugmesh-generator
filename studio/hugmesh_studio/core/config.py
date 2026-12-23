@@ -532,7 +532,7 @@ GPU_DRIVER_ALIASES = {"amd": "amd-free", "ati": "amd-free", "ati-free": "amd-fre
 
 # The full cluster user-level optional-service set (--optional-services slugs).
 OPTIONAL_SERVICES_CHOICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "tube",
-                             "character-studio", "character-forge")
+                             "character-studio", "character-forge", "home")
 
 # INFRA-level slugs the builders honour in --optional-services but which --all-services
 # does NOT include (build-rpi5-stage4.sh usage :791, build-x86-host-stage4.sh :697).

@@ -176,6 +176,9 @@ columns are the design target; see the status note under the table.
 | `character-forge-bff-db` (character-forge — optional, default-off) | per-app SA | `s0:c82` | (DB) | (non-Java: PEM, no JKS) |
 | `character-forge-bff-api` (character-forge — optional, default-off) | per-app SA | `s0:c83` | `svc-character-forge-bff` / `ROLE_CHARACTER_FORGE_API` | `hugmesh-character-forge-bff-api.hugmesh-backend.svc` |
 | `character-forge-ui` (character-forge — optional, default-off) | per-app SA | `s0:c84` | — | — |
+| `home-bff-db` (home — optional, default-off) | (pod default SA, no token) | `s0:c95` | — | — |
+| `home-bff-api` (home — optional, default-off) | per-app SA | `s0:c96` | — | — |
+| `home-ui` (home — optional, default-off) | per-app SA | `s0:c97` | — | — |
 
 The matrix is the contract for `seLinuxOptions.level` per Deployment and a
 `ServiceAccount` per app. Each MCS category (`s0:cNN`) is **unique** — no two

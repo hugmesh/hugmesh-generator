@@ -1082,8 +1082,9 @@ expect_catch "every remote-discovery seed removed (the tier check must not go va
       "$T/manifests/federation-api/register-superadmin-service-catalog.descriptor.yaml"
   sed -i "s|path: /remoteEntry.json|path: /healthz|g" \
       "$T/manifests/character-forge/deployment.yaml" "$T/manifests/character-studio/deployment.yaml" \
-      "$T/manifests/games-ui/deployment.yaml"
+      "$T/manifests/games-ui/deployment.yaml" "$T/manifests/home-ui/deployment.yaml"
   ! grep -q "remoteEntry.json, port" "$T/manifests/character-forge/deployment.yaml"
+  ! grep -q "remoteEntry.json, port" "$T/manifests/home-ui/deployment.yaml"
   ! grep -q "remoteEntry.json, port" "$T/manifests/games-ui/deployment.yaml"
 '
 # (19c) EVERY NetworkPolicy in the tree neutralised. With nothing default-denied there

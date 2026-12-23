@@ -172,7 +172,7 @@ GAMES_DOMAIN="games.hugmesh.net"
 # slugs (matches specs/cluster/optional-services.yaml; excludes the non-user-level
 # infra slugs egress-vpn / tor / workloadConsole / anubis). It is what
 # OPTIONAL_SERVICES=all / --all-services expands to.
-USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge"
+USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge home"
 # ── The FULL registry mirror, for FAIL-CLOSED slug validation (2026-08-26) ────
 # Until this landed, --optional-services took ANY string. The selection is only
 # ever consumed by `_opt_selected` (a bare string compare inside
