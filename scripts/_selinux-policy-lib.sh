@@ -71,13 +71,15 @@
 # file. The gate can therefore never demand a module this image never built, and
 # can never pass while one it did build failed to load.
 #
-# PERMISSIVE IS AND STAYS THE DEFAULT. This lib installs policy and ships the
-# enforce-gate service FILE, but does NOT link it into any runlevel and writes
-# /etc/conf.d/selinux-enforce-gate with SELINUX_ENFORCE_GATE="no". The .te files
-# still carry rules marked '# INFERRED-WIDE: narrow after QEMU enforcing AVC
-# pass'; flipping enforcing on unnarrowed rules risks images that boot into a
-# broken state. Permissive + loaded modules + logged AVCs is the safe increment.
-# Opt in explicitly with HUGMESH_SELINUX_ENFORCE_GATE=1 at build time.
+# ARMED PER IMAGE TYPE. This lib installs policy and ships the enforce-gate
+# service. Whether the gate is ARMED (linked into the default runlevel, conf.d
+# SELINUX_ENFORCE_GATE="yes") is decided per image type in
+# specs/selinux/enforce-gate.image-types, which the builder selects with
+# HUGMESH_SELINUX_IMAGE_TYPE=<platform>:<role>. An armed node still boots
+# permissive; the gate flips it to enforcing only on a later boot once its own
+# checks pass, so an image that still logs AVCs stays permissive. Some .te rules
+# still carry '# INFERRED-WIDE: narrow after QEMU enforcing AVC pass'.
+# HUGMESH_SELINUX_ENFORCE_GATE=0|1 overrides the table for one build.
 #
 # The COMPILE half (slx_stage_node_policy) is pure host-side shell: no emerge, no
 # chroot, no network. The BUILD-TIME LABELS half at the bottom of this file
@@ -89,8 +91,12 @@
 # HUGMESH_SELINUX_MODULES=0        skip the whole step (deliberate operator
 #                                  choice, loudly logged; mirrors --skip-kernel's
 #                                  "kernel-less output is a choice" posture).
-# HUGMESH_SELINUX_ENFORCE_GATE=1   ALSO enable the enforce-gate (runlevel link +
-#                                  conf.d yes). Default 0 = shipped but inert.
+# HUGMESH_SELINUX_IMAGE_TYPE=<platform>:<role>
+#                                  set by every builder; picks the enforce-gate
+#                                  default from specs/selinux/enforce-gate.image-types.
+#                                  Unset = an unclassified call: shipped but inert.
+# HUGMESH_SELINUX_ENFORCE_GATE=0|1 override that default for one build
+#                                  (0 = shipped but inert, 1 = armed).
 # HUGMESH_SELINUX_TYPE=<name>      override the policy-store type dir
 #                                  (default: autodetected, else mcs).
 
@@ -729,20 +735,53 @@ slx_fix_cross_python_ext() {
 #   2. /etc/conf.d/selinux-enforce-gate ships SELINUX_ENFORCE_GATE="no", and the
 #      service refuses to do anything until that says yes — so even an operator
 #      who rc-update's it by hand does not get a surprise flip.
-# HUGMESH_SELINUX_ENFORCE_GATE=1 at build time opens both.
+# Both open when the image type is armed (slx_enforce_gate_want), or with
+# HUGMESH_SELINUX_ENFORCE_GATE=1 at build time.
+
+# ── slx_enforce_gate_want <shared_specs> → prints 1 (armed) or 0 (inert) ─────
+# Order: HUGMESH_SELINUX_ENFORCE_GATE=0|1 wins; else HUGMESH_SELINUX_IMAGE_TYPE
+# (<platform>:<role>) is looked up in <shared_specs>/selinux/enforce-gate.image-types,
+# an exact role line beating the platform's '*' line; unset type = 0. A type the
+# table does not decide is a FAILURE (rc 1), never a silent default.
+slx_enforce_gate_want() {
+    local shared_specs="${1:?}" table="${1}/selinux/enforce-gate.image-types"
+    local ov="${HUGMESH_SELINUX_ENFORCE_GATE:-}" it="${HUGMESH_SELINUX_IMAGE_TYPE:-}"
+    case "${ov}" in
+        1|0) printf '%s' "${ov}"; return 0 ;;
+        '') ;;
+        *) _slx_fail "HUGMESH_SELINUX_ENFORCE_GATE='${ov}' (want 0 or 1)"; return 1 ;;
+    esac
+    [ -n "${it}" ] || { printf '0'; return 0; }
+    case "${it}" in *:*) ;; *) _slx_fail "HUGMESH_SELINUX_IMAGE_TYPE='${it}' (want <platform>:<role>)"; return 1 ;; esac
+    [ -f "${table}" ] || { _slx_fail "enforce-gate image-type table missing: ${table}"; return 1; }
+    local plat="${it%%:*}" role="${it#*:}" p r v exact="" wild=""
+    while read -r p r v _; do
+        case "${p}" in ''|'#'*) continue ;; esac
+        [ "${p}" = "${plat}" ] || continue
+        case "${v}" in on|off) ;; *) _slx_fail "${table}: '${p} ${r} ${v}' (want on or off)"; return 1 ;; esac
+        if [ "${r}" = "${role}" ]; then exact="${v}"; elif [ "${r}" = "*" ]; then wild="${v}"; fi
+    done < "${table}"
+    v="${exact:-${wild}}"
+    [ -n "${v}" ] || { _slx_fail "image type ${it} is not decided in ${table#"${shared_specs}/"} — add a '${plat} * on|off' line"; return 1; }
+    [ "${v}" = on ] && printf '1' || printf '0'
+}
+
 slx_ship_enforce_gate() {
     local sysroot="${1:?}" shared_specs="${2:?}"
     local svc="${shared_specs}/etc/init.d/selinux-enforce-gate"
     [ -f "${svc}" ] || { _slx_fail "enforce-gate service missing: ${svc}"; return 1; }
 
+    local want enabled=no
+    want="$(slx_enforce_gate_want "${shared_specs}")" || return 1
+    [ "${want}" = "1" ] && enabled=yes
+
     install -d -m 0755 "${sysroot}/etc/init.d" "${sysroot}/etc/conf.d" "${sysroot}/etc/runlevels/default"
     cp "${svc}" "${sysroot}/etc/init.d/selinux-enforce-gate" || { _slx_fail "cp enforce-gate failed"; return 1; }
     chmod +x "${sysroot}/etc/init.d/selinux-enforce-gate"
 
-    local want="${HUGMESH_SELINUX_ENFORCE_GATE:-0}" enabled=no
-    [ "${want}" = "1" ] && enabled=yes
     cat > "${sysroot}/etc/conf.d/selinux-enforce-gate" <<CONFD
-# selinux-enforce-gate — DEFAULT OFF.
+# selinux-enforce-gate — armed per image type at build time
+# (specs/selinux/enforce-gate.image-types; this image: ${HUGMESH_SELINUX_IMAGE_TYPE:-unclassified}).
 #
 # "yes" lets the gate flip this node permissive -> enforcing, and ONLY after its
 # own checks pass (policy modules loaded, relabel clean, no AVCs for the core or
@@ -750,17 +789,15 @@ slx_ship_enforce_gate() {
 # no-op: the node stays PERMISSIVE with the policy modules loaded and AVCs
 # logged, which is the shipped posture.
 #
-# Do NOT set this to yes until a real protected build + boot has produced a
-# permissive AVC pass and the rules tagged '# INFERRED-WIDE' in
-# specs/selinux/*.te have been narrowed against it. Enforcing on unnarrowed
-# rules risks a node that boots into a broken state.
+# Some rules in specs/selinux/*.te are still tagged '# INFERRED-WIDE'. If this
+# node misbehaves after the flip, set "no" here and reboot permissive.
 SELINUX_ENFORCE_GATE="${enabled}"
 CONFD
     chmod 0644 "${sysroot}/etc/conf.d/selinux-enforce-gate"
 
     if [ "${want}" = "1" ]; then
         ln -sf "/etc/init.d/selinux-enforce-gate" "${sysroot}/etc/runlevels/default/selinux-enforce-gate"
-        _slx_say "enforce-gate ENABLED by HUGMESH_SELINUX_ENFORCE_GATE=1 (runlevel default + conf.d yes)"
+        _slx_say "enforce-gate ARMED for ${HUGMESH_SELINUX_IMAGE_TYPE:-this build} (runlevel default + conf.d yes)"
         _slx_say "  the node still boots permissive; the gate flips only on a later boot once its checks pass"
     else
         rm -f "${sysroot}/etc/runlevels/default/selinux-enforce-gate"
