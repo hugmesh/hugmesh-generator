@@ -1182,6 +1182,9 @@ services:
       # has BOTH its id and secret AND the host's domain lists the method. These are the SAME OAuth clients the Casdoor
       # providers of those names use. Values come from the operator's environment (never committed); a provider with
       # either half empty is simply not offered.
+      # Behind the gateway user-bff sees its own service name as the Host; the sign-in matches the browser's domain
+      # (X-Forwarded-Host, set by the gateway). Reachable only on the compose network behind the gateway.
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
       APP_BFF_OAUTH_ENABLED: ${APP_BFF_OAUTH_ENABLED:-false}
       APP_BFF_OAUTH_GOOGLE_CLIENT_ID: ${OAUTH_GOOGLE_CLIENT_ID:-}
       APP_BFF_OAUTH_GOOGLE_CLIENT_SECRET: ${OAUTH_GOOGLE_CLIENT_SECRET:-}
