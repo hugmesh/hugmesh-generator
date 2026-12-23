@@ -44,6 +44,13 @@ GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
 def _isolated_state_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("HUGMESH_STUDIO_STATE_DIR", str(tmp_path / "state"))
 
+def _tick_tor(page, on):
+    """Set the domain's Tor choice the way a person does: on the Ways tab (Tor is a way to reach the
+    domain, not a service row; hugmesh-generator#1662)."""
+    page.brand_tabs.tor_changed.emit(bool(on))             # the Ways tab's tick, as the host receives it
+    page.brand_tabs.show_tor(True, bool(on))
+
+
 
 def _tui_at_added(name="chat.example.org", **dom):
     j = journey.Journey(".")
@@ -67,23 +74,22 @@ def mp_own_note():
     return mp.OWN_DOMAIN_NOTE
 
 
-def test_tui_front_door_row_toggles_domain_tor_not_the_services(_isolated_state_dir):
+def test_tui_tor_command_toggles_domain_tor_not_the_services(_isolated_state_dir):
     j = _tui_at_added()
     d = j.cfg.domains[0]
     headers, rows = domain_services_step.front_door_table(d)
-    assert rows[0] == ["t", "-", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_ROW_DESC]
-    assert len(rows) == 3 and rows[1][0] == "g"          # the public greeter and menu position follow
-    assert rows[2][0] == "m"
+    # Tor is a way to reach the domain (the Ways tab), not a front-door row (#1662)
+    assert len(rows) == 2 and rows[0][0] == "g" and rows[1][0] == "m"
+    assert all(r[2] != ds.TOR_ROW_LABEL for r in rows)
     before = list(d.optional_services)
     j.feed("t")
     assert d.tor is True and d.optional_services == before
-    assert domain_services_step.front_door_table(d)[1][0][1] == "on"
     text = "\n".join(j.lines())
     # node images only RECORD the tick, and the line says so instead of claiming an
     # onion (core.domain_services.TOR_REACH)
     assert f"{ds.TOR_ROW_LABEL}: ticked — it would be" in text
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in text
-    assert "t=toggle the Tor front door" in text
+    assert "t=toggle this domain's own Tor address" in text
     j.feed("t")
     assert d.tor is False
     # the services table is still the services and nothing else
@@ -102,7 +108,7 @@ def test_tui_own_domain_has_no_toggle(_isolated_state_dir):
     assert not any(getattr(d, "tor", False) for d in j.cfg.domains)
     text = "\n".join(j.lines())
     assert ds.TOR_OWN_DOMAIN_NOTE in text
-    assert "t=toggle the Tor front door" not in text
+    assert "t=toggle this domain's own Tor address" not in text
 
 
 def test_tui_own_domain_front_door_row_is_rendered_as_data():
@@ -113,15 +119,13 @@ def test_tui_own_domain_front_door_row_is_rendered_as_data():
     d = Domain(name="mesh.example")
     headers, rows = domain_services_step.front_door_table(d, own=True)
     assert headers == domain_services_step.front_door_table(d)[0]
-    assert rows == [["", "", ds.TOR_ROW_LABEL, "onion (per domain)", ds.TOR_OWN_DOMAIN_NOTE],
-                    ["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE],
+    assert rows == [["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE],
                     ["", "", "Menu position", "web shell", mp_own_note()]]
-    assert domain_services_step.TOR_COMMAND not in rows[0]
-    assert domain_services_step.GREETER_COMMAND not in rows[1]   # data, never a toggle
-    # and an added domain's row is the toggle, whatever its tor flag
-    assert domain_services_step.front_door_table(d)[1][0][:2] == ["t", "-"]
+    assert all(domain_services_step.TOR_COMMAND not in r for r in rows)
+    assert domain_services_step.GREETER_COMMAND not in rows[0]   # data, never a toggle
+    # and an added domain's rows carry no Tor row at all, whatever its tor flag (#1662)
     d.tor = True
-    assert domain_services_step.front_door_table(d)[1][0][:2] == ["t", "on"]
+    assert [r[0] for r in domain_services_step.front_door_table(d)[1]] == ["g", "m"]
     assert domain_services_step.front_door_table(d, own=True)[1][0][:2] == ["", ""]
 
 
@@ -210,13 +214,12 @@ def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
     qt = _qt()
     page = _page_at_added(wiz)
     # the infra rows (today the Tor front door) plus the greeter and menu-position rows
-    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 2
+    assert page.front_door_table.topLevelItemCount() == 2       # greeter + menu position; Tor is on the Ways tab
     item = page.front_door_table.topLevelItem(0)
-    assert page._tor_box is None
+    assert page.current_domain() not in page._tor
     assert page._greeter_box is None                # the own domain has no greeter control
     assert not (item.flags() & qt.Qt.ItemFlag.ItemIsUserCheckable)
-    assert item.text(4) == ds.TOR_OWN_DOMAIN_NOTE
-    assert item.text(2) == "onion (per domain)"
+    assert item.text(2) == "web shell"
 
 
 def test_gui_the_public_greeter_is_a_row_of_its_own_and_the_walk_records_it(wiz):
@@ -224,7 +227,7 @@ def test_gui_the_public_greeter_is_a_row_of_its_own_and_the_walk_records_it(wiz)
     page = _page_at_added(wiz, public_greeter=True)
     page._step(1)
     assert page.current_domain() == "acme.example"
-    item = page.front_door_table.topLevelItem(len(ds.PER_DOMAIN_INFRA))
+    item = page.front_door_table.topLevelItem(0)
     assert item.text(page_mod._COL_NAME) == page_mod.GREETER_ROW_LABEL
     assert item.text(page_mod._COL_DESC) == page_mod.GREETER_ROW_DESC
     assert page._greeter_box is not None and page._greeter_box.isChecked()
@@ -253,16 +256,14 @@ def test_gui_a_tor_domain_renders_a_checked_row_and_the_walk_records_it(wiz):
     page = _page_at_added(wiz, tor=True)
     page._step(1)
     assert page.current_domain() == "acme.example"
-    item = page.front_door_table.topLevelItem(0)
-    assert item.text(page_mod._COL_NAME) == ds.TOR_ROW_LABEL
-    assert item.text(page_mod._COL_SCOPE) == "onion (per domain)"
-    assert page._tor_box is not None and page._tor_box.isChecked()
+    assert page.front_door_table.topLevelItemCount() == 2          # no Tor row: it is a way to reach (#1662)
+    assert bool(page._tor.get(page.current_domain(), False))
     assert page.tor_front_door() is True
-    page._tor_box.setChecked(False)
+    _tick_tor(page, False)
     page.validatePage()
     d = wiz.cfg.domains[0]
     assert d.tor is False and d.optional_services == ["akkoma"]
-    page._tor_box.setChecked(True)
+    _tick_tor(page, True)
     page.validatePage()
     assert wiz.cfg.domains[0].tor is True
     assert "tor" not in wiz.cfg.domains[0].optional_services
@@ -304,7 +305,7 @@ def test_gui_loading_another_config_drops_the_previous_configs_tor_ticks(wiz):
     page._step(1)
     assert page.current_domain() == "acme.example"
     assert page.tor_front_door() is False
-    assert page._tor_box is not None and not page._tor_box.isChecked()
+    assert not bool(page._tor.get(page.current_domain(), False))
     page.validatePage()
     assert wiz.cfg is b and b.domains[0].tor is False
 
@@ -315,7 +316,7 @@ def test_gui_services_table_offers_no_infra_slug(wiz):
     page._step(1)
     for infra in INFRA_SERVICES_CHOICES:
         assert infra not in page._boxes, infra
-    assert page.front_door_table.topLevelItemCount() == len(ds.PER_DOMAIN_INFRA) + 2 == 3   # + greeter, menu position
+    assert page.front_door_table.topLevelItemCount() == 2   # greeter, menu position (Tor is on the Ways tab)
     # the rule the page's assert enforces: a domain-scoped service, or tor — and no
     # other infra slug, ever (decision 68 made ONE exception)
     assert page_mod._offerable("tor") and page_mod._offerable("tuwunel")
@@ -335,13 +336,13 @@ def test_gui_inline_state_warns_when_tor_is_off_for_the_mesh(wiz):
     # unticked: nothing to warn about, but the route is named before the choice
     assert WARN not in page.tor_note.styleSheet()
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in page.tor_note.text()
-    page._tor_box.setChecked(True)
+    _tick_tor(page, True)
     assert "Tor is off" in page.tor_note.text()
     assert WARN in page.tor_note.styleSheet()
     assert "own login" in page.tor_note.text()
     wiz.cfg.optional_services = ["tor"]
-    page._tor_box.setChecked(False)
-    page._tor_box.setChecked(True)
+    _tick_tor(page, False)
+    _tick_tor(page, True)
     assert "Tor is off" not in page.tor_note.text()
     # still standing out: node images only RECORD the tick, and the line says so
     assert "NOT YET BUILT INTO A NODE" in page.tor_note.text()
@@ -356,10 +357,10 @@ def test_gui_local_mesh_widget_records_on_its_rows(qapp):
                           own_name="mesh.example")
     w = DomainServicesWidget()
     w.load(md)
-    assert w.current_domain() == "mesh.example" and w._tor_box is None
+    assert w.current_domain() == "mesh.example" and w.current_domain() not in w._tor
     w._step(1)
     assert w.current_domain() == "b.example"
-    w._tor_box.setChecked(True)
+    _tick_tor(w, True)
     assert "must be on for the mesh" in w.tor_note.text()
     assert "DEFAULT brand" in w.tor_note.text()
     # the local docker mesh ACTS on the tick: said plainly, and not as a warning
@@ -380,7 +381,7 @@ def test_gui_fleet_host_says_the_tick_is_only_recorded(qapp):
     w = DomainServicesWidget()
     w.load(st)
     w._step(1)
-    w._tor_box.setChecked(True)
+    _tick_tor(w, True)
     assert ds.TOR_REACH[ds.TOR_ROUTE_FLEET] in w.tor_note.text()
     assert "on — its own onion" not in w.tor_note.text()
     assert WARN in w.tor_note.styleSheet()
@@ -398,7 +399,7 @@ def test_gui_two_domains_sharing_a_key_directory_name_say_so(qapp):
     w.load(md)
     w._step(2)
     assert w.current_domain() == "a.b.example"
-    w._tor_box.setChecked(True)
+    _tick_tor(w, True)
     assert "a-b.example comes first" in w.tor_note.text()
     assert WARN in w.tor_note.styleSheet()
     w.deleteLater()
@@ -411,7 +412,7 @@ def test_tui_greeter_command_toggles_the_greeter_and_nothing_else(_isolated_stat
     j.feed("g")
     assert d.public_greeter is True and d.tor == before_tor
     assert d.optional_services == before_services      # never a service slug
-    assert domain_services_step.front_door_table(d)[1][1][1] == "on"
+    assert domain_services_step.front_door_table(d)[1][0][1] == "on"
     assert "Public greeter -> on" in j.status
     assert "g=toggle the public greeter" in "\n".join(j.lines())
     j.feed("g")
@@ -567,7 +568,7 @@ def test_gui_the_menu_position_is_a_row_with_a_choice_and_the_walk_records_it(wi
     page = _page_at_added(wiz)
     page._step(1)
     assert page.current_domain() == "acme.example"
-    item = page.front_door_table.topLevelItem(len(ds.PER_DOMAIN_INFRA) + 1)
+    item = page.front_door_table.topLevelItem(1)
     assert item.text(page_mod._COL_NAME) == mp.ROW_LABEL
     combo = page._placement_combo
     from hugmesh_studio.gui.pages._widgets import NoWheelComboBox
@@ -601,5 +602,5 @@ def test_tui_menu_command_cycles_the_position_and_nothing_else(_isolated_state_d
     assert (list(d.optional_services), d.tor, d.public_greeter) == before
     assert "Menu position -> top" in j.status
     assert "m=cycle the menu position" in "\n".join(j.lines())
-    assert domain_services_step.front_door_table(d)[1][2][1] == "-"       # back at the default
-    assert "Now: top." in domain_services_step.front_door_table(d)[1][2][4]
+    assert domain_services_step.front_door_table(d)[1][1][1] == "-"       # back at the default
+    assert "Now: top." in domain_services_step.front_door_table(d)[1][1][4]
