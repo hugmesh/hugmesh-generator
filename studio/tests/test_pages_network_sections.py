@@ -867,9 +867,10 @@ def test_a_gate_reason_still_beats_the_field_help(wiz):
     # IGNORES it, so help on the row STOPS the walk one level below the box — measured on
     # jetson, where the greyed Selection dropdown showed "A whole-set shortcut…" instead
     # of "Not available for the jetson builder…". _gate_reason_above() is what restores it.
-    page = _net(wiz, mode="mesh", role="generic", platform="jetson")
+    # (The Jetson DESKTOP: since #579 a Jetson NODE gets the box back for its Tor row.)
+    page = _net(wiz, mode="mesh", role="jetson-desktop", platform="jetson")
     assert not page.services_box.isEnabled(), (
-        "precondition: jetson has no --optional-services")
+        "precondition: the jetson desktop has no service list")
     assert "jetson" in page.services_box.toolTip(), page.services_box.toolTip()
     assert page.services_preset_row.toolTip() == "", (
         "help on a row inside the gated box shadows the platform reason")
@@ -982,3 +983,25 @@ def test_backing_services_no_longer_share_one_meaningless_caption(wiz):
             seen.add(child.text(4))
     assert len(seen) == len(MANAGED_SERVICE_TIER12_IDS), (
         f"{len(MANAGED_SERVICE_TIER12_IDS)} rows share only {len(seen)} captions")
+
+
+def test_a_jetson_node_offers_the_tor_row_and_nothing_else_live(wiz):
+    """#579: the Jetson node builder bakes the Tor onion now. The Studio sends that
+    builder no service catalogue, so the platform gate greys the services box; on a
+    Jetson NODE the box comes back with Tor as its one live row (emitted as the builder
+    default plus tor), the whole-set dropdown stays greyed, and the desktop keeps the
+    box greyed."""
+    page = _net(wiz, mode="mesh", role="edge-ai", platform="jetson")
+    assert page.services_box.isEnabled()
+    assert page.tor_onion.isVisibleTo(page) and page.tor_onion.isEnabled()
+    assert not page.services_preset_row.isEnabled()
+    assert "jetson" in page.services_preset_row.toolTip()
+    assert not page.services_override_note.isVisibleTo(page)
+    page.tor_onion.setChecked(True)
+    page.validatePage()
+    argv = wiz.cfg.to_cli_args()
+    assert argv[argv.index("--optional-services") + 1].split() == [
+        "akkoma", "tuwunel", "phpbb", "tor"]
+    # the note comes back on a platform that does send a list
+    page = _net(wiz, mode="mesh", role="backend", platform="x86")
+    assert page.services_override_note.isVisibleTo(page)

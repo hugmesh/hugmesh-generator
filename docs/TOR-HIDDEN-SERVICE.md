@@ -408,7 +408,10 @@ reload the service). Like the other node modules it is authored-but-not-yet-comp
 
 ## Enable / disable
 
-- **x86 builder / Studio / build-menu:** `--with-tor` (or the "Tor v3 onion" toggle).
+- **x86 builder / Studio / build-menu:** `--with-tor` (or the "Tor v3 onion" toggle). In
+  the Studio the same toggle reaches every node board: the `tor` slug on rpi5 and the
+  Orange Pi node boards, and on Jetson (whose builder has no `--with-tor`) the builder's
+  default service list plus `tor` (#579).
 - **rpi5, Jetson, Orange Pi 5 and Orange Pi 4 LTS builders (node roles):** add `tor` to
   `OPTIONAL_SERVICES` (or `brand.conf`), or `--optional-services "<services> tor"`. Before
   hugmesh-generator#579 the two Orange Pi node builders refused the slug and the Jetson

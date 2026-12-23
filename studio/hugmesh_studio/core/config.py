@@ -1537,7 +1537,11 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # flag with this reason, and test_trust_ca.py pins the emission instead.
     "vault_addr": _X86_RPI5_OPI, "vault_external_addr": _X86_RPI5_OPI,
     # tor / character-studio / character-forge / services.
-    "tor_onion_service": _X86, "character_studio": _X86_RPI5,
+    # The Tor onion as a FLAG field: x86 parses --with-tor; Jetson has no such flag, but
+    # its node builder bakes tor since #579, so _jetson_args turns the field into its
+    # --optional-services list (the builder default plus tor). rpi5 and the Orange Pi
+    # node boards reach tor through their optional_services catalogue instead.
+    "tor_onion_service": _X86 + ("jetson",), "character_studio": _X86_RPI5,
     "character_forge": _X86_RPI5,
     "optional_services": _X86_RPI5_OPI, "exclude_services": _X86_RPI5_OPI,
     "enable_games": _X86_RPI5_OPI, "anubis": _X86_RPI5_OPI,
@@ -5909,7 +5913,22 @@ class ImageConfig:
             a += ["--no-img"]
         if self.image_only:
             a += ["--image-only"]
+        a += self._jetson_tor_args()
         return a
+
+    def _jetson_tor_args(self) -> list[str]:
+        """The Tor onion on a Jetson NODE role (#579). build-jetson-stage4.sh has no
+        --with-tor; it bakes tor (net-vpn/tor + the distro tor service +
+        hugmesh-tor-reconcile) when ``tor`` is in its --optional-services, which is an
+        allow-list that REPLACES the builder default. So the field emits the builder
+        default plus tor (``with_service_slug``, the rpi5 worklist fold's rule); the
+        builder folds its role's own edge-ai on top. Nothing on the desktop role (no
+        cluster to front), and nothing for "off": the default bakes no tor."""
+        if self._tri(self.tor_onion_service) != "on":
+            return []
+        if roles.builder_role(self.role, "jetson") == "desktop":
+            return []
+        return ["--optional-services", " ".join(with_service_slug([], "tor"))]
 
     def _check_unaffiliated_conflicts(self) -> None:
         """Mirror build-x86-host-stage4.sh's standalone-unaffiliated HARD CONFLICTS.
