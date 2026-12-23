@@ -147,7 +147,7 @@ columns are the design target; see the status note under the table.
 | casdoor-games | per-app SA | `s0:c35` | (IdP) | (non-Java: PEM, no JKS) |
 | casdoor-games-pg | per-app SA | `s0:c34` | (DB) | — |
 | owncast | per-app SA | `s0:c39` | per-app svc user | — |
-| tube | per-app SA | `s0:c55` | per-app svc user | — |
+| tube (and its download worker `tube-downloader`, see the note below) | per-app SA | `s0:c55` | per-app svc user | — |
 | phpbb (forum) | per-app SA | `s0:c51` | per-app svc user | — |
 | phpbb-db (forum) | per-app SA | `s0:c50` | (DB) | — |
 | `cassandra` (gateway revocation + URL registry) | per-app SA | `s0:c63` | (DB) | (non-Java) |
@@ -247,6 +247,17 @@ category-isolated volumes.
 > `db-ingress-cassandra` NetworkPolicy already covers. The credentials come from
 > ESO/Vault only (`secret/<brand>/cassandra-admin`, `…/cassandra-app-creds`) and are
 > never in git. See `docs/CLUSTER-HARDENING-PLAN.md` §H.
+
+> **`tube` download-worker MCS note.** The LocalTube download worker
+> (`manifests/tube/downloader-cronjob.yaml`, the `tube-downloader` Jobs that
+> hugmesh-actions starts, hugmesh-tube-bff-api#7) **shares `s0:c55`** with the tube
+> Deployment. It is not a second service: it writes the downloaded media into the
+> same node-pinned `tube-content` volume that the tube pod's `tube-media` sidecar
+> serves. That volume is a `hugmesh-local` local-path PV, which the kubelet does not
+> relabel, so files the worker writes keep the worker's category; at any other
+> category the sidecar could not read them. It runs as its own service account
+> (`tube-downloader`, no RBAC), drops all capabilities, has a read-only root, and is
+> listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
 
 > **`velero` cloud-backups MCS note.** The opt-in, inert cloud-backups leg
 > (`specs/cluster/apps/55-velero.yaml`, `specs/cluster/manifests/velero/`) runs

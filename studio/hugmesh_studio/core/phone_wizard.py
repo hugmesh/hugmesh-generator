@@ -350,6 +350,28 @@ class PhoneWizard:
                 return [binary, *exec_args, "bash", "-c", script]
         return None
 
+    def run_here(self, verb: str) -> int:
+        """Run ONE verb in THIS terminal, stdin/stdout/stderr inherited — the text
+        faces' twin of :meth:`run_verb_in_terminal`. The TUI already IS a terminal (the
+        urwid face hands its screen back first), so every verb, the TTY ones included,
+        runs here with the driver's own prompts untouched: deliberately NO -y/--yes
+        bypass. The auth key rides a 0600 ``--authkey-file`` (never for ``flash``,
+        which never consumes it) that is shredded in the ``finally``, whether the run
+        succeeds, fails or is interrupted. Blocking. Returns the driver exit code."""
+        args = self.command(verb)
+        keyfile = ""
+        if verb != "flash" and self.cfg.auth_key.strip():
+            keyfile = self._stage_authkey(self.cfg.auth_key.strip())
+            args += ["--authkey-file", keyfile]
+        try:
+            return subprocess.call(args, cwd=self.generator_dir)
+        except OSError as exc:
+            print(f"could not run {args[0]}: {exc}")
+            return 127
+        finally:
+            if keyfile:
+                self._shred(keyfile)
+
     def run_verb_in_terminal(self, verb: str) -> tuple[bool, str]:
         """Launch a TTY verb (flash/wizard) in a real terminal, where the driver's own
         typed-serial / guided prompts run untouched — deliberately NO -y/--yes bypass.
