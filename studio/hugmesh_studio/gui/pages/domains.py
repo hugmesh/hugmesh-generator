@@ -721,8 +721,6 @@ class DomainsTableBody:
                                    and hasattr(cfg, "by_name")) else None
         if row is not None and not github_org_problem(self.own_row_github_org()):
             row.github_org = self.own_row_github_org()
-        if row is not None:
-            row.title = self.own_row_title()
 
     def _on_name_cell_changed(self, item) -> None:
         """A NAME cell edited (table ``itemChanged``): say INLINE (never a modal) when
@@ -730,15 +728,6 @@ class DomainsTableBody:
         ``validatePage`` makes on Next (#631 section 2), surfaced as the operator types
         instead of only once they try to leave. Overwrites ``row_note`` exactly like
         ``_on_org_edited`` does; the authoritative refusal on Next always re-runs this."""
-        if item.column() == _COL_TITLE and item.row() == 0 and self.is_own_row(0):
-            # the own row's title, written through to a host whose own row IS a Domain row
-            # (the local-mesh state); the image flow writes cfg.brand_title on Next
-            cfg = self._cfg()
-            own = self.own_row_name()
-            row = cfg.by_name(own) if (cfg is not None and own and hasattr(cfg, "by_name")) else None
-            if row is not None:
-                row.title = self.own_row_title()
-            return
         if item.column() != _COL_NAME:
             return
         names = []
@@ -754,14 +743,6 @@ class DomainsTableBody:
     def row_github_org(self, r: int) -> str:
         cell = self.table.cellWidget(r, _COL_ORG)
         return cell.selected_org() if isinstance(cell, _OrgCell) else ""
-
-    def own_row_title(self) -> str:
-        """The own row's typed title ("" when none, or no own row)."""
-        for r in range(self.table.rowCount()):
-            if self.is_own_row(r):
-                item = self.table.item(r, _COL_TITLE)
-                return item.text().strip() if item else ""
-        return ""
 
     def own_row_github_org(self) -> str:
         """The own row's typed org slug ("" when none, or no own row)."""
@@ -799,9 +780,8 @@ class DomainsTableBody:
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.table.setItem(0, _COL_NAME, item)
         titem = QtWidgets.QTableWidgetItem(title or "")
-        # EDITABLE (operator, 2026-12-23): the main domain's title is typed here like any other
-        # row's; the image flow writes it to cfg.brand_title on Next, the local-mesh state to its row.
-        titem.setToolTip("The title of this domain, shown in its header. Type to change it.")
+        titem.setFlags(titem.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        titem.setToolTip("The brand title — set on the Branding step, shown here.")
         self.table.setItem(0, _COL_TITLE, titem)
         self.table.setCellWidget(0, _COL_SERVICES,
                                  _ServicesCell(services, reviewed=reviewed))
@@ -1307,11 +1287,6 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
         # cloud, where the cell is untouched and collects "")
         if not self.table.isColumnHidden(_COL_ORG):
             self.wiz.cfg.cluster_domain_github_org = self.own_row_github_org()
-        # the own domain's title is editable here too (#1662): it is the brand title
-        # (never blanked: an empty cell leaves the Branding step's title alone)
-        typed = self.own_row_title()
-        if typed and typed != (getattr(self.wiz.cfg, "brand_title", "") or "").strip():
-            self.wiz.cfg.brand_title = typed
         # REBUILT from the table, never merged into what was there: a renamed or
         # deleted domain must not leave a stranded entry, and an untouched table
         # (every picker on None) leaves the empty dict the native default already is —

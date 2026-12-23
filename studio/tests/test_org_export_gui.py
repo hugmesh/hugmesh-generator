@@ -1154,25 +1154,3 @@ def test_the_export_worker_reports_the_message_and_logs_the_class(qapp, capfd, e
     assert got == [("error", said)]
     err = capfd.readouterr().err
     assert f"golive: org export failed: {type(exc).__name__}" in err, err
-
-
-# ── the main domain's title cell is editable (hugmesh-generator#1662) ───────────
-def test_the_own_title_cell_is_editable_and_writes_the_brand_title(wiz):
-    dom = _mesh_domains(wiz)
-    item = dom.table.item(0, domains_mod._COL_TITLE)
-    assert dom.is_own_row(0) and bool(item.flags() & domains_mod.Qt.ItemFlag.ItemIsEditable)
-    item.setText("Our Mesh")
-    assert dom.own_row_title() == "Our Mesh"
-    _leave(wiz)
-    assert wiz.cfg.brand_title == "Our Mesh"
-
-
-def test_the_local_mesh_widget_writes_the_own_title_through(qapp):
-    md = LocalMeshDomains(domains=[Domain(name="mesh.example", title="Old")], own_name="mesh.example")
-    w = DomainsTableWidget(cfg=lambda: md)
-    w.show()
-    w.fill(md.domains, md.own_name)
-    _settle(qapp)
-    w.table.item(0, domains_mod._COL_TITLE).setText("New title")
-    assert w.own_row_title() == "New title"
-    assert md.by_name("mesh.example").title == "New title"

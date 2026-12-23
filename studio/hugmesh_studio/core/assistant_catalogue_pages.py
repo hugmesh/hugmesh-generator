@@ -20,9 +20,6 @@ PAGES = {
  "brand_profile": [
   "fleet"
  ],
- "brand_title": [
-  "domains"
- ],
  "bundle_source": [
   "localcloud_nodes",
   "mode"
