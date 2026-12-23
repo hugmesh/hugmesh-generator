@@ -483,6 +483,10 @@ KIND_ADDONS: tuple[KindAddon, ...] = (
         label="Character forge + studio",
         note="Character-forge tiers and the studio/forge UIs. Part of the whole-mesh payload (KIND_ADDONS=all)."),
     KindAddon(
+        slug="home", default_on=False,
+        label="Home and building management",
+        note="Home Assistant, home-bff DB and API, home UI. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+    KindAddon(
         slug="games", default_on=False,
         label="Games",
         note="Casdoor-games, the games backend and UI, game instances. Part of the whole-mesh payload (KIND_ADDONS=all)."),
