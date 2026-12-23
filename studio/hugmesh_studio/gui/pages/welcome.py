@@ -37,7 +37,7 @@ import html
 
 from ..choice_cards import ChoiceCard, ChoiceCardGroup
 from .. import choice_nav, mochi, theme_kit
-from ..qt import Qt, QtGui, QtWidgets
+from ..qt import Qt, QtCore, QtWidgets
 from ..styles import WARN
 from ...core.platform_info import DOCKER_DOWN, DOCKER_TIMEOUT
 from ._scroll import scrollable
@@ -114,13 +114,14 @@ class WelcomePage(QtWidgets.QWizardPage):
         lay.addWidget(hero)
 
         # The build-backend detail is background, not the first thing to read: it sits in
-        # a closed section — unless this machine CANNOT build, when it is the point of the
-        # page and opens itself.
+        # a closed section — unless it carries a warning (this machine CANNOT build, or the
+        # checkout is on a slow filesystem), which is only worth anything if it is seen here.
         info = QtWidgets.QLabel(self._intro_html())
         info.setWordWrap(True)
         info.setTextFormat(Qt.TextFormat.RichText)
         self.backend_note = theme_kit.Disclosure(
-            "About this computer", open_=wiz.host.default_backend == "none")
+            "About this computer",
+            open_=wiz.host.default_backend == "none" or bool(self._slow_fs_html()))
         self.backend_note.body_layout.addWidget(info)
         self.info = info
 
@@ -155,6 +156,13 @@ class WelcomePage(QtWidgets.QWizardPage):
         choice_nav.advance_on_choice(self, self.group)
         lay.addWidget(self.backend_note)
         lay.addStretch(1)
+
+    def changeEvent(self, event):  # noqa: N802 - Qt override
+        # The link colour is baked into the explainer's HTML, so a theme switch must rebuild
+        # it. hasattr: Qt can deliver PaletteChange before __init__ has made the label.
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "explainer"):
+            self.explainer.setText(self._explainer_html())
 
     # ── the explainer ────────────────────────────────────────────────────────────
     def _explainer_html(self) -> str:
