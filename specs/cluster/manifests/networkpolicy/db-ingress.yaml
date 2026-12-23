@@ -215,6 +215,27 @@ spec:
       ports:
         - { protocol: TCP, port: 5432 }
 ---
+# ── home-bff-db (Postgres, hugmesh-backend) ─────────────────────────
+# Consumer: home-bff-api only (homebff datasource). Ships with the
+# OPTIONAL home slug's manifests-adjacent policy: the policy is inert
+# when the slug (and thus both pods) is not installed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-ingress-home-bff-db
+  namespace: hugmesh-backend
+  labels: { app: home-bff-db, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector:
+    matchLabels: { app: home-bff-db }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: hugmesh-home-bff-api }
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
 # ── wiki-bff-db (Postgres, hugmesh-backend) ─────────────────────────────────
 # Consumer: wiki-bff-api only (wikibff datasource).
 apiVersion: networking.k8s.io/v1

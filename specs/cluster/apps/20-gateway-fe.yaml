@@ -241,7 +241,7 @@ spec:
           # that /login/** never is.
           - id: remote-deeplink-to-host-shell
             uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/admin/**,/mod/**,/user/**,/games/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/home/**,/admin/**,/mod/**,/user/**,/games/**
             header: "Accept, .*text/html.*"
           - id: matrix-ui
             uri: http://hugmesh-matrix-ui.hugmesh-frontend.svc.cluster.local:80
@@ -312,6 +312,14 @@ spec:
           - id: character-forge-ui
             uri: http://hugmesh-character-forge-ui.hugmesh-frontend.svc.cluster.local:8080
             path: /character-forge/**
+            filters:
+              - StripPrefix=1
+          # Home and building remote (/home/** -> hugmesh-home-ui on :8080, non-root
+          # nginx). Role floor ROLE_HOME (route-DB). OPTIONAL slug `home`:
+          # gate_optional_services REMOVES this route and /bff/home/** below.
+          - id: home-ui
+            uri: http://hugmesh-home-ui.hugmesh-frontend.svc.cluster.local:8080
+            path: /home/**
             filters:
               - StripPrefix=1
           # Games member + games admin SCREENS (2026-10-28) — the kind twins of
@@ -421,6 +429,12 @@ spec:
           - id: hugmesh-character-forge-bff-api
             uri: https://hugmesh-character-forge-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/character-forge/**
+          # Home BFF (/bff/home/** -> hugmesh-home-bff-api). Sibling of the routes above,
+          # declared BEFORE the /bff/** admin-bff catch-all. https:// (client-auth=need).
+          # OPTIONAL slug `home`: gate_optional_services REMOVES this route.
+          - id: hugmesh-home-bff-api
+            uri: https://hugmesh-home-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /bff/home/**
           # SSO login/session/registration RELOCATED admin-bff -> user-bff-api: login
           # is a user concern, so the user BFF now owns /bff/login, /bff/register,
           # /bff/me, /bff/session, /bff/provision. These are MORE-SPECIFIC than the

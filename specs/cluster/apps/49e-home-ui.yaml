@@ -1,0 +1,24 @@
+# hugmesh-home-ui — the Home and building Angular micro-frontend, federated into the
+# hugmesh.net host at /home (ROLE_HOME floor). Frontend Pis. Talks only to its own
+# BFF via /bff/home/** (39c). The installed-services ConfigMap renders home:"false"
+# when the slug is not selected, so the host greys the entry out.
+# OPTIONAL service (DEFAULT-OFF, admin gate): pruned by gate_optional_services()
+# when the 'home' slug is not selected. See specs/cluster/optional-services.yaml
+# (slug: home) + docs/HOME-BUILDING.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hugmesh-home-ui
+  namespace: devops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/hugmesh/hugmesh-generator.git
+    targetRevision: main
+    path: specs/cluster/manifests/home
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hugmesh-frontend
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

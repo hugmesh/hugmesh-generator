@@ -468,6 +468,7 @@ WIKI_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 # kustomization, so an unseeded path leaves those Secrets permanently unresolved.
 MESH_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
+HOME_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 # Non-owner least-privilege RUNTIME role passwords (one per single-consumer DB).
 FEDERATION_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 ADMIN_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
@@ -477,6 +478,7 @@ FORUM_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 WIKI_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+HOME_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 
 # admin-bff MFA TOTP-secret encryption key (app.mfa.factor-key / env
 # APP_MFA_FACTOR_KEY). The admin-bff's MfaSecretCipher AES-256-GCM-encrypts each
@@ -664,6 +666,9 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/character-forge-bff-db" \
             password="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
             app_password="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/home-bff-db" \
+            password="${HOME_BFF_DB_PASSWORD}" \
+            app_password="${HOME_BFF_DB_APP_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/tube" \
             media_key="${TUBE_MEDIA_KEY}" \
             token_dek="${TUBE_TOKEN_DEK}" \
@@ -893,7 +898,9 @@ WIKI_BFF_DB_PASSWORD="${WIKI_BFF_DB_PASSWORD}" \
 MESH_BFF_DB_PASSWORD="${MESH_BFF_DB_PASSWORD}" \
 MESH_BFF_DB_APP_PASSWORD="${MESH_BFF_DB_APP_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_PASSWORD="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
+HOME_BFF_DB_PASSWORD="${HOME_BFF_DB_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}" \
+HOME_BFF_DB_APP_PASSWORD="${HOME_BFF_DB_APP_PASSWORD}" \
 TUBE_MEDIA_KEY="${TUBE_MEDIA_KEY}" \
 TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
 TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
@@ -1203,6 +1210,12 @@ data = {
         },
         "character-forge-bff-db-app-auth": {
             "password": os.environ["CHARACTER_FORGE_BFF_DB_APP_PASSWORD"],
+        },
+        "home-bff-db-auth": {
+            "password": os.environ["HOME_BFF_DB_PASSWORD"],
+        },
+        "home-bff-db-app-auth": {
+            "password": os.environ["HOME_BFF_DB_APP_PASSWORD"],
         },
         # route-access machine-user passwords reachable from the backend ns:
         # be-gateway (read-only) + admin-bff (writer). Each Deployment mounts ONLY
