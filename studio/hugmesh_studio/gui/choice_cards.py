@@ -44,6 +44,7 @@ import traceback
 from .qt import Qt, QtCore, QtGui, QtWidgets
 from . import choice_icons
 from .styles import muted
+from . import theme_kit
 
 __all__ = ["ChoiceCard", "ChoiceCardGroup"]
 
@@ -221,7 +222,10 @@ class ChoiceCard(QtWidgets.QAbstractButton):
 
         self._desc_label = QtWidgets.QLabel(description)
         self._desc_label.setWordWrap(True)
-        self._desc_label.setStyleSheet(muted())   # the shared MUTED, never bare gray
+        # Secondary text, derived from THIS palette (theme_kit.muted_color) rather than the
+        # fixed MUTED grey: #8a8a8a is ~3:1 on a light card, and a card sits on the system
+        # colours. A palette change re-derives it (changeEvent below).
+        self._tint_muted(self._desc_label)
         self._desc_label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._text_col.addWidget(self._desc_label)
@@ -277,6 +281,16 @@ class ChoiceCard(QtWidgets.QAbstractButton):
         self._link_text = label or url
         self._refresh_link_html()
         return lab
+
+    def _tint_muted(self, label) -> None:
+        # A style sheet, not setPalette: an ancestor's style sheet makes Qt ignore a widget's
+        # own palette, and the pages here sit under one. The colour is still palette-derived.
+        label.setStyleSheet(f"color: {theme_kit.muted_color(self.palette()).name()};")
+
+    def changeEvent(self, event):  # noqa: N802 - Qt override
+        if event.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "_desc_label"):
+            self._tint_muted(self._desc_label)
+        super().changeEvent(event)
 
     def link_color(self) -> QtGui.QColor:
         """Anchor colour that actually reads on this card's fills.
