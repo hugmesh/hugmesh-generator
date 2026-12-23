@@ -170,8 +170,22 @@ for entry in "${PLATFORMS[@]}"; do
     fi
   else
     ok "${plat}: gnome-extra/nm-applet not requested (libnma -> gtk-4 cross wall)"
+    # 5b. without the tray, the text tools are the decided network UI: the
+    #     list's note points at the doc section that shows people how to use them
+    if grep -qs 'network on the ARM desktops' "${spec}"/packages*desktop.list; then
+      ok "${plat}: the list's note points at the nmtui/nmcli doc section"
+    else
+      bad "${plat}: no nm-applet and no pointer to 'Joining a network on the ARM desktops' in docs/CLIENT-IMAGES.md"
+    fi
   fi
 done
+
+if grep -qs '^### Joining a network on the ARM desktops' "${GEN}/docs/CLIENT-IMAGES.md" \
+   && grep -qs 'nmtui' "${GEN}/docs/CLIENT-IMAGES.md"; then
+  ok "docs/CLIENT-IMAGES.md: 'Joining a network on the ARM desktops' shows nmtui"
+else
+  bad "docs/CLIENT-IMAGES.md: the 'Joining a network on the ARM desktops' section (nmtui/nmcli) is missing"
+fi
 
 # 6. flashcp for the SPI u-boot write, on every installer that gates on it.
 # Each specs-*/installer/install-*.sh that runs `command -v flashcp` before its
@@ -229,6 +243,8 @@ if [ -z "${ARM_PKGSETS_CHILD:-}" ]; then
       [ -d "${GEN}/specs-${plat}/portage/package.use" ] \
         && cp -r "${GEN}/specs-${plat}/portage/package.use" "${d}/specs-${plat}/portage/"
     done
+    # the network-UI doc section (check 5b)
+    mkdir -p "${d}/docs"; cp "${GEN}/docs/CLIENT-IMAGES.md" "${d}/docs/"
     # every installer that gates on flashcp, with its spec's base list (check 6)
     local fi spec
     for fi in "${GEN}"/specs-*/installer/install-*.sh; do
@@ -292,6 +308,10 @@ if [ -z "${ARM_PKGSETS_CHILD:-}" ]; then
     "printf 'USE=\"\${USE} -elogind\"\n' >> \$T/specs-orangepi4-lts/portage/make.conf.tmpl"
   neg_case request-nm-applet-orangepi5 "requested without 'gnome-extra/nm-applet -modemmanager'" \
     "echo gnome-extra/nm-applet >> \$T/specs-orangepi5/portage/packages-desktop.list"
+  neg_case drop-network-doc-pointer-rpi5 "no pointer to 'Joining a network on the ARM desktops'" \
+    "sed -i 's/network on the ARM desktops/network on ARM/' \$T/specs-rpi5/portage/packages-desktop.list"
+  neg_case drop-network-doc-section "section (nmtui/nmcli) is missing" \
+    "sed -i 's/^### Joining a network on the ARM desktops/### Networks/' \$T/docs/CLIENT-IMAGES.md"
   neg_case drop-mtd-utils-frite "sys-fs/mtd-utils missing" \
     "sed -i '/^sys-fs\/mtd-utils\$/d' \$T/specs-frite/portage/packages.list"
   neg_case drop-mtd-utils-orangepi-zero3 "orangepi-zero3: sys-fs/mtd-utils missing" \

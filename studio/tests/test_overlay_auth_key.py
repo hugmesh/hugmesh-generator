@@ -36,6 +36,7 @@ def _wait_key(page, qapp):  # noqa: F811
 @pytest.fixture
 def prod(lm_page):  # noqa: F811
     lm_page.env_prod.setChecked(True)
+    lm_page.hs_other.setChecked(True)   # another tailnet: the key path these tests cover
     lm_page.boot_auth_key.setText("")
     return lm_page
 

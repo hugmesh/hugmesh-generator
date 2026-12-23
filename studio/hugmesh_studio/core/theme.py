@@ -939,7 +939,12 @@ CHROME_SIZES: dict[str, str] = {
 #: contract: "emit the selection as a literal token (e.g. --sd-bg-effect: fog)").
 BG_EFFECT_DEFAULT = "gradient"
 VANTA_EFFECTS: tuple[str, ...] = ("vanta-fog", "vanta-waves", "vanta-net", "vanta-globe")
-BG_EFFECTS: tuple[str, ...] = (BG_EFFECT_DEFAULT, "none") + VANTA_EFFECTS
+#: Canvas-2D effects (no WebGL, no third-party code), rendered by the host shell and login-ui
+#: from `--sd-bg-effect: canvas-<id>` (their `canvas-effects.ts`). A build that does not know
+#: an id degrades it to the plain gradient, so adding one here is forward compatible.
+CANVAS_EFFECTS: tuple[str, ...] = tuple(
+    f"canvas-{n}" for n in ("stars", "bubbles", "hearts", "sparkles", "snow", "rain", "aurora", "grid"))
+BG_EFFECTS: tuple[str, ...] = (BG_EFFECT_DEFAULT, "none") + VANTA_EFFECTS + CANVAS_EFFECTS
 
 
 def css_string(text: str) -> str:
