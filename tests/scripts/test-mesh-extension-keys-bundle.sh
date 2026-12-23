@@ -202,7 +202,11 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${
 openssl cms -encrypt -binary -aes-256-gcm -in "${WORK}/big.bin" -outform DER -out "${WORK}/big.cms" "${WORK}/u.crt"
 sz=$(stat -c %s "${WORK}/big.cms")
 for off in $((sz / 2)) $((sz - 40)); do
-  cp "${WORK}/big.cms" "${WORK}/t.cms"; printf 'Z' | dd of="${WORK}/t.cms" bs=1 seek="${off}" conv=notrunc 2>/dev/null
+  # Flip the byte, never write a fixed one: the ciphertext is random, so a fixed value is
+  # already there once in 256 runs and nothing changes.
+  python3 -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); b[int(sys.argv[3])]^=0xFF; open(sys.argv[2],"wb").write(b)' \
+    "${WORK}/big.cms" "${WORK}/t.cms" "${off}"
+  cmp -s "${WORK}/big.cms" "${WORK}/t.cms" && bad "byte ${off} was not changed, so this case proves nothing"
   rm -f "${WORK}/t.out"
   openssl cms -decrypt -binary -inform DER -in "${WORK}/t.cms" -inkey "${WORK}/u.key" -recip "${WORK}/u.crt" -out "${WORK}/t.out" 2>/dev/null; orc=$?
   [ "${orc}" -ne 0 ] && [ ! -s "${WORK}/t.out" ] && ok "changed at byte ${off} of ${sz}: OpenSSL fails and writes no plaintext"     || bad "changed at byte ${off}: rc=${orc}, $(stat -c %s "${WORK}/t.out" 2>/dev/null || echo 0) bytes written"
