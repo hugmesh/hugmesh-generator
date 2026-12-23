@@ -757,16 +757,11 @@ class DomainServicesBody:
                                   else menu_placement.clean(
                                       getattr(rows.get(name), "menu_placement", "")))
                            for name in self._names if name != self._own_name}
-        # The public pages, the _tor rule (a surviving name keeps its working list, a new one
-        # starts from a COPY of what the config carries). Every domain has them, the mesh's OWN
-        # included (#1652): a row carries its own, the implicit own domain reads ``cluster_pages``.
-        own_implicit = bool(self._own_name) and self._own_name not in rows
+        # The public pages, the same rule (own domain: none; a surviving name keeps its working
+        # list, a new one starts from a COPY of what the config carries).
         self._pages = {name: (self._pages[name] if name in self._pages
-                              else public_pages.clean(
-                                  getattr(cfg, "cluster_pages", None)
-                                  if own_implicit and name == self._own_name
-                                  else getattr(rows.get(name), "pages", None)))
-                       for name in self._names}
+                              else public_pages.clean(getattr(rows.get(name), "pages", None)))
+                       for name in self._names if name != self._own_name}
         # The apps' settings, the same rule (a surviving name keeps its working values, a new
         # one starts from a COPY of what the config carries); the own domain has them too.
         self._app_attrs = {name: (self._app_attrs[name] if name in self._app_attrs
@@ -1497,9 +1492,6 @@ class DomainServicesBody:
         own = self._own_name
         if own and own in self._selection and own not in {n for _d, n in rows}:
             cfg.cluster_domain_services = list(self._selection[own])
-        # the implicit own domain's pages (#1652); a row's were written with its row above
-        if own and own in self._pages and own not in {n for _d, n in rows}:
-            cfg.cluster_pages = [dict(p) for p in self._pages[own]]
         # REBUILT from the domains that still exist (record_reviewed does the
         # restriction), so a renamed or deleted domain cannot leave a stranded marker
         # that would let the gate pass for a domain nobody configured.

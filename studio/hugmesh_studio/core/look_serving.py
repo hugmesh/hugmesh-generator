@@ -134,7 +134,6 @@ class ServedBrand:
     public_greeter: bool = False    # its anonymous landing page is the public greeter
     menu_placement: str = ""        # where its shell puts the main menu ("" = top)
     pages: tuple = ()               # its public static pages, each (slug, title, html, audience)
-    pages_only: bool = False        # the mesh's OWN name, added only to serve its pages: not an "other domain"
 
     @property
     def serves_from_disk(self) -> bool:
@@ -196,8 +195,7 @@ KIND_BUILTIN_NAME = "hugmesh.net"
 
 
 def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
-                    mesh_look: Mapping[str, Any] | None,
-                    own_pages: Any = None) -> list[ServedBrand]:
+                    mesh_look: Mapping[str, Any] | None) -> list[ServedBrand]:
     """``brands`` plus the mesh's OWN domain, carrying the mesh's whole look, for the kind
     lane's look door.
 
@@ -220,32 +218,7 @@ def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
         bid = f"{base[:50]}-{n}"
         n += 1
     look = dict(mesh_look) if isinstance(mesh_look, Mapping) else {}
-    out.append(ServedBrand(name=own, bid=bid, look=look, port=VIEW_PORT_BASE + len(out),
-                           pages=_served_pages(own_pages)))
-    return out
-
-
-def own_pages_brand(brands: Iterable[ServedBrand], own_name: str,
-                    own_pages: Any) -> list[ServedBrand]:
-    """``brands`` plus the mesh's OWN name, carrying ONLY its public pages (hugmesh-generator#1652).
-
-    The Docker lane's own name needs no door for its look (its sign-in page takes the mesh's look
-    from HUG_THEME_CSS), but its pages are served from disk like an added domain's, so a mesh with
-    own pages gets one. No look is set, so nothing else about the name changes. Nothing is added for
-    no pages, an empty or invalid name, or a name a recorded domain already serves."""
-    out = list(brands)
-    pages = _served_pages(own_pages)
-    own = (own_name or "").strip().lower()
-    if not pages or not own or not _DNS_NAME_RE.fullmatch(own) or any(b.name == own for b in out):
-        return out
-    taken = {b.bid for b in out} | {"default", HOSTS_DIRNAME}
-    base = default_brand_id(own)
-    bid, n = base, 2
-    while bid in taken or not _ID_RE.fullmatch(bid):
-        bid = f"{base[:50]}-{n}"
-        n += 1
-    out.append(ServedBrand(name=own, bid=bid, port=VIEW_PORT_BASE + len(out), pages=pages,
-                           pages_only=True))
+    out.append(ServedBrand(name=own, bid=bid, look=look, port=VIEW_PORT_BASE + len(out)))
     return out
 
 
@@ -284,7 +257,7 @@ def domains_json_text(brands: Iterable[ServedBrand]) -> str:
     """The sign-in page's list of the other domains this mesh serves, one object per
     domain with its host name and the name to show. Names and titles only: nothing in it is
     secret, and the page asks for it from the door before anyone has signed in."""
-    rows = [{"name": b.name, "title": brand_title(b)} for b in brands if not b.pages_only]
+    rows = [{"name": b.name, "title": brand_title(b)} for b in brands]
     return json.dumps({"schema": 1, "domains": rows}, indent=2, ensure_ascii=False) + "\n"
 
 

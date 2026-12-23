@@ -4054,11 +4054,6 @@ class ImageConfig:
     # own domain, hugmesh-generator#1201 — the github_org precedent). "" = off;
     # OMIT-WHEN-EMPTY in to_dict and both manifests.
     cluster_domain_go_live: str = ""
-    # The public pages of the MESH'S OWN domain (``Domain.pages`` for the implicit own domain,
-    # hugmesh-generator#1652 — the github_org precedent: a field, not a ``domains`` row). The same rows
-    # and rules (core/public_pages.py). OMIT-WHEN-EMPTY in to_dict and both manifests, so every
-    # config and manifest that never met it keeps its bytes.
-    cluster_pages: list[dict[str, str]] = field(default_factory=list)
     # ── hardware ──
     gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
@@ -4340,8 +4335,6 @@ class ImageConfig:
             d.pop("cluster_domain_signin_methods", None)
         if not d.get("cluster_domain_go_live"):
             d.pop("cluster_domain_go_live", None)
-        if not d.get("cluster_pages"):
-            d.pop("cluster_pages", None)
         # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
         # secret twin never appears unless a caller asked for secrets AND one was typed
         if not d.get("desktop_spec"):
@@ -4597,20 +4590,6 @@ class ImageConfig:
             if problem:
                 raise ValueError(f"cluster_domain_{problem}")
             d["cluster_domain_go_live"] = v
-        # The own domain's public pages (#1652): the per-domain rule — absent/null is none, a
-        # non-list or a page the one definition refuses fails loudly at load, never silently dropped.
-        if "cluster_pages" in d:
-            v = d["cluster_pages"]
-            if v in (None, "", []):
-                d.pop("cluster_pages")
-            else:
-                if not isinstance(v, (list, tuple)):
-                    raise ValueError("cluster_pages must be a list")
-                pgs = public_pages.clean(v)
-                problems = public_pages.pages_problems(pgs)
-                if problems:
-                    raise ValueError("cluster_pages: " + "; ".join(problems))
-                d["cluster_pages"] = pgs
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -6383,9 +6362,6 @@ class ImageConfig:
             # the own domain's "go live when ready" provider (#1201): OMIT-WHEN-EMPTY.
             **({"cluster_domain_go_live": self.cluster_domain_go_live}
                if self.cluster_domain_go_live else {}),
-            # the own domain's public pages (#1652) — OMIT-WHEN-EMPTY
-            **({"cluster_pages": [dict(p) for p in self.cluster_pages]}
-               if self.cluster_pages else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:

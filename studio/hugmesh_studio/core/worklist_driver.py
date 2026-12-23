@@ -399,9 +399,6 @@ class WorklistDriver:
             # as the v1 shim.
             **({"cluster_domain_go_live": base.cluster_domain_go_live}
                if getattr(base, "cluster_domain_go_live", "") else {}),
-            # the own domain's public pages (#1652): OMIT-WHEN-EMPTY
-            **({"cluster_pages": list(base.cluster_pages)}
-               if getattr(base, "cluster_pages", None) else {}),
         }
 
     def manifest_users(self) -> list[User]:

@@ -41,9 +41,6 @@ PAGES = {
   "domain_services",
   "domains"
  ],
- "cluster_pages": [
-  "domain_services"
- ],
  "configure_users": [
   "localcloud_nodes",
   "mode",
