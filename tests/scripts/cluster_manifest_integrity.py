@@ -114,15 +114,20 @@ DB_ISOLATION_KNOWN_GAPS = {
 }
 
 # Distinct workload names that intentionally SHARE one MCS category, with the
-# reason. docs/SECURITY.md's rule is "no two workloads may share one"; these two
-# are Cassandra maintenance Jobs that must reach Cassandra's own category-labelled
-# volumes, documented in SECURITY.md's "`cassandra` MCS note".
+# reason. docs/SECURITY.md's rule is "no two workloads may share one". Each entry
+# names workloads that must reach the same category-labelled volume, with its note in
+# SECURITY.md (the Cassandra Jobs; the tube download worker).
 MCS_SHARED_OK = {
     # cassandra-bootstrap was `cassandra-bootstrap-roles` while it lived in the
     # dark cassandra-hardening overlay; it is now the LIVE keyspace+role bootstrap
     # (manifests/cassandra-init). Same workload, same reason for the shared
     # category — only the name changed.
     "s0:c63": {"cassandra-bootstrap", "cassandra-tls-keystore-builder"},
+    # The LocalTube download worker writes the media files the tube pod's tube-media
+    # sidecar serves, on the same node-pinned tube-content volume (a local-path PV the
+    # kubelet does not relabel), so both must run at the tube category.
+    # docs/SECURITY.md "`tube` download-worker MCS note" (hugmesh-tube-bff-api#7).
+    "s0:c55": {"hugmesh-tube", "tube-downloader"},
 }
 
 WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
