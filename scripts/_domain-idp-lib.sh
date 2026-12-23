@@ -17,9 +17,27 @@
 # The file exists ONLY when at least one domain is `own`. `superdomain` is accepted
 # (it is the explicit spelling of the default) and records nothing, so an image built
 # with no flag, or with only `=superdomain` flags, is byte-identical to one built
-# before this flag existed. Nothing on the image reads the file yet: the build-time
-# writer of the casdoor-domains ApplicationSet elements is still a follow-up
-# (docs/DOMAIN-IDP.md, "Lane 1").
+# before this flag existed.
+#
+# THE BUILD-TIME ELEMENT WRITER (#266, operator choice 2026-12-22: the build flag is the
+# input channel, replacing the first-boot read of decision 42(b)). domain_idp_render_appset
+# writes one element per own domain into the BAKED apps/05b-casdoor-domains.yaml, which
+# ArgoCD reads from the image (the git copy keeps `elements: []` forever: a committed row
+# would stand up a Casdoor on every tracking cluster). Each element's fields:
+#
+#   slug            the domain's brand id: `<domain>=own:<id>` when given, else the
+#                   Studio's default_brand_id(name) ("acme.example" -> "acme-example")
+#   casdoorOrg      = slug    (decision 29a)
+#   nsPrefix        = slug    (decision 29a; the instance lands in <slug>-pki)
+#   clusterDomain   the domain name
+#   selinuxLevel    MCS pair, admin-bff McsCategoryAllocator's rule (decision 29c):
+#   selinuxLevelPg  slot n = (s0:c<256+2n>, s0:c<257+2n>), n = the own domain's
+#                   0-based position in the flags, at most 384 domains
+#   idp             own
+#
+# Refused at bake, before anything is written: a slug two domains share, a slug the
+# platform's own namespaces use, a slug too long for <slug>-pki, more domains than the
+# range holds, and a baked 05b that is missing or no longer carries `elements: []`.
 #
 # CONTRACT FOR CALLERS (all of it lives in the builder):
 #   * define err() — this file calls it and then `exit 1`, like the builders' own
@@ -63,7 +81,12 @@ domain_idp_add() {
     fi
     case "${idp}" in
         "${DOMAIN_IDP_SUPERDOMAIN}"|"${DOMAIN_IDP_OWN}") ;;
-        *) err "--domain-idp '${spec}': idp must be ${DOMAIN_IDP_OWN} or ${DOMAIN_IDP_SUPERDOMAIN}, got '${idp}'"; exit 1 ;;
+        "${DOMAIN_IDP_OWN}:"*)
+            # own:<id> — the domain's brand id when it is not the default one
+            if ! [[ "${idp#*:}" =~ ^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$ ]]; then
+                err "--domain-idp '${spec}': the id after own: must be a lowercase DNS label of at most 59 characters (it names the <id>-pki namespace)"; exit 1
+            fi ;;
+        *) err "--domain-idp '${spec}': idp must be ${DOMAIN_IDP_OWN}, ${DOMAIN_IDP_OWN}:<id> or ${DOMAIN_IDP_SUPERDOMAIN}, got '${idp}'"; exit 1 ;;
     esac
     case $'\n'"${DOMAIN_IDP_SPECS}" in
         *$'\n'"${name}="*)
@@ -88,7 +111,7 @@ domain_idp_check() {
         [ -n "${rec}" ] || continue
         name="${rec%%=*}"
         idp="${rec#*=}"
-        if [ "${idp}" = "${DOMAIN_IDP_OWN}" ] && [ -n "${own}" ] && [ "${name}" = "${own}" ]; then
+        if [ "${idp%%:*}" = "${DOMAIN_IDP_OWN}" ] && [ -n "${own}" ] && [ "${name}" = "${own}" ]; then
             err "--domain-idp ${name}=own: '${name}' is this mesh's own domain (--cluster-domain) and always uses the superdomain Casdoor"; exit 1
         fi
         if [ -n "${listed}" ]; then
@@ -108,7 +131,9 @@ domain_idp_own_names() {
     local rec
     [ -n "${DOMAIN_IDP_SPECS}" ] || return 0
     while IFS= read -r rec; do
-        if [ "${rec#*=}" = "${DOMAIN_IDP_OWN}" ]; then printf '%s\n' "${rec%%=*}"; fi
+        case "${rec#*=}" in
+            "${DOMAIN_IDP_OWN}"|"${DOMAIN_IDP_OWN}:"*) printf '%s\n' "${rec%%=*}" ;;
+        esac
     done <<< "${DOMAIN_IDP_SPECS}"
 }
 
@@ -136,6 +161,99 @@ domain_idp_bake() {
     chmod 0644 "${dir}/domain-idp"
     if declare -F info >/dev/null 2>&1; then
         info "Baked per-domain IdP choice -> /etc/hugmesh/domain-idp ($(printf '%s' "${names}" | paste -sd, -) = ${DOMAIN_IDP_OWN})"
+    fi
+    return 0
+}
+
+# ── the casdoor-domains ApplicationSet elements (#266) ─────────────────────────────
+# admin-bff McsCategoryAllocator (decision 29c): FLOOR 256, CEILING 1023, two per domain.
+DOMAIN_IDP_MCS_FLOOR=256
+DOMAIN_IDP_MCS_MAX_SLOT=383
+# Namespace prefixes the platform's own manifests use: an own domain's <slug>-pki must
+# never land in one of them.
+DOMAIN_IDP_RESERVED_SLUGS="hugmesh"
+
+# domain_idp_default_slug NAME — the Studio's default_brand_id: lowercase, every run of
+# characters outside [a-z0-9] becomes one '-', leading and trailing '-' dropped.
+domain_idp_default_slug() {
+    printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
+
+# domain_idp_elements — one "<slug> <domain>" line per own domain, in the order given.
+domain_idp_elements() {
+    local rec name idp slug
+    [ -n "${DOMAIN_IDP_SPECS}" ] || return 0
+    while IFS= read -r rec; do
+        [ -n "${rec}" ] || continue
+        name="${rec%%=*}"
+        idp="${rec#*=}"
+        case "${idp}" in
+            "${DOMAIN_IDP_OWN}:"*) slug="${idp#*:}" ;;
+            "${DOMAIN_IDP_OWN}") slug="$(domain_idp_default_slug "${name}")" ;;
+            *) continue ;;
+        esac
+        printf '%s %s\n' "${slug}" "${name}"
+    done <<< "${DOMAIN_IDP_SPECS}"
+}
+
+# domain_idp_render_appset TREE [BRAND] — write the own domains into
+# TREE/apps/05b-casdoor-domains.yaml (TREE is the BAKED cluster tree, after
+# rebrand_sysroot, which renames the platform's hugmesh-* namespaces to BRAND-*, so
+# BRAND is reserved beside hugmesh). No own domain: nothing is touched, so the image is
+# byte-identical to one built without the flag. Any refusal writes nothing and exits 1.
+domain_idp_render_appset() {
+    local tree brand appset n slug name seen r lines tmp
+    tree="${1:?domain_idp_render_appset needs the baked cluster tree}"
+    brand="${2:-}"
+    appset="${tree}/apps/05b-casdoor-domains.yaml"
+    lines="$(domain_idp_elements)"
+    [ -n "${lines}" ] || return 0
+    # A client image bakes no cluster tree: /etc/hugmesh/domain-idp is its whole record.
+    [ -d "${tree}" ] || return 0
+    if [ ! -f "${appset}" ]; then
+        err "--domain-idp: own domains were given but the baked tree has no apps/05b-casdoor-domains.yaml"; exit 1
+    fi
+    if [ "$(grep -cE '^[[:space:]]+elements: \[\]$' "${appset}")" != 1 ]; then
+        err "--domain-idp: apps/05b-casdoor-domains.yaml no longer carries exactly one 'elements: []' line to fill; refusing to guess where the elements go"; exit 1
+    fi
+    n=0
+    seen=" "
+    while read -r slug name; do
+        if [ -z "${slug}" ] || ! [[ "${slug}" =~ ^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$ ]]; then
+            err "--domain-idp ${name}: its id '${slug}' is not a DNS label of at most 59 characters (it names the ${slug}-pki namespace); give one with ${name}=own:<id>"; exit 1
+        fi
+        for r in ${DOMAIN_IDP_RESERVED_SLUGS} ${brand}; do
+            if [ "${slug}" = "${r}" ]; then
+                err "--domain-idp ${name}: id '${slug}' would put its Casdoor in the platform's own ${r}-pki namespace; give another with ${name}=own:<id>"; exit 1
+            fi
+        done
+        case "${seen}" in
+            *" ${slug} "*) err "--domain-idp: two own domains share the id '${slug}' (one namespace, one Vault path); give one of them another with <domain>=own:<id>"; exit 1 ;;
+        esac
+        seen="${seen}${slug} "
+        n=$((n + 1))
+    done <<< "${lines}"
+    if [ "${n}" -gt $((DOMAIN_IDP_MCS_MAX_SLOT + 1)) ]; then
+        err "--domain-idp: ${n} own domains, but the SELinux category range holds $((DOMAIN_IDP_MCS_MAX_SLOT + 1))"; exit 1
+    fi
+    tmp="$(mktemp)"
+    n=0
+    {
+        echo "        elements:"
+        echo "          # Written by the builder from --domain-idp (#266); the git copy stays empty."
+        while read -r slug name; do
+            printf '          - { slug: "%s", clusterDomain: "%s", casdoorOrg: "%s", nsPrefix: "%s", selinuxLevel: "s0:c%d", selinuxLevelPg: "s0:c%d", idp: "own" }\n' \
+                "${slug}" "${name}" "${slug}" "${slug}" \
+                $((DOMAIN_IDP_MCS_FLOOR + 2 * n)) $((DOMAIN_IDP_MCS_FLOOR + 2 * n + 1))
+            n=$((n + 1))
+        done <<< "${lines}"
+    } > "${tmp}"
+    awk -v f="${tmp}" '
+        /^[[:space:]]+elements: \[\]$/ { while ((getline l < f) > 0) print l; next }
+        { print }' "${appset}" > "${appset}.new" && mv "${appset}.new" "${appset}"
+    rm -f "${tmp}"
+    if declare -F info >/dev/null 2>&1; then
+        info "Rendered ${n} own-Casdoor domain(s) into apps/05b-casdoor-domains.yaml ($(printf '%s\n' "${lines}" | awk '{print $2}' | paste -sd, -))"
     fi
     return 0
 }

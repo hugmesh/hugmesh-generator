@@ -45,7 +45,7 @@ _GEN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # (specs-rpi5/portage/packages-node-host.list, 10 atoms) rather than a copy.
 # +1 on every platform for #752: each base packages.list requests app-admin/logrotate,
 # which rotates the cron-run node agents' logs (specs/etc/logrotate.d/hugmesh-node-agents).
-_RAW_TOTALS = {"x86": 159, "rpi5": 79, "jetson": 70, "frite": 59,
+_RAW_TOTALS = {"x86": 159, "rpi5": 79, "jetson": 70, "frite": 61,
                "orangepi5": 78, "orangepizero2": 36, "orangepizero2w": 36}
 
 _CONFIGS = [
