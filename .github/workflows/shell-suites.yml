@@ -532,6 +532,7 @@ jobs:
             tests/qemu/mesh-cluster_test.sh
             tests/qemu/mesh_client_test.sh
             tests/qemu/save_test.sh
+            tests/qemu/medium_row_test.sh
             tests/qemu/verdict_test.sh
             tests/qemu/qemu-e2e-lane_test.sh
             tests/qemu/display_door_test.sh
