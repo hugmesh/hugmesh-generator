@@ -1,0 +1,34 @@
+# tube-content — the persistent home of downloaded tube media (/var/tube-content).
+# hugmesh-tube-bff-api#11. Replaces the dev emptyDir, which lost every downloaded
+# video whenever the pod restarted.
+#
+# NODE-PINNED: hugmesh-local is the mesh's WaitForFirstConsumer local-path class
+# (manifests/local-path). The PV is created on the node where the first pod that
+# mounts this claim is scheduled, and the PV carries nodeAffinity to that node. The
+# tube Deployment requires the GPU worker (nodeSelector hugmesh.net/compute: gpu), so
+# the volume lands there and every later pod that mounts it (the BFF + media sidecar,
+# and the download worker CronJob of hugmesh-tube-bff-api#7) is pinned to the same
+# node. ReadWriteOnce is per NODE, so those pods may share it.
+#
+# PRUNED WITH THE TUBE SLUG: it lives under manifests/tube (optional-services.yaml
+# tube.manifestPath), so deselecting tube removes it, and hugmesh-local's
+# reclaimPolicy Delete then removes the media with it.
+#
+# SIZE: local-path does not enforce the request; the per-user storage budgets in
+# tube-bff-api (default 10 GiB each, /bff/tube/admin/storage-budget) are what bound
+# use. The request is what the scheduler and an operator see.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tube-content
+  namespace: hugmesh-tube
+  labels:
+    app: hugmesh-tube
+    app.kubernetes.io/part-of: hugmesh.net
+    hugmesh.net/slug: tube
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hugmesh-local    # the WaitForFirstConsumer local-path class
+  resources:
+    requests:
+      storage: 100Gi
