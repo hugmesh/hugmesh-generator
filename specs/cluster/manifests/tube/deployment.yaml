@@ -17,6 +17,11 @@ spec:
   template:
     metadata: { labels: { app: hugmesh-tube } }
     spec:
+      # Its own service account (worker-rbac.yaml): tube-bff-api calls the TokenReview
+      # API to check the download worker's token. No automounted token: the one token
+      # the BFF needs comes through the projected kube-api volume below.
+      serviceAccountName: hugmesh-tube-bff
+      automountServiceAccountToken: false
       # GPU-gated: require the x86_64 GPU worker (labelled by keys-provision).
       nodeSelector:
         kubernetes.io/arch: amd64
@@ -79,11 +84,25 @@ spec:
             # base64 HMAC key for the OAuth state parameter; the BFF refuses to start without it.
             - { name: TUBE_GOOGLE_STATE_HMAC_KEY,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: stateHmacKey } } }
+            # The download worker's login (hugmesh-tube-bff-api#7): /bff/tube/internal/**
+            # takes only a service-account token that the cluster's TokenReview API
+            # confirms is the tube-downloader account (worker-rbac.yaml), audience
+            # hugmesh-tube-worker. DARK: "false" until the tube-bff-api image with
+            # TubeWorkerSecurityConfig is the one this cluster runs and the worker
+            # CronJob is unsuspended; flip both together. While "false", the internal
+            # seam stays closed (no Casdoor role grants ROLE_TUBE_WORKER).
+            - { name: TUBE_WORKER_K8S_ENABLED, value: "false" }
+            - { name: TUBE_WORKER_K8S_API_SERVER, value: "https://kubernetes.default.svc" }
+            - { name: TUBE_WORKER_K8S_CA_FILE, value: "/var/run/secrets/hugmesh/kube-api/ca.crt" }
+            - { name: TUBE_WORKER_K8S_OWN_TOKEN_FILE, value: "/var/run/secrets/hugmesh/kube-api/token" }
+            - { name: TUBE_WORKER_K8S_AUDIENCE, value: "hugmesh-tube-worker" }
+            - { name: TUBE_WORKER_K8S_ALLOWED_SUBJECTS, value: "system:serviceaccount:hugmesh-tube:tube-downloader" }
           resources:
             requests: { cpu: 300m, memory: 384Mi }
             limits:   { cpu: "2",  memory: 1Gi }
           volumeMounts:
             - { name: tube-content, mountPath: /var/tube-content }
+            - { name: kube-api, mountPath: /var/run/secrets/hugmesh/kube-api, readOnly: true }
           securityContext:
             seccompProfile: { type: RuntimeDefault }
 
@@ -127,6 +146,16 @@ spec:
         - name: tube-media-conf
           configMap:
             name: tube-media-nginx-conf
+        # The BFF's OWN API-server token (default audience, rotated by the kubelet, re-read
+        # by tube-bff-api on every TokenReview call) and the cluster CA that signs the API
+        # server's certificate. Mounted into tube-bff-api only.
+        - name: kube-api
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3600 }
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [ { key: ca.crt, path: ca.crt } ]
 
 ---
 # tube-media nginx configuration — signed-URL gate, ENFORCED via auth_request.

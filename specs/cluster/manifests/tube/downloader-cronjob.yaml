@@ -1,0 +1,100 @@
+# tube-downloader — the LocalTube download worker's job template (hugmesh-tube-bff-api#7).
+#
+# THIS CRONJOB NEVER FIRES ON ITS OWN. It is `suspend: true` with a schedule that never
+# comes round (Feb 31), and it is NOT what runs the worker. hugmesh-actions'
+# TubeDownloadDispatchAction (operator choice: the hugmesh-actions service runs the
+# downloads) reads this object every 10 minutes and, when no earlier batch is still
+# running, creates ONE Job from spec.jobTemplate below, owned by this CronJob. So this
+# file is where the worker's pod is described, and pruning the tube slug (it lives under
+# manifests/tube) removes the template and garbage-collects every Job made from it.
+# Keep `suspend: true`: unsuspended, the CronJob would start Jobs of its own beside the
+# dispatcher's.
+#
+# One run: tube_worker.py (tube-bff-api downloader/) claims up to TUBE_CLAIM_LIMIT queued
+# jobs from tube-bff-api, downloads each with yt-dlp into the shared tube-content volume
+# (pvc.yaml, node-pinned to the GPU worker, so this pod lands on the same node), reports
+# each result, and exits.
+#
+# LOGIN (operator choice: a Kubernetes service account): the pod runs as the
+# tube-downloader service account (worker-rbac.yaml, no RBAC of its own) and sends a
+# projected token with audience hugmesh-tube-worker. tube-bff-api checks it with the
+# TokenReview API and admits exactly system:serviceaccount:hugmesh-tube:tube-downloader on
+# /bff/tube/internal/** (TubeWorkerSecurityConfig, behind TUBE_WORKER_K8S_ENABLED in
+# deployment.yaml).
+#
+# DARK: nothing starts this until hugmesh-actions runs with TUBE_DOWNLOADS_ENABLED=true
+# (manifests/hugmesh-apis/deployment.yaml) and tube-bff-api with TUBE_WORKER_K8S_ENABLED=true.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tube-downloader
+  namespace: hugmesh-tube
+  labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  suspend: true
+  schedule: "0 0 31 2 *"        # never; see the header — hugmesh-actions starts the Jobs
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+    spec:
+      backoffLimit: 0           # a failed batch waits for the next dispatch, not a retry storm
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: tube-downloader
+          automountServiceAccountToken: false
+          # Same node as the tube-content PV (and the GPU headroom yt-dlp transcoding uses).
+          nodeSelector:
+            kubernetes.io/arch: amd64
+            hugmesh.net/compute: gpu
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001        # the uid the downloader image runs as
+            seccompProfile: { type: RuntimeDefault }
+            seLinuxOptions:
+              # SAME level as the tube Deployment (s0:c55): both write and read the same
+              # files on the tube-content volume, so they must share the MCS category.
+              type: container_t
+              level: "s0:c55"
+          containers:
+            - name: downloader
+              image: hugmesh/tube-downloader
+              env:
+                # tube-bff-api's Service in this namespace (port 8080 -> the BFF's 8082).
+                - { name: TUBE_BFF_URL, value: "http://hugmesh-tube-bff-api.hugmesh-tube.svc.cluster.local:8080" }
+                - { name: TUBE_WORKER_TOKEN_FILE, value: "/var/run/secrets/hugmesh/worker/token" }
+                - { name: TUBE_CONTENT_ROOT, value: "/var/tube-content" }
+                - { name: TUBE_CLAIM_LIMIT, value: "2" }
+                - name: TUBE_WORKER_ID
+                  valueFrom: { fieldRef: { fieldPath: metadata.name } }
+                # yt-dlp writes its cache under $HOME / $XDG_CACHE_HOME; the root fs is read-only.
+                - { name: HOME, value: "/tmp" }
+                - { name: XDG_CACHE_HOME, value: "/tmp/.cache" }
+              resources:
+                requests: { cpu: 200m, memory: 256Mi }
+                limits:   { cpu: "2",  memory: 1Gi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: tube-content, mountPath: /var/tube-content }
+                - { name: worker-token, mountPath: /var/run/secrets/hugmesh/worker, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tube-content
+              persistentVolumeClaim:
+                claimName: tube-content
+            # The worker's login: a token for tube-bff-api only (audience
+            # hugmesh-tube-worker), not one the API server accepts.
+            - name: worker-token
+              projected:
+                sources:
+                  - serviceAccountToken: { path: token, audience: hugmesh-tube-worker, expirationSeconds: 3600 }
+            - name: tmp
+              emptyDir: {}
