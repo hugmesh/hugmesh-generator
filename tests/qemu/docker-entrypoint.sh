@@ -997,6 +997,23 @@ if [ -z "${IMG}" ]; then
 fi
 [ -n "${IMG}" ] && [ -f "${IMG}" ] || die "no image for ${PLATFORM}/${ROLE} under ${ARTIFACTS}"
 
+# A Frite LIVE/INSTALLER medium (<stem>.live.img / <stem>.installer.img) is not a
+# golden disk: it is MBR+FAT carrying extlinux/extlinux.conf + Image + initrd.img +
+# LiveOS/squashfs.img, and it boots through launch-arm.sh --medium (the launcher
+# lifts the kernel/initrd/APPEND off the medium itself). Booting it as a golden
+# disk hands the kernel root=/dev/vda2 and ends in "VFS: Unable to mount root fs".
+# A medium has no sshd contract (no KEYS stick, no test user), so this mode boots
+# it, waits for the console login prompt and, under --keep-alive, leaves it up for
+# the display door (run-qemu-docker.sh --medium FILE --window).
+MEDIUM_MODE=false
+case "${IMG}" in
+    *.live.img|*.installer.img)
+        [ "${PLATFORM}" = "frite" ] \
+            || die "${IMG##*/} is a live/installer medium, which only the frite platform boots (got platform=${PLATFORM})"
+        MEDIUM_MODE=true
+        ;;
+esac
+
 # Decompress .img.xz once into the writable work dir; /artifacts is read-only and
 # a 9.5-20GB decompress is far too slow to repeat per run, so this is cached and
 # reused across runs (and across Studio invocations that share the work dir).
@@ -1197,10 +1214,14 @@ case "${PLATFORM}" in
         info "kernel: ${KERNEL}"
         ;;
     *)
-        step "Extracting Image from the golden image (offset mount)"
-        KERNEL="$(extract_kernel Image)" \
-            || die "could not extract kernel Image from ${IMG}"
-        info "kernel: ${KERNEL}"
+        if ${MEDIUM_MODE}; then
+            info "medium : ${IMG##*/} — launch-arm.sh lifts the kernel + initrd off it (no golden-disk extraction)"
+        else
+            step "Extracting Image from the golden image (offset mount)"
+            KERNEL="$(extract_kernel Image)" \
+                || die "could not extract kernel Image from ${IMG}"
+            info "kernel: ${KERNEL}"
+        fi
         ;;
 esac
 
@@ -1329,6 +1350,20 @@ boot_save_restore() {
     info "resumed: disk ${BOOT_SAVE} (read-only backing), logins ${GUEST_USERS[*]}"
 }
 
+if ${MEDIUM_MODE}; then
+    # No login key, no KEYS stick, no test user: the medium carries its own
+    # provisioning. GUEST_USERS is emptied so the device record does not claim
+    # a login the harness never created.
+    SSHKEY="${RUN_DIR}/id_ed25519"
+    KEYS_IMG=""
+    GUEST_USERS=()
+    # A live/installer medium is a desktop: it gets the display door under --keep-alive
+    # (display_wanted keys on K8S_ROLE=none, which the skipped payload block sets).
+    K8S_ROLE="none"
+else
+# (Everything from here to the matching "fi   # medium vs golden" is the original
+# boot-from-save / golden identity block, unindented on purpose: save_test.sh pins its
+# shape.)
 if [ -n "${BOOT_SAVE}" ]; then
     boot_save_restore
 else
@@ -1660,12 +1695,14 @@ KEYS_IMG="${RUN_DIR}/keys.img"
 bash "${QEMU_DIR}/make-test-keys.sh" "${KEYS_SRC}" "${KEYS_IMG}" 64 \
     || die "make-test-keys.sh failed"
 fi   # golden payload vs boot_save_restore
+fi   # medium vs golden
 
 # The disk the launcher boots. The golden ${IMG} stays resolved either way (the
 # kernel above came out of it, and the record names it); a boot-from-save hands
 # the launcher the SAVE, as qcow2, instead.
 LAUNCH_DISK=(--img "${IMG}")
 [ -z "${BOOT_SAVE}" ] || LAUNCH_DISK=(--img "${BOOT_SAVE}" --img-format qcow2)
+if ${MEDIUM_MODE}; then LAUNCH_DISK=(--medium "${IMG}"); fi
 
 # ── Boot via the platform's own launcher (unmodified) ───────────────────────
 LAUNCH_RUN_DIR="${RUN_DIR}/launch"
@@ -1817,6 +1854,51 @@ if ${KEEP_ALIVE}; then
     # firmware and the boot splash are visible), which is why it is announced
     # here and not when ssh answers.
     display_announce
+fi
+
+# ── Medium mode: boot to the console login prompt, no ssh, no assertions ─────
+# A live/installer medium has no KEYS stick and no harness user, so there is
+# nothing to ssh into or assert. "It boots" is: qemu stays up and the guest
+# console reaches a `login:` prompt within ${TIMEOUT}s. Under --keep-alive the
+# device then stays up for the display door (that is the point of --window).
+if ${MEDIUM_MODE}; then
+    MEDIUM_STOP=false
+    trap 'MEDIUM_STOP=true' TERM INT
+    step "Waiting up to ${TIMEOUT}s for the medium's console login prompt"
+    deadline=$((SECONDS + TIMEOUT)); up=false
+    while [ "${SECONDS}" -lt "${deadline}" ] && ! ${MEDIUM_STOP}; do
+        if [ -f "${PIDFILE}" ] && ! kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; then
+            warn "QEMU exited early"; break
+        fi
+        if grep -qE '(^|[[:space:]])[A-Za-z0-9_.-]+ login:' "${CONSOLE}" 2>/dev/null; then up=true; break; fi
+        if grep -qE 'Kernel panic|VFS: Unable to mount root' "${CONSOLE}" 2>/dev/null; then
+            warn "the medium panicked at boot"; break
+        fi
+        sleep 5 & wait $! 2>/dev/null || true
+    done
+    if ! ${up}; then
+        echo "----- last 80 lines of console -----"
+        tail -n 80 "${CONSOLE}" 2>/dev/null || true
+        emit_result FAIL "the medium did not reach a login prompt within ${TIMEOUT}s"
+        exit 1
+    fi
+    info "${GREEN}${LABEL}: medium booted to its login prompt${RST}"
+    emit_result PASS "medium booted to a console login prompt" 1 0
+    if ${KEEP_ALIVE}; then
+        write_device_record running
+        info "device record: ${DEVICE_JSON}"
+        MEDIUM_STOP=false
+        trap 'MEDIUM_STOP=true' TERM INT
+        step "keep-alive: ${LABEL} is up${CONTAINER_NAME:+. Stop it with: docker stop ${CONTAINER_NAME}}"
+        while ! ${MEDIUM_STOP}; do
+            if [ -f "${PIDFILE}" ] && ! kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; then
+                warn "qemu exited on its own — ending keep-alive"; break
+            fi
+            sleep 5 & wait $! 2>/dev/null || true
+        done
+        info "keep-alive: stopping ${LABEL}"
+    fi
+    exit 0
 fi
 
 # ── Wait for the guest, then assert ─────────────────────────────────────────
