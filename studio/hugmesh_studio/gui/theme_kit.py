@@ -13,7 +13,7 @@ geometry (radius, spacing) and the blend ratios.
 """
 from __future__ import annotations
 
-from .qt import Qt, QtCore, QtGui, QtWidgets
+from .qt import Qt, QtCore, QtGui, QtWidgets, Signal
 
 SPACE = {"xs": 4, "s": 8, "m": 12, "l": 18, "xl": 26}
 RADIUS = 10
@@ -135,7 +135,7 @@ class PageHeader(Card):
 class Disclosure(QtWidgets.QWidget):
     """A titled section that starts CLOSED; the home of 'Show advanced' options."""
 
-    toggled = QtCore.Signal(bool) if hasattr(QtCore, "Signal") else QtCore.pyqtSignal(bool)
+    toggled = Signal(bool)
 
     def __init__(self, title: str, parent=None, *, open_: bool = False):
         super().__init__(parent)
