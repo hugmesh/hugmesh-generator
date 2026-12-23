@@ -2611,7 +2611,8 @@ parameterize_games_domain() {
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
         for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
-                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml" \
+                  "${tree}/apps/40-frontend.yaml" "${tree}/manifests/frontend/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${hf}"
             fi

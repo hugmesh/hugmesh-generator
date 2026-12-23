@@ -116,7 +116,36 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
         T="$(baked "${b}" "${gd}" "${cd}")" || { bad "${tag}: the builder functions did not run"; continue; }
         if ops_agree "${T}"; then ok "${tag}: the baked ops equal the values the builder meant"
         else bad "${tag}: the baked ops and the builder's values disagree"; fi
+        # The shell's games origin (#470): the baked op equals the baked carrier,
+        # and both say https://<portal host>.
+        fo="$(python3 - "${T}" <<'PY'
+import sys, yaml
+t = sys.argv[1]
+a = yaml.safe_load(open(f"{t}/apps/40-frontend.yaml"))
+ops = [o["value"] for p in a["spec"]["source"]["kustomize"]["patches"]
+       if p["target"].get("name") == "games-origin" for o in yaml.safe_load(p["patch"])]
+k = yaml.safe_load(open(f"{t}/manifests/frontend/kustomization.yaml"))
+car = next(c for c in k["configMapGenerator"] if c["name"] == "games-origin")
+print("|".join(ops) + " " + car["options"]["annotations"]["platform.hugmesh.net/games-origin"])
+PY
+)"
+        [ "${fo}" = "https://${portal} https://${portal}" ] \
+            && ok "${tag}: the shell's games-origin op and carrier both say https://${portal}" \
+            || bad "${tag}: the shell's games-origin op/carrier are '${fo}', want https://${portal} twice"
         [ "${RENDERER}" = yes ] || continue
+        # No whole-render oracle for 40-frontend here: the shell's MATRIX_URL and
+        # MASTODON_URL follow a CLUSTER_DOMAIN rebrand in the baked copy only (they
+        # have no carrier), which is outside this change. The games origin is checked
+        # on the render itself, below, and in the oracle restricted to it.
+        r="$(oracle_extra "${T}/apps/40-frontend.yaml" "${MAN}/frontend" "${T}/manifests/frontend" \
+             | python3 -c 'import json,sys; t=sys.stdin.read().strip()
+print(t if t.startswith("ERR") else json.dumps([p for p in json.loads(t) if "HUG_GAMES_URL" in p]))')"
+        [ "${r}" = "[]" ] && ok "${tag}: 40-frontend renders the games origin the builder meant" \
+            || bad "${tag}: 40-frontend's games origin differs from the builder's intent at ${r}"
+        j="$(python3 "${RENDER}" env "${T}/apps/40-frontend.yaml" "${MAN}/frontend")"
+        g="$(jfield "${j}" env "Deployment/hugmesh-host-shell/web/HUG_GAMES_URL")"
+        [ "${g}" = "https://${portal}" ] && ok "${tag}: the shell frames the games portal at https://${portal}" \
+            || bad "${tag}: the shell's HUG_GAMES_URL is '${g}', want https://${portal}"
         for pair in 50-games:games 06-casdoor-games:casdoor-games; do
             app="${pair%%:*}"; dir="${pair#*:}"
             r="$(oracle_extra "${T}/apps/${app}.yaml" "${MAN}/${dir}" "${T}/manifests/${dir}")"
@@ -151,6 +180,13 @@ CASES
 done
 
 if [ "${RENDERER}" = yes ]; then
+    r="$(oracle_extra "${REPO}/specs/cluster/apps/40-frontend.yaml" "${MAN}/frontend" "${MAN}/frontend")"
+    [ "${r}" = "[]" ] && ok "the shipped 40-frontend renders git unchanged" \
+        || bad "the shipped 40-frontend changes the git render at ${r}"
+    c="$(python3 "${RENDER}" count "${REPO}/specs/cluster/apps/40-frontend.yaml" "${MAN}/frontend" "games-origin" "platform.hugmesh.net/games-origin")"
+    [ "$(python3 -c 'import json,sys; print(sum(json.loads(sys.argv[1])["counts"].values()))' "${c}")" = 0 ] \
+        && ok "40-frontend: the games-origin carrier is not emitted" \
+        || bad "40-frontend: the games-origin carrier reaches the render: ${c}"
     for pair in 50-games:games 06-casdoor-games:casdoor-games; do
         app="${pair%%:*}"; dir="${pair#*:}"
         r="$(oracle_extra "${REPO}/specs/cluster/apps/${app}.yaml" "${MAN}/${dir}" "${MAN}/${dir}")"

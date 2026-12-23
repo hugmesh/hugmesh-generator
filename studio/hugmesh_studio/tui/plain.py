@@ -261,6 +261,11 @@ def run_journey(inp: IO[str] | None = None, out: IO[str] | None = None, *,
         if answer is None:
             return 0
         j.feed(answer)
+        if j.effect == "external":
+            # this face reads and writes the terminal directly, so it runs it here;
+            # driven from anything but the real stdin (a test), it shows the command
+            from .mdm import run_external_or_hint
+            run_external_or_hint(j, (lambda fn: fn()) if inp is sys.stdin else None)
         if j.effect == "sessions":
             # the review owns the terminal until it quits; then the journey
             # resumes right where it was (the welcome screen).

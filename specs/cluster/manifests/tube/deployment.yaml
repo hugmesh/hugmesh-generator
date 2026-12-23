@@ -1,8 +1,8 @@
 # LocalTube — tube-bff-api + tube-ui + tube-media Nginx sidecar.
 # GPU-gated x86 optional service (DEFAULT-OFF). All containers share one
 # Deployment so they co-locate on the amd64 GPU worker (yt-dlp transcoding
-# benefits from GPU headroom). tube-media and tube-bff share /var/tube-content
-# (emptyDir for dev; swap for a node-pinned PV for persistence).
+# benefits from GPU headroom). tube-media and tube-bff share /var/tube-content,
+# the node-pinned tube-content claim in pvc.yaml (hugmesh-tube-bff-api#11).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -101,7 +101,7 @@ spec:
         # ── tube-media — Nginx sidecar serving signed-URL-gated content ──────────
         # Serves /tube/content/** from /var/tube-content. Every request is decided by
         # an auth_request subrequest to tube-bff-api's GET /bff/tube/media/verify
-        # (same pod, 127.0.0.1:8080), which performs the real constant-time HMAC-SHA256
+        # (same pod, 127.0.0.1:8082, the bff's port), which performs the real constant-time HMAC-SHA256
         # + expiry check over (sub, domain, path, exp). nginx holds NO key and makes no
         # authorisation decision of its own. The gateway additionally requires
         # ROLE_TUBE, and the owner two-wall is enforced at SIGN time in tube-bff-api.
@@ -120,7 +120,10 @@ spec:
 
       volumes:
         - name: tube-content
-          emptyDir: {}   # dev default; replace with a node-pinned PVC
+          # Node-pinned local PV on the GPU worker (pvc.yaml). WAS emptyDir, which lost
+          # every downloaded video on each pod restart (hugmesh-tube-bff-api#11).
+          persistentVolumeClaim:
+            claimName: tube-content
         - name: tube-media-conf
           configMap:
             name: tube-media-nginx-conf
@@ -147,12 +150,17 @@ metadata:
   namespace: hugmesh-tube
 data:
   default.conf: |
-    # tube-bff-api, same pod, same network namespace.
+    # tube-bff-api, same pod, same network namespace, on ITS port: 8082 (the bff
+    # container's SERVER_PORT above). WAS 127.0.0.1:8080, which in this pod is tube-ui:
+    # its SPA fallback (try_files ... /index.html) answers /bff/tube/media/verify with
+    # 200 for ANY query, so every request passed the gate and any ROLE_TUBE user could
+    # read any other user's media by path. Pinned by tests/stack/test-tube-media-signed-gate.sh
+    # (the upstream must be the bff container's own port, never another container's).
     # Declared as an upstream because proxy_pass below interpolates variables: with a
     # variable in the URL nginx resolves the host at request time and would demand a
     # `resolver`, UNLESS the host names a declared upstream. It does.
     upstream tube_bff_verify {
-      server 127.0.0.1:8080;
+      server 127.0.0.1:8082;
     }
 
     server {
