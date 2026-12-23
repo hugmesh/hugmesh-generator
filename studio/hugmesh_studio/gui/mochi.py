@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-from .qt import BINDING, Qt, QtCore, QtGui, QtWidgets
+from .qt import Qt, QtCore, QtGui, QtWidgets
 
 CREDIT = "Mochi, (c) HugMesh contributors, CC BY 4.0"
 CREDIT_HTML = ('Mochi the mascot, &copy; HugMesh contributors, '
@@ -19,15 +19,13 @@ CREDIT_HTML = ('Mochi the mascot, &copy; HugMesh contributors, '
 ASSET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                      "assets", "mochi", "mochi.svg")
 
-# Only from the binding qt.py chose: a PyQt6 renderer cannot draw on a PySide6 painter, so
-# borrowing the other binding's QtSvg raises TypeError. Missing here means the placeholder.
 try:  # pragma: no cover - which one imports is environment dependent
-    if BINDING == "PySide6":
-        from PySide6 import QtSvg  # type: ignore
-    else:
-        from PyQt6 import QtSvg  # type: ignore
+    from PySide6 import QtSvg  # type: ignore
 except ImportError:  # pragma: no cover
-    QtSvg = None
+    try:
+        from PyQt6 import QtSvg  # type: ignore
+    except ImportError:
+        QtSvg = None
 
 _cache: dict[tuple[int, int], QtGui.QPixmap] = {}
 

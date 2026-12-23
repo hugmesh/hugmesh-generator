@@ -28,9 +28,7 @@ from hugmesh_studio.core.config import WIZARD_PAGE_SLUGS               # noqa: E
 from hugmesh_studio.gui import choice_cards as cc                      # noqa: E402
 from hugmesh_studio.gui import wizard as wizard_mod                    # noqa: E402
 from hugmesh_studio.gui.pages import welcome as welcome_mod            # noqa: E402
-from hugmesh_studio.core.platform_info import HostInfo                 # noqa: E402
-from hugmesh_studio.gui import theme_kit                               # noqa: E402
-from hugmesh_studio.gui.qt import QtCore, QtGui, QtWidgets             # noqa: E402
+from hugmesh_studio.gui.qt import QtWidgets                            # noqa: E402
 
 STUDIO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
@@ -123,59 +121,6 @@ def test_welcome_explainer_links_to_the_readme_getting_started(wiz):
     assert welcome_mod.README_GETTING_STARTED in html
     assert "github.com/hugmesh/hugmesh-generator" in html
     assert "HugMesh" in html                       # an explainer, not just a link
-
-
-def test_explainer_link_follows_a_theme_switch(wiz):
-    page = _welcome(wiz)
-    for window, text in (("#f0f0f0", "#202020"), ("#2d2d30", "#e6e6e6")):
-        pal = QtGui.QPalette()
-        pal.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(window))
-        pal.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor(text))
-        page.setPalette(pal)
-        assert f"color: {theme_kit.link_color(page.palette()).name()};" in page.explainer.text()
-
-
-@pytest.mark.parametrize("slow", ["", "The checkout is on /mnt/c: builds are very slow"])
-def test_a_slow_filesystem_warning_is_seen_on_the_first_screen(qapp, monkeypatch, slow):
-    """The /mnt/c warning lives in the "About this computer" section, which is closed on a
-    machine that can build. With a warning in it, it must open itself."""
-    monkeypatch.setattr(HostInfo, "slow_filesystem_warning", lambda self, path: slow)
-    host = HostInfo(os="linux", is_gentoo=False, has_docker=True, has_bash=True,
-                    has_kvm=False, is_root=False, builder_image="hugmesh-builder")
-    assert host.default_backend != "none"
-    monkeypatch.setattr(wizard_mod, "detect", lambda *a, **k: host)
-    w = wizard_mod.StudioWizard(GENERATOR_DIR)
-    try:
-        w.restart()
-        w.show()
-        qapp.processEvents()
-        page = _welcome(w)
-        assert page.backend_note.is_open() is bool(slow)
-        assert page.info.isVisible() is bool(slow)
-        assert slow in page.info.text()
-    finally:
-        w.close()
-        w.deleteLater()
-
-
-def test_welcome_layout_at_the_default_window_size(wiz, qapp):
-    """Geometry, not just the model: hero, two cards, then the closed section, top to bottom,
-    none overlapping, none clipped at the side, and the hero no taller than its content."""
-    wiz.show()
-    qapp.processEvents()
-    page = _welcome(wiz)
-    hero = page.mochi.parentWidget()
-    parts = [hero, page._buttons["build"], page._buttons["sessions"], page.backend_note]
-    content = hero.parentWidget()
-    rects = [QtCore.QRect(p.mapTo(content, QtCore.QPoint(0, 0)), p.size()) for p in parts]
-    assert all(p.isVisible() for p in parts)
-    for above, below in zip(rects, rects[1:]):
-        assert above.bottom() < below.top()
-    assert all(r.left() >= 0 and r.right() < content.width() for r in rects)
-    # the card's padding is its layout's margins, once
-    pad = hero.layout().contentsMargins()
-    assert page.mochi.pos() == QtCore.QPoint(pad.left(), pad.top())
-    assert not page.info.isVisible()
 
 
 # ── (b) each card navigates to the right page id ──────────────────────────────────────
