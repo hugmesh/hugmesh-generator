@@ -331,6 +331,13 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
                    "(Kubernetes) lane: its only backend driver is the Kubernetes "
                    "API, so the docker lane has nothing to show it."),
     LocalService(
+        slug="home", mechanism=MECH_KIND,
+        default_on=False,
+        local_note="Home Assistant, the building database, the home BFF and the Home UI. "
+                   "Runs on the DevOps (Kubernetes) lane: the BFF reaches Home Assistant "
+                   "in its own namespace and rooms come from Casdoor groups, neither of "
+                   "which the docker lane has."),
+    LocalService(
         slug="egress-vpn", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_EGRESS_VPN,
         default_on=False,
         # Graduated from UNAVAILABLE_LOCALLY (operator ask 2026-08-14): the page
