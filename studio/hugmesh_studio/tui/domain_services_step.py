@@ -98,6 +98,15 @@ class _OwnDomainView:
     def optional_services(self, value) -> None:
         self._cfg.cluster_domain_services = list(value or [])
 
+    @property
+    def pages(self) -> list[dict[str, str]]:
+        """``cfg.cluster_pages``: the own domain's public pages (hugmesh-generator#1652)."""
+        return list(getattr(self._cfg, "cluster_pages", None) or [])
+
+    @pages.setter
+    def pages(self, value) -> None:
+        self._cfg.cluster_pages = list(value or [])
+
 
 def _named(cfg) -> list:
     """Every domain the walk visits, in the GUI page's order: the implicit own domain
@@ -419,8 +428,8 @@ class DomainServicesScreen:
         out.append("commands: NUMBER=toggle that service · "
                    + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
                       f"{GREETER_COMMAND}=toggle the public greeter · "
-                      f"{MENU_COMMAND}=cycle the menu position · "
-                      f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · ")
+                      f"{MENU_COMMAND}=cycle the menu position · ")
+                   + f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · "
                    + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
@@ -598,13 +607,8 @@ class DomainServicesScreen:
             j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
             return
         if word == PAGES_COMMAND:
-            # the domain's public static pages: Domain.pages, edited through the one command
-            # layer the GUI editor shares. The mesh's own domain is not served by Host.
-            if d.name == _own_name(self.cfg(j)):
-                j.status = (f"{d.name} is this mesh's own domain — its pages are not served "
-                            "by Host")
-                return
-
+            # the domain's public static pages: Domain.pages (the own domain's: cluster_pages,
+            # through its view), edited through the one command layer the GUI editor shares.
             def _read(path: str) -> str:
                 with open(os.path.expanduser(path), encoding="utf-8") as fh:
                     return fh.read(public_pages.HTML_MAX + 1)
