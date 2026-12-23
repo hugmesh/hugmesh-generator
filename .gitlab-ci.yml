@@ -4018,6 +4018,7 @@ orphan-guards-verify:
         tests/scripts/test-platform-key-spelling.sh
         tests/scripts/test-portage-config-sync.sh
         tests/scripts/test-lowmem-package-env.sh
+        tests/scripts/test-heavy-apps-bin.sh
         tests/scripts/test-python-targets-seed.sh
         tests/scripts/test-qt6-keyword-preseeds.sh
         tests/scripts/test-rebrand-frozen-label-keys.sh
