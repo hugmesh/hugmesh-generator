@@ -76,7 +76,8 @@ sys-auth/polkit
 # pinentry[-gtk] off for, because gtk-4 fails to cross-configure — and its
 # +modemmanager default USE-requires networkmanager[modemmanager], which every
 # ARM spec forces off. Network configuration on this desktop is nmtui/nmcli
-# (networkmanager[+tools]) from x11-terms/xterm. Tracked as a separate issue.
+# (networkmanager[+tools]) from x11-terms/xterm, by decision: see "Joining a
+# network on the ARM desktops" in docs/CLIENT-IMAGES.md.
 
 # ── Minimal apps ───────────────────────────────────────────────────
 media-gfx/feh
@@ -90,6 +91,14 @@ app-editors/nano
 # image never shipped a browser; the list now says so. Re-add www-client/netsurf
 # here only together with removing it from package.provided and a working
 # cross build of it (prover B, La Frite build 2026-11-10/11).
+
+# ── Text browsers (run in the xterm above; both are STABLE on arm64) ──────────
+# A graphical browser is deliberately not requested (see the netsurf note above and
+# the gtk-4/webkit cross-build limits); these two cross-build cleanly and give the
+# desktop a way to read a page, follow a link and sign in. The builder bakes
+# "Terminal" and "Text Browser" launchers (xdg .desktop files) so both are one click.
+www-client/lynx
+www-client/w3m
 
 # ── Fonts (so the lean desktop is legible out of the box) ──────────
 media-fonts/dejavu
