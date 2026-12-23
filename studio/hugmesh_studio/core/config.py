@@ -5171,6 +5171,39 @@ class ImageConfig:
             a += ["--domain-go-live", f"{name}={prov}"]
         return a
 
+    def _domain_idp_args(self) -> list[str]:
+        """``--domain-idp <domain>=own[:<id>]`` per domain that runs its OWN Casdoor
+        (``runs_own_casdoor``), in Domains-table order — the order the builder gives
+        each one its SELinux category pair (scripts/_domain-idp-lib.sh). Operator choice
+        2026-12-22 (#266): the build flag is how the own domains reach the baked
+        casdoor-domains ApplicationSet. ``:<id>`` rides only when the domain's brand id
+        is not the default one made from its name, so the builder names its namespace,
+        Casdoor org and Vault path as the Studio does. Mesh NODE images only (the ones
+        that bake a cluster tree); the mesh's own domain never (the builder refuses it).
+        Nothing when no domain is own, so every existing command line keeps its bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        else:
+            return []
+        a: list[str] = []
+        for d in self.domains or []:
+            name = (getattr(d, "name", "") or "").strip()
+            if not name or name == self.cluster_domain or not runs_own_casdoor(d):
+                continue
+            bid = (getattr(d, "id", "") or "").strip()
+            spec = f"{name}={DOMAIN_IDP_OWN}"
+            if bid and bid != default_brand_id(name):
+                spec += f":{bid}"
+            a += ["--domain-idp", spec]
+        return a
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -5597,6 +5630,7 @@ class ImageConfig:
         if self.release_state:
             a += ["--release-state", self.release_state]
         a += self._domain_go_live_args()      # #1201, node roles only
+        a += self._domain_idp_args()          # #266, node roles only
         # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
         # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
         if self.release_tag:
@@ -5770,6 +5804,7 @@ class ImageConfig:
             a += ["--enable-games"]
         a += self._idp_args()
         a += self._vault_args()
+        a += self._domain_idp_args()          # #266, own-Casdoor domains of the mesh
         return a
 
     def _orangepi4lts_args(self) -> list[str]:
@@ -6017,6 +6052,7 @@ class ImageConfig:
             if self.release_state:
                 a += ["--release-state", self.release_state]
             a += self._domain_go_live_args()  # #1201, node roles only
+            a += self._domain_idp_args()      # #266, node roles only
             if self.role not in X86_NODE_ROLES:
                 domnames = [d.name for d in self.domains if getattr(d, "name", "")]
                 if domnames:
