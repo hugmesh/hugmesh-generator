@@ -2042,6 +2042,30 @@ user-session=LXDE
 LIGHTDM
     # Studio Desktop step: default session, extra local accounts, Flatpak apps.
     dc_bake_desktop "${SYSROOT}" "build-frite" || { err "Desktop-step bake failed (see above)"; exit 1; }
+    # One-click Terminal + Text Browser launchers (LXDE menu / pcmanfm / panel read
+    # xdg applications). xterm, lynx and w3m come from the desktop package list.
+    mkdir -p "${SYSROOT}/usr/share/applications"
+    cat > "${SYSROOT}/usr/share/applications/hugmesh-terminal.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Open a shell
+Exec=xterm -fa Monospace -fs 11 -sb
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+DESK
+    cat > "${SYSROOT}/usr/share/applications/hugmesh-text-browser.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Text Browser
+Comment=Browse the web (lynx in a terminal)
+Exec=xterm -fa Monospace -fs 11 -sb -e lynx
+Icon=text-html
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+DESK
     # Emulated-desktop display (QEMU runner --display spice): the session-side
     # autofit applier (xrandr --auto on a virtio-gpu/qxl preferred-mode change) and
     # the boot-time spice-vdagentd starter (only when the SPICE virtio port exists,
@@ -2230,7 +2254,7 @@ REQUIRED_BINS=(NetworkManager nmcli sshd nano)
 # Light desktop: the display server + LXDE session + the lightdm display manager
 # (the runlevel enables `display-manager` only when DESKTOP=light — see above).
 if [ "${DESKTOP}" = "light" ]; then
-    REQUIRED_BINS+=(Xorg openbox lxsession pcmanfm lightdm)
+    REQUIRED_BINS+=(Xorg openbox lxsession pcmanfm lightdm xterm lynx w3m)
 fi
 # Bootable flavors (LIVE or INSTALLER): dracut must be present to GENERATE the
 # dmsquash-live initramfs that both media boot from.
@@ -2798,9 +2822,10 @@ fi
 # and defers only the load. Placed at this point because the sysroot is complete
 # (payload emerged, kernel/bootloader staged, both arms of the sysroot clean done)
 # and nothing has been packaged or imaged yet.
-# The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
-# any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
-# HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# The image still boots PERMISSIVE. Whether the enforce-gate ships ARMED is
+# decided per image type in specs/selinux/enforce-gate.image-types, looked up as
+# frite:${ROLE}; HUGMESH_SELINUX_ENFORCE_GATE=0|1 overrides it for one build.
+# An armed gate flips to enforcing on a later boot, only once its checks pass.
 # /srv + the portage-tmpdir.conf mask: systemd-tmpfiles-setup otherwise creates both
 # in "/" at every boot and is denied under enforcing (see the lib; #863 refute,
 # blocker 3: this used to ship on x86 only).
@@ -2811,6 +2836,7 @@ slx_ship_bootpath_files "${SYSROOT}" "${SHARED_SPECS}" \
 # '_semanage'" on the #944 rpi5 image, so the root login mapping failed (see the lib).
 slx_fix_cross_python_ext "${SYSROOT}" aarch64 \
     || { err "could not give the cross-built python extensions the target's suffix (semanage would not import on the node)"; exit 1; }
+HUGMESH_SELINUX_IMAGE_TYPE="frite:${ROLE}" \
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────

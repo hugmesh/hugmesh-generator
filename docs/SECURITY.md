@@ -77,8 +77,8 @@ asserts a fresh build passes.
   node-policy modules (§3) are still loaded at first boot by `provision_selinux()`.
 - Mode/type are set from the KEYS manifest: `selinux.mode` (default `permissive`),
   `selinux.type` (default `mcs`). Every image boots **permissive**. The
-  `selinux-enforce-gate` service that could flip a node to enforcing ships inert
-  unless the image was built with `HUGMESH_SELINUX_ENFORCE_GATE=1`
+  `selinux-enforce-gate` service ships armed on every image type, and flips a
+  node to enforcing on a later boot once its own checks pass
   ([`docs/selinux-module-loading.md`](selinux-module-loading.md)).
 
 ## 2. Containers locked to SELinux roles
@@ -147,7 +147,7 @@ columns are the design target; see the status note under the table.
 | casdoor-games | per-app SA | `s0:c35` | (IdP) | (non-Java: PEM, no JKS) |
 | casdoor-games-pg | per-app SA | `s0:c34` | (DB) | — |
 | owncast | per-app SA | `s0:c39` | per-app svc user | — |
-| tube | per-app SA | `s0:c55` | per-app svc user | — |
+| tube (and its download worker `tube-downloader`, see the note below) | per-app SA | `s0:c55` | per-app svc user | — |
 | phpbb (forum) | per-app SA | `s0:c51` | per-app svc user | — |
 | phpbb-db (forum) | per-app SA | `s0:c50` | (DB) | — |
 | `cassandra` (gateway revocation + URL registry) | per-app SA | `s0:c63` | (DB) | (non-Java) |
@@ -164,6 +164,7 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
+| `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
 | `edge-ai-tts` (Piper TTS) | per-app SA | `s0:c72` | — | (non-Java: no JKS) |
 | meshbridge (Meshtastic ↔ Matrix bridge — optional, default-off) | `sa-meshbridge` | `s0:c76` | (Casdoor machine client — manual, see meshbridge ESO) | (non-Java: no JKS) |
@@ -175,6 +176,9 @@ columns are the design target; see the status note under the table.
 | `character-forge-bff-db` (character-forge — optional, default-off) | per-app SA | `s0:c82` | (DB) | (non-Java: PEM, no JKS) |
 | `character-forge-bff-api` (character-forge — optional, default-off) | per-app SA | `s0:c83` | `svc-character-forge-bff` / `ROLE_CHARACTER_FORGE_API` | `hugmesh-character-forge-bff-api.hugmesh-backend.svc` |
 | `character-forge-ui` (character-forge — optional, default-off) | per-app SA | `s0:c84` | — | — |
+| `home-bff-db` (home — optional, default-off) | (pod default SA, no token) | `s0:c95` | — | — |
+| `home-bff-api` (home — optional, default-off) | per-app SA | `s0:c96` | — | — |
+| `home-ui` (home — optional, default-off) | per-app SA | `s0:c97` | — | — |
 
 The matrix is the contract for `seLinuxOptions.level` per Deployment and a
 `ServiceAccount` per app. Each MCS category (`s0:cNN`) is **unique** — no two
@@ -246,6 +250,17 @@ category-isolated volumes.
 > `db-ingress-cassandra` NetworkPolicy already covers. The credentials come from
 > ESO/Vault only (`secret/<brand>/cassandra-admin`, `…/cassandra-app-creds`) and are
 > never in git. See `docs/CLUSTER-HARDENING-PLAN.md` §H.
+
+> **`tube` download-worker MCS note.** The LocalTube download worker
+> (`manifests/tube/downloader-cronjob.yaml`, the `tube-downloader` Jobs that
+> hugmesh-actions starts, hugmesh-tube-bff-api#7) **shares `s0:c55`** with the tube
+> Deployment. It is not a second service: it writes the downloaded media into the
+> same node-pinned `tube-content` volume that the tube pod's `tube-media` sidecar
+> serves. That volume is a `hugmesh-local` local-path PV, which the kubelet does not
+> relabel, so files the worker writes keep the worker's category; at any other
+> category the sidecar could not read them. It runs as its own service account
+> (`tube-downloader`, no RBAC), drops all capabilities, has a read-only root, and is
+> listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
 
 > **`velero` cloud-backups MCS note.** The opt-in, inert cloud-backups leg
 > (`specs/cluster/apps/55-velero.yaml`, `specs/cluster/manifests/velero/`) runs
@@ -673,8 +688,9 @@ Checked against `origin/main` on 2026-10-07.
   generation (`test-keystores.sh` 26/26, `test-keystores-multidomain.sh` 30/30), the
   Vault PKI → ESO → `build-keystore` path for gateway and admin-bff pods, and the
   node-policy module build/install/load (§3).
-- **Not enforcing:** every image boots SELinux **permissive**. The nine node modules
-  are loaded, and the enforce-gate ships inert. Whether a cross-built Pi image
+- **Not enforcing on first boot:** every image boots SELinux **permissive**. The nine
+  node modules are loaded, and the enforce-gate ships armed: a node goes enforcing on
+  a later boot only once the gate's checks find no AVC denials. Whether a cross-built Pi image
   relabels cleanly still needs a hardware boot check.
 - **Not built as the matrix describes:** most Casdoor service users and roles in §3
   (see the status note under the matrix), and the Calico typha/BGP ExternalSecrets

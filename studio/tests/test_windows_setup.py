@@ -403,3 +403,32 @@ def test_the_setup_pc_flag_parses():
     from hugmesh_studio import app
     src = open(app.__file__, encoding="utf-8").read()
     assert '"--setup-pc"' in src     # its order against the handshake: test_generator_dir.py
+
+
+# ── two scripts, one status file ─────────────────────────────────────────────────────
+def test_any_running_reads_popen_objects_and_handles():
+    class P:
+        def __init__(self, code):
+            self.code = code
+
+        def poll(self):
+            return self.code
+    assert ws.any_running([P(None)]) and not ws.any_running([P(0), P(1)])
+    assert ws.any_running([7], handle_running=lambda h: True)
+    assert not ws.any_running([7], handle_running=lambda h: False)
+    assert ws.any_running([0], handle_running=lambda h: False), "no handle: unknown, wait"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs Windows PowerShell")
+def test_two_scripts_appending_at_once_lose_no_line(tmp_path):
+    import subprocess
+    path = str(tmp_path / "status.jsonl")
+    prelude = ws.install_script([], path, "u").split("function Code", 1)[0]
+    procs = [subprocess.Popen(
+        ["powershell.exe", *ws.powershell_args(
+            prelude + f"1..40 | % {{ Say '{who}' 'running' $_ }}")],
+        stdin=subprocess.DEVNULL, creationflags=ws._hidden()) for who in ("admin", "user")]
+    for p in procs:
+        assert p.wait(120) == 0
+    got = [(d["step"], d["detail"]) for d in ws.read_status(path)]
+    assert len(got) == 80 and len(set(got)) == 80

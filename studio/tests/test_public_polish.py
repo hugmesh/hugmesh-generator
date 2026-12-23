@@ -77,6 +77,26 @@ def test_brand_icon_is_a_real_painted_icon(qapp):
     assert pm.width() == branding_icon.ICON_PX and pm.height() == branding_icon.ICON_PX
 
 
+def test_brand_icon_is_mochi_not_the_old_letter(qapp):
+    """The icon is Mochi's artwork: both files ship, the head crop serves tray sizes and the
+    whole figure the large ones, and neither is blank (an empty icon ships in an installer)."""
+    import os
+    for path in (branding_icon.MOCHI_PNG, branding_icon.MOCHI_FACE_PNG):
+        assert os.path.isfile(path), path
+    def opaque(pm):
+        img = pm.toImage()
+        return sum(1 for x in range(img.width()) for y in range(img.height())
+                   if (img.pixel(x, y) >> 24) > 200)
+    small = branding_icon.brand_pixmap(branding_icon.FACE_MAX_PX)
+    big = branding_icon.brand_pixmap(256)
+    assert small.width() == branding_icon.FACE_MAX_PX and big.width() == 256
+    # the head fills most of a tray-size square; the whole figure leaves more transparent margin
+    assert opaque(small) / (small.width() * small.height()) > 0.4
+    assert opaque(big) / (big.width() * big.height()) > 0.12
+    # the fallback is a different picture, so a missing file would be noticed here
+    assert opaque(small) != opaque(branding_icon._fallback_pixmap(branding_icon.FACE_MAX_PX))
+
+
 def test_tray_reuses_the_shared_brand_mark(qapp):
     # the tray's private names are now aliases of the shared painter (no duplicate copy)
     assert tray_mod._brand_pixmap is branding_icon.brand_pixmap
@@ -108,7 +128,7 @@ def test_no_backend_host_gets_actionable_guidance(qapp):
 def test_windows_with_docker_installed_is_not_told_to_install_it(qapp, state):
     """Windows sweep: docker.exe answered with an error (engine stopped) or did not
     answer in time (Docker Desktop busy). The intro said "Install Docker Desktop" to a
-    user who had it installed; it now gives the host's own remedy for that state."""
+    user who had it installed; it now says what is wrong and which button fixes it."""
     host = HostInfo(os="windows", is_gentoo=False, has_docker=False, has_bash=False,
                     has_kvm=False, is_root=False, builder_image="hugmesh-builder",
                     docker_state=state)
@@ -116,8 +136,8 @@ def test_windows_with_docker_installed_is_not_told_to_install_it(qapp, state):
     html = _welcome(wiz)._intro_html()
     assert "Install Docker Desktop" not in html and "can't build images yet" not in html
     assert "can't build images until Docker answers" in html
-    assert "start Docker Desktop" in html or "Docker Desktop is not running" in html
-    assert "restart the Studio" in html
+    assert "Check again" in html or "Start Docker Desktop below" in html
+    assert "restart the Studio" not in html         # the page's buttons ask again
     wiz.deleteLater()
 
 

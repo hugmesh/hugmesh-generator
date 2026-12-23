@@ -179,6 +179,7 @@ AXIS = [
 # directory no longer has such a literal is dead and fails.
 UNSEEDED_CONSUMERS = {
     "character-forge-bff-api": "no specs/cluster/backing-services.yaml registry id; minting one is a registry decision (tier, dbName, esoSecret, vaultPath, managed target) nobody has made",
+    "home-bff-api": "no specs/cluster/backing-services.yaml registry id; minting one is a registry decision (tier, dbName, esoSecret, vaultPath, managed target) nobody has made",
     "federation-api":          "no registry id, and federation-db ships initdb/90-citus.sh while vanilla RDS has no Citus (backing-services.yaml:262-263) — it cannot join the managed axis at all",
     "mesh-bff-api":            "no specs/cluster/backing-services.yaml registry id; same undecided registry question as character-forge",
     "owncast":                 "real env seam but no registry id; its namespace ConfigMap ships with data:{} for exactly this reason",

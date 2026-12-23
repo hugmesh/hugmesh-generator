@@ -530,7 +530,9 @@ OPTIONS
     --domain-idp DOMAIN=own|superdomain   (repeatable) Casdoor for DOMAIN's sign-in:
         own = a dedicated instance, superdomain = the mesh's (default; bakes
         nothing). Only `own` is baked: /etc/hugmesh/domain-idp. DOMAIN must be
-        a lowercase DNS name and not --cluster-domain. See docs/DOMAIN-IDP.md.
+        a lowercase DNS name and not --cluster-domain. On a node role each own
+        domain also becomes a casdoor-domains ApplicationSet element (its own
+        Casdoor in <id>-pki); own:<id> sets the id. See docs/DOMAIN-IDP.md.
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -2211,6 +2213,9 @@ fi
 rebrand_sysroot
 if ${NODE_ROLE}; then
     apply_idp_external
+    # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
+    # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
+    domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
@@ -3073,9 +3078,10 @@ fi
 # and defers only the load. Placed at this point because the sysroot is complete
 # (payload emerged, kernel/bootloader staged, both arms of the sysroot clean done)
 # and nothing has been packaged or imaged yet.
-# The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
-# any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
-# HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# The image still boots PERMISSIVE. Whether the enforce-gate ships ARMED is
+# decided per image type in specs/selinux/enforce-gate.image-types, looked up as
+# orangepi4-lts:${ROLE}; HUGMESH_SELINUX_ENFORCE_GATE=0|1 overrides it for one build.
+# An armed gate flips to enforcing on a later boot, only once its checks pass.
 # /srv + the portage-tmpdir.conf mask: systemd-tmpfiles-setup otherwise creates both
 # in "/" at every boot and is denied under enforcing (see the lib; #863 refute,
 # blocker 3: this used to ship on x86 only).
@@ -3086,6 +3092,7 @@ slx_ship_bootpath_files "${SYSROOT}" "${SHARED_SPECS}" \
 # '_semanage'" on the #944 rpi5 image, so the root login mapping failed (see the lib).
 slx_fix_cross_python_ext "${SYSROOT}" aarch64 \
     || { err "could not give the cross-built python extensions the target's suffix (semanage would not import on the node)"; exit 1; }
+HUGMESH_SELINUX_IMAGE_TYPE="orangepi4-lts:${ROLE}" \
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────

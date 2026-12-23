@@ -58,6 +58,22 @@ python3 scripts/tooling/export-theme-catalogue.py > ../hugmesh-admin-ui/src/app/
 
 Re-run it and re-vendor the output whenever the presets or the ramps change.
 
+## The derivation, held to the Studio by digest (#1583)
+
+A member's chosen theme is derived in the browser, so the palette maths has a second implementation
+(`hugmesh-host-shell`, `src/app/background/theme-derive.ts`). The Studio stays the single source of truth.
+`scripts/tooling/export-theme-golden.py` exports what the port needs as data (`data`: every preset's
+colours and stripes, and the ramps) and the Studio's exact output to test against (`golden`: a digest of
+the full token map for every preset and ramp, plus complete maps for a small sample):
+
+```
+python3 scripts/tooling/export-theme-golden.py data   > ../hugmesh-host-shell/src/app/background/theme-data.json
+python3 scripts/tooling/export-theme-golden.py golden > ../hugmesh-host-shell/src/app/background/theme-golden.json
+```
+
+Re-run both and re-vendor whenever the presets, the ramps or the derivation change; the host shell's
+parity spec fails until they match.
+
 ## Pictures, shape, and what the writer refuses (#654)
 
 The Studio's look editor adds two web pictures and two shape settings to the

@@ -20,6 +20,9 @@ PAGES = {
  "brand_profile": [
   "fleet"
  ],
+ "brand_title": [
+  "domains"
+ ],
  "bundle_source": [
   "localcloud_nodes",
   "mode"
@@ -40,6 +43,9 @@ PAGES = {
  "cluster_domain_services": [
   "domain_services",
   "domains"
+ ],
+ "cluster_pages": [
+  "domain_services"
  ],
  "configure_users": [
   "localcloud_nodes",

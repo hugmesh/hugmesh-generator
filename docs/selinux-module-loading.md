@@ -8,17 +8,25 @@ code is `scripts/_selinux-policy-lib.sh`, sourced by all ten `build-*-stage4.sh`
 `tests/scripts/test-selinux-policy-install.sh`, run as the GATING `SLX` bucket of
 `tests/build-matrix/check.sh`.
 
-**Images still boot PERMISSIVE.** The modules are compiled, installed and loaded.
-Nothing flips a node to enforcing.
-`specs/etc/init.d/selinux-enforce-gate` ships into every image but is INERT: it is
-in no runlevel, and `/etc/conf.d/selinux-enforce-gate` says
-`SELINUX_ENFORCE_GATE="no"`, unless the operator sets
-`HUGMESH_SELINUX_ENFORCE_GATE=1` at build time. That is deliberate. The `.te` files
-still carry 59 rules tagged `# INFERRED-WIDE: narrow after QEMU enforcing AVC pass`,
-and these can only be narrowed against a real protected build and boot. Going
-enforcing on unnarrowed rules risks images that boot into a broken state.
-Permissive, with loaded modules and logged AVCs, is the safe increment. Enforcing
-is the follow-up (see "What is left").
+**Images boot PERMISSIVE, with the enforce-gate armed.** The modules are compiled,
+installed and loaded. `specs/etc/init.d/selinux-enforce-gate` ships into every
+image. Whether it is armed (linked into the default runlevel, with
+`/etc/conf.d/selinux-enforce-gate` saying `SELINUX_ENFORCE_GATE="yes"`) is decided
+per image type in `specs/selinux/enforce-gate.image-types`. Each builder looks
+itself up there as `<platform>:<role>`, an exact role line beats the platform's `*`
+line, and a platform with no line fails the build. Today every image type is armed.
+
+An armed gate does not flip the node on first boot. It flips on a later boot, and
+only once its checks pass: every module in the manifest loaded, the relabel clean,
+and no AVC denials for the core or hugmesh domains. A node that still logs denials
+stays permissive and says why in its boot log. The `.te` files still carry rules
+tagged `# INFERRED-WIDE: narrow after QEMU enforcing AVC pass`, so the AVC workout
+still matters.
+
+`HUGMESH_SELINUX_ENFORCE_GATE=0` at build time disarms the gate for one build, and
+`=1` arms it for an image type the table marks `off`. On a running node, set
+`SELINUX_ENFORCE_GATE="no"` in `/etc/conf.d/selinux-enforce-gate` and reboot to stay
+permissive.
 
 Line numbers drift. This page names functions and files instead. The first
 version of this document cited `provision.sh` and `build-rpi5-stage4.sh` line
@@ -180,7 +188,7 @@ stages the same files. Before the lib existed, nothing copied `specs/selinux` at
    ever have satisfied.
 
 9. **Mark the image SELinux-built** and **ship the enforce-gate** service file and
-   conf.d switch (inert by default, as above).
+   conf.d switch (armed per image type, as above).
 
 ### (d) Cross-built Pi caveat — build the `.pp` on the BUILD host, not first-boot
 
@@ -242,9 +250,9 @@ compile-at-build is the one path all ten builders share.
    - AVCs land in **`/var/log/audit/audit.log`** (auditd runs), **not dmesg**.
    - **`runcon` is not installed** on these images, so the obvious "force a denial
      to prove audit works" probe does nothing and reads as success.
-2. **Then, and only then, enable the gate.** `HUGMESH_SELINUX_ENFORCE_GATE=1`
-   builds an image whose gate may flip to enforcing, on a later boot, after the
-   the five checks listed under "What exists today" all pass.
+2. **Narrow the rules the workout shows are too wide.** The gate is already armed on
+   every image type, so it flips a node to enforcing, on a later boot, once the
+   five checks listed under "What exists today" all pass.
 3. **QEMU enforcing verification** (`tests/qemu/`): after `setenforce 1`, drive an
    SSH login on a registry-enforced node and confirm no `hugmesh_authkeys_t` or
    `hugmesh_device_registry_sync_t` AVC denials.

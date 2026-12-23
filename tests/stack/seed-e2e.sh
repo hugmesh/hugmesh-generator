@@ -406,7 +406,8 @@ ensure_roles() { # <base-url> <org>
 # (specs/cluster/manifests/casdoor/init-job.yaml): authorization_code + refresh_token +
 # password grants (native login uses the authorization_code grant — user-bff drives the
 # credentials through /api/login type=code, then exchanges the returned code), JWT-Custom /
-# RS256 with the roles + permissions token attributes the gateway RBAC reads from the minted
+# RS256 with the roles + permissions token attributes the gateway RBAC reads, plus groups,
+# the same three the cluster's apps emit, in the minted
 # JWT (an empty tokenFields set strips roles and breaks authz platform-wide). No `cert` field
 # — Casdoor signs with its built-in cert, same as the cluster path. redirectUri / clientId /
 # secret byte-match user-bff's APP_BFF_OIDC_*.
@@ -423,7 +424,8 @@ ensure_app() { # <base-url> <org>
       tokenFields:["Id","Name","Email","IsAdmin","Properties.mfa_satisfied","Properties.mfa_satisfied_at"],
       tokenAttributes:[
         {name:"roles",       category:"Existing Field", value:"Roles",       type:"Array"},
-        {name:"permissions", category:"Existing Field", value:"Permissions", type:"Array"}
+        {name:"permissions", category:"Existing Field", value:"Permissions", type:"Array"},
+        {name:"groups",      category:"Existing Field", value:"Groups",      type:"Array"}
       ]}')"
   if curl -s -b "${CJ}" "${base}/api/get-application?id=admin/${CASDOOR_APP_CLIENT_ID}" | jq -e '.data.name // empty | length > 0' >/dev/null; then
     curl -s -b "${CJ}" "${base}/api/update-application?id=admin/${CASDOOR_APP_CLIENT_ID}" \

@@ -172,7 +172,7 @@ GAMES_DOMAIN="games.hugmesh.net"
 # slugs (matches specs/cluster/optional-services.yaml; excludes the non-user-level
 # infra slugs egress-vpn / tor / workloadConsole / anubis). It is what
 # OPTIONAL_SERVICES=all / --all-services expands to.
-USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge"
+USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge home"
 # ── The FULL registry mirror, for FAIL-CLOSED slug validation (2026-08-26) ────
 # Until this landed, --optional-services took ANY string. The selection is only
 # ever consumed by `_opt_selected` (a bare string compare inside
@@ -206,9 +206,9 @@ USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio ch
 # Gating on `gate: != none` still accepts coturn/meshbridge, which this script
 # honours nowhere, so SELECTABLE stays strictly narrower than GATED. Each refusal
 # below names the reason and the lever that DOES work.
-KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator"
-GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
-SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
+KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
+GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
+SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
 # DESELECTABLE_OPTIONAL_SERVICES = the subset for which the `-<slug>`/`no-<slug>`
 # EXPLICIT-DESELECT spelling has a real consumer. Exactly one slug does, and the
 # reason is structural rather than historical: the spelling is read ONLY by
@@ -817,7 +817,10 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
   --domain-idp D=own|superdomain  (repeatable) Casdoor for domain D: own = a dedicated
                             instance, superdomain = the mesh's (default; bakes nothing).
                             Only 'own' is baked: /etc/hugmesh/domain-idp. D must be in
-                            --domains when given. See docs/DOMAIN-IDP.md.
+                            --domains when given. On a node role each own domain also
+                            becomes a casdoor-domains ApplicationSet element (its own
+                            Casdoor in <id>-pki); own:<id> sets the id, default = the
+                            name with '.' as '-'. See docs/DOMAIN-IDP.md.
   --domain-go-live D=PROVIDER  (repeatable) Go live when ready (#1201): D goes public on
                             its own once the mesh's pods are ready (public-edge node
                             only) via PROVIDER (cloudflare-tunnel | byo-domain | duckdns
@@ -3723,7 +3726,8 @@ parameterize_games_domain() {
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
         for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
-                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml" \
+                  "${tree}/apps/40-frontend.yaml" "${tree}/manifests/frontend/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${gd_e}#g" "${hf}"
             fi
@@ -6139,6 +6143,9 @@ else
     gate_backing_services     # MANAGED backing services: prune in-mesh datastore + repoint consumer at hosted endpoint (empty selection = no-op)
     rebrand_sysroot           # rewrites hugmesh.net -> ${CLUSTER_DOMAIN} (incl. lan-dns/cloudflared/games)
     apply_idp_external        # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating + README-IDP.md; casdoor default = no-op
+    # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
+    # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
+    domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
@@ -8335,9 +8342,11 @@ fi
 # and defers only the load. Placed at this point because the sysroot is complete
 # (payload emerged, kernel/bootloader staged, both arms of the sysroot clean done)
 # and nothing has been packaged or imaged yet.
-# The image still boots PERMISSIVE: the enforce-gate service ships INERT (not in
-# any runlevel, /etc/conf.d/selinux-enforce-gate SELINUX_ENFORCE_GATE=no) unless
-# HUGMESH_SELINUX_ENFORCE_GATE=1 is set at build time. See the lib header for why.
+# The image still boots PERMISSIVE. Whether the enforce-gate ships ARMED is
+# decided per image type in specs/selinux/enforce-gate.image-types, looked up as
+# x86:${ROLE}; HUGMESH_SELINUX_ENFORCE_GATE=0|1 overrides it for one build.
+# An armed gate flips to enforcing on a later boot, only once its checks pass.
+HUGMESH_SELINUX_IMAGE_TYPE="x86:${ROLE}" \
 slx_stage_node_policy "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "SELinux node-policy staging failed (see above) — refusing to ship an image whose policy modules did not build."; exit 1; }
 # ── END shared block: SELinux node-policy modules ─────────────────────────────
