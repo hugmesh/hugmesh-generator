@@ -1290,12 +1290,9 @@ spec:
       routeAccessRows:
         - { gateway: hugmesh-fe-gateway, urlPattern: /home/** }
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/home/** }
-      federationModule:
-        slug: home
-        mountAt: /home
-        requiresRole: ROLE_HOME
-        exposed: ./Home
-        changeset: "pending: row in hugmesh-federation-api"
+      # federation row: NOT yet registered (hugmesh-federation-api has no home changeset);
+      # mountAt /home, requiresRole ROLE_HOME, exposed ./Home when it lands (#1643).
+      federationModule: null
       casdoorSeed: null
 
   # ── games subdomain / TLD configuration ──────────────────────────────────────

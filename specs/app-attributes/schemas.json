@@ -49,6 +49,10 @@
       "attributes": [],
       "note": "Nothing here is editable through configuration: this app's web front is styled by the domain's Look (the web theme step), and its settings live in the app."
     },
+    "home": {
+      "attributes": [],
+      "note": "Nothing here is editable through configuration: this app's web front is styled by the domain's Look (the web theme step), and its settings live in the app."
+    },
     "owncast": {
       "attributes": [],
       "note": "Nothing here is editable through configuration: this app's web front is styled by the domain's Look (the web theme step), and its settings live in the app."
