@@ -52,10 +52,12 @@ _As of 2026-08-05, except the kind SSO e2e bullets, re-measured 2026-10-14. Stat
   policy with per-pod/per-app category isolation. But ⚠️ **nodes boot
   PERMISSIVE**, not enforcing: `provision.json`'s `.selinux.mode` defaults to
   `permissive`, and the enforce-gate (`specs/etc/init.d/selinux-enforce-gate`)
-  ships **inert** (in no runlevel, `SELINUX_ENFORCE_GATE="no"`) unless an
-  operator sets `HUGMESH_SELINUX_ENFORCE_GATE=1` at build time. That is
-  deliberate: the node-policy `.te` rules are still tagged `INFERRED-WIDE` and
-  can only be narrowed against a real AVC pass. See
+  ships **armed** on every image type
+  (`specs/selinux/enforce-gate.image-types`). It flips a node to enforcing on a
+  later boot only once its own checks pass, so a node that still logs AVC
+  denials stays permissive. `HUGMESH_SELINUX_ENFORCE_GATE=0` at build time
+  disarms it for one build. Some node-policy `.te` rules are still tagged
+  `INFERRED-WIDE`. See
   [`docs/selinux-module-loading.md`](docs/selinux-module-loading.md).
   Every image carries a **SELinux permissive rescue** and a one-boot **SELinux
   enforcing (test)** entry: GRUB entries on the x86 `.img` (signed UKI twins
@@ -459,9 +461,9 @@ cluster._
   workloads the nine `specs/selinux/*.te` modules confine, and groups denials
   by owning `.te` file) but has **not yet been run** against the rebuilt
   images; until it has, the `INFERRED-WIDE` rules in `specs/selinux/*.te` stay
-  unnarrowed; and the enforce-gate flip (`HUGMESH_SELINUX_ENFORCE_GATE=1`)
-  stays pending until an **enforcing** workout pass comes back AVC-clean —
-  nodes still boot **PERMISSIVE** with the gate inert.
+  unnarrowed. The enforce-gate ships armed on every image type, so a node goes
+  enforcing only where its own checks find no AVC denials; elsewhere it stays
+  **PERMISSIVE**.
 - **🔭 bpf-LSM enforcement beyond a registered hook layer.** The LSM stack each
   image advertises is now the one it runs — `yama` and `bpf` were named in
   `CONFIG_LSM`, the cmdline, the generated `grub.cfg` and the signed UKI while the

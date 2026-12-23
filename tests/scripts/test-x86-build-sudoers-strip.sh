@@ -151,6 +151,8 @@ flow() {
         echo 'set -euo pipefail'
         printf "SYSROOT='%s'; BUILD_ROOT='%s'; SHARED_SPECS='%s'; SKIP_CLEAN=%s\n" "${sr}" "${TMPD}/br" "${SS}" "${skip}"
         echo 'ISO_CACHED=false; X86_POOL_DIR=""; ROLE_CLIENT=false; GPU=false; UNAFFILIATED=false'
+        # set at the top of the builder; the Clean text names the SELinux image type with it
+        echo 'ROLE=backend-gpu'
         # set ahead of the --from-step region in the builder, so not in the Clean text
         echo 'SLX_PROBE_TABLE="${BUILD_ROOT}/selinux-label-probes.tsv"'
         # a SYSROOT outside this suite's scratch dir would point the Clean phase's

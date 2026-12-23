@@ -125,6 +125,11 @@ def to_app(entry: Entry, delivery: str) -> desktop_spec.DesktopApp:
 def spec_add(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> bool:
     """Add *entry* to *spec*; False when that package is already there (same atom or Flatpak id)."""
     app = to_app(entry, delivery)
+def add_to_spec(cfg, entry: Entry, delivery: str) -> bool:
+    """Add the entry to the image's Desktop spec; False when that package is already there
+    (same atom or Flatpak id, whichever delivery)."""
+    app = to_app(entry, delivery)
+    spec = desktop_spec.spec_of(cfg)
     for a in spec.apps:
         if a.delivery == app.delivery and a.token() == app.token():
             return False
@@ -134,6 +139,13 @@ def spec_add(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> boo
 
 def spec_remove(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> bool:
     app = to_app(entry, delivery)
+    desktop_spec.store(cfg, spec)
+    return True
+
+
+def remove_from_spec(cfg, entry: Entry, delivery: str) -> bool:
+    app = to_app(entry, delivery)
+    spec = desktop_spec.spec_of(cfg)
     keep = [a for a in spec.apps if not (a.delivery == app.delivery and a.token() == app.token())]
     if len(keep) == len(spec.apps):
         return False
@@ -143,6 +155,13 @@ def spec_remove(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> 
 
 def spec_installed(spec: desktop_spec.DesktopSpec, entry: Entry) -> list[str]:
     """Which deliveries of *entry* the spec already carries."""
+    desktop_spec.store(cfg, spec)
+    return True
+
+
+def installed(cfg, entry: Entry) -> list[str]:
+    """Which deliveries of *entry* the image's spec already carries."""
+    spec = desktop_spec.spec_of(cfg)
     have = {(a.delivery, a.token()) for a in spec.apps}
     out = []
     if entry.native and ("native", entry.native["cp"]) in have:

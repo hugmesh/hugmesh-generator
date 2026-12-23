@@ -72,7 +72,7 @@ Roles follow the rest of the mesh and are seeded in Casdoor with the others:
 | `ROLE_HOME_CAMERA` | may open camera feeds; kept apart so it can be given out sparingly |
 | `ROLE_HOME_KIOSK` | a wall terminal's own account, for one room only |
 
-A role says *that* someone may use the app. **Which rooms** is a second, finer grant, and it is kept in Casdoor too: one Casdoor group per room, named `home:<building>:<room>`, and a person is in the groups for the rooms they may use. A manager's building is a group per building, `home:<building>`, which covers every room in it.
+A role says *that* someone may use the app. **Which rooms** is a second, finer grant, and it is kept in Casdoor too: one Casdoor group per room, named `home--<building>--<room>`, and a person is in the groups for the rooms they may use. A manager's building is a group per building, `home--<building>`, which covers every room in it.
 
 The building BFF reads the person's groups from Casdoor on each request and checks the room of every device, scene or camera against them, so removing someone from a room takes effect at once. The UI hides what a person may not use, but the BFF is what refuses it. A superadmin edits these groups from the admin console (and from the Studio for a first setup); a building manager can grant rooms inside their own buildings.
 
