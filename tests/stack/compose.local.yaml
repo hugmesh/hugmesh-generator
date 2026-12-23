@@ -1271,10 +1271,6 @@ services:
       # the mTLS tuwunel-proxy:4443).
       APP_HS_TOKEN_KEY: ${APP_HS_TOKEN_KEY:-dev-hs-token-key-do-not-use-in-prod}
       APP_HS_TOKEN_MATRIX_URL: ${APP_HS_TOKEN_MATRIX_URL:-http://tuwunel:8008}
-      # A saved profile picture also goes to the member's own Matrix account, as on
-      # the cluster (specs/cluster/manifests/user-bff-api/deployment.yaml). Without
-      # it a character set as the mesh avatar never shows in chat or calls.
-      AVATAR_MATRIX_PUBLISH_ENABLED: ${AVATAR_MATRIX_PUBLISH_ENABLED:-true}
       # mastodon-front (compose.real.yaml), NOT mastodon-web. The hsproxy has ONE
       # upstream for every /bff/user/mastodon/** path, and Rails does not serve
       # /api/v1/streaming/** (it 301s to https://localhost/..., so mastodon-ui
