@@ -6,6 +6,10 @@ resources:
   - deployment.yaml
   # Persistent node-pinned /var/tube-content (hugmesh-tube-bff-api#11).
   - pvc.yaml
+  # The download worker's login + the BFF's TokenReview grant (hugmesh-tube-bff-api#7).
+  - worker-rbac.yaml
+  # The download worker's job template; hugmesh-actions starts Jobs from it (#7).
+  - downloader-cronjob.yaml
   # Operator DECISION 34a (2026-09-17): one backing-service-endpoints ConfigMap
   # PER NAMESPACE + the fan-out writer's resourceNames-closed grant. It ships from
   # HERE, not from the always-on manifests/backing-service-endpoints/, because
@@ -17,6 +21,9 @@ images:
   - { name: nginx, newName: nginx, newTag: "1.27-alpine", digest: sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 }
   - { name: hugmesh/tube-bff-api, newName: registry.hugmesh.net/hugmesh/hugmesh-tube-bff-api, newTag: main }
   - { name: hugmesh/tube-ui, newName: registry.hugmesh.net/hugmesh/hugmesh-tube-ui, newTag: main }
+  # Built from hugmesh-tube-bff-api's downloader/Dockerfile (yt-dlp + tube_worker.py) by that repo's
+  # GitLab job build:downloader-image, which pushes it as <that repo's image>/downloader.
+  - { name: hugmesh/tube-downloader, newName: registry.hugmesh.net/hugmesh/hugmesh-tube-bff-api/downloader, newTag: main }
 
 # ── THE IDENTITY PROVIDER THIS SERVICE TRUSTS (issue #530) ──────────────────────
 # ArgoCD serves this directory from GIT, never from the device's baked tree, so

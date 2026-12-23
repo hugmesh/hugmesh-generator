@@ -817,7 +817,10 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
   --domain-idp D=own|superdomain  (repeatable) Casdoor for domain D: own = a dedicated
                             instance, superdomain = the mesh's (default; bakes nothing).
                             Only 'own' is baked: /etc/hugmesh/domain-idp. D must be in
-                            --domains when given. See docs/DOMAIN-IDP.md.
+                            --domains when given. On a node role each own domain also
+                            becomes a casdoor-domains ApplicationSet element (its own
+                            Casdoor in <id>-pki); own:<id> sets the id, default = the
+                            name with '.' as '-'. See docs/DOMAIN-IDP.md.
   --domain-go-live D=PROVIDER  (repeatable) Go live when ready (#1201): D goes public on
                             its own once the mesh's pods are ready (public-edge node
                             only) via PROVIDER (cloudflare-tunnel | byo-domain | duckdns
@@ -6140,6 +6143,9 @@ else
     gate_backing_services     # MANAGED backing services: prune in-mesh datastore + repoint consumer at hosted endpoint (empty selection = no-op)
     rebrand_sysroot           # rewrites hugmesh.net -> ${CLUSTER_DOMAIN} (incl. lan-dns/cloudflared/games)
     apply_idp_external        # I6.3: AFTER rebrand — idp.conf bake + issuer/JWKS rewrite + Casdoor-app gating + README-IDP.md; casdoor default = no-op
+    # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
+    # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
+    domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
