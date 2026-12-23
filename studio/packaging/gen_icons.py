@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Render the Studio's application icon at every size the installers need.
 
-There is no icon FILE in this repository. The Studio's brand mark is painted
-procedurally by :func:`hugmesh_studio.gui.branding_icon.brand_pixmap` — a navy rounded
-square with a white 'S' — and that painter is the single source of truth for what the
-app looks like in the tray. Exporting from it, rather than committing a PNG somebody
-drew once, means the installer icon and the tray icon can never drift apart.
+The Studio's icon is Mochi, the HugMesh dragon. :func:`hugmesh_studio.gui.branding_icon.brand_pixmap`
+loads the 512px artwork (assets/mochi.png) and is the single source of truth for what the
+app looks like in the tray. Exporting every size from it means the executable's icon, the
+installer's icon and the tray icon can never drift apart.
 
 Runs headless (``QT_QPA_PLATFORM=offscreen``), so it works on a CI runner with no
 display.
@@ -70,18 +69,15 @@ def main(argv: list[str] | None = None) -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     os.makedirs(args.out, exist_ok=True)
-    source = brand_pixmap()
+    source = brand_pixmap(512)
     written: list[str] = []
 
     for size in SIZES:
         # SmoothTransformation, not the default FastTransformation: the mark is a
         # rounded square with a glyph in it, and nearest-neighbour downscaling to
         # 16px turns the border into a dashed line.
-        scaled = source.scaled(
-            size, size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        # brand_pixmap(size) picks the head crop up to 64px and the whole figure above it.
+        scaled = brand_pixmap(size)
         path = os.path.join(args.out, f"icon-{size}.png")
         if not scaled.save(path, "PNG"):
             print(f"error: could not write {path}", file=sys.stderr)
@@ -99,8 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         os.makedirs(iconset, exist_ok=True)
         for name, size in ICONSET:
             path = os.path.join(iconset, name)
-            if not source.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                                 Qt.TransformationMode.SmoothTransformation).save(path, "PNG"):
+            if not brand_pixmap(size).save(path, "PNG"):
                 print(f"error: could not write {path}", file=sys.stderr)
                 return 1
             written.append(path)

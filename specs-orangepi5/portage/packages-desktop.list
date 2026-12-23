@@ -74,7 +74,8 @@ dev-lang/python
 # pinentry[-gtk] off for, because gtk-4 fails to cross-configure — and its
 # +modemmanager default USE-requires networkmanager[modemmanager], which every
 # ARM spec forces off. Network configuration on this desktop is nmtui/nmcli
-# (networkmanager[+tools]) from x11-terms/xterm. Tracked as a separate issue.
+# (networkmanager[+tools]) from x11-terms/xterm, by decision: see "Joining a
+# network on the ARM desktops" in docs/CLIENT-IMAGES.md.
 
 # ── Minimal apps ───────────────────────────────────────────────────
 media-gfx/feh

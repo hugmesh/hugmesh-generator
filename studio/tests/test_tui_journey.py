@@ -87,7 +87,9 @@ def test_the_hosted_screens_are_real_not_honest_stubs():
     # "localmesh" joined them with #494 (operator decision 71): its choice screen and
     # its Domains / Domain services steps are hosted (tui/localmesh.py); the rest of
     # that route stays GUI-only and the screen says so (#519).
-    assert hosted == {"localcloud", "e2e", "qemu", "meshemu", "localmesh"}
+    # "phone" and "quest" joined them with #519 (operator choice 2026-12-22: port, not
+    # decline): tui/mdm.py, one screen over the GUI pages' own core.phone_wizard.
+    assert hosted == {"localcloud", "e2e", "qemu", "meshemu", "localmesh", "phone", "quest"}
 
 
 def test_the_e2e_card_opens_the_real_e2e_screen():
@@ -205,7 +207,7 @@ def test_each_side_flow_card_routes_to_its_slug_and_commits_no_mode():
 
 
 def test_pending_side_flows_are_honest_and_return_to_the_menu():
-    j = _walk("", "7")                  # MDM phone: not ported yet
+    j = _walk("", "6")                  # Cloud deploy: not ported yet
     assert "not yet ported to the TUI" in "\n".join(j.lines())
     j.feed("")
     assert j.slug == "mode"
