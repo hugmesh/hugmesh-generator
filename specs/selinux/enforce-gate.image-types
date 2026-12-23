@@ -1,0 +1,28 @@
+# Which image types ship with the SELinux enforce-gate ARMED.
+#
+# Read at build time by slx_ship_enforce_gate (scripts/_selinux-policy-lib.sh).
+# Each builder names its image type as <platform>:<role> in
+# HUGMESH_SELINUX_IMAGE_TYPE. One line per rule: <platform> <role|*> <on|off>.
+# An exact role line wins over the platform's '*' line. A platform with no line
+# here fails the build: every new image type must be decided, never defaulted.
+#
+# "on" links the gate into the default runlevel and writes conf.d yes. The node
+# still boots permissive and flips to enforcing only on a later boot, once the
+# gate's own checks pass (every manifest module loaded, relabel clean, no AVCs
+# for the core or hugmesh domains). An image that still logs denials stays
+# permissive and says why in its boot log.
+#
+# HUGMESH_SELINUX_ENFORCE_GATE=0 at build time disarms it for one build;
+# =1 arms it for an image type marked off here.
+#
+# Decided 2026-12-22: armed on every image type.
+x86            *  on
+rpi5           *  on
+frite          *  on
+jetson         *  on
+orangepi5      *  on
+orangepi4-lts  *  on
+orangepi3-lts  *  on
+orangepi-zero2  * on
+orangepi-zero2w * on
+orangepi-zero3  * on

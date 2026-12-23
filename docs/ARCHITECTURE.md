@@ -576,9 +576,10 @@ each says which.
 - **🔭 SELinux enforcing** — node-policy modules compile, install and load on every
   image. A module whose refpolicy dependency is missing from the policy store is
   skipped, with the Gentoo package that would fix it named. The fleet boots
-  **permissive**, and the enforce-gate ships inert (no runlevel,
-  `SELINUX_ENFORCE_GATE="no"`). The `.te` rules are still tagged `INFERRED-WIDE` and
-  can only be narrowed against AVC logs from a real protected build and boot. See
+  **permissive**, and the enforce-gate ships armed on every image type: it flips a
+  node to enforcing on a later boot once its checks pass. Some `.te` rules are still
+  tagged `INFERRED-WIDE` and can only be narrowed against AVC logs from a real
+  protected build and boot. See
   [`selinux-module-loading.md`](selinux-module-loading.md).
 - **🔭 Group-call SFU** — coturn is a 1:1/mesh relay only. The MatrixRTC client half is
   merged and dark in `hugmesh-matrix-ui` (`__HUG_MATRIX_RTC__`, default off). The

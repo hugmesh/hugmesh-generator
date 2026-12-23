@@ -77,8 +77,8 @@ asserts a fresh build passes.
   node-policy modules (§3) are still loaded at first boot by `provision_selinux()`.
 - Mode/type are set from the KEYS manifest: `selinux.mode` (default `permissive`),
   `selinux.type` (default `mcs`). Every image boots **permissive**. The
-  `selinux-enforce-gate` service that could flip a node to enforcing ships inert
-  unless the image was built with `HUGMESH_SELINUX_ENFORCE_GATE=1`
+  `selinux-enforce-gate` service ships armed on every image type, and flips a
+  node to enforcing on a later boot once its own checks pass
   ([`docs/selinux-module-loading.md`](selinux-module-loading.md)).
 
 ## 2. Containers locked to SELinux roles
@@ -688,8 +688,9 @@ Checked against `origin/main` on 2026-10-07.
   generation (`test-keystores.sh` 26/26, `test-keystores-multidomain.sh` 30/30), the
   Vault PKI → ESO → `build-keystore` path for gateway and admin-bff pods, and the
   node-policy module build/install/load (§3).
-- **Not enforcing:** every image boots SELinux **permissive**. The nine node modules
-  are loaded, and the enforce-gate ships inert. Whether a cross-built Pi image
+- **Not enforcing on first boot:** every image boots SELinux **permissive**. The nine
+  node modules are loaded, and the enforce-gate ships armed: a node goes enforcing on
+  a later boot only once the gate's checks find no AVC denials. Whether a cross-built Pi image
   relabels cleanly still needs a hardware boot check.
 - **Not built as the matrix describes:** most Casdoor service users and roles in §3
   (see the status note under the matrix), and the Calico typha/BGP ExternalSecrets

@@ -13,6 +13,7 @@ import sys
 
 from .qt import BINDING, QtCore, QtGui, QtWidgets
 from .branding_icon import brand_icon
+from . import mochi
 from .step_nav import NARROW_SCREEN_PX, StepNav
 from .. import __version__
 from ..core import crashlog
@@ -317,7 +318,8 @@ class StudioWizard(QtWidgets.QWizard):
             f"Version {__version__}<br><br>"
             "Assemble and run a HugMesh image build — a mesh server node, a local "
             "Docker mesh, a mesh desktop client, or a standalone Gentoo desktop.<br><br>"
-            f"Qt binding: {licence}")
+            f"Qt binding: {licence}<br><br>"
+            f"{mochi.CREDIT_HTML}")
 
     def _show_about(self):
         QtWidgets.QMessageBox.about(self, "About HugMesh Image Studio", self._about_text())

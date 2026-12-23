@@ -2565,7 +2565,9 @@ PY
 # 2026-12-02: 161 -> 258. Measured twice on origin/main: test-selinux-policy-install.sh emits
 # 258 PASS / 0 FAIL both times (deterministic), 97 more than the 2026-09-17 pin; the pin went
 # stale. Not re-accounted assertion by assertion this time.
-SLX_EXPECTED=258
+# 2026-12-22: 258 -> 286. The per-image-type enforce-gate cases (#504) add 28: seven
+# gate_case assertions, two per builder for the ten builders, and one table check.
+SLX_EXPECTED=286
 SLX_PASS=0; SLX_FAIL=0
 run_selinux_policy_checks() {
     local out="${TMP_DIR}/selinux-policy.out"

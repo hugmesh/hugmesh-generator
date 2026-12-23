@@ -97,6 +97,8 @@ def _offer_windows_setup(explicit: bool, *, osname: str | None = None,
     if dialog is None:
         from .gui.windows_setup_dialog import WindowsSetupDialog as dialog
     dialog(sd, facts=facts, status=status).exec()
+    # What was just installed is on Windows' PATH, not on this process's.
+    ws.refresh_path()
     return True
 
 

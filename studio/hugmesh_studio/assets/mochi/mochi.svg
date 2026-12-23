@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" viewBox="0 0 240 240" width="480" height="480" role="img" aria-labelledby="mochi-title mochi-desc">
+  <title id="mochi-title">Mochi, the HugMesh dragon</title>
+  <desc id="mochi-desc">A fluffy lavender dragon with gold horns, a cream ruff and big shiny eyes, hugging a dark orb that holds the three dots of the HugMesh mark. Its tail ends in a tuft of the nonbinary flag colours. Mochi by HugMesh contributors, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).</desc>
+  <metadata>
+    <rdf:RDF>
+      <cc:Work rdf:about="">
+        <dc:title>Mochi, the HugMesh dragon</dc:title>
+        <dc:creator><cc:Agent><dc:title>HugMesh contributors</dc:title></cc:Agent></dc:creator>
+        <dc:source rdf:resource="https://hugmesh.net/"/>
+        <cc:attributionName>HugMesh contributors</cc:attributionName>
+        <cc:attributionURL rdf:resource="https://hugmesh.net/"/>
+        <cc:license rdf:resource="https://creativecommons.org/licenses/by/4.0/"/>
+      </cc:Work>
+      <cc:License rdf:about="https://creativecommons.org/licenses/by/4.0/">
+        <cc:permits rdf:resource="http://creativecommons.org/ns#Reproduction"/>
+        <cc:permits rdf:resource="http://creativecommons.org/ns#Distribution"/>
+        <cc:permits rdf:resource="http://creativecommons.org/ns#DerivativeWorks"/>
+        <cc:requires rdf:resource="http://creativecommons.org/ns#Notice"/>
+        <cc:requires rdf:resource="http://creativecommons.org/ns#Attribution"/>
+      </cc:License>
+    </rdf:RDF>
+  </metadata>
+
+  <!--
+    The animation lives in this file, so Mochi moves wherever the file is opened:
+    on hugmesh.net, in a browser tab, or embedded as an <img>. Every part turns
+    about its own box (transform-box: fill-box), and all of it stops for people
+    who ask their system for reduced motion.
+  -->
+  <style>
+    .mochi * { transform-box: fill-box; }
+    .bob { animation: bob 3.2s ease-in-out infinite; }
+    .breathe { transform-origin: 50% 100%; animation: breathe 3.2s ease-in-out infinite; }
+    .eyes { transform-origin: 50% 55%; animation: blink 5.5s infinite; }
+    .wing-front { transform-origin: 0% 70%; animation: flap-front 1.9s ease-in-out infinite; }
+    .wing-back { transform-origin: 100% 70%; animation: flap-back 1.9s ease-in-out infinite; }
+    .tail { transform-origin: 0% 60%; animation: swish 2.6s ease-in-out infinite; }
+    .tuft { transform-origin: 50% 100%; animation: tuft 2.6s ease-in-out infinite; }
+    .frill-l { transform-origin: 100% 60%; animation: wiggle-l 4s ease-in-out infinite; }
+    .frill-r { transform-origin: 0% 60%; animation: wiggle-r 4s ease-in-out infinite; }
+    .dot { transform-origin: 50% 50%; animation: pulse 2.4s ease-in-out infinite; }
+    .dot-2 { animation-delay: 0.8s; }
+    .dot-3 { animation-delay: 1.6s; }
+    .heart { transform-origin: 50% 50%; animation: float 4s ease-in-out infinite; }
+    .heart-2 { animation-delay: 2s; }
+    .twinkle { transform-origin: 50% 50%; animation: twinkle 2.8s ease-in-out infinite; }
+    .twinkle-2 { animation-delay: 0.9s; }
+    .twinkle-3 { animation-delay: 1.8s; }
+    .shine { animation: shine 5.5s infinite; }
+
+    @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+    @keyframes breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.015, 1.03); } }
+    @keyframes blink { 0%, 91%, 97%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.08); } }
+    @keyframes flap-front { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-14deg); } }
+    @keyframes flap-back { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(11deg); } }
+    @keyframes swish { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(8deg); } }
+    @keyframes tuft { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(10deg); } }
+    @keyframes wiggle-l { 0%, 80%, 100% { transform: rotate(0deg); } 85% { transform: rotate(-12deg); } 90% { transform: rotate(4deg); } }
+    @keyframes wiggle-r { 0%, 80%, 100% { transform: rotate(0deg); } 85% { transform: rotate(12deg); } 90% { transform: rotate(-4deg); } }
+    @keyframes pulse { 0%, 60%, 100% { transform: scale(1); filter: none; } 20% { transform: scale(1.3); filter: brightness(1.35); } }
+    @keyframes float { 0% { transform: translate(0, 6px) scale(0.6); opacity: 0; } 25% { opacity: 1; } 80% { opacity: 0.9; } 100% { transform: translate(4px, -22px) scale(1.1); opacity: 0; } }
+    @keyframes twinkle { 0%, 100% { transform: scale(0.4) rotate(0deg); opacity: 0.2; } 50% { transform: scale(1) rotate(45deg); opacity: 1; } }
+    @keyframes shine { 0%, 91%, 97%, 100% { opacity: 1; } 94% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .mochi *, .bob { animation: none !important; }
+      .heart { opacity: 0.9; transform: none; }
+    }
+  </style>
+
+  <defs>
+    <radialGradient id="mochi-body" cx="45%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#efe4ff"/>
+      <stop offset="0.6" stop-color="#d0b4f5"/>
+      <stop offset="1" stop-color="#a985e0"/>
+    </radialGradient>
+    <radialGradient id="mochi-belly" cx="50%" cy="40%" r="60%">
+      <stop offset="0" stop-color="#fffdf2"/>
+      <stop offset="1" stop-color="#fff1c9"/>
+    </radialGradient>
+    <linearGradient id="mochi-wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c7a4ff"/>
+      <stop offset="0.55" stop-color="#b388ff"/>
+      <stop offset="1" stop-color="#6bc7ff"/>
+    </linearGradient>
+    <linearGradient id="mochi-horn" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#e8c800"/>
+      <stop offset="1" stop-color="#fff9a8"/>
+    </linearGradient>
+    <radialGradient id="mochi-orb" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#2a2140"/>
+      <stop offset="1" stop-color="#0d0a14"/>
+    </radialGradient>
+    <radialGradient id="mochi-iris" cx="50%" cy="70%" r="60%">
+      <stop offset="0" stop-color="#7c4dff"/>
+      <stop offset="0.7" stop-color="#2a1a4a"/>
+      <stop offset="1" stop-color="#1d1430"/>
+    </radialGradient>
+    <path id="mochi-spark" d="M0-6C1-1 1-1 6 0 1 1 1 1 0 6-1 1-1 1-6 0-1-1-1-1 0-6z"/>
+  </defs>
+
+  <g class="mochi">
+    <!-- twinkles round Mochi: gold, white, purple, the flag again -->
+    <use href="#mochi-spark" class="twinkle" x="34" y="52" fill="#fcf434"/>
+    <use href="#mochi-spark" class="twinkle twinkle-2" x="212" y="96" fill="#ffffff"/>
+    <use href="#mochi-spark" class="twinkle twinkle-3" x="26" y="168" fill="#b388ff"/>
+    <!-- a trail of smaller sparkles behind Mochi, running off up and to the left,
+         the way the trail on hugmesh.net streams toward the horizon -->
+    <g transform="translate(64 118) scale(0.8)"><use href="#mochi-spark" class="twinkle twinkle-2" fill="#ffffff"/></g>
+    <g transform="translate(46 96) scale(0.65)"><use href="#mochi-spark" class="twinkle" fill="#fcf434"/></g>
+    <g transform="translate(30 78) scale(0.5)"><use href="#mochi-spark" class="twinkle twinkle-3" fill="#d0b4f5"/></g>
+    <g transform="translate(18 62) scale(0.4)"><use href="#mochi-spark" class="twinkle twinkle-2" fill="#ffc8dd"/></g>
+    <g transform="translate(9 48) scale(0.3)"><use href="#mochi-spark" class="twinkle" fill="#fcf434"/></g>
+    <g transform="translate(3 37) scale(0.22)"><use href="#mochi-spark" class="twinkle twinkle-3" fill="#ffffff"/></g>
+    <g transform="translate(222 52) scale(0.6)"><use href="#mochi-spark" class="twinkle twinkle-3" fill="#fcf434"/></g>
+    <g transform="translate(216 196) scale(0.55)"><use href="#mochi-spark" class="twinkle twinkle-2" fill="#d0b4f5"/></g>
+
+    <g class="bob">
+      <!-- tail, behind everything: spines along the top, the flag tuft at the tip -->
+      <g class="tail">
+        <path d="M150 182c30 6 52-6 60-26 4-10 0-18-8-14-6 3-6 14-16 20-10 6-24 6-36 4z"
+              fill="url(#mochi-body)" stroke="#7d48b3" stroke-width="2.5" stroke-linejoin="round"/>
+        <g fill="#fcf434" stroke="#b89400" stroke-width="1.5" stroke-linejoin="round">
+          <path d="M168 176l3-9 5 7z"/><path d="M182 172l4-9 4 8z"/><path d="M195 163l5-8 2 9z"/>
+        </g>
+        <path d="M160 184c14 2 28-1 38-10" fill="none" stroke="#efe4ff" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+        <g class="tuft">
+          <g transform="translate(204 140) rotate(-25)">
+            <ellipse cx="0" cy="-8" rx="7" ry="10" fill="#fcf434"/>
+            <ellipse cx="-7" cy="-2" rx="6" ry="8" fill="#ffffff"/>
+            <ellipse cx="7" cy="-2" rx="6" ry="8" fill="#9c59d1"/>
+            <ellipse cx="0" cy="3" rx="5" ry="6" fill="#2c2c2c"/>
+          </g>
+        </g>
+      </g>
+
+      <!-- back wing: membrane and three finger bones -->
+      <g class="wing-back">
+        <path d="M80 92C56 70 30 72 22 84c10 2 16 8 18 16 8-4 16-2 22 4 4-6 10-10 18-12z"
+              fill="url(#mochi-wing)" stroke="#5a2c94" stroke-width="2.5" stroke-linejoin="round" opacity="0.85"/>
+        <path d="M78 92L30 82M76 94L44 98M74 96L62 104" stroke="#5a2c94" stroke-width="1.5" stroke-linecap="round" opacity="0.5"/>
+      </g>
+
+      <g class="breathe">
+        <!-- body, with a scaled belly plate -->
+        <ellipse cx="120" cy="160" rx="56" ry="52" fill="url(#mochi-body)" stroke="#7d48b3" stroke-width="3"/>
+        <ellipse cx="120" cy="172" rx="34" ry="32" fill="url(#mochi-belly)"/>
+        <g fill="none" stroke="#efd89a" stroke-width="1.8" stroke-linecap="round">
+          <path d="M98 186q22 8 44 0"/><path d="M101 196q19 7 38 0"/><path d="M106 205q14 5 28 0"/>
+        </g>
+        <!-- fluff strands on the shoulders -->
+        <g fill="none" stroke="#efe4ff" stroke-width="2" stroke-linecap="round" opacity="0.8">
+          <path d="M72 150q-4 6-2 12"/><path d="M168 150q4 6 2 12"/><path d="M78 168q-3 5-1 10"/><path d="M162 168q3 5 1 10"/>
+        </g>
+      </g>
+
+      <!-- feet: toe beans and three tiny claws each -->
+      <ellipse cx="92" cy="208" rx="16" ry="10" fill="url(#mochi-body)" stroke="#7d48b3" stroke-width="2.5"/>
+      <ellipse cx="148" cy="208" rx="16" ry="10" fill="url(#mochi-body)" stroke="#7d48b3" stroke-width="2.5"/>
+      <g fill="#ffc8dd">
+        <circle cx="86" cy="208" r="2.6"/><circle cx="92" cy="205" r="2.6"/><circle cx="98" cy="208" r="2.6"/>
+        <circle cx="142" cy="208" r="2.6"/><circle cx="148" cy="205" r="2.6"/><circle cx="154" cy="208" r="2.6"/>
+      </g>
+      <g fill="#fffdf2" stroke="#7d48b3" stroke-width="1" stroke-linejoin="round">
+        <path d="M81 214l-2 4 4-2z"/><path d="M91 216l0 4 2-4z"/><path d="M101 214l2 4-4-2z"/>
+        <path d="M137 214l-2 4 4-2z"/><path d="M147 216l0 4 2-4z"/><path d="M157 214l2 4-4-2z"/>
+      </g>
+
+      <!-- front wing: membrane, scalloped edge, finger bones -->
+      <g class="wing-front">
+        <path d="M160 96c22-24 50-26 60-14-10 2-16 8-18 16-8-4-16-2-22 4-4-6-10-10-20-12z"
+              fill="url(#mochi-wing)" stroke="#5a2c94" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M162 96L212 82M164 98L196 98M166 100L178 104" stroke="#5a2c94" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/>
+        <circle cx="212" cy="82" r="2" fill="#fcf434"/>
+      </g>
+
+      <!-- the fluffy ruff: a ring of tufts round the neck -->
+      <g fill="#fffdf2" stroke="#d9c6f5" stroke-width="2">
+        <circle cx="78" cy="118" r="14"/><circle cx="92" cy="128" r="14"/><circle cx="108" cy="133" r="14"/>
+        <circle cx="124" cy="134" r="14"/><circle cx="140" cy="131" r="14"/><circle cx="154" cy="124" r="14"/>
+        <circle cx="164" cy="113" r="13"/>
+      </g>
+      <g fill="none" stroke="#e6d8fb" stroke-width="1.6" stroke-linecap="round">
+        <path d="M86 124q2 6 0 10"/><path d="M116 132q2 6 0 10"/><path d="M146 128q2 6 0 10"/>
+      </g>
+
+      <!-- head -->
+      <ellipse cx="120" cy="88" rx="50" ry="44" fill="url(#mochi-body)" stroke="#7d48b3" stroke-width="3"/>
+      <!-- cheek fluff -->
+      <g fill="#efe4ff" stroke="#7d48b3" stroke-width="2" stroke-linejoin="round">
+        <path d="M72 100l-10 4 8 3-6 6 10-2z"/><path d="M168 100l10 4-8 3 6 6-10-2z"/>
+      </g>
+
+      <!-- horns: gold, with growth rings -->
+      <path d="M92 52c-6-16-2-28 6-32 0 12 4 20 10 26z" fill="url(#mochi-horn)" stroke="#b89400" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M148 52c6-16 2-28-6-32 0 12-4 20-10 26z" fill="url(#mochi-horn)" stroke="#b89400" stroke-width="2.5" stroke-linejoin="round"/>
+      <g fill="none" stroke="#b89400" stroke-width="1.3" stroke-linecap="round" opacity="0.7">
+        <path d="M93 42q5 0 8 3"/><path d="M95 33q4 0 6 3"/><path d="M147 42q-5 0-8 3"/><path d="M145 33q-4 0-6 3"/>
+      </g>
+
+      <!-- head fluff: a cowlick of three tufts, and small spines behind it -->
+      <g fill="#d0b4f5" stroke="#7d48b3" stroke-width="2" stroke-linejoin="round">
+        <path d="M104 50l2-9 5 7z"/><path d="M131 48l5-7 2 9z"/>
+      </g>
+      <g fill="#fffdf2" stroke="#d9c6f5" stroke-width="2">
+        <circle cx="110" cy="48" r="9"/><circle cx="121" cy="44" r="10"/><circle cx="132" cy="48" r="9"/>
+      </g>
+
+      <!-- ear frills, which wiggle now and then -->
+      <g class="frill-l">
+        <path d="M72 80c-14-4-22 2-24 10 10-2 16 2 22 8z" fill="#ffc8dd" stroke="#7d48b3" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M68 84l-12 4M70 90l-8 2" stroke="#e58fb6" stroke-width="1.3" stroke-linecap="round"/>
+      </g>
+      <g class="frill-r">
+        <path d="M168 80c14-4 22 2 24 10-10-2-16 2-22 8z" fill="#ffc8dd" stroke="#7d48b3" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M172 84l12 4M170 90l8 2" stroke="#e58fb6" stroke-width="1.3" stroke-linecap="round"/>
+      </g>
+
+      <!-- eyes: big, purple-deep, two shines; they blink -->
+      <g class="eyes">
+        <ellipse cx="101" cy="88" rx="11" ry="13" fill="url(#mochi-iris)"/>
+        <ellipse cx="139" cy="88" rx="11" ry="13" fill="url(#mochi-iris)"/>
+        <g class="shine">
+          <circle cx="105" cy="83" r="4.5" fill="#fff"/><circle cx="143" cy="83" r="4.5" fill="#fff"/>
+          <circle cx="97" cy="93" r="2" fill="#fff" opacity="0.8"/><circle cx="135" cy="93" r="2" fill="#fff" opacity="0.8"/>
+          <path d="M99 94.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z" fill="#fcf434"/>
+          <path d="M137 94.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6z" fill="#fcf434"/>
+        </g>
+      </g>
+      <!-- lashes, a little flick each -->
+      <path d="M90 80l-4-3M150 80l4-3" stroke="#1d1430" stroke-width="2" stroke-linecap="round"/>
+
+      <!-- blush, a small happy mouth with one tiny fang, nostrils -->
+      <ellipse cx="86" cy="104" rx="9" ry="5" fill="#ff9ec4" opacity="0.7"/>
+      <ellipse cx="154" cy="104" rx="9" ry="5" fill="#ff9ec4" opacity="0.7"/>
+      <g fill="#fff" opacity="0.8"><circle cx="82" cy="102" r="1"/><circle cx="88" cy="105" r="1"/><circle cx="150" cy="105" r="1"/><circle cx="156" cy="102" r="1"/></g>
+      <path d="M112 106q4 5 8 0q4 5 8 0" fill="none" stroke="#1d1430" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M123 107l1.5 4 1.5-3.4z" fill="#fff"/>
+      <circle cx="115" cy="99" r="1.5" fill="#7d48b3"/><circle cx="125" cy="99" r="1.5" fill="#7d48b3"/>
+
+      <!-- the mesh being hugged: the three-dot mark in an orb; the dots light in turn -->
+      <g class="orb">
+        <circle cx="120" cy="166" r="24" fill="url(#mochi-orb)" stroke="#fcf434" stroke-width="2.5"/>
+        <path d="M111 160L129 160L120 175Z" fill="none" stroke="#d0b4f5" stroke-width="1.4" opacity="0.55"/>
+        <circle class="dot" cx="111" cy="160" r="7" fill="#7c4dff"/>
+        <circle class="dot dot-2" cx="129" cy="160" r="7" fill="#b388ff"/>
+        <circle class="dot dot-3" cx="120" cy="175" r="7" fill="#fcf434"/>
+        <path d="M106 152q6-6 14-6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.35"/>
+      </g>
+
+      <!-- arms, round the orb, with paws holding it -->
+      <path d="M76 146c2 14 10 24 22 28" fill="none" stroke="#7d48b3" stroke-width="15" stroke-linecap="round"/>
+      <path d="M76 146c2 14 10 24 22 28" fill="none" stroke="#dcc8fa" stroke-width="10" stroke-linecap="round"/>
+      <path d="M164 146c-2 14-10 24-22 28" fill="none" stroke="#7d48b3" stroke-width="15" stroke-linecap="round"/>
+      <path d="M164 146c-2 14-10 24-22 28" fill="none" stroke="#dcc8fa" stroke-width="10" stroke-linecap="round"/>
+      <circle cx="99" cy="174" r="7" fill="#dcc8fa" stroke="#7d48b3" stroke-width="2.5"/>
+      <circle cx="141" cy="174" r="7" fill="#dcc8fa" stroke="#7d48b3" stroke-width="2.5"/>
+      <g fill="#ffc8dd"><circle cx="97" cy="172" r="1.6"/><circle cx="101" cy="176" r="1.6"/><circle cx="143" cy="172" r="1.6"/><circle cx="139" cy="176" r="1.6"/></g>
+    </g>
+
+    <!-- hearts, floating up one after the other -->
+    <path class="heart" d="M196 40c-3-6-12-5-12 2 0 6 12 12 12 12s12-6 12-12c0-7-9-8-12-2z" fill="#ff9ec4" stroke="#fff" stroke-width="1.5"/>
+    <path class="heart heart-2" d="M182 58c-2-4-8-3-8 1 0 4 8 8 8 8s8-4 8-8c0-4-6-5-8-1z" fill="#d0b4f5" stroke="#fff" stroke-width="1.2"/>
+  </g>
+</svg>
