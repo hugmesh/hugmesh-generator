@@ -1,0 +1,84 @@
+# The download worker's login (hugmesh-tube-bff-api#7, operator choice: a Kubernetes
+# service account). Two identities, both namespace-local except one binding:
+#
+#   * hugmesh-tube-bff — the tube Deployment's service account. tube-bff-api checks the
+#     worker's token with the cluster's TokenReview API (TubeWorkerSecurityConfig in
+#     tube-bff-api), so it needs `create tokenreviews`: the built-in ClusterRole
+#     system:auth-delegator, which grants that and SubjectAccessReview creation, nothing
+#     else. Its own token reaches the pod through the projected kube-api volume in
+#     deployment.yaml (automount stays off).
+#   * tube-downloader — the download worker's service account (the Jobs hugmesh-actions
+#     starts from downloader-cronjob.yaml). It holds NO RBAC:
+#     its only use is the projected token (audience hugmesh-tube-worker) the worker sends
+#     to tube-bff-api, which admits exactly
+#     system:serviceaccount:hugmesh-tube:tube-downloader on /bff/tube/internal/**.
+#
+#   * the tube-download-dispatch Role/RoleBinding at the end — what hugmesh-actions needs
+#     to start the worker.
+#
+# Everything here is under manifests/tube, so it is pruned with the tube slug.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hugmesh-tube-bff
+  namespace: hugmesh-tube
+  labels: { app: hugmesh-tube, app.kubernetes.io/part-of: hugmesh.net }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tube-downloader
+  namespace: hugmesh-tube
+  labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hugmesh-tube-bff-tokenreview
+  labels: { app: hugmesh-tube, app.kubernetes.io/part-of: hugmesh.net }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: hugmesh-tube-bff
+    namespace: hugmesh-tube
+---
+# hugmesh-actions (the hugmesh-api Deployment in hugmesh-backend, service account
+# hugmesh-api) starts each download batch: TubeDownloadDispatchAction reads the
+# tube-downloader template (downloader-cronjob.yaml), lists the Jobs it made and creates
+# one. These three verbs, in this namespace only, are all it gets. A Role cannot limit
+# what a created Job contains, so this is also the trust the operator places in that
+# service for this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tube-download-dispatch
+  namespace: hugmesh-tube
+  labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+rules:
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [tube-downloader]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tube-download-dispatch
+  namespace: hugmesh-tube
+  labels: { app: tube-downloader, app.kubernetes.io/part-of: hugmesh.net }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tube-download-dispatch
+subjects:
+  - kind: ServiceAccount
+    name: hugmesh-api
+    namespace: hugmesh-backend
