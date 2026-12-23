@@ -583,10 +583,10 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
 #   BUILDER_DESELECTABLE_SERVICES the subset with a real `-<slug>` / `no-<slug>` spelling
 REGISTRY_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
-    "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
+    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
     "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
-    "observability", "service-catalog-builder", "optional-services-operator", "home")
+    "observability", "service-catalog-builder", "optional-services-operator")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",
