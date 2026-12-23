@@ -43,7 +43,6 @@ import traceback
 
 from .qt import Qt, QtCore, QtGui, QtWidgets
 from . import choice_icons
-from .styles import muted
 from . import theme_kit
 
 __all__ = ["ChoiceCard", "ChoiceCardGroup"]
@@ -224,7 +223,7 @@ class ChoiceCard(QtWidgets.QAbstractButton):
         self._desc_label.setWordWrap(True)
         # Secondary text, derived from THIS palette (theme_kit.muted_color) rather than the
         # fixed MUTED grey: #8a8a8a is ~3:1 on a light card, and a card sits on the system
-        # colours. A palette change re-derives it (changeEvent below).
+        # colours. A palette change re-derives it (event below).
         self._tint_muted(self._desc_label)
         self._desc_label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -271,7 +270,7 @@ class ChoiceCard(QtWidgets.QAbstractButton):
             | Qt.TextInteractionFlag.TextSelectableByMouse)
         lab.setOpenExternalLinks(False)           # openUrl fires from OUR guarded slot
         lab.setWordWrap(True)
-        lab.setStyleSheet(muted())
+        self._tint_muted(lab)                     # the visible URL is there to be read
         lab.linkActivated.connect(self._open_link)
         # NOT mouse-transparent: the link (and text selection) needs real clicks;
         # clicking beside the anchor selects text rather than toggling the card.
@@ -285,12 +284,27 @@ class ChoiceCard(QtWidgets.QAbstractButton):
     def _tint_muted(self, label) -> None:
         # A style sheet, not setPalette: an ancestor's style sheet makes Qt ignore a widget's
         # own palette, and the pages here sit under one. The colour is still palette-derived.
-        label.setStyleSheet(f"color: {theme_kit.muted_color(self.palette()).name()};")
+        pal = self.palette()
+        colour = theme_kit.muted_color(pal, self._text_fills(pal, QtGui.QPalette.ColorGroup.Active))
+        label.setStyleSheet(f"color: {colour.name()};")
 
-    def changeEvent(self, event):  # noqa: N802 - Qt override
-        if event.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "_desc_label"):
-            self._tint_muted(self._desc_label)
-        super().changeEvent(event)
+    def _retint_muted(self) -> None:
+        """Re-derive the secondary text after a theme switch. ``getattr`` guard: see
+        :meth:`_refresh_link_html`."""
+        for name in ("_desc_label", "_link_label"):
+            label = getattr(self, name, None)
+            if label is not None:
+                self._tint_muted(label)
+
+    def _text_fills(self, pal, grp) -> tuple:
+        """Every fill _paint_card can put under the card's text."""
+        role = QtGui.QPalette.ColorRole
+        base = pal.color(grp, role.Window)
+        text = pal.color(grp, role.WindowText)
+        return (self._mix(base, text, 0.04),      # normal
+                self._mix(base, text, 0.08),      # hover
+                self._mix(base, pal.color(grp, role.Highlight), 0.16),   # selected tint
+                base)                             # disabled
 
     def link_color(self) -> QtGui.QColor:
         """Anchor colour that actually reads on this card's fills.
@@ -307,14 +321,8 @@ class ChoiceCard(QtWidgets.QAbstractButton):
         grp = (QtGui.QPalette.ColorGroup.Active if self.isEnabled()
                else QtGui.QPalette.ColorGroup.Disabled)
         text = pal.color(grp, role.WindowText)
-        base = pal.color(grp, role.Window)
-        hi = pal.color(grp, role.Highlight)
-        # every fill _paint_card can put under the label
-        fills = (self._mix(base, text, 0.04),      # normal
-                 self._mix(base, text, 0.08),      # hover
-                 self._mix(base, hi, 0.16),        # selected tint
-                 base)                             # disabled
-        link = hi
+        fills = self._text_fills(pal, grp)
+        link = pal.color(grp, role.Highlight)
         for _ in range(8):
             if all(choice_icons._contrast(link, f) >= 4.5 for f in fills):
                 return link
@@ -464,7 +472,8 @@ class ChoiceCard(QtWidgets.QAbstractButton):
                 self.update()
                 self._update_badge()      # its halo tracks the card's fill
             elif ev.type() == QtCore.QEvent.Type.PaletteChange:
-                # theme flipped under us: the baked anchor colour must re-derive
+                # theme flipped under us: the baked colours must re-derive
+                self._retint_muted()
                 self._refresh_link_html()
                 self.update()
                 self._update_badge()
