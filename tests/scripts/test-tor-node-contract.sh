@@ -47,10 +47,15 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 AGENT="${REPO}/specs/usr/sbin/hugmesh-tor-reconcile"
 X86="${REPO}/build-x86-host-stage4.sh"
 RPI5="${REPO}/build-rpi5-stage4.sh"
+# The three builders that gained the Tor onion with hugmesh-generator#579 (section F).
+OPI5="${REPO}/build-orangepi5-stage4.sh"
+OPI4="${REPO}/build-orangepi4-lts-stage4.sh"
+JETSON="${REPO}/build-jetson-stage4.sh"
+TORLIB="${REPO}/scripts/_tor-node-bake-lib.sh"
 REG="${REPO}/specs/cluster/optional-services.yaml"
 GOLIVE="${REPO}/specs/usr/lib/hugmesh/go-live-providers.sh"
 ASSERTIONS="${REPO}/tests/qemu/assertions.sh"
-for f in "${AGENT}" "${X86}" "${RPI5}" "${REG}" "${GOLIVE}" "${ASSERTIONS}"; do
+for f in "${AGENT}" "${X86}" "${RPI5}" "${OPI5}" "${OPI4}" "${JETSON}" "${TORLIB}" "${REG}" "${GOLIVE}" "${ASSERTIONS}"; do
     [ -f "${f}" ] || { echo "FAIL missing ${f}"; exit 1; }
 done
 
@@ -527,8 +532,11 @@ tor_defs() {  # BUILDER -> the three definition lines (arrays + predicate), colu
 }
 # shellcheck source=/dev/null
 source "${REPO}/scripts/_optional-services-lib.sh"
+# The three #579 builders' runlevel blocks place the cron through this lib.
+# shellcheck source=/dev/null
+source "${TORLIB}"
 info() { :; }; warn() { :; }; _rsp_info() { :; }
-for B in "${X86}" "${RPI5}"; do
+for B in "${X86}" "${RPI5}" "${OPI5}" "${OPI4}" "${JETSON}"; do
     bn="$(basename "${B}")"
     defs="$(tor_defs "${B}")"
     [ "$(printf '%s\n' "${defs}" | grep -c .)" -eq 3 ] && ok "B ${bn}: exactly one TOR_NODE_PACKAGES / TOR_NODE_SERVICES / _tor_node_selected definition" \
@@ -834,6 +842,102 @@ grep -aF 'EXPORT_DIR="/var/lib/hugmesh/tor"' "${AGENT}" >/dev/null && grep -aF '
 grep -aF 'tor_canonical_bytes' "${TVLIB}" >/dev/null && grep -aF '"v1-tor\n"' "${TVLIB}" >/dev/null && grep -aF 'registry-verify.sh' "${TVLIB}" >/dev/null \
     && ok "E tor-verify.sh spells v1-tor and layers on registry-verify.sh (one crypto path for every consumer)" || bad "E tor-verify.sh shape"
 grep -aE '[|][[:space:]]*grep[[:space:]]+-[a-zA-Z]*q' "${SYNC}" "${TVLIB}" "${REPO}/tests/scripts/test-tor-export-sync.sh" >/dev/null && bad "E a quiet grep fed by a pipe under pipefail (a found match can report failure)" || ok "E no quiet grep fed by a pipe in the sync, the lib or its suite"
+
+# ═══════════ F. the three boards that gained the onion (#579) ═══════════
+# Section B above already runs these three builders' definitions, runlevel blocks and
+# static pins through the same loop as x86/rpi5. Here: their plans, the shared bake
+# lib, their package resolvers, and one offline end-to-end sysroot graded by
+# assert_tor_node_contract.
+echo "== F. orangepi5 / orangepi4-lts / jetson node builders carry the onion (#579) =="
+leg "orangepi5 backend --optional-services tor"   "${WANT_ON}" build-orangepi5-stage4.sh --board orange-pi-5-plus --role backend --ram-gb 8 --optional-services "akkoma tor"
+leg "orangepi5 pki (tor not selected)"            "off"        build-orangepi5-stage4.sh --board orange-pi-5-plus --role pki --ram-gb 8
+leg "orangepi4-lts frontend --optional-services tor" "${WANT_ON}" build-orangepi4-lts-stage4.sh --role frontend --ram-gb 4 --optional-services "akkoma tor"
+for jr in edge-ai backend-gpu omnibus; do
+    leg "jetson ${jr} --optional-services tor"    "${WANT_ON}" build-jetson-stage4.sh --role "${jr}" --optional-services "akkoma tor"
+done
+leg "jetson edge-ai (tor not selected)"           "off"        build-jetson-stage4.sh --role edge-ai
+leg "jetson CLIENT desktop --optional-services tor" "off"      build-jetson-stage4.sh --role desktop --optional-services tor
+has "${LEG_OUT}" "tor selected on CLIENT role 'desktop' — dropped" && ok "F jetson CLIENT desktop: the drop is warned" || bad "F jetson CLIENT desktop: no drop warning"
+out="$(plan build-orangepi5-stage4.sh --board orange-pi-5-plus --role backend --ram-gb 8 --optional-services "akkoma egress-vpn")"
+has "${out}" "optional service(s) egress-vpn need a host daemon" && ok "F orangepi5: egress-vpn is still refused (only tor left the host-daemon refusal)" || bad "F orangepi5: egress-vpn no longer refused"
+grep -E '^NODE_ROLE_UNSUPPORTED_HOST_SLUGS=' "${REPO}/scripts/_node-role-lib.sh" | grep -vqw tor \
+    && ok "F _node-role-lib.sh: tor is no longer a refused host-daemon slug" || bad "F _node-role-lib.sh still refuses tor"
+
+# the shared bake lib == the rpi5 builder's own tor bake (same files, same places)
+rpi_dsts="$(grep -aE '^cp "\$\{SHARED_SPECS\}/[^"]*tor[^"]*"[[:space:]]+"\$\{SYSROOT\}' "${RPI5}" \
+    | sed -E 's/^cp "\$\{SHARED_SPECS\}\/([^"]*)"[[:space:]]+"\$\{SYSROOT\}([^"]*)".*/\1 \2/' | sort)"
+lib_dsts="$(printf '%s\n' "${TOR_NODE_BAKE_FILES}" | awk 'NF {print $1, $2}' | sort)"
+[ -n "${rpi_dsts}" ] && [ "${rpi_dsts}" = "${lib_dsts}" ] \
+    && ok "F _tor-node-bake-lib.sh bakes exactly the rpi5 builder's tor files to the same paths ($(printf '%s\n' "${lib_dsts}" | grep -c .) files)" \
+    || { bad "F the bake lib's file list differs from the rpi5 builder's tor cp lines"; diff <(printf '%s\n' "${rpi_dsts}") <(printf '%s\n' "${lib_dsts}") | sed 's/^/      | /'; }
+for B in "${OPI5}" "${OPI4}" "${JETSON}"; do
+    bn="$(basename "${B}")"
+    code="$(grep -v -E '^[[:space:]]*#' "${B}")"
+    has "${code}" 'source "${SCRIPT_DIR}/scripts/_tor-node-bake-lib.sh"' && ok "F ${bn}: sources the tor bake lib" || bad "F ${bn}: does not source scripts/_tor-node-bake-lib.sh"
+    n_bake="$(printf '%s\n' "${code}" | grep -c -F 'bake_tor_node_agent "${SYSROOT}" "${SHARED_SPECS}"')"
+    [ "${n_bake}" -eq 1 ] && ok "F ${bn}: calls bake_tor_node_agent once" || bad "F ${bn}: bake_tor_node_agent called ${n_bake}x (want 1)"
+done
+
+# the package resolvers, executed: net-vpn/tor only on a tor-selected node role
+SB_ROOT="${WORK}/resolve"; mkdir -p "${SB_ROOT}"
+for B in "${JETSON}" "${OPI5}" "${OPI4}"; do
+    bn="$(basename "${B}")"
+    eval "$(tor_defs "${B}")"
+    unset -f resolve_stage4_packages
+    eval "$(awk '/^resolve_stage4_packages\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "${B}")"
+    declare -F resolve_stage4_packages >/dev/null || { bad "F ${bn}: resolve_stage4_packages() could not be extracted"; continue; }
+    for case_ in "false tor:yes" "true tor:no" "false akkoma:no"; do
+        sel="${case_%%:*}"; want="${case_#*:}"
+        ROLE_CLIENT="${sel% *}"; OPTIONAL_SERVICES="${sel#* }"
+        set_="$(
+            # The extracted resolver reads more builder globals (flavor flags) than the
+            # tor gate needs; their unset value is the default image, so no -u here.
+            set +u
+            ROLE=backend; SCRIPT_DIR="${REPO}"; EXTRA_PACKAGES=""; PACKAGES_ADD=""; PACKAGES_DROP=""; ENCRYPT_ROOT=false
+            if ${ROLE_CLIENT}; then NODE_ROLE=false; ROLE_K8S=none; DESKTOP=light; else NODE_ROLE=true; ROLE_K8S=worker; DESKTOP=none; fi
+            EDGE_AI=false; FLAVOR=installer; OPI5_FLAVOR=installer; OPI4_FLAVOR=installer
+            NODE_ROLE_HOST_PACKAGES_LIST="specs-rpi5/portage/packages-node-host.list"
+            case "${bn}" in
+                build-jetson-stage4.sh) SPECS_DIR="${REPO}/specs-jetson" ;;
+                build-orangepi5-stage4.sh) SPECS_DIR="${REPO}/specs-orangepi5" ;;
+                *) SPECS_DIR="${REPO}/specs-orangepi4-lts" ;;
+            esac
+            resolve_stage4_packages quiet 2>/dev/null
+        )"
+        if printf '%s\n' "${set_}" | grep -x -F "${REG_PKGS}" >/dev/null; then got=yes; else got=no; fi
+        [ "${got}" = "${want}" ] && ok "F ${bn} resolve_stage4_packages: ROLE_CLIENT=${ROLE_CLIENT} OPTIONAL_SERVICES=${OPTIONAL_SERVICES} -> ${REG_PKGS} ${got}" \
+            || bad "F ${bn} resolve_stage4_packages: ROLE_CLIENT=${ROLE_CLIENT} OPTIONAL_SERVICES=${OPTIONAL_SERVICES} -> ${REG_PKGS} ${got}, want ${want}"
+    done
+done
+
+# one offline end to end per board: the lib's bake + the builder's runlevel block +
+# what the package ships (/usr/bin/tor, /etc/init.d/tor), linked as the builder links
+# DEFAULT_SVCS, then graded by the REAL assert_tor_node_contract.
+for pair in "${OPI5}:backend" "${OPI4}:frontend" "${JETSON}:edge-ai"; do
+    B="${pair%%:*}"; role="${pair#*:}"; bn="$(basename "${B}")"
+    for sel in tor akkoma; do
+        SYSROOT="${WORK}/e2e-${bn}-${sel}"; rm -rf "${SYSROOT}"; mkdir -p "${SYSROOT}/etc/hugmesh" "${SYSROOT}/etc/runlevels/default"
+        echo "${role}" > "${SYSROOT}/etc/hugmesh/role"
+        bake_tor_node_agent "${SYSROOT}" "${REPO}/specs" || bad "F ${bn}: bake_tor_node_agent failed"
+        eval "$(tor_defs "${B}")"
+        ROLE_CLIENT=false; OPTIONAL_SERVICES="${sel}"; DEFAULT_SVCS=()
+        eval "$(sed -n '/^if _tor_node_selected; then$/,/^fi$/p' "${B}")"
+        if _tor_node_selected; then
+            mkdir -p "${SYSROOT}/usr/bin"; : > "${SYSROOT}/usr/bin/tor"; : > "${SYSROOT}/etc/init.d/tor"
+        fi
+        for svc in "${DEFAULT_SVCS[@]+"${DEFAULT_SVCS[@]}"}"; do ln -s "/etc/init.d/${svc}" "${SYSROOT}/etc/runlevels/default/${svc}"; done
+        FX="${SYSROOT}"; o="$(run_fx)"
+        if [ "${sel}" = tor ]; then
+            hasnt "${o}" FAIL && has_v "${o}" PASS "hugmesh-tor-export-sync is baked" \
+                && ok "F ${bn} ${role} + tor: the baked sysroot passes the whole node Tor contract" \
+                || { bad "F ${bn} ${role} + tor: the node Tor contract FAILs"; printf '%s\n' "${o}" | grep FAIL | sed 's/^/      | /'; }
+        else
+            hasnt "${o}" FAIL && has_v "${o}" PASS "tor not selected" \
+                && ok "F ${bn} ${role} without tor: graded 'not selected' (agents baked inert, nothing linked)" \
+                || { bad "F ${bn} ${role} without tor: not graded 'not selected'"; printf '%s\n' "${o}" | sed 's/^/      | /'; }
+        fi
+    done
+done
 
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="

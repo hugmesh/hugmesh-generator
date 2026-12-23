@@ -91,6 +91,28 @@ WORKLIST_INFRA_SERVICES = ("tor", "egress-vpn")
 _TOR_WITH_FLAG_PLATFORMS = ("x86",)
 
 
+def tor_carrier_platform(platform: str) -> bool:
+    """Can a node image on ``platform`` carry the Tor onion? True where its builder
+    expresses it: x86's dedicated ``--with-tor``, or a platform whose
+    ``--optional-services`` catalogue lists ``tor`` (rpi5, and the two Orange Pi node
+    boards since #579). Every other platform's Studio row expresses neither."""
+    return (platform in _TOR_WITH_FLAG_PLATFORMS
+            or "tor" in OPTIONAL_SERVICES_BY_PLATFORM.get(platform, ()))
+
+
+def tor_left_out_line(entries: list["WorklistEntry"]) -> str:
+    """One plain sentence naming the node rows that will be built without the
+    mesh-wide Tor onion (:meth:`WorklistConfig.tor_left_out`), or "" when none is.
+    The GUI worklist page and the TUI render this one string."""
+    if not entries:
+        return ""
+    names = ", ".join(e.id for e in entries)
+    return ("Tor onion: the mesh-wide Tor row is on, but these node images will be "
+            "built without it, because this Studio cannot ask their board's builder "
+            "for Tor yet: " + names + ". Build them on x86, rpi5 or an Orange Pi to "
+            "carry the onion.")
+
+
 def resolve_encrypt_root(entry: "WorklistEntry", base_encrypt_root: bool) -> bool:
     """Resolve one entry's tri-state ``encrypt_root`` override against the worklist-wide
     default. Jetson is forced OFF (its builder hard-blocks ``--encrypt-root`` and
@@ -598,6 +620,24 @@ class WorklistConfig:
         # 6. Fail closed — includes superdomain + the package-atom regex.
         cfg.validate_identity()
         return cfg
+
+    def tor_left_out(self) -> list[WorklistEntry]:
+        """The NODE rows that will be built WITHOUT the mesh-wide Tor onion (#579).
+
+        When the mesh-wide onion is on (``base.tor_onion_service``, set by the Network
+        step or by the localcloud gate's import of a saved mesh that ran TOR=1), a node
+        row on a platform the Studio cannot express Tor for (jetson today:
+        :func:`tor_carrier_platform` is False) gets nothing:
+        ``_apply_infra_services`` drops the selection rather than emit a flag that
+        builder ignores or refuses. This names those rows so the page can say so,
+        instead of the drop being silent. Client rows are never listed: the onion is a
+        cluster-node service on every board, so a laptop/desktop leaving it out is not
+        a loss. Order mirrors ``self.entries``."""
+        if ImageConfig._tri(self.base.tor_onion_service) != "on":
+            return []
+        return [e for e in self.entries
+                if image_class(self.base.mode, e.role) == "node"
+                and not tor_carrier_platform(e.platform)]
 
     def _apply_infra_services(self, cfg: ImageConfig, entry: WorklistEntry) -> None:
         """Fold the entry's per-node infra services onto ``cfg`` via each platform's

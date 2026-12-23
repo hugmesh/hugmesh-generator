@@ -560,11 +560,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
     "x86": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
     "rpi5": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
     # Orange Pi NODE roles (EXPERIMENTAL): the user-level set plus the two cluster-plane
-    # infra slugs. NOT tor / egress-vpn: those are host daemons the Orange Pi node image
-    # does not carry, and its builder refuses them (scripts/_node-role-lib.sh
+    # infra slugs and tor. Tor is a host daemon both Orange Pi node builders bake since
+    # hugmesh-generator#579 (net-vpn/tor + the distro tor service + hugmesh-tor-reconcile,
+    # the rpi5 contract). NOT egress-vpn: that host daemon the Orange Pi node image does
+    # not carry yet, and its builder refuses it (scripts/_node-role-lib.sh
     # NODE_ROLE_UNSUPPORTED_HOST_SLUGS) rather than bake the cluster app alone.
-    "orangepi5": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
-    "orangepi4-lts": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
+    "orangepi5": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis", "tor"),
+    "orangepi4-lts": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis", "tor"),
 }
 
 # The CLOSED SET of service names. OPTIONAL_SERVICES_CHOICES above is what the wizard
@@ -3132,8 +3134,8 @@ def strip_platform_unsupported(cfg: "ImageConfig") -> list[str]:
             continue
         if _reset_field(cfg, fld):
             cleared.append(fld)
-    # An INFRA slug this platform's builder cannot bake (tor / egress-vpn on an Orange Pi
-    # node: host daemons that image does not carry, and its builder refuses them) is
+    # An INFRA slug this platform's builder cannot bake (egress-vpn on an Orange Pi
+    # node: a host daemon that image does not carry, and its builder refuses it) is
     # dropped from a mesh-wide selection that reached this row, exactly like the
     # worklist's per-node infra fold drops a slug the platform cannot express.
     catalog = OPTIONAL_SERVICES_BY_PLATFORM.get(plat)

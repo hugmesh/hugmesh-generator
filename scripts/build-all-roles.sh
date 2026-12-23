@@ -154,21 +154,26 @@
 #                      `OPTIONAL_SERVICES="${OPTIONAL_SERVICES:-...}"` line, never copied
 #                      here) — --optional-services REPLACES that default, so a bare "tor"
 #                      would silently drop akkoma/tuwunel/phpbb from the node.
-#   client roles (x86 standalone-*, rpi5 desktop) and every other platform: nothing —
-#                      the onion is a k8s NODE service, and frite/jetson/orangepi builders
-#                      bake no net-vpn/tor at all (said in the summary, never a dead flag).
+#   Orange Pi 5 / 4 LTS node roles -> the same value as rpi5 (their node path reads its
+#                      default from the rpi5 builder); Jetson node roles -> the same
+#                      shape, from the Jetson builder's own default line (#579: these
+#                      three builders bake net-vpn/tor + the reconcile on a node role).
+#   client roles (x86 standalone-*, rpi5/Orange Pi/Jetson desktop), frite and the Orange
+#                      Pi Zero / 3 LTS boards: nothing — the onion is a k8s NODE service
+#                      and those images are no cluster node (said in the summary).
 # WITH_TOR=1 REFUSES (exit 2, before any build) where it cannot be honoured exactly —
-# each of these is about the rpi5 fold, so it applies only when an rpi5 NODE role will
-# build (an x86-only run needs none of them: --with-tor is additive in its builder):
+# each of these is about the --optional-services fold, so it applies only when an rpi5,
+# Orange Pi or Jetson NODE role will build (an x86-only run needs none of them:
+# --with-tor is additive in its builder):
 #   * a pass-through --optional-services/--all-services (put 'tor' in that list instead);
-#   * an OPTIONAL_SERVICES carrying the 'all' sentinel (the rpi5 builder's all-expansion
+#   * an OPTIONAL_SERVICES carrying the 'all' sentinel (the node builders' all-expansion
 #     keeps only the user-level set, so 'tor' would be dropped);
 #   * a brand profile (--config/-C, or ./brand.conf) that sets OPTIONAL_SERVICES while
 #     OPTIONAL_SERVICES is unset here (argv outranks brand.conf, so the fold would
 #     silently override the brand's narrowing — set OPTIONAL_SERVICES explicitly).
 # OPTIONAL_SERVICES itself is an ordinary env knob both node builders already read
 # (lowest tier: built-in < env < brand.conf < --optional-services); this script only
-# reads it as the rpi5 fold's base.
+# reads it as the fold's base.
 #
 # Any extra args are passed through to BOTH builders, e.g.:
 #   ./scripts/build-all-roles.sh -j 16 --cluster-domain hugmesh.net
@@ -405,19 +410,60 @@ _is_node_role() { hugmesh_role_is_node_role "$(hugmesh_role_canonicalize "$1" 2>
 
 # ── WITH_TOR=1: resolve the per-builder Tor channel ONCE, fail closed before any build ──
 WITH_TOR="${WITH_TOR:-0}"
-RPI_TOR_SERVICES=""        # the rpi5 --optional-services value when WITH_TOR=1
-# Placed AFTER the role sets are resolved: every refusal below is about the rpi5 fold,
-# so it fires only when an rpi5 NODE role will actually build (x86's --with-tor is
-# additive in its own builder and needs none of them).
-_rpi_tor=false
-if [ "${WITH_TOR}" = "1" ]; then
-    for _r in "${RPI_ROLES[@]+"${RPI_ROLES[@]}"}"; do
-        if hugmesh_role_is_node_role "$(hugmesh_role_canonicalize "${_r}" 2>/dev/null || echo "${_r}")"; then
-            _rpi_tor=true
-        fi
+RPI_TOR_SERVICES=""        # the rpi5 (and Orange Pi) --optional-services value when WITH_TOR=1
+JETSON_TOR_SERVICES=""     # the Jetson --optional-services value when WITH_TOR=1
+# Placed AFTER the role sets are resolved: every refusal below is about the
+# --optional-services fold (rpi5, the Orange Pi node boards and Jetson since #579), so it
+# fires only when such a NODE role will actually build (x86's --with-tor is additive in
+# its own builder and needs none of them). The Orange Pi node builders read their
+# default service list from the rpi5 builder (scripts/_node-role-lib.sh
+# node_role_load_pi_settings), so they take the rpi5 value; Jetson has its own default.
+_any_node_role() {  # ROLE... -> rc 0 when any is a cluster node role
+    local _x
+    for _x in "$@"; do
+        hugmesh_role_is_node_role "$(hugmesh_role_canonicalize "${_x}" 2>/dev/null || echo "${_x}")" && return 0
     done
+    return 1
+}
+_rpi_tor=false
+_jetson_tor=false
+if [ "${WITH_TOR}" = "1" ]; then
+    _any_node_role "${RPI_ROLES[@]+"${RPI_ROLES[@]}"}" && _rpi_tor=true
+    [ "${BUILD_ORANGEPI5_IMG}" = true ] && _any_node_role "${ORANGEPI5_BUILD_ROLES[@]+"${ORANGEPI5_BUILD_ROLES[@]}"}" && _rpi_tor=true
+    [ "${BUILD_ORANGEPI4LTS_IMG}" = true ] && _any_node_role "${ORANGEPI4LTS_BUILD_ROLES[@]+"${ORANGEPI4LTS_BUILD_ROLES[@]}"}" && _rpi_tor=true
+    [ "${BUILD_JETSON_IMG}" = true ] && _any_node_role "${JETSON_BUILD_ROLES[@]+"${JETSON_BUILD_ROLES[@]}"}" && _jetson_tor=true
 fi
-if ${_rpi_tor}; then
+# _tor_fold_value <builder> — print "<base> tor" for that builder, or rc 2 with the reason.
+# <base> is OPTIONAL_SERVICES if set here, else the builder's OWN default line (never a
+# copy here): --optional-services REPLACES that default, so a bare "tor" would silently
+# drop akkoma/tuwunel/phpbb from the node.
+_tor_fold_value() {  # $1 = builder path, $2 = its name in messages (rpi5|Jetson)
+    local _b="$1"
+    local _def
+    local _svcs
+    # No `| head`: under pipefail a SIGPIPE'd sed would kill this assignment (set -e).
+    _def="$(sed -n 's/^OPTIONAL_SERVICES="\${OPTIONAL_SERVICES:-\(.*\)}"$/\1/p' "${_b}" 2>/dev/null || true)"
+    _def="${_def%%$'\n'*}"
+    if [ -z "${OPTIONAL_SERVICES:-}" ] && [ -z "${_def}" ]; then
+        echo "!! WITH_TOR=1: could not read the $2 builder's default OPTIONAL_SERVICES" >&2
+        echo "!!   from ${_b} — refusing rather than guess the node's service set." >&2
+        return 2
+    fi
+    # Word-split with read (no glob expansion), commas tolerated like the builders do.
+    read -r -a _svcs <<< "${OPTIONAL_SERVICES:-${_def}}"
+    _svcs=("${_svcs[@]//,/ }")
+    read -r -a _svcs <<< "${_svcs[*]}"
+    case " ${_svcs[*]} " in
+        *" all "*)
+            echo "!! WITH_TOR=1 with OPTIONAL_SERVICES containing 'all': the node builders expand" >&2
+            echo "!!   'all' to the user-level set only and would DROP tor. List the services." >&2
+            return 2 ;;
+        *" tor "*) ;;
+        *) _svcs+=(tor) ;;
+    esac
+    printf '%s\n' "${_svcs[*]}"
+}
+if ${_rpi_tor} || ${_jetson_tor}; then
     for _a in "$@"; do
         case "${_a}" in
             --optional-services|--all-services)
@@ -426,10 +472,6 @@ if ${_rpi_tor}; then
                 exit 2 ;;
         esac
     done
-    # The rpi5 builder's OWN default, read from its declaration (never a copy here).
-    # No `| head`: under pipefail a SIGPIPE'd sed would kill this assignment (set -e).
-    _rpi_default="$(sed -n 's/^OPTIONAL_SERVICES="\${OPTIONAL_SERVICES:-\(.*\)}"$/\1/p' "${BUILD_RPI}" 2>/dev/null || true)"
-    _rpi_default="${_rpi_default%%$'\n'*}"
     if [ -z "${OPTIONAL_SERVICES:-}" ]; then
         _cfg=""
         for ((_i = 1; _i <= $#; _i++)); do
@@ -437,33 +479,21 @@ if ${_rpi_tor}; then
         done
         [ -z "${_cfg}" ] && [ -f "$(pwd)/brand.conf" ] && _cfg="$(pwd)/brand.conf"
         if [ -n "${_cfg}" ] && grep -aEq '^[[:space:]]*(export[[:space:]]+)?OPTIONAL_SERVICES=' "${_cfg}" 2>/dev/null; then
-            echo "!! WITH_TOR=1: brand profile ${_cfg} sets OPTIONAL_SERVICES, and the rpi5 fold" >&2
+            echo "!! WITH_TOR=1: brand profile ${_cfg} sets OPTIONAL_SERVICES, and the node fold" >&2
             echo "!!   is an --optional-services argv that would OVERRIDE it. Set OPTIONAL_SERVICES" >&2
             echo "!!   to the brand's list yourself; WITH_TOR=1 then adds 'tor' to it." >&2
             exit 2
         fi
-        if [ -z "${_rpi_default}" ]; then
-            echo "!! WITH_TOR=1: could not read the rpi5 builder's default OPTIONAL_SERVICES" >&2
-            echo "!!   from ${BUILD_RPI} — refusing rather than guess the node's service set." >&2
-            exit 2
-        fi
     fi
-    # Word-split with read (no glob expansion), commas tolerated like the builders do.
-    read -r -a _svcs <<< "${OPTIONAL_SERVICES:-${_rpi_default}}"
-    _svcs=("${_svcs[@]//,/ }")
-    read -r -a _svcs <<< "${_svcs[*]}"
-    case " ${_svcs[*]} " in
-        *" all "*)
-            echo "!! WITH_TOR=1 with OPTIONAL_SERVICES containing 'all': the rpi5 builder expands" >&2
-            echo "!!   'all' to the user-level set only and would DROP tor. List the services." >&2
-            exit 2 ;;
-        *" tor "*) ;;
-        *) _svcs+=(tor) ;;
-    esac
-    RPI_TOR_SERVICES="${_svcs[*]}"
-    unset _a _cfg _svcs _rpi_default
+    if ${_rpi_tor}; then
+        RPI_TOR_SERVICES="$(_tor_fold_value "${BUILD_RPI}" rpi5)" || exit 2
+    fi
+    if ${_jetson_tor}; then
+        JETSON_TOR_SERVICES="$(_tor_fold_value "${BUILD_JETSON}" Jetson)" || exit 2
+    fi
+    unset _a _cfg
 fi
-unset _r _rpi_tor
+unset _rpi_tor _jetson_tor
 
 # ── Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): resolved ONCE, ──
 # checked BEFORE any image is built. The transport reaches the builders three ways,
@@ -542,7 +572,7 @@ echo "==> OPi Zero 3: $([ "${BUILD_ORANGEPIZERO3_IMG}" = true ] && echo "(flavor
 echo "==> OPi 3 LTS:  $([ "${BUILD_ORANGEPI3LTS_IMG}" = true ] && echo "(flavor=${ORANGEPI3LTS_FLAVOR_SEL}; EXPERIMENTAL, headless)" || echo '(off — set ORANGEPI3LTS=1)')"
 echo "==> OPi 4 LTS:  $([ "${BUILD_ORANGEPI4LTS_IMG}" = true ] && echo "(roles=${ORANGEPI4LTS_BUILD_ROLES[*]}; desktop flavor=${ORANGEPI4LTS_FLAVOR_SEL}; EXPERIMENTAL)" || echo '(off — set ORANGEPI4LTS=1)')"
 if [ "${WITH_TOR}" = "1" ]; then
-    echo "==> Tor onion:   ON — x86 node roles: --with-tor; rpi5 node roles: --optional-services \"${RPI_TOR_SERVICES}\"; client roles and frite/jetson/orangepi: none (no Tor on those builders)"
+    echo "==> Tor onion:   ON — x86 node roles: --with-tor; rpi5 and Orange Pi node roles: --optional-services \"${RPI_TOR_SERVICES:-n/a}\"; Jetson node roles: --optional-services \"${JETSON_TOR_SERVICES:-n/a}\"; client roles, frite and the Orange Pi Zero/3 LTS boards: none (no cluster node there)"
 else
     echo "==> Tor onion:   (off — set WITH_TOR=1)"
 fi
@@ -559,12 +589,13 @@ echo
 BUILDS_FAILED=()
 # The Tor fold rides only CLUSTER-NODE roles: the onion is a k8s node service, and a
 # client image carrying net-vpn/tor is the #583 defect, not a feature.
-_tor_args_for() {  # $1 = platform (x86|rpi5), $2 = role -> prints nothing or the args, NUL-separated
+_tor_args_for() {  # $1 = platform (x86|rpi5|orangepi|jetson), $2 = role -> prints nothing or the args, NUL-separated
     [ "${WITH_TOR}" = "1" ] || return 0
     hugmesh_role_is_node_role "$(hugmesh_role_canonicalize "$2" 2>/dev/null || echo "$2")" || return 0
     case "$1" in
-        x86)  printf '%s\0' --with-tor ;;
-        rpi5) printf '%s\0' --optional-services "${RPI_TOR_SERVICES}" ;;
+        x86)           printf '%s\0' --with-tor ;;
+        rpi5|orangepi) printf '%s\0' --optional-services "${RPI_TOR_SERVICES}" ;;
+        jetson)        printf '%s\0' --optional-services "${JETSON_TOR_SERVICES}" ;;
     esac
 }
 for role in "${RPI_ROLES[@]}"; do
@@ -618,8 +649,10 @@ if [ "${BUILD_JETSON_IMG}" = true ]; then
         echo "############################################################"
         echo "#  Building Jetson role: ${role} (${JETSON_BOARD_SEL}, kernel=${JETSON_KFLAVOR_SEL}) — EXPERIMENTAL"
         echo "############################################################"
+        TOR_ARGS=()
+        while IFS= read -r -d '' _t; do TOR_ARGS+=("${_t}"); done < <(_tor_args_for jetson "${role}")
         "${BUILD_JETSON}" --role "${role}" --board "${JETSON_BOARD_SEL}" \
-                --kernel-flavor "${JETSON_KFLAVOR_SEL}" "$@" \
+                --kernel-flavor "${JETSON_KFLAVOR_SEL}" "$@" "${TOR_ARGS[@]+"${TOR_ARGS[@]}"}" \
             || { echo "!! Jetson role '${role}' build FAILED — continuing with the remaining roles" >&2; BUILDS_FAILED+=("jetson:${role}"); }
     done
 fi
@@ -637,7 +670,9 @@ if [ "${BUILD_ORANGEPI5_IMG}" = true ]; then
         echo "############################################################"
         echo "#  Building Orange Pi 5 cluster node: ${role} (${ORANGEPI5_BOARD_SEL}, installer) — EXPERIMENTAL"
         echo "############################################################"
-        "${BUILD_ORANGEPI5}" --board "${ORANGEPI5_BOARD_SEL}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" \
+        TOR_ARGS=()
+        while IFS= read -r -d '' _t; do TOR_ARGS+=("${_t}"); done < <(_tor_args_for orangepi "${role}")
+        "${BUILD_ORANGEPI5}" --board "${ORANGEPI5_BOARD_SEL}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" "${TOR_ARGS[@]+"${TOR_ARGS[@]}"}" \
             || { echo "!! Orange Pi 5 node '${role}' build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi5-${role}:${ORANGEPI5_BOARD_SEL}"); }
     done
 fi
@@ -684,7 +719,9 @@ if [ "${BUILD_ORANGEPI4LTS_IMG}" = true ]; then
             continue
         fi
         echo "#  Building Orange Pi 4 LTS cluster node: ${role} (installer) — EXPERIMENTAL"
-        "${BUILD_ORANGEPI4LTS}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" \
+        TOR_ARGS=()
+        while IFS= read -r -d '' _t; do TOR_ARGS+=("${_t}"); done < <(_tor_args_for orangepi "${role}")
+        "${BUILD_ORANGEPI4LTS}" --role "${role}" "${RAM_ARGS[@]+"${RAM_ARGS[@]}"}" "$@" "${TOR_ARGS[@]+"${TOR_ARGS[@]}"}" \
             || { echo "!! Orange Pi 4 LTS node '${role}' build FAILED — continuing" >&2; BUILDS_FAILED+=("orangepi4-lts-${role}"); }
     done
 fi

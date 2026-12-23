@@ -286,11 +286,13 @@ node_role_bake_min_ram() {
 }
 
 # Optional-service slugs whose Pi implementation is a HOST daemon the Orange Pi node
-# path does not carry yet (net-vpn/tor + hugmesh-tor-reconcile, the egress VPN
-# packages + hugmesh-egress-vpn/hugmesh-vpn-reconcile, hugmesh-domain-reconcile).
-# Selecting one on an Orange Pi node is REFUSED, never baked half (the cluster app
-# with no daemon behind it).
-NODE_ROLE_UNSUPPORTED_HOST_SLUGS="tor egress-vpn domain-registry-bridge"
+# path does not carry yet (the egress VPN packages + hugmesh-egress-vpn/
+# hugmesh-vpn-reconcile, hugmesh-domain-reconcile). Selecting one on an Orange Pi node
+# is REFUSED, never baked half (the cluster app with no daemon behind it). `tor` left
+# this list with hugmesh-generator#579: both Orange Pi builders now bake net-vpn/tor +
+# the distro tor service + hugmesh-tor-reconcile on a node role, as the Pi does
+# (scripts/_tor-node-bake-lib.sh and each builder's _tor_node_selected gates).
+NODE_ROLE_UNSUPPORTED_HOST_SLUGS="egress-vpn domain-registry-bridge"
 
 # The cluster-choice flags an Orange Pi builder parses for a NODE role only (the
 # same spellings the Raspberry Pi builder parses). A desktop build that is given one
