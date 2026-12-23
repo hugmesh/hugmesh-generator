@@ -216,9 +216,10 @@ PENDING_NOTE = ("this step is not yet ported to the TUI — configure it in the 
 #: stub here would be the TUI breaking a promise the menu makes on both faces.
 # "localmesh" is HOSTED since #494 (tui/localmesh.py: its choice screen and its
 # Domains / Domain services steps; the rest of the route is still GUI-only, #519).
+# "phone" and "quest" are HOSTED since #519 (operator choice 2026-12-22: port, not
+# decline): tui/mdm.py, one screen over the same core.phone_wizard driver the GUI's
+# PhonePage and QuestPage use, running each verb in this terminal.
 _SIDE_FLOW_STUB = {
-    "phone": "MDM phone",
-    "quest": "MDM Quest headset",
     "deploy": "Cloud deploy",
 }
 
@@ -1628,6 +1629,10 @@ class Journey:
         self.status = ""            # one-shot inline message (inline, never a modal)
         self.done = False
         self.effect: str | None = None   # "sessions" -> the face runs its review
+        # "external" -> the face runs self._external in the REAL terminal (the urwid
+        # face hands its screen back first); see request_external.
+        self._external = None
+        self._external_hint = ""
         self.overlay = None              # e.g. the Themes screen (a screen object)
         screens = [
             WelcomeScreen(), ModeScreen(), LocalMeshScreen(),
@@ -1656,6 +1661,9 @@ class Journey:
             self._screens[extra.slug] = extra
         for slug, title in _SIDE_FLOW_STUB.items():
             self._screens[slug] = PendingSideFlow(slug, title)
+        from .mdm import MdmScreen
+        self._screens["phone"] = MdmScreen("phone", "MDM phone")
+        self._screens["quest"] = MdmScreen("quest", "MDM Quest headset", device_class="quest")
         for slug, title in _PENDING_STEPS.items():
             step = KeyZipPendingStep if slug == "keyzip" else PendingStep
             self._screens.setdefault(slug, step(slug, title))
@@ -1722,6 +1730,22 @@ class Journey:
             self.done = True
             return
         screen.feed(self, line)
+
+    def request_external(self, fn, hint: str = "") -> None:
+        """Ask the face to run ``fn`` in the real terminal (a driver whose own prompts
+        need a TTY). ``hint`` is the command a face that cannot hand the terminal over
+        shows instead. The face takes it with :meth:`take_external`."""
+        self._external = fn
+        self._external_hint = hint
+        self.effect = "external"
+
+    def take_external(self):
+        """``(fn, hint)`` of the pending terminal run, cleared as it is taken."""
+        fn, hint = self._external, self._external_hint
+        self._external, self._external_hint = None, ""
+        if self.effect == "external":
+            self.effect = None
+        return fn, hint
 
     def open_overlay(self, screen) -> None:
         self.overlay = screen

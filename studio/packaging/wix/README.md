@@ -82,14 +82,10 @@ Wine, on Microsoft's Windows .NET runtime with `DOTNET_SYSTEM_GLOBALIZATION_INVA
   writes a code-free forwarder DLL (every export forwards to `icu.dll`) into the prefix's
   `system32`. It is a build-machine workaround and **must not ship**: `system32` is where
   PyInstaller leaves it out, and the freeze phase fails if it appears in the bundle.
-* **The icon's letter.** `gen_icons.py` forces Qt's `offscreen` platform, which has no fonts,
-  so the mark's "S" is drawn as an empty box (measured under Wine; the same plugin is used
-  on Windows, unverified there). `render_icon_wine.py` runs `gen_icons.py` unchanged but with
-  Qt's `windows` platform and Wine's own Tahoma loaded straight from its font files and set as
-  the application font. Without that the letter is a thin serif (a fresh prefix has no Tahoma
-  registered; registering it in the Wine registry was tried and did not survive a first run
-  reliably). The freeze phase counts the letter's pixels and refuses to build an installer with
-  an empty-box or thin icon.
+* **The icon.** The icon is Mochi (`hugmesh_studio/assets/mochi.png`, with `mochi-face.png` for
+  sizes up to 64px), drawn by `gen_icons.py` from `brand_pixmap()`. It is a picture, so it needs no
+  fonts and renders the same under `offscreen`. The freeze phase counts opaque pixels in the
+  icon's centre and refuses to build an installer whose icon is blank.
 * **Output redirected straight to a file is lost under Wine** (measured with `python.exe`,
   `pythonw.exe` and the frozen exe); a pipe, or a redirect done by `cmd` inside Wine (what
   the script does, and what the workflow's PowerShell effectively does), works.
@@ -227,8 +223,8 @@ update the note on the site at the same time.
   the project owner's licence decision.
 * There is no harvest step: `Files.wxs` is committed and expands the frozen tree at build time.
   The build passes `AppDir` as an absolute path.
-* The icon is rendered with `QT_QPA_PLATFORM=windows` (the `offscreen` default draws an empty
-  box where the "S" goes) and `check_icon.py` fails the job if the letter is missing.
+* The icon is Mochi, rendered headlessly by `gen_icons.py`; `check_icon.py` fails the job if it
+  comes out blank.
 
 What no machine has shown yet: that a real Windows Installer installs the MSI and that the
 Start Menu entry launches the app. A person has to do that on Windows 10/11 before the
