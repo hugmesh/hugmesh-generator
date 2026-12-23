@@ -116,9 +116,14 @@ sync-wave "1" (IdP before consumers, the 06-casdoor-games rule), with destinatio
 Who writes the element list (the 13a-optional-services single-writer model; it is
 explicitly NOT a git-committing reconciler, docs/OPTIONAL-SERVICES.md §7.1):
 
-* build time — stage4 builders render the KEYS-manifest `domains[]` (with
-  `idp`) into the element list at bake (follow-up, beside
-  `_opt_render_installed_services`);
+* build time — the stage4 builders that bake a cluster tree (x86, rpi5, Orange Pi 5
+  and Orange Pi 4 LTS node roles) write one element per `--domain-idp <domain>=own`
+  into the BAKED copy at bake (`domain_idp_render_appset` in
+  `scripts/_domain-idp-lib.sh`, after the rebrand). The Studio emits the flag for
+  every own-Casdoor row of the Domains table, in table order, with `:<id>` when the
+  row's id is not the default. Operator choice 2026-12-22 (#266): the build flag is
+  the input channel, replacing decision 42(b)'s first-boot read. The git copy keeps
+  `elements: []`;
 * runtime — planned: an admin-bff `DomainReconciler` (cross-repo, a clone of
   OptionalServiceReconciler, shipping dark) would mirror the #118 domain-registry
   rows. No such class exists on admin-bff `main` (2026-10-07). The registry side
@@ -136,6 +141,14 @@ MCS allocation: every instance needs TWO cluster-unique categories
 operator DECISION 29c) under a uniqueness constraint, and exports both values on
 the `DomainEntry`. The element writer must carry them into the element. The base's
 placeholders s0:c85/s0:c86 are never meant to go live unpatched.
+
+The build-time writer uses the SAME rule (operator choice 2026-12-22): slot n is
+`(s0:c<256+2n>, s0:c<257+2n>)`, n being the own domain's position in the flags, and
+`slug = casdoorOrg = nsPrefix` (decision 29a). It refuses two domains with one id, an
+id the platform's namespaces use (`hugmesh` and the brand), an id longer than 59
+characters, and more than 384 domains. When the runtime DomainReconciler lands, the
+registry has to take over the build's rows (their slots included) before it
+allocates, or both writers start at slot 0.
 
 ## Lane 2 — tenant set (brand repo)
 
@@ -218,9 +231,9 @@ start applies and that the kind lane does not (`SIGNIN_DOCKER_APPLIED`).
 
 ## Open follow-ups (tracked, not shipped here)
 
-* stage4 `_domains_render_appset_elements()` build-time bake of the element
-  list. The function does not exist yet. The MCS allocator has landed in
-  admin-bff.
+* the live check of what the ApplicationSet controller does to already-generated
+  children when one element fails `missingkey=error` templating (#266 box 7): it
+  needs a real cluster, before the first real element ships.
 * admin-bff DomainReconciler (cross-repo). The #118 DomainEntry `idp` field has
   landed; the `appsetRegistered` ack reuse is still open.
 * per-domain gateway/BFF registry env threading (build-time + runtime rollout;
