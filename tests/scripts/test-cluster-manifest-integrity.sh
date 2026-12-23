@@ -421,6 +421,48 @@ fused=("    for entry in hugmesh-pki-gateway:hugmesh-pki-gateway.hugmesh-pki \\\
 open(p,"w",encoding="utf-8").write(s.replace(anchor,fused,1))
 PY
 '
+# (4-appstore) the App-Store certificate template (service-catalog-ui#3). The admin-BFF
+#     patches fixed JSON pointers in it and its Vault token carries appstore-cert-roles,
+#     so each of these breaks a cross-repo contract or widens what that token can write.
+#     Every anchor is asserted.
+expect_catch "appstore cert template loses a field the admin-BFF patches" "[appstore-cert-template]" '
+  python3 - "$T" <<"PY"
+import sys
+p=sys.argv[1]+"/manifests/appstore-service-cert/external-secret.yaml"
+s=open(p,encoding="utf-8").read()
+assert s.count("    name: appstore-service-cert\n    creationPolicy")==1
+open(p,"w",encoding="utf-8").write(s.replace("    name: appstore-service-cert\n    creationPolicy","    creationPolicy",1))
+PY
+'
+expect_catch "appstore cert template placeholder pointed at a real role" "[appstore-cert-template]" '
+  python3 - "$T" <<"PY"
+import sys
+p=sys.argv[1]+"/manifests/appstore-service-cert/vault-dynamic-secret.yaml"
+s=open(p,encoding="utf-8").read()
+assert s.count("pki_int/issue/appstore-template-unpatched")==1
+open(p,"w",encoding="utf-8").write(s.replace("pki_int/issue/appstore-template-unpatched","pki_int/issue/hugmesh-api",1))
+PY
+'
+expect_catch "appstore-cert-roles policy widened to every role" "[appstore-cert-template]" '
+  python3 - "$T" <<"PY"
+import sys
+p=sys.argv[1]+"/manifests/vault-pki/pki-init-configmap.yaml"
+s=open(p,encoding="utf-8").read()
+a="path \"${PKI}/roles/appstore-*\""
+assert s.count(a)==1
+open(p,"w",encoding="utf-8").write(s.replace(a,"path \"${PKI}/roles/*\"",1))
+PY
+'
+expect_catch "appstore-cert-roles policy lets a role allow subdomains" "[appstore-cert-template]" '
+  python3 - "$T" <<"PY"
+import sys
+p=sys.argv[1]+"/manifests/vault-pki/pki-init-configmap.yaml"
+s=open(p,encoding="utf-8").read()
+a="\"allow_subdomains\"            = [false]"
+assert s.count(a)==1
+open(p,"w",encoding="utf-8").write(s.replace(a,"\"allow_subdomains\"            = [true]",1))
+PY
+'
 # (4b) hugmesh-generator#622: the be gateway headscale-forward relay loses its
 #      PreserveHostHeader filter, so the pki gateway sees its own Service DNS name
 #      and Host=scale.<domain> can never match its headscale route.
