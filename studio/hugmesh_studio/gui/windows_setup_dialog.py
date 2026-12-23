@@ -31,10 +31,21 @@ LICENCE_NOTE = (
     "(<a href=\"https://www.docker.com/legal/docker-subscription-service-agreement/\">"
     "the agreement</a>).")
 DONT_ASK = "Don't open this when the Studio starts"
+FIXED = "Can't be changed here."
+
+
+def accessible_description(c) -> str:
+    """What a screen reader says after a row's name: its status, and whether the
+    check box can be changed (a greyed row looks fixed but is not announced so)."""
+    text = c.note.rstrip(".") + "."
+    return text if c.enabled else f"{text} {FIXED}"
 ALL_SET = ("Everything the Studio needs is already installed. You can tick optional "
            "extras below to add them.")
 BLOCKED = ("Docker and WSL2 can't be installed on this PC until hardware virtualization "
            "is turned on: see the warning below.")
+CLOSING = ("Parts are still installing. Closing this window does not stop them, but the "
+           "Studio cannot use them until they finish. It opens this window again after "
+           "the next restart to check everything.")
 POLL_MS = 1000
 DEFAULT_SIZE = (860, 740)
 BANNER_MAX = 260
@@ -86,6 +97,10 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.status_path = os.path.join(state_dir, "windows-setup", "status.jsonl")
         self._items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._end = None
+        self._scripts = 1
+        self._started: list = []
+        self._todo: list[str] = []
+        self._close_warned = False
         self._filling = False
         self._main_action = "install"
         self._build()
@@ -134,8 +149,7 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         self.tree.setHeaderLabels(["Part", "Status"])
         self.tree.setUniformRowHeights(False)
         self.tree.setRootIsDecorated(True)
-        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
-        self.tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(
             1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
@@ -201,6 +215,9 @@ class WindowsSetupDialog(QtWidgets.QDialog):
                 node.setCheckState(0, Qt.CheckState.Checked if c.checked
                                    else Qt.CheckState.Unchecked)
                 node.setToolTip(0, item.purpose)
+                # Screen readers do not hear the grey: say it.
+                node.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole,
+                             accessible_description(c))
                 node.setToolTip(1, c.note)
                 if c.note.startswith("Can't"):
                     node.setForeground(1, QtGui.QBrush(QtGui.QColor(WARN)))
@@ -209,6 +226,13 @@ class WindowsSetupDialog(QtWidgets.QDialog):
                 top.addChild(node)
                 self._items[item.key] = node
             top.setExpanded(True)
+        first = next((n for k, n in self._items.items()
+                      if k not in ws.GROUPS and n.flags() & Qt.ItemFlag.ItemIsEnabled), None)
+        if first is not None:
+            # Space works as soon as Tab lands here. The keyboard is also the screen
+            # reader's way in: Qt's accessibility "toggle" on a cell changes the
+            # selection, not the check box (measured through UI Automation).
+            self.tree.setCurrentItem(first)
         self._filling = False
         self._refresh_install_button()
 
@@ -269,11 +293,15 @@ class WindowsSetupDialog(QtWidgets.QDialog):
             os.makedirs(os.path.dirname(self.status_path), exist_ok=True)
             with open(self.status_path, "w", encoding="utf-8"):
                 pass
-            self._launcher(todo, self.status_path)
+            self._started = list(self._launcher(todo, self.status_path) or [])
         except (ws.LaunchRefused, OSError) as exc:
             self.note.setText(f'<span style="color:{WARN}">{html.escape(str(exc))}</span>')
             return False
         self._end = None
+        self._scripts = ws.script_count(todo)
+        self._todo = todo
+        self._close_warned = False
+        self.later_btn.setText("Close")
         self.install_btn.setEnabled(False)
         self.install_btn.setText("Installing…")
         self.tree.setEnabled(False)
@@ -284,7 +312,15 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         return True
 
     def poll(self):
-        steps, end = ws.summarize(ws.read_status(self.status_path))
+        # Asked before the file is read: a script that ends in between has then
+        # already written its end line, and is not taken for a dead one.
+        alive = not self._started or ws.any_running(self._started)
+        lines = ws.read_status(self.status_path)
+        end = ws.overall_end(lines, self._scripts)
+        if end is None and not alive:
+            lines = ws.close_out(lines, self._todo)
+            end = ws.overall_end(lines, 1) or {"step": "_end", "state": "done", "detail": ""}
+        steps, _ = ws.summarize(lines)
         for key, d in steps.items():
             node = self._items.get(key)
             if node is None:
@@ -299,6 +335,8 @@ class WindowsSetupDialog(QtWidgets.QDialog):
             return
         self._timer.stop()
         self._end = end
+        self.later_btn.setText("Not now")
+        ws.refresh_path()
         self.tree.setEnabled(True)
         failed = [ws.BY_KEY[k].title for k, d in steps.items()
                   if d.get("state") == "failed" and k in ws.BY_KEY]
@@ -324,6 +362,20 @@ class WindowsSetupDialog(QtWidgets.QDialog):
         else:
             self.install_btn.setVisible(False)      # Restart now is the next step
         self.note.setText(msg)
+
+    def reject(self):
+        """Not now, Esc and the title bar's X. While parts are installing the first one
+        only says what closing means; the second closes, and has the window come back
+        after the next restart, since nobody is left here to offer it."""
+        if self._timer.isActive():
+            if not self._close_warned:
+                self._close_warned = True
+                self.later_btn.setText("Close anyway")
+                self.note.setText(CLOSING)
+                return
+            self._timer.stop()
+            ws.register_resume(ws.resume_command())
+        super().reject()
 
     def _do_restart(self):
         try:

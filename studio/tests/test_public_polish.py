@@ -128,7 +128,7 @@ def test_no_backend_host_gets_actionable_guidance(qapp):
 def test_windows_with_docker_installed_is_not_told_to_install_it(qapp, state):
     """Windows sweep: docker.exe answered with an error (engine stopped) or did not
     answer in time (Docker Desktop busy). The intro said "Install Docker Desktop" to a
-    user who had it installed; it now gives the host's own remedy for that state."""
+    user who had it installed; it now says what is wrong and which button fixes it."""
     host = HostInfo(os="windows", is_gentoo=False, has_docker=False, has_bash=False,
                     has_kvm=False, is_root=False, builder_image="hugmesh-builder",
                     docker_state=state)
@@ -136,8 +136,8 @@ def test_windows_with_docker_installed_is_not_told_to_install_it(qapp, state):
     html = _welcome(wiz)._intro_html()
     assert "Install Docker Desktop" not in html and "can't build images yet" not in html
     assert "can't build images until Docker answers" in html
-    assert "start Docker Desktop" in html or "Docker Desktop is not running" in html
-    assert "restart the Studio" in html
+    assert "Check again" in html or "Start Docker Desktop below" in html
+    assert "restart the Studio" not in html         # the page's buttons ask again
     wiz.deleteLater()
 
 
