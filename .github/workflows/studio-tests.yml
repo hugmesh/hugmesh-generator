@@ -151,8 +151,9 @@ jobs:
   pytest:
     runs-on: ubuntu-latest
     # No workflow in this fleet sets a timeout, which is exactly why 54 runs sat in a
-    # queue for a day. 20 minutes is ~25x the suite's real runtime.
-    timeout-minutes: 20
+    # queue for a day. A passing run takes 18 to 19 minutes (December 2026); a 20-minute
+    # limit cancelled runs in which every test had passed. Keep about twice the real time.
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@v4
