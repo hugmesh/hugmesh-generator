@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: hugmesh-backend
 resources:
   - deployment.yaml
+  - serviceaccount.yaml
 
 # First-party images now pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project

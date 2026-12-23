@@ -13,6 +13,12 @@ spec:
     metadata: { labels: { app: hugmesh-api } }
     spec:
       nodeSelector: { hugmesh.net/backend: "true" }
+      # Its own service account (serviceaccount.yaml) so the tube download dispatcher's
+      # RBAC in hugmesh-tube (manifests/tube/worker-rbac.yaml) names this pod and no
+      # other. No automounted token: the one token it needs comes through the
+      # projected kube-api volume below.
+      serviceAccountName: hugmesh-api
+      automountServiceAccountToken: false
       # POD-level hardening (replicates the media-poisoner exemplar): CIS K8s
       # 5.2.6 (runAsNonRoot) + 5.7.2 (seccompProfile RuntimeDefault). NIST 800-53
       # AC-6/SC-39, 800-190 §4.5.3. UID 1000 = the unprivileged app user the
@@ -152,6 +158,18 @@ spec:
             # container reads it now.
             - { name: GM_SYNC_ENABLED, value: "false" }
             - { name: GM_SYNC_INITIAL_DELAY_MS, value: "3153600000000" }
+            # LocalTube download dispatcher (hugmesh-tube-bff-api#7): every 10 min it starts
+            # one download Job from the suspended tube-downloader CronJob in hugmesh-tube,
+            # unless the last one still runs or tube is not installed (a 404 there is a
+            # quiet skip). DARK: "false" until the hugmesh-actions image with
+            # TubeDownloadDispatchAction is the one this cluster runs, the downloader image
+            # is published, and tube-bff-api runs with TUBE_WORKER_K8S_ENABLED=true.
+            - { name: TUBE_DOWNLOADS_ENABLED, value: "false" }
+            - { name: TUBE_DOWNLOADS_NAMESPACE, value: "hugmesh-tube" }
+            - { name: TUBE_DOWNLOADS_TEMPLATE_CRONJOB, value: "tube-downloader" }
+            - { name: TUBE_DOWNLOADS_API_SERVER, value: "https://kubernetes.default.svc" }
+            - { name: TUBE_DOWNLOADS_CA_FILE, value: "/var/run/secrets/hugmesh/kube-api/ca.crt" }
+            - { name: TUBE_DOWNLOADS_TOKEN_FILE, value: "/var/run/secrets/hugmesh/kube-api/token" }
           # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
           # so curl PRESENTS this pod's client cert and validates the server cert
           # against the cluster CA (--resolve maps the SAN to loopback).
@@ -171,6 +189,7 @@ spec:
             - { name: pki,    mountPath: /pki,    readOnly: true }
             # readOnlyRootFilesystem:true => the JVM needs a writable /tmp.
             - { name: tmp,    mountPath: /tmp }
+            - { name: kube-api, mountPath: /var/run/secrets/hugmesh/kube-api, readOnly: true }
       volumes:
         # Vault-PKI-issued mTLS material, synced by ESO (kubernetes.io/tls).
         - name: pki
@@ -183,6 +202,15 @@ spec:
         # JVM/keytool scratch space under readOnlyRootFilesystem.
         - name: tmp
           emptyDir: {}
+        # This pod's own API-server token (default audience, rotated by the kubelet and
+        # re-read on every call) and the cluster CA, for the tube download dispatcher.
+        - name: kube-api
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3600 }
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [ { key: ca.crt, path: ca.crt } ]
 ---
 apiVersion: v1
 kind: Service
