@@ -38,10 +38,11 @@ spec:
           # tree only). A custom GAMES_DOMAIN or CLUSTER_DOMAIN rebrand is NOT
           # followed: ArgoCD serves this file from git (apps/45-social-ui.yaml),
           # so a sed over the baked copy would not reach the live Deployment.
-          # NOT YET READ: the matrix-ui image does not turn this env into the
-          # window global (its only entrypoint hook is 50-hug-theme.sh), and the
-          # global is read from the host page, so the app still uses its default
-          # (the same host) until an image-side consumer exists.
+          # NOT READ by this image (its only entrypoint hook is 50-hug-theme.sh).
+          # Mounted in the shell, the remote reads the global from the HOST page:
+          # hugmesh-host-shell sets it, and its CSP frame-src, from its own
+          # HUG_GAMES_URL (manifests/frontend/deployment.yaml), which DOES follow
+          # GAMES_DOMAIN. This line states the default for a standalone matrix-ui.
           env:
             - { name: HUG_GAMES_URL, value: "https://games.hugmesh.net" }
           resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { cpu: 300m, memory: 192Mi } }

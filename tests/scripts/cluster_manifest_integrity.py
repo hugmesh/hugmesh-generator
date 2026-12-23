@@ -1254,24 +1254,35 @@ def check_games_origin(root):
         fail(check, "apps/50-games.yaml is present but %d Deployment(s) named "
                     "hugmesh-matrix-ui were found (want exactly 1)" % len(found))
         return
-    path, doc = found[0]
-    rel = os.path.relpath(path, root)
-    containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
-    values = [e.get("value") for c in containers for e in (c.get("env") or [])
-              if isinstance(e, dict) and e.get("name") == "HUG_GAMES_URL"]
-    if not values:
-        fail(check, "%s: hugmesh-matrix-ui carries no HUG_GAMES_URL env while "
-                    "apps/50-games.yaml installs games, so the chat3d games origin is "
-                    "left to the app's built-in default instead of stated here" % rel)
+    # The host shell is the document every remote runs under, so its
+    # HUG_GAMES_URL is the one the 3D chat room reads (and the CSP frame-src
+    # admits). Both Deployments must state the same origin as the portal.
+    found += [(p, d) for p in yaml_files(root) for d in docs_of(p)
+              if d.get("kind") == "Deployment"
+              and (d.get("metadata") or {}).get("name") == "hugmesh-host-shell"]
+    if len(found) != 2:
+        fail(check, "apps/50-games.yaml is present but %d Deployment(s) named "
+                    "hugmesh-host-shell were found (want exactly 1)" % (len(found) - 1))
         return
     want = "https://%s" % route_host
-    for v in values:
-        if v != want:
-            fail(check, "%s: HUG_GAMES_URL=%r but the games portal Ingress serves "
-                        "host %r (want exactly %r)" % (rel, v, route_host, want))
+    for path, doc in found:
+        rel = os.path.relpath(path, root)
+        name = (doc.get("metadata") or {}).get("name")
+        containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+        values = [e.get("value") for c in containers for e in (c.get("env") or [])
+                  if isinstance(e, dict) and e.get("name") == "HUG_GAMES_URL"]
+        if not values:
+            fail(check, "%s: %s carries no HUG_GAMES_URL env while "
+                        "apps/50-games.yaml installs games, so the chat3d games origin is "
+                        "left to the app's built-in default instead of stated here" % (rel, name))
             return
-    ok(check, "hugmesh-matrix-ui HUG_GAMES_URL == https://%s, the games portal "
-              "Ingress host" % route_host)
+        for v in values:
+            if v != want:
+                fail(check, "%s: %s HUG_GAMES_URL=%r but the games portal Ingress serves "
+                            "host %r (want exactly %r)" % (rel, name, v, route_host, want))
+                return
+    ok(check, "hugmesh-matrix-ui and hugmesh-host-shell HUG_GAMES_URL == https://%s, "
+              "the games portal Ingress host" % route_host)
 
 
 def _hpa_min(root, key):
