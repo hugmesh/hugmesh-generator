@@ -298,7 +298,7 @@ GAMES_DOMAIN="games.hugmesh.net"
 # slugs (matches specs/cluster/optional-services.yaml; excludes the non-user-level
 # infra slugs egress-vpn / tor / workloadConsole / anubis). It is what
 # OPTIONAL_SERVICES=all / --all-services expands to.
-USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge"
+USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge home"
 # OPTIONAL services selected on this image (subset of USER_LEVEL_SERVICES).
 #   DEFAULT-ON  (the built-in default when NO selection is given): akkoma tuwunel phpbb.
 #   DEFAULT-OFF (must be specifically added): games owncast tube (and any future
@@ -2609,7 +2609,8 @@ parameterize_games_domain() {
     if [ "${GAMES_DOMAIN}" != "games.hugmesh.net" ]; then
         local hf
         for hf in "${tree}/manifests/games-portal/ingress.yaml" "${tree}/manifests/cloudflared/configmap.yaml" \
-                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml"; do
+                  "${tree}/apps/50-games.yaml" "${tree}/manifests/games/kustomization.yaml" \
+                  "${tree}/apps/40-frontend.yaml" "${tree}/manifests/frontend/kustomization.yaml"; do
             if [ -f "${hf}" ]; then
                 sed -i -E "s#games\\.hugmesh\\.net#${GAMES_DOMAIN}#g" "${hf}"
             fi

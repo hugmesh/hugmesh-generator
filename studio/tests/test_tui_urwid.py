@@ -541,3 +541,25 @@ def test_s_on_a_fleet_run_hands_over_to_the_fleet_window(tmp_path):
     assert f"Restart session {s.id} is a fleet run" in shown
     assert "‘Build fleet now’ there is the confirmation" in shown
     assert "reused/overwritten" not in shown
+
+
+def test_an_mdm_verb_runs_through_the_faces_terminal_wrapper_or_shows_the_command(
+        tmp_path, monkeypatch):
+    """#519: the MDM phone screen asks the face for the real terminal. With the
+    suspend-run-resume wrapper set, the wrapper gets the run; without one (this
+    headless app), the screen shows the command and nothing runs."""
+    import stat
+    from hugmesh_studio.core import phone_wizard
+    drv = tmp_path / "phone-wizard.sh"
+    drv.write_text("#!/bin/sh\nexit 0\n")
+    drv.chmod(drv.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv(phone_wizard.ENV_DRIVER, str(drv))
+    app = urwid_ui.JourneyApp(str(tmp_path))
+    app.journey.goto("phone")
+    app.feed("plan")
+    assert "run it yourself" in app.journey.status
+    ran = []
+    app.run_external = lambda fn: ran.append(fn)
+    app.feed("plan")
+    assert len(ran) == 1 and callable(ran[0])
+    assert app.journey.effect is None

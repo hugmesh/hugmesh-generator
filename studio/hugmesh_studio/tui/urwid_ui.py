@@ -522,6 +522,9 @@ class JourneyApp:
                                self.ai_line], focus_item=0),
             focus_part="footer")           # every keystroke lands in the Edit
         self.root = urwid.WidgetPlaceholder(self.frame)
+        #: the suspend-run-resume wrapper run_journey sets (a verb of the MDM screens
+        #: runs in the real terminal); None in a headless test, which gets the command
+        self.run_external: Callable[[Callable[[], None]], None] | None = None
         self.sessions: SessionsWindow | None = None
         #: ``tui --sessions``: the review IS the app (q on its list quits), until a REDO
         #: loads a configuration and hands the screen to the journey underneath
@@ -596,6 +599,9 @@ class JourneyApp:
         if self.journey.effect == "sessions":
             self._open_sessions()
             return
+        if self.journey.effect == "external":
+            from .mdm import run_external_or_hint
+            run_external_or_hint(self.journey, getattr(self, "run_external", None))
         self.sync()
 
     def unhandled(self, key: str) -> None:

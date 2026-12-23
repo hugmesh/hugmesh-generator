@@ -6,30 +6,58 @@ literals as fallbacks. Measured on a live mesh before they were derived per them
 light ramps failed every one of them (warning 1.49:1, code 2.03:1, hover edge 1.74:1,
 success 2.50:1). These tests walk the whole preset x ramp matrix through the real
 composition and require WCAG on both page surfaces.
+
+One test per preset, walking every ramp inside it: as one test per preset AND ramp the
+file reached 44,606 tests once the catalogue grew to 892 presets, and the CI job ran out
+of its 20 minutes. Every pair is still checked, and a failure names every ramp that failed.
 """
+import functools
+
 import pytest
 
 from hugmesh_studio.core import theme, theme_presets
 
-MATRIX = [(p.preset_id, m) for p in theme_presets.PRESETS for m in theme_presets.MODES]
+PRESET_IDS = [p.preset_id for p in theme_presets.PRESETS]
+
+
+@functools.lru_cache(maxsize=None)
+def _tokens(preset, mode):
+    """The composed tokens, shared by the checks below. They only read them."""
+    return theme_presets.compose_tokens(preset, mode)
+
+
+def every_mode(check):
+    """Run check(preset, mode) as one test per preset, over every ramp."""
+    @pytest.mark.parametrize("preset", PRESET_IDS)
+    def run(preset):
+        failures = []
+        for mode in theme_presets.MODES:
+            try:
+                check(preset, mode)
+            except AssertionError as e:
+                failures.append(f"{preset} / {mode}: {e}")
+        assert not failures, "\n".join(failures)
+    run.__name__ = check.__name__
+    run.__doc__ = check.__doc__
+    return run
 
 
 def _surfaces(t):
     return t["--sd-bg-0"], t["--sd-bg-1"]
 
 
-@pytest.mark.parametrize("preset,mode", MATRIX)
+@every_mode
 def test_role_text_reads_on_both_surfaces(preset, mode):
-    t = theme_presets.compose_tokens(preset, mode)
+    t = _tokens(preset, mode)
     for name in ("--sd-warning", "--sd-code", "--sd-success", "--sd-error",
                  "--sd-accent-soft", "--sd-text-muted"):
         for s in _surfaces(t):
             assert theme.contrast_ratio(t[name], s) >= 4.5, (preset, mode, name, t[name], s)
 
 
-@pytest.mark.parametrize("preset,mode", MATRIX)
+@every_mode
 def test_field_edges_are_visible_on_both_surfaces(preset, mode):
-    t = theme_presets.compose_tokens(preset, mode)
+    t = _tokens(preset, mode)
     for s in _surfaces(t):
         assert theme.contrast_ratio(t["--sd-field-border"], s) >= theme.FIELD_EDGE_TARGET, \
             (preset, mode, t["--sd-field-border"], s)
@@ -38,18 +66,18 @@ def test_field_edges_are_visible_on_both_surfaces(preset, mode):
             theme.contrast_ratio(t["--sd-field-border"], s), (preset, mode)
 
 
-@pytest.mark.parametrize("preset,mode", MATRIX)
+@every_mode
 def test_colour_scheme_follows_the_ramp(preset, mode):
-    t = theme_presets.compose_tokens(preset, mode)
+    t = _tokens(preset, mode)
     expected = "light" if theme.is_light(t["--sd-bg-0"]) else "dark"
     assert t["--sd-color-scheme"] == expected
 
 
-@pytest.mark.parametrize("preset,mode", MATRIX)
+@every_mode
 def test_rgb_twins_match_their_colours(preset, mode):
     """Every -rgb twin spells its colour's FINAL value: the shell composes its glass,
     backpane and card surfaces as rgba(var(--hug-*-rgb), a)."""
-    t = theme_presets.compose_tokens(preset, mode)
+    t = _tokens(preset, mode)
     twins = [k for k in t if k.endswith("-rgb") and k[:-4] in t]
     assert {"--sd-bg-0-rgb", "--sd-charcoal-rgb", "--sd-surface-rgb", "--sd-error-rgb"} <= set(twins)
     for twin in twins:
@@ -60,9 +88,9 @@ def test_rgb_twins_match_their_colours(preset, mode):
         assert t[twin] == f"{r},{g},{b}", (preset, mode, name)
 
 
-@pytest.mark.parametrize("preset,mode", MATRIX)
+@every_mode
 def test_brand_text_twins_read_on_both_surfaces(preset, mode):
-    t = theme_presets.compose_tokens(preset, mode)
+    t = _tokens(preset, mode)
     for name in ("--sd-primary-soft", "--sd-secondary-soft"):
         for s in _surfaces(t):
             assert theme.contrast_ratio(t[name], s) >= 4.5, (preset, mode, name, t[name], s)
