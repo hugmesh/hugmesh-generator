@@ -451,11 +451,12 @@ def test_tui_pages_command_edits_the_domains_pages_and_nothing_else(_isolated_st
     assert "pg list|add|title|text|html|rm|up|down" in "\n".join(j.lines())
 
 
-def test_tui_pages_command_refuses_the_mesh_own_domain(_isolated_state_dir):
+def test_tui_pages_command_edits_the_mesh_own_domain_into_cluster_pages(_isolated_state_dir):
     j = _tui_at_added()
     j.feed("p")
     j.feed("pg add about-us About")
-    assert "own domain" in j.status and all(not d.pages for d in j.cfg.domains)
+    assert [p["slug"] for p in j.cfg.cluster_pages] == ["about-us"]
+    assert all(not d.pages for d in j.cfg.domains)
 
 
 def test_gui_pages_editor_adds_edits_orders_and_the_walk_records_them(wiz):
@@ -494,14 +495,14 @@ def test_gui_pages_editor_refuses_a_bad_address_in_words_and_keeps_the_page(wiz)
     assert [p["slug"] for p in page.pages()] == ["page-1"]
 
 
-def test_gui_pages_editor_is_hidden_for_the_mesh_own_domain_and_capped(wiz):
+def test_gui_pages_editor_is_shown_for_the_mesh_own_domain_and_capped(wiz):
     page = _page_at_added(wiz)
     page._step(1)
     for _ in range(public_pages_mod.MAX_PAGES + 3):
         page._pages_new()
     assert len(page.pages()) == public_pages_mod.MAX_PAGES and not page.pages_add.isEnabled()
     page._step(-1)
-    assert page.current_domain() == wiz.cfg.cluster_domain and not page.pages_box.isVisibleTo(page)
+    assert page.current_domain() == wiz.cfg.cluster_domain and page.pages_box.isVisibleTo(page)
 
 
 def test_gui_a_saved_domains_pages_are_loaded_into_the_editor(wiz):

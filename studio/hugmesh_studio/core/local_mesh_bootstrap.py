@@ -962,12 +962,29 @@ class LocalMeshBootstrap:
                               app_env=self.app_env()[0],
                               external_idp_domains=self.external_idp_domains(),
                               superbrand_look=self.superbrand_look(),
+                              own_pages=self.own_pages(),
                               look_brands=self.look_brands(),
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
                               **({"headscale": True}
                                  if self.runs_own_headscale() else {}))
+
+    def own_pages(self) -> list:
+        """The mesh's own domain's public pages (hugmesh-generator#1652): its own ``domains`` row's
+        ``pages`` (row 0 on this route), else the superbrand block's, only rows the one definition accepts (a saved mesh is lenient)."""
+        own = (self.cfg.cluster_domain or "").strip() or self.cfg.resolved_domain()
+        raw = None
+        for r in self.cfg.domains or ():
+            if isinstance(r, dict) and str(r.get("name") or "").strip().lower() == own.lower():
+                raw = r.get("pages")            # the own domain's row (row 0 on this route)
+        raw = raw or (self.cfg.superbrand or {}).get("pages")
+        keep: list[dict] = []
+        for page in public_pages.clean(raw):
+            if (not public_pages.page_problem(page) and page["slug"] not in {q["slug"] for q in keep}
+                    and len(keep) < public_pages.MAX_PAGES):
+                keep.append(page)
+        return keep
 
     def superbrand_look(self) -> dict:
         """What a domain with a look of its own starts from on the front door: the
