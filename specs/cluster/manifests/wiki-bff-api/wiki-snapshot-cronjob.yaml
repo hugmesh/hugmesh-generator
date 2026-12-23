@@ -1,0 +1,99 @@
+# wiki-snapshot — Tier 2 of the wiki (hugmesh-wiki-bff-api#39): once a night, pack every
+# brand's PUBLISHED wiki pages into an offline ZIM file on the wiki-snapshots volume, for
+# kiwix-serve (Tier 3) to serve while the write side is down.
+#
+# OWNERSHIP (operator decision on #39, the same split as the tube download worker): the
+# job's code and image live in hugmesh-wiki-bff-api (snapshot/: export.sql, build_zim.py,
+# run_snapshots.py, Dockerfile; GitLab CI pushes it as .../hugmesh-wiki-bff-api/snapshot).
+# This repo owns the schedule, the volume and the read-only database login.
+#
+# ONE RUN (run_snapshots.py): for each brand with a published page, export that brand's
+# published copies in one READ ONLY transaction, skip the brand if the export is the one
+# its current snapshot was built from, otherwise build, zimcheck and swap in a new
+# snapshot. A failed brand keeps its last good snapshot; the others still run.
+#
+# NEVER BLOCKS AN EDIT: the pod logs in as wikibff_snapshot, which can only SELECT
+# wiki_page and wiki_attachment and has default_transaction_read_only=on
+# (wiki-snapshot-db-role-job.yaml). It never calls the wiki BFF. Postgres readers do not
+# block writers, so a slow or failed run leaves authors untouched.
+#
+# ⚠ MANAGED POSTGRES: PGHOST below is the in-cluster wiki-bff-db. The _mgd_pg rewrite that
+# re-points the BFF's R2DBC/Liquibase URLs (apps/34b-wiki-bff-api.yaml) does not reach it,
+# so with an operator-supplied Postgres this job fails each night and writes no snapshot;
+# the wiki itself is unaffected.
+#
+# ⚠ kiwix-serve has no sign-in and wiki reads are role-gated, so whatever later serves
+# this volume must sit behind the same gated route as the live wiki.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: wiki-snapshot
+  namespace: hugmesh-backend
+  labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  schedule: "17 3 * * *"          # nightly, 03:17 UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
+    spec:
+      backoffLimit: 0             # a failed run waits for the next night, not a retry storm
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # Same backend nodes as wiki-bff-db; the hugmesh-local volume binds to one node.
+          nodeSelector: { hugmesh.net/backend: "true" }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001        # the uid the snapshot image runs as
+            runAsGroup: 10001
+            fsGroup: 10001          # makes the snapshots volume writable by that uid
+            seccompProfile: { type: RuntimeDefault }
+            seLinuxOptions:
+              type: container_t
+              level: "s0:c94"
+          containers:
+            - name: snapshot
+              image: hugmesh/wiki-snapshot
+              env:
+                # libpq settings, read by psql inside run_snapshots.py.
+                - { name: PGHOST,     value: "wiki-bff-db.hugmesh-backend.svc.cluster.local" }
+                - { name: PGPORT,     value: "5432" }
+                - { name: PGDATABASE, value: "wikibff" }
+                - { name: PGUSER,     value: "wikibff_snapshot" }
+                # wiki-bff-db serves TLS only once PG_TLS_ENABLED=true; prefer uses it then.
+                - { name: PGSSLMODE,  value: "prefer" }
+                - { name: PGCONNECT_TIMEOUT, value: "15" }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: wiki-bff-db-snapshot-auth
+                      key: password
+                - { name: WIKI_SNAPSHOT_DIR,      value: "/snapshots" }
+                - { name: WIKI_SNAPSHOT_WORK_DIR, value: "/tmp" }
+                - { name: WIKI_SNAPSHOT_KEEP,     value: "3" }
+                - { name: HOME, value: "/tmp" }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits:   { cpu: "1",  memory: 1Gi }
+              volumeMounts:
+                - { name: snapshots, mountPath: /snapshots }
+                - { name: tmp,       mountPath: /tmp }
+          volumes:
+            - name: snapshots
+              persistentVolumeClaim: { claimName: wiki-snapshots }
+            # The export and the rendered HTML tree; the root filesystem is read-only.
+            - name: tmp
+              emptyDir: { sizeLimit: 2Gi }

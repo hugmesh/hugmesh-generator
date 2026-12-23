@@ -475,6 +475,8 @@ MOD_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 USER_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 FORUM_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 WIKI_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+# The wiki snapshot job's READ-ONLY role (wikibff_snapshot, hugmesh-wiki-bff-api#39).
+WIKI_BFF_DB_SNAPSHOT_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 
@@ -657,7 +659,8 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
             app_password="${FORUM_BFF_DB_APP_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/wiki-bff-db" \
             password="${WIKI_BFF_DB_PASSWORD}" \
-            app_password="${WIKI_BFF_DB_APP_PASSWORD}"
+            app_password="${WIKI_BFF_DB_APP_PASSWORD}" \
+            snapshot_password="${WIKI_BFF_DB_SNAPSHOT_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/mesh-bff-db" \
             password="${MESH_BFF_DB_PASSWORD}" \
             app_password="${MESH_BFF_DB_APP_PASSWORD}"
@@ -912,6 +915,7 @@ MOD_BFF_DB_APP_PASSWORD="${MOD_BFF_DB_APP_PASSWORD}" \
 USER_BFF_DB_APP_PASSWORD="${USER_BFF_DB_APP_PASSWORD}" \
 FORUM_BFF_DB_APP_PASSWORD="${FORUM_BFF_DB_APP_PASSWORD}" \
 WIKI_BFF_DB_APP_PASSWORD="${WIKI_BFF_DB_APP_PASSWORD}" \
+WIKI_BFF_DB_SNAPSHOT_PASSWORD="${WIKI_BFF_DB_SNAPSHOT_PASSWORD}" \
 PHPBB_DB_PASSWORD="${PHPBB_DB_PASSWORD}" \
 PHPBB_DB_APP_PASSWORD="${PHPBB_DB_APP_PASSWORD}" \
 PHPBB_ADMIN_PASSWORD="${PHPBB_ADMIN_PASSWORD}" \
@@ -1188,6 +1192,9 @@ data = {
         },
         "wiki-bff-db-app-auth": {
             "password": os.environ["WIKI_BFF_DB_APP_PASSWORD"],
+        },
+        "wiki-bff-db-snapshot-auth": {
+            "password": os.environ["WIKI_BFF_DB_SNAPSHOT_PASSWORD"],
         },
         # mesh-bff / character-forge-bff owner + runtime DB roles. Same owner/app
         # split as the six above; their ExternalSecrets are rendered

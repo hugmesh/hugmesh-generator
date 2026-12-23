@@ -216,7 +216,9 @@ spec:
         - { protocol: TCP, port: 5432 }
 ---
 # ── wiki-bff-db (Postgres, hugmesh-backend) ─────────────────────────────────
-# Consumer: wiki-bff-api only (wikibff datasource).
+# Consumers: wiki-bff-api (wikibff datasource); the wiki-snapshot CronJob (read-only
+# login wikibff_snapshot, hugmesh-wiki-bff-api#39); and the wiki-snapshot-db-role
+# PostSync Job that creates that login (manifests/wiki-bff-api/wiki-snapshot-*.yaml).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -231,6 +233,10 @@ spec:
     - from:
         - podSelector:
             matchLabels: { app: hugmesh-wiki-bff-api }
+        - podSelector:
+            matchLabels: { app: wiki-snapshot }
+        - podSelector:
+            matchLabels: { app: wiki-snapshot-db-role }
       ports:
         - { protocol: TCP, port: 5432 }
 ---

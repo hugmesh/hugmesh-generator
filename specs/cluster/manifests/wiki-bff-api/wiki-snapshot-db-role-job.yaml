@@ -1,0 +1,96 @@
+# wiki-snapshot-db-role — creates or refreshes wiki-bff-db's READ-ONLY login for the
+# wiki-snapshot CronJob (hugmesh-wiki-bff-api#39), on every sync of this Application.
+#
+# WHY A PostSync JOB AND NOT initdb/10-roles.sh: initdb runs once, on an empty data
+# directory, so it never reaches a wiki-bff-db that already exists; and the grants name
+# wiki_page / wiki_attachment, which wiki-bff's Liquibase creates only once the BFF has
+# started. PostSync runs after this Application's resources are healthy, i.e. after the
+# BFF's Liquibase migration. If the tables are still missing the Job fails and retries
+# (backoffLimit), and the next sync runs it again. Every statement is idempotent.
+#
+# The role wikibff_snapshot: LOGIN, no superuser / createdb / createrole, NOINHERIT,
+# CONNECTION LIMIT 2, default_transaction_read_only=on, and SELECT on exactly
+# wiki_page and wiki_attachment (not wiki_access, not wiki_audit_log). Its password
+# comes from Vault (secret/<brand>/wiki-bff-db, property snapshot_password) through the
+# ESO Secret wiki-bff-db-snapshot-auth, the same Secret the CronJob logs in with. The Job
+# itself connects as the owner role wikibff (Secret wiki-bff-db-auth), which can create
+# roles; the CronJob never sees that password.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wiki-snapshot-db-role
+  namespace: hugmesh-backend
+  labels: { app: wiki-snapshot-db-role, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: { app: wiki-snapshot-db-role, app.kubernetes.io/part-of: hugmesh.net }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70             # postgres:16-alpine's postgres uid
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+        seLinuxOptions:
+          type: container_t
+          level: "s0:c95"
+      containers:
+        - name: role
+          image: postgres:16-alpine
+          env:
+            - { name: PGHOST,     value: "wiki-bff-db.hugmesh-backend.svc.cluster.local" }
+            - { name: PGPORT,     value: "5432" }
+            - { name: PGDATABASE, value: "wikibff" }
+            - { name: PGUSER,     value: "wikibff" }
+            - { name: PGSSLMODE,  value: "prefer" }
+            - { name: PGCONNECT_TIMEOUT, value: "15" }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wiki-bff-db-auth
+                  key: password
+            - name: WIKIBFF_SNAPSHOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wiki-bff-db-snapshot-auth
+                  key: password
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              if [ -z "${WIKIBFF_SNAPSHOT_PASSWORD}" ]; then
+                echo "FATAL: the snapshot password is empty; refusing to create a passwordless role" >&2
+                exit 1
+              fi
+              psql -X -v ON_ERROR_STOP=1 -v snap_pw="${WIKIBFF_SNAPSHOT_PASSWORD}" <<'SQL'
+              DO $$
+              BEGIN
+                IF to_regclass('public.wiki_page') IS NULL OR to_regclass('public.wiki_attachment') IS NULL THEN
+                  RAISE EXCEPTION 'wiki_page / wiki_attachment do not exist yet: wiki-bff has not run its Liquibase migration';
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wikibff_snapshot') THEN
+                  CREATE ROLE wikibff_snapshot LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 2;
+                END IF;
+              END
+              $$;
+              ALTER ROLE wikibff_snapshot WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 2 PASSWORD :'snap_pw';
+              ALTER ROLE wikibff_snapshot SET default_transaction_read_only = on;
+              GRANT CONNECT ON DATABASE wikibff TO wikibff_snapshot;
+              GRANT USAGE ON SCHEMA public TO wikibff_snapshot;
+              GRANT SELECT ON TABLE public.wiki_page, public.wiki_attachment TO wikibff_snapshot;
+              SQL
+              echo "[wiki-snapshot-db-role] read-only role wikibff_snapshot is in place"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 10m,  memory: 32Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
