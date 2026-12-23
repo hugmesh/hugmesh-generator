@@ -208,7 +208,7 @@ USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio ch
 # below names the reason and the lever that DOES work.
 KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
 GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
-SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
+SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
 # DESELECTABLE_OPTIONAL_SERVICES = the subset for which the `-<slug>`/`no-<slug>`
 # EXPLICIT-DESELECT spelling has a real consumer. Exactly one slug does, and the
 # reason is structural rather than historical: the spelling is read ONLY by
