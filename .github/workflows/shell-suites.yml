@@ -1373,19 +1373,19 @@ jobs:
     # need a pin bump: a further commit on the BFF pull request, and any later change
     # to the BFF's compiler or fixtures. Never force-push a pinned BFF branch.
     #
-    # THE PIN NOW: hugmesh-admin-bff-api main 69247fb (hugmesh-admin-bff-api#286 —
-    # OptionalServiceRegistry gains the "home" entry this branch's optional-services
-    # manifests need; the headscale ACL golden is untouched). MEASURED 2026-12-23
-    # against that commit: test-layer-a-bff-fixture-identity.sh 24 passed / 0 failed;
-    # tests/scripts/test-optional-service-slug-closure.sh full PASS (this branch's
-    # generator-side "home" surfaces now agree with the BFF registry). Against the
-    # previous pin 0163b9eb: [java-registry] FAILS with missing=['home'] (the BFF
-    # registry side of this branch's home rollout did not exist yet).
+    # THE PIN NOW: hugmesh-admin-bff-api#161's head (the compiler sources every ssh
+    # rule from tag:superadmin and emits the one :22 accept, like the renderer here).
+    # MEASURED 2026-11-11 in alpine:3 with this job's apk set and CI=true, against
+    # that commit: 24 passed / 0 failed in 9 s (its negative controls include three
+    # runs of test-layer-a-headscale-acl.sh on an absent or partial sibling). Against
+    # the previous pin 1fb23d8f and against hugmesh-admin-bff-api main 93460e29 (both
+    # carry the golden whose per-node ssh src is tag:hugmesh): 1 failed (the golden
+    # DIFFERS).
     timeout-minutes: 10
     container:
       image: alpine:3
     env:
-      LAYERA_BFF_PIN: 69247fb26783f8a1dd4e1b9ede4eaed438418f10
+      LAYERA_BFF_PIN: 0163b9ebef31f2a02b79bd131aa44b36abfdace7
     steps:
       - run: apk add --no-cache bash coreutils diffutils gawk git grep jq openssl py3-yaml python3 sed
       - uses: actions/checkout@v4

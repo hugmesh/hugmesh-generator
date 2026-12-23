@@ -116,11 +116,7 @@ metadata:
   # room game) per the existing games-* naming pattern (games-rpg-maker /
   # games-vn-maker siblings; see docs/XR-CHAT.md). The four app-repo
   # ReservedNames copies should add all three labels too to stay in sync.
-  # revision 9 -> 10: reserve `home` for the Home and building optional service's fe-gateway
-  # routes (`/home/**` UI remote + `/bff/home/**` BFF — apps/20-gateway-fe.yaml route[home-ui]
-  # + route[hugmesh-home-bff-api]). Ships with the routes. The app-repo ReservedNames
-  # copies (federation-api, actions, auth-core) should add `home` too (#1643).
-  revision: "10"
+  revision: "9"
 spec:
   # The canonical reserved set (82 labels). KEEP SORTED BY CATEGORY (comments) but
   # the validator treats it as an unordered SET. Do not duplicate; the validator
@@ -304,7 +300,6 @@ spec:
     # schema.sql as url_patterns. Ships ATOMICALLY with the character-forge
     # optional-service slug (docs/XR-CHAT.md).
     - character-forge
-    - home
     # --- planned / not-yet-deployed publicly-routable services -----------------
     # These have NO kind:Service / gateway route in the GitOps tree YET, so the
     # route-consistency drift check will NOT demand them — they are reserved here

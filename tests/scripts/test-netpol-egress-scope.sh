@@ -356,7 +356,7 @@ chk_nodb(){ local o="$W/mn"; rm -rf "$o"; mkdir -p "$o"; python3 -I "$1" --src "
 chk_defout(){ default_out_ok "$1"; }
 chk_kind(){ python3 -I "$1" --src "$W/badsrc" devops --out "$W/mk" >/dev/null 2>&1; [ $? -eq 2 ]; }
 chk_sep(){ local o="$W/ms"; rm -rf "$o"; mkdir -p "$o"; python3 -I "$1" --src "$MAN/networkpolicy" hugmesh-backend --out "$o" >/dev/null 2>&1
-  [ "$(names_in "$o/tier-egress-hugmesh-backend.yaml" 2>/dev/null | wc -l | tr -d ' ')" = "3" ]; }
+  [ "$(names_in "$o/tier-egress-hugmesh-backend.yaml" 2>/dev/null | wc -l | tr -d ' ')" = "2" ]; }
 # CONTROL: every check is GREEN on the unmutated tool, so a mutant that turns one red
 # was caught by the mutation and not by a harness that fails for another reason.
 for c in chk_cover chk_devops chk_usage chk_db chk_sep chk_nodb chk_defout chk_kind; do

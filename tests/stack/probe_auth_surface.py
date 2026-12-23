@@ -71,11 +71,6 @@ NO_COMPOSE_TWIN = {
     # so an unauthenticated httpGet is right. Upstream knowledge, not evidence
     # from this tree, as with mesh-bff above.
     "hugmesh-games",
-    # The home BFF (manifests/home-bff-api), not in compose.local.yaml. CHECKED in
-    # hugmesh-home-bff-api SecurityConfig: /actuator/health/** is permitAll() on
-    # server.port 8080 (no separate management port), so an unauthenticated httpGet is
-    # right. Upstream knowledge, not evidence from this tree, as with mesh-bff above.
-    "hugmesh-home-bff-api",
 }
 
 WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet")

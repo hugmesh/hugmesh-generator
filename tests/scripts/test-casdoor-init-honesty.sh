@@ -1109,26 +1109,5 @@ else
 fi
 
 echo
-echo "== 6. the local stack's app emits the token attributes the cluster's apps emit =="
-if ATTRS="$(python3 - "${CLUSTER}/manifests/casdoor/init-job.yaml" "${REPO}/tests/stack/seed-e2e.sh" 2>&1 <<'PY'
-import re, sys
-job, seed = (open(p, encoding="utf-8").read() for p in sys.argv[1:3])
-cluster = re.search(r"JWT_CUSTOM_TOKEN_ATTRIBUTES = \[(.*?)\n\s*\]", job, re.S)
-app = re.search(r"^ensure_app\(\) \{.*?tokenAttributes:\[(.*?)\]", seed, re.S | re.M)
-if not cluster or not app:
-    sys.exit("could not find both attribute lists")
-want = set(re.findall(r'"name":\s*"(\w+)"', cluster.group(1)))
-got = set(re.findall(r'name:"(\w+)"', app.group(1)))
-if not want or want != got:
-    sys.exit("cluster %s, local stack %s" % (sorted(want), sorted(got)))
-print(", ".join(sorted(want)))
-PY
-)"; then
-    ok "(6) same token attributes in both: ${ATTRS}"
-else
-    bad "(6) token attributes differ: ${ATTRS}"
-fi
-
-echo
 echo "== casdoor bootstrap honesty: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

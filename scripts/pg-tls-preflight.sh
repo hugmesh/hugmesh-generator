@@ -57,7 +57,6 @@ DB_TABLE=(
   "wiki-bff-db hugmesh-backend"
   "mesh-bff-db hugmesh-backend"
   "character-forge-bff-db hugmesh-backend"
-  "home-bff-db hugmesh-backend"
   "forum-bff-db hugmesh-backend"
   "mod-bff-db hugmesh-backend"
   "user-bff-db hugmesh-backend"

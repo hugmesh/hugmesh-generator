@@ -532,7 +532,7 @@ GPU_DRIVER_ALIASES = {"amd": "amd-free", "ati": "amd-free", "ati-free": "amd-fre
 
 # The full cluster user-level optional-service set (--optional-services slugs).
 OPTIONAL_SERVICES_CHOICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "tube",
-                             "character-studio", "character-forge", "home")
+                             "character-studio", "character-forge")
 
 # INFRA-level slugs the builders honour in --optional-services but which --all-services
 # does NOT include (build-rpi5-stage4.sh usage :791, build-x86-host-stage4.sh :697).
@@ -583,13 +583,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
 #   BUILDER_DESELECTABLE_SERVICES the subset with a real `-<slug>` / `no-<slug>` spelling
 REGISTRY_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
-    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
+    "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
     "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
     "observability", "service-catalog-builder", "optional-services-operator")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
-    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",
+    "character-forge", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",
     "tor", "workloadConsole", "headwind", "attestation-server", "anubis")
 BUILDER_DESELECTABLE_SERVICES = ("anubis",)
 
@@ -629,7 +629,7 @@ BUILTIN_DEFAULT_SERVICES = ("akkoma", "tuwunel", "phpbb")
 # — so it is mirrored separately and parsed out of both scripts by
 # tests/test_services_section.py rather than aliased.
 USER_LEVEL_SERVICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "tube",
-                       "character-studio", "character-forge", "home")
+                       "character-studio", "character-forge")
 
 # The anubis (public proof-of-work gate) row is a TRI-STATE, not a tick (issue #384):
 #   ""    -> the build's own ENV policy decides (prod on, test off); emits nothing
@@ -786,8 +786,6 @@ SERVICE_DESCRIPTIONS: dict[str, str] = {
     "character-studio": "Character creator + VN chat remote at /character-studio.",
     "character-forge": "3D character maker + XR chat avatars — BFF database, BFF API "
                        "and the remote at /character-forge.",
-    "home": "Home and building management — Home Assistant, a building BFF and database, the "
-            "Home UI, per-room access through groups. Rooms, buildings, cameras and wall kiosks.",
     "edge-ai-tts": "Voice synthesis for those characters — Piper TTS plus a viseme "
                    "timeline for lip-sync. CPU-only; needs no GPU node.",
     "tor": "Tor v3 onion service — publishes the cluster gateway as a .onion address "
@@ -817,7 +815,6 @@ SERVICE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Social & Community", ("akkoma", "tuwunel", "phpbb")),
     ("Media & Play", ("owncast", "tube", "games")),
     ("Characters & Avatars", ("character-studio", "character-forge", "edge-ai-tts")),
-    ("Home & Buildings", ("home",)),
     ("Network & Access", ("egress-vpn", "workloadConsole")),
     # All three of these are here because PRIVACY is what they are FOR, which is the
     # axis the operator reads. `tor` and `anubis` sat under "Network & Access" only

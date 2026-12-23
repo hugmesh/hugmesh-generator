@@ -136,7 +136,7 @@ OPT_CHARACTER_STUDIO="no"     # yes => --with-character-studio: VN character-stu
 OPT_CHARACTER_FORGE="no"      # yes => --with-character-forge: 3D character maker (BFF db+api + remote at /character-forge)
 # ── OPTIONAL services catalog (cluster roles; specs/cluster/optional-services.yaml) ─
 # Comma list of user-level slugs {akkoma,tuwunel,phpbb,games,owncast,tube,
-# character-studio,character-forge,home}. Empty = builder default (akkoma tuwunel
+# character-studio,character-forge}. Empty = builder default (akkoma tuwunel
 # phpbb); the literal 'none' = EXPLICITLY none (=> --optional-services ""). The
 # checklist supersedes the lone character-studio/character-forge toggles above —
 # they are kept in sync both ways.
@@ -1719,7 +1719,7 @@ edge_ai_options_screen() {
 # "<list>" on cluster roles; checking 'games' also emits --enable-games (games is
 # opt-in). character-studio/character-forge HERE supersede the older lone toggles
 # — kept in sync both ways (see services_sync_charstudio/services_sync_charforge).
-SERVICE_SLUGS=(akkoma tuwunel phpbb games owncast tube character-studio character-forge home)
+SERVICE_SLUGS=(akkoma tuwunel phpbb games owncast tube character-studio character-forge)
 
 # Keep the services checklist and the lone Character Studio toggle consistent:
 # the checklist is authoritative once SET, so flipping the toggle edits the list
@@ -1770,7 +1770,6 @@ services_screen() {
         [tube]="tube .............. LocalTube video"
         [character-studio]="character-studio .. Character Studio (VN) frontend remote"
         [character-forge]="character-forge ... Character Forge (3D maker: BFF db+api + remote)"
-        [home]="home .............. Home and building management (Home Assistant + BFF + UI)"
     )
     for s in "${SERVICE_SLUGS[@]}"; do
         case ",${cur}," in *,"${s}",*) state=on ;; *) state=off ;; esac
@@ -1778,7 +1777,7 @@ services_screen() {
     done
     local sel
     sel="$(ui_checklist "Optional services" \
-        "OPTIONAL user-level services baked onto CLUSTER images (defaults: akkoma+tuwunel+phpbb ON; games/owncast/tube/character-studio/character-forge/home OFF). Unchecked slugs are pruned from the baked GitOps tree:" \
+        "OPTIONAL user-level services baked onto CLUSTER images (defaults: akkoma+tuwunel+phpbb ON; games/owncast/tube/character-studio/character-forge OFF). Unchecked slugs are pruned from the baked GitOps tree:" \
         "${rows[@]}")" || return 0
     # space-separated tags -> the persisted comma list ('' selection = EXPLICIT none)
     set -- ${sel}

@@ -193,7 +193,6 @@ data:
                  hugmesh-wiki-bff-api:hugmesh-wiki-bff-api.hugmesh-backend \
                  hugmesh-mesh-bff-api:hugmesh-mesh-bff-api.hugmesh-backend \
                  hugmesh-character-forge-bff-api:hugmesh-character-forge-bff-api.hugmesh-backend \
-                 hugmesh-home-bff-api:hugmesh-home-bff-api.hugmesh-backend \
                  hugmesh-federation-api:hugmesh-federation-api.hugmesh-backend \
                  route-access-db:route-access-db.hugmesh-pki \
                  admin-bff-db:admin-bff-db.hugmesh-backend \
@@ -204,7 +203,6 @@ data:
                  wiki-bff-db:wiki-bff-db.hugmesh-backend \
                  mesh-bff-db:mesh-bff-db.hugmesh-backend \
                  character-forge-bff-db:character-forge-bff-db.hugmesh-backend \
-                 home-bff-db:home-bff-db.hugmesh-backend \
                  akkoma-proxy:akkoma-proxy.hugmesh-backend \
                  tuwunel-proxy:tuwunel-proxy.hugmesh-backend \
                  media-poisoner:hugmesh-media-poisoner.hugmesh-backend; do

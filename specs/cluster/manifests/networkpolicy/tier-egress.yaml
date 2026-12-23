@@ -190,26 +190,6 @@ spec:
       ports:
         - { protocol: TCP, port: 6443 }
 ---
-# The building BFF also reaches Home Assistant (manifests/home, ns hugmesh-home, :8123). Its
-# own policy, so no other backend pod gains the path; policies add up, so the tier-wide set
-# above still applies to it. Home Assistant's side is manifests/home/network-policy.yaml.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: home-bff-to-home-assistant
-  namespace: hugmesh-backend
-  labels: { app: hugmesh-home-bff-api, app.kubernetes.io/part-of: hugmesh.net }
-spec:
-  podSelector:
-    matchLabels: { app: hugmesh-home-bff-api }
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-home } }
-          podSelector: { matchLabels: { app: home-assistant } }
-      ports:
-        - { protocol: TCP, port: 8123 }
----
 # ── hugmesh-pki — default-deny egress ──────────────────────────────────────
 # EXCLUDES route-access-db (initiates nothing outbound) + Cassandra (gossips
 # WITHIN the pki tier — covered by the self rule below, but it carries its own

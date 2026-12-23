@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|136|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|134|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -127,9 +127,9 @@ APPS=(
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
 # 157/155/133: main's count (incl. mod-delegate-casdoor, hugmesh-admin-bff-api#110) +2 for this lane:
 # tube google_state_hmac_key and the matrix-sso client secret / signing key.
-EXP_TOTAL=159      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=157       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=135     # ... carried by apps/04 (files listed in its kustomization resources)
+EXP_TOTAL=157      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=155       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=133     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,
@@ -418,9 +418,7 @@ IDP_ROWS=(
   "30-akkoma.yaml|akkoma|Deployment/akkoma/migrate/AKKOMA_OIDC_ISSUER|issuer"
   "31-admin-bff-api.yaml|admin-bff-api|Deployment/hugmesh-admin-bff-api/hugmesh-admin-bff-api/CASDOOR_JWKS_URI|jwks"
   "39b-character-forge-bff-api.yaml|character-forge-bff-api|Deployment/hugmesh-character-forge-bff-api/hugmesh-character-forge-bff-api/CASDOOR_ISSUER_URI|issuer"
-  "39c-home-bff-api.yaml|home-bff-api|Deployment/hugmesh-home-bff-api/hugmesh-home-bff-api/CASDOOR_ISSUER_URI|issuer"
   "39b-character-forge-bff-api.yaml|character-forge-bff-api|Deployment/hugmesh-character-forge-bff-api/hugmesh-character-forge-bff-api/CASDOOR_JWKS_URI|jwks"
-  "39c-home-bff-api.yaml|home-bff-api|Deployment/hugmesh-home-bff-api/hugmesh-home-bff-api/CASDOOR_JWKS_URI|jwks"
   "29-federation-api.yaml|federation-api|Deployment/hugmesh-federation-api/hugmesh-federation-api/CASDOOR_ISSUER_URI|issuer"
   "29-federation-api.yaml|federation-api|Deployment/hugmesh-federation-api/hugmesh-federation-api/CASDOOR_JWKS_URI|jwks"
   "39-forum-bff-api.yaml|forum-bff-api|Deployment/hugmesh-forum-bff-api/hugmesh-forum-bff-api/CASDOOR_ISSUER_URI|issuer"
@@ -476,7 +474,6 @@ IDP_CENSUS=(
   "casdoor-domain/params-configmap.yaml|per-domain"
   "casdoor-domain/service.yaml|prose"
   "character-forge-bff-api/deployment.yaml|moved"
-  "home-bff-api/deployment.yaml|moved"
   "federation-api/deployment.yaml|moved"
   "forum-bff-api/deployment.yaml|moved"
   "forum/phpbb.yaml|moved"
@@ -494,7 +491,6 @@ IDP_CENSUS=(
   "admin-bff-api/kustomization.yaml|carrier"
   "akkoma/kustomization.yaml|carrier"
   "character-forge-bff-api/kustomization.yaml|carrier"
-  "home-bff-api/kustomization.yaml|carrier"
   "federation-api/kustomization.yaml|carrier"
   "forum-bff-api/kustomization.yaml|carrier"
   "forum/kustomization.yaml|carrier"

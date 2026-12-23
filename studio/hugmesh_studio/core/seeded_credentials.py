@@ -121,10 +121,6 @@ ROLE_APPS = {
     "ROLE_FLEET_ADMIN": "Fleet",
     "ROLE_TUBE": "Tube",
     "ROLE_OWNCAST": "Owncast",
-    "ROLE_HOME": "Home and building",
-    "ROLE_HOME_MANAGER": "Home and building manager",
-    "ROLE_HOME_CAMERA": "Home cameras",
-    "ROLE_HOME_KIOSK": "Home wall terminal",
     "ROLE_GAMES_SERVICES": "Games services",
 }
 

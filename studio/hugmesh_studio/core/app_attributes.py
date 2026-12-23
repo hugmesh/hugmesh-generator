@@ -102,7 +102,6 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     "tube": {"note": _THEME_ONLY, "attributes": []},
     "character-studio": {"note": _THEME_ONLY, "attributes": []},
     "character-forge": {"note": _THEME_ONLY, "attributes": []},
-    "home": {"note": _THEME_ONLY, "attributes": []},
 }
 
 
