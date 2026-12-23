@@ -388,7 +388,8 @@ seed_tree() {
   for a in 30-akkoma 30-tuwunel 30-phpbb 38-forum-bff-db 39-forum-bff-api 49-forum-ui \
            45-social-ui 06-casdoor-games 50-games 13c-games-instances 52-owncast 53-tube \
            49b-character-studio-ui \
-           38b-character-forge-bff-db 39b-character-forge-bff-api 49c-character-forge-ui; do
+           38b-character-forge-bff-db 39b-character-forge-bff-api 49c-character-forge-ui \
+           42-home-assistant 38c-home-bff-db 39c-home-bff-api 49e-home-ui; do
     [ -f "${SRC}/apps/${a}.yaml" ] && cp "${SRC}/apps/${a}.yaml" "${tree}/apps/"
   done
   cp "${SRC}/apps/20-gateway-be.yaml" "${tree}/apps/" 2>/dev/null || :
@@ -401,7 +402,8 @@ seed_tree() {
   # owned manifest dirs
   for m in akkoma tuwunel forum forum-bff-db forum-bff-api forum-ui games casdoor-games \
            games-instances owncast tube character-studio casdoor \
-           character-forge character-forge-bff-api character-forge-bff-db; do
+           character-forge character-forge-bff-api character-forge-bff-db \
+           home home-bff-api home-bff-db home-ui; do
     [ -d "${SRC}/manifests/${m}" ] && cp -r "${SRC}/manifests/${m}" "${tree}/manifests/"
   done
   export SYSROOT
@@ -417,11 +419,14 @@ declare -A OWNED_APP=(
   # character-forge is MULTI-APP (BFF db + BFF api + UI); the representative app/dir
   # here + the dedicated spot-check block below covers the other two of each.
   [character-forge]="49c-character-forge-ui.yaml"
+  # home is MULTI-APP too (Home Assistant + BFF db + BFF api + UI); the UI app is
+  # the representative here, same convention as character-forge above.
+  [home]="49e-home-ui.yaml"
 )
 declare -A OWNED_DIR=(
   [akkoma]="akkoma" [tuwunel]="tuwunel" [phpbb]="forum" [games]="games"
   [owncast]="owncast" [tube]="tube" [character-studio]="character-studio"
-  [character-forge]="character-forge"
+  [character-forge]="character-forge" [home]="home"
 )
 
 ENV="test"   # the gate's anubis ENV branch reads this
