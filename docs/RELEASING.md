@@ -212,6 +212,15 @@ Enter, and checks again.
   --log-failed -R hugmesh/<repo>`, fix it on main, bump the version file to `-beta.N+1`
   and run again. The reason says when the run published nothing, so a flaky test can
   still be re-run by hand.
+- **A tag run that pushed its image and then failed in cosign or an attestation step**
+  leaves `:X.Y.Z` (and the floating tags) on an unsigned digest, and no GitHub Release.
+  Re-run it by hand (`gh run rerun <id> --failed`, or a workflow_dispatch on the tag).
+  The overwrite guard sees that this commit's `:sha-<12>` resolves to the published
+  digest, skips the push, and the signing steps sign, attest and check that digest;
+  only then is the Release created. A version another build published is still
+  refused. Every image repository and this repository's mesh-node and Akkoma
+  workflows work this way; `tests/scripts/test-release-rerun-signing.sh` runs the
+  generator's two offline with a failed signing step (hugmesh-generator#861).
 - **`--only`** never changes what a repository *is*: every row is still checked and
   printed. It changes what a stage has to achieve:
   - A stage with none of your repositories is reported and skipped. It is never a stop.

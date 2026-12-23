@@ -33,6 +33,17 @@
 # its file) and one positive control. In an image without python3 it prints FATAL
 # and exits 2 rather than passing. It is a NEGATIVE guard, hence debian.
 #
+# MEASURED, 2026-12-23: tests/scripts/test-release-rerun-signing.sh (hugmesh-generator#861)
+# was executed with python3 and PyYAML and nothing else (no network, no docker, no
+# cosign) before being added to the debian job's first leg: 17 passed / 0 failed,
+# rc=0, in about 16 s. It runs mesh-node-release.yml and akkoma-release.yml offline
+# with a failed cosign / provenance / SBOM step and a re-run, 18 scenarios each, plus
+# a 7-mutation battery per workflow (14 caught / 0 survived, each mutation verified
+# to change its file). On the workflows from before this change, 14 of mesh-node's
+# 18 scenarios fail (a dispatch created a Release over the unsigned digest). Without
+# PyYAML it prints FATAL and exits 2 rather than passing. A NEGATIVE guard, hence
+# debian (which installs pyyaml).
+#
 # MEASURED, 2026-11-09: tests/scripts/test-compose-no-literal-passwords.sh and
 # tests/stack/test-gen-stack-db-env.sh (hugmesh-generator#857) were executed in
 # python:3.12-slim with this job's apt packages, the checkout mounted READ-ONLY,
@@ -764,6 +775,7 @@ jobs:
               tests/platform-capability-rbac/test-probe-rbac-namespaces.sh
               tests/phone/test-phone-wizard.sh
               tests/scripts/test-akkoma-image-pin.sh
+              tests/scripts/test-release-rerun-signing.sh
               tests/scripts/test-appstore-effector-flags.sh
               tests/scripts/test-argocd-serverside-diff.sh
               tests/scripts/test-backing-service-endpoints-closure.sh
