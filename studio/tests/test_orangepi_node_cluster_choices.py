@@ -175,9 +175,10 @@ def test_node_row_page_shows_release_state_and_the_services(wiz):
                                          page.release_state.isEnabled(),
                                          page.release_state.size())
     assert _usable(page.service_boxes["owncast"], min_w=10), page.service_boxes["owncast"].size()
-    for slug in ("tor", "egress-vpn"):
-        box = page.service_boxes.get(slug)
-        assert box is None or not box.isVisible(), f"{slug} is offered on an Orange Pi node"
+    # tor is offered since #579 (the Orange Pi node builders bake it); egress-vpn is not.
+    assert _usable(page.service_boxes["tor"], min_w=10), page.service_boxes["tor"].size()
+    box = page.service_boxes.get("egress-vpn")
+    assert box is None or not box.isVisible(), "egress-vpn is offered on an Orange Pi node"
 
 
 def _build(wiz, **cfg_kw):

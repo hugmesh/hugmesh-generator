@@ -1002,6 +1002,11 @@ def test_a_jetson_node_offers_the_tor_row_and_nothing_else_live(wiz):
     argv = wiz.cfg.to_cli_args()
     assert argv[argv.index("--optional-services") + 1].split() == [
         "akkoma", "tuwunel", "phpbb", "tor"]
-    # the note comes back on a platform that does send a list
-    page = _net(wiz, mode="mesh", role="backend", platform="x86")
-    assert page.services_override_note.isVisibleTo(page)
+    # the next board's page gets the dropdown, its help and the note back (no leak from
+    # the Jetson visit: the page object is reused across flows)
+    from hugmesh_studio.gui.pages import network as net_mod
+    for plat, role in (("x86", "backend"), ("orangepi5", "backend")):
+        page = _net(wiz, mode="mesh", role=role, platform=plat)
+        assert page.services_preset_row.isEnabled(), plat
+        assert page.services_preset_row.toolTip() == net_mod._HELP_SERVICES_PRESET, plat
+        assert page.services_override_note.isVisibleTo(page), plat

@@ -1933,6 +1933,11 @@ class NetworkPage(QtWidgets.QWizardPage):
         # The note says the list REPLACES the builder default: true where a list is sent,
         # and not on Jetson, where only the Tor row emits (as the default plus tor).
         self.services_override_note.setVisible(not jetson_node)
+        # Reset first: the page is re-initialized for every flow, and a Jetson visit must
+        # not leave the dropdown greyed (or its note) on the next board's page. The field
+        # help is re-applied below to a control left with no tooltip.
+        self.services_preset_row.setEnabled(True)
+        self.services_preset_row.setToolTip("")
         if jetson_node:
             self.services_box.setEnabled(True)
             self.services_box.setToolTip("")
