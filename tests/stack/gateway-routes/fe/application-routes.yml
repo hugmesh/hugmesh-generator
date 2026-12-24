@@ -216,6 +216,15 @@ spring:
                 - Path=/wiki/**
               filters:
                 - StripPrefix=1
+            # The stream itself, and nothing else of the streaming server (no admin page, no
+            # chat). Before owncast-ui, which would answer /owncast/hls/** with a 404; the
+            # /owncast=ROLE_OWNCAST route-access row covers it like the page.
+            - id: owncast-hls
+              uri: http://owncast:8080
+              predicates:
+                - Path=/owncast/hls/**
+              filters:
+                - StripPrefix=1
             - id: owncast-ui
               uri: http://hugmesh-owncast-ui:8080
               predicates:

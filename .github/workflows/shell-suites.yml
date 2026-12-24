@@ -836,6 +836,7 @@ jobs:
               tests/stack/test-anubis-flip-wiring.sh
               tests/stack/test-gen-route-access-env.sh
               tests/stack/test-gen-stack-db-env.sh
+              tests/stack/test-gen-media-keys-env.sh
               tests/stack/test-headscale-local.sh
               tests/stack/test-mfa-flip-wiring.sh
               tests/stack/test-patch-stack-src.sh
