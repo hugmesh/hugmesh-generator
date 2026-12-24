@@ -210,15 +210,14 @@ def _page_at_added(wiz, **dom):
     return page
 
 
-def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
+def test_gui_own_domain_front_door_has_no_tor_row_and_a_greeter_control(wiz):
     qt = _qt()
     page = _page_at_added(wiz)
     # the infra rows (today the Tor front door) plus the greeter and menu-position rows
     assert page.front_door_table.topLevelItemCount() == 2       # greeter + menu position; Tor is on the Ways tab
     item = page.front_door_table.topLevelItem(0)
-    assert page.current_domain() not in page._tor
-    assert page._greeter_box is None                # the own domain has no greeter control
-    assert not (item.flags() & qt.Qt.ItemFlag.ItemIsUserCheckable)
+    assert page._tor_box is None
+    assert page._greeter_box is not None            # the own domain has a greeter control (#1662)
     assert item.text(2) == "web shell"
 
 
@@ -419,13 +418,13 @@ def test_tui_greeter_command_toggles_the_greeter_and_nothing_else(_isolated_stat
     assert d.public_greeter is False and "Public greeter -> off" in j.status
 
 
-def test_tui_greeter_command_refuses_the_mesh_own_domain(_isolated_state_dir):
+def test_tui_greeter_command_toggles_the_mesh_own_domain_into_cluster_public_greeter(_isolated_state_dir):
     j = _tui_at_added()
     j.feed("p")                                          # back to the own domain
     assert j.screen().current(j).name == j.cfg.cluster_domain
     j.feed("g")
-    assert "own domain" in j.status and "web shell is not served by Host" in j.status
-    assert not getattr(j.cfg, "public_greeter", False)
+    assert "Public greeter -> on" in j.status
+    assert j.cfg.cluster_public_greeter is True
     assert all(not d.public_greeter for d in j.cfg.domains)
 
 
@@ -585,9 +584,9 @@ def test_gui_the_menu_position_is_a_row_with_a_choice_and_the_walk_records_it(wi
     assert wiz.cfg.domains[0].menu_placement == ""
 
 
-def test_gui_the_own_domain_has_no_menu_position_control(wiz):
+def test_gui_the_own_domain_has_a_menu_position_control(wiz):
     page = _page_at_added(wiz)
-    assert page._placement_combo is None
+    assert page._placement_combo is not None
 
 
 def test_tui_menu_command_cycles_the_position_and_nothing_else(_isolated_state_dir):

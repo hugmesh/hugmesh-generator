@@ -4062,6 +4062,12 @@ class ImageConfig:
     # and rules (core/public_pages.py). OMIT-WHEN-EMPTY in to_dict and both manifests, so every
     # config and manifest that never met it keeps its bytes.
     cluster_pages: list[dict[str, str]] = field(default_factory=list)
+    # The shell options of the MESH'S OWN domain (``Domain.public_greeter`` / ``menu_placement`` for the
+    # implicit own domain, hugmesh-generator#1662 — the cluster_pages precedent): the public greeter
+    # as its anonymous landing page, and where its shell puts the main menu. OMIT-WHEN-EMPTY
+    # (False / "") in to_dict and both manifests, so nothing that never met them changes a byte.
+    cluster_public_greeter: bool = False
+    cluster_menu_placement: str = ""
     # ── hardware ──
     gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
@@ -4345,6 +4351,10 @@ class ImageConfig:
             d.pop("cluster_domain_go_live", None)
         if not d.get("cluster_pages"):
             d.pop("cluster_pages", None)
+        if not d.get("cluster_public_greeter"):
+            d.pop("cluster_public_greeter", None)
+        if not d.get("cluster_menu_placement"):
+            d.pop("cluster_menu_placement", None)
         # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
         # secret twin never appears unless a caller asked for secrets AND one was typed
         if not d.get("desktop_spec"):
@@ -4614,6 +4624,18 @@ class ImageConfig:
                 if problems:
                     raise ValueError("cluster_pages: " + "; ".join(problems))
                 d["cluster_pages"] = pgs
+        # The own domain's shell options (#1662): the per-domain rules — absent/null is off, junk fails loudly.
+        if "cluster_public_greeter" in d:
+            v = d["cluster_public_greeter"]
+            v = False if v is None else v
+            if not isinstance(v, bool):
+                raise ValueError(f"cluster_public_greeter must be true or false, got {v!r}")
+            d["cluster_public_greeter"] = v
+        if "cluster_menu_placement" in d:
+            why = menu_placement.problem(d["cluster_menu_placement"])
+            if why:
+                raise ValueError(f"cluster_menu_placement: {why}")
+            d["cluster_menu_placement"] = menu_placement.clean(d["cluster_menu_placement"])
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -6389,6 +6411,10 @@ class ImageConfig:
             # the own domain's public pages (#1652) — OMIT-WHEN-EMPTY
             **({"cluster_pages": [dict(p) for p in self.cluster_pages]}
                if self.cluster_pages else {}),
+            # the own domain's shell options (#1662) — OMIT-WHEN-EMPTY
+            **({"cluster_public_greeter": True} if self.cluster_public_greeter else {}),
+            **({"cluster_menu_placement": menu_placement.clean(self.cluster_menu_placement)}
+               if menu_placement.clean(self.cluster_menu_placement) else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:
