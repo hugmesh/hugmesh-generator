@@ -155,6 +155,12 @@
 # is seeded here. All four seed EMPTY (users []); membership is granted through admin-bff's
 # role grant (its closed list, AdminController.GRANTABLE_ROLE_PATTERN, names all four).
 #
+# ROLE_ASSISTANT ("AI Assistant Access") is a feature role, a SIBLING of ROLE_WIKI (empty
+# "roles", no inheritance). admin-bff hands it out in three places (role grant, member
+# defaults, add member), so it must exist here or those grants have no role to write to.
+# user-bff's assistant sign-in asks for it only when APP_ASSISTANT_SSO_REQUIRE_ROLE is true.
+# No route row names it. Seeds EMPTY.
+#
 # ROLE_SERVICE ("Internal service-to-service") is the machine role for internal
 # client-credentials callers that need the INTERNAL/ROLE_SERVICE endpoints (e.g.
 # the signup-gate proxy calling the federation username-availability check). Its
@@ -316,6 +322,7 @@ data:
         { "owner": "hugmesh", "name": "ROLE_HOME_CAMERA",  "displayName": "Home Camera Viewer",         "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_HOME_KIOSK",   "displayName": "Home Wall Terminal (one room)", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_WIKI",      "displayName": "Wiki Access",     "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_ASSISTANT", "displayName": "AI Assistant Access", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_MESH",      "displayName": "Mesh Access",     "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_FLEET_ADMIN", "displayName": "Fleet Owner (phone console)", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_FORUM",     "displayName": "Forum Access",    "users": [], "roles": [], "domains": [], "isEnabled": true },
