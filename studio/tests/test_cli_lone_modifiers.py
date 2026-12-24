@@ -13,6 +13,7 @@ LONE = [
     (["--e2e-evidence-live"], "--e2e-evidence-live needs --e2e-evidence"),
     (["--apply-portage-fixes"], "--apply-portage-fixes needs --desktop-pretend"),
     (["--image", "0"], "--image needs --print-commands or --print-specs or --desktop-pretend"),
+    (["--software-source", "flatpak"], "--software-source needs --software-search"),
     (["--yes"], "--yes needs --delete-session"),
     (["--delete-artifacts"], "--delete-artifacts needs --delete-session"),
     (["--kernel-config-args", "--set-str X y"], "--kernel-config-args needs --kernel-config-set"),
