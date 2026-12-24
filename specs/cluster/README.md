@@ -374,7 +374,7 @@ unchanged.
 - Cassandra references an upstream chart; Akkoma + tuwunel are raw manifests
   (no official charts). tuwunel is pinned (`v1.7.0`). Akkoma runs
   `ghcr.io/hugmesh/hugmesh-akkoma`, which HugMesh builds from upstream source
-  (`images/akkoma/`, released by `.github/workflows/akkoma-release.yml`): upstream
+  (`images/akkoma/`, released from the hugmesh-akkoma repository): upstream
   publishes no container image. Until its first release every Akkoma ref carries a
   marked placeholder digest and `akkoma` is DEFAULT-OFF;
   `tests/scripts/test-akkoma-image-pin.sh` holds both.

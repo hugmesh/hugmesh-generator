@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the upstream Akkoma tag images/akkoma/Dockerfile names still points at
 # the commit it builds (AKKOMA_COMMIT), and that both build stages carry the same
-# pins. Run by akkoma-release.yml's version job and by akkoma-image-ci.yml. Needs git
+# pins. Run by akkoma-image-ci.yml (akkoma-release.yml, which also ran it, was retired). Needs git
 # and network access to the upstream repository; fails closed when it cannot ask.
 #
 #   bash images/akkoma/check-upstream-pin.sh [Dockerfile]

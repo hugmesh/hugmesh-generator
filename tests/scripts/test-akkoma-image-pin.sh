@@ -52,9 +52,8 @@ FILES=(
   build-jetson-stage4.sh
   scripts/build-menu.sh
   studio/hugmesh_studio/core/config.py
-  .github/workflows/akkoma-release.yml
-  .github/workflows/akkoma-image-ci.yml
-  .github/workflows/mesh-node-release.yml
+  .github/workflows
+  scripts/release/repos.tsv
 )
 fresh() { # fresh NAME -> a copy of the files the checker reads, at $T
   T="${TMP}/$1"
@@ -86,7 +85,8 @@ AK=specs/cluster/manifests/akkoma/akkoma.yaml
 AS=specs/cluster/manifests/akkoma/admin-sync-job.yaml
 DL=specs/cluster/manifests/akkoma/domainlock-sync-job.yaml
 PEER=specs/cluster/manifests/test-runner/akkoma-peer.yaml
-REL=.github/workflows/akkoma-release.yml
+WF=.github/workflows
+TSV=scripts/release/repos.tsv
 CI=.github/workflows/akkoma-image-ci.yml
 
 # The pinned ref, read from the real tree (the mutations below anchor on it, so a
@@ -213,26 +213,24 @@ expect "the image runs as root" dockerfile \
   images/akkoma/Dockerfile "s.replace('USER 1000:1000', 'USER root', 1)"
 expect "the image version leaves the repository's release line" version \
   images/akkoma/VERSION "'9.9.0-beta.1\n'"
-expect "the release workflow gains a pull_request trigger" release-wf \
-  "${REL}" "s.replace('  workflow_dispatch: {}', '  workflow_dispatch: {}\n  pull_request: {}', 1)"
-expect "the release workflow publishes mesh-node-v tags" release-wf \
-  "${REL}" "s.replace(\"tags: ['akkoma-v*']\", \"tags: ['mesh-node-v*']\", 1)"
-expect "the overwrite guard drifts from the template" release-wf \
-  "${REL}" "s.replace('out=\"\$(docker buildx imagetools inspect \"\$ref\" 2>&1)\" || rc=\$?', 'out=\"\$(docker buildx imagetools inspect \"\$ref\" 2>&1)\"', 1)"
-expect "the signing step drifts from the template" release-wf \
-  "${REL}" "s.replace('run: cosign sign --yes \"\$REF\"', 'run: cosign sign --yes --tlog-upload=false \"\$REF\"', 1)"
-expect "the boot test moves after the tag decision" release-wf \
-  "${REL}" "re.sub(r'(\n      # The image about to be pushed.*?)(\n      - name: Compute tags and labels.*?)(\n      - name: Build and push image)', r'\2\1\3', s, count=1, flags=re.S)"
-expect "the first build pushes" release-wf \
-  "${REL}" "re.sub(r'(- name: Build the image \(no push\)(?:.*\n)*?\s+)push: false', r'\1push: true', s, count=1)"
-expect "the release drops arm64" release-wf \
-  "${REL}" "s.replace('platforms: linux/amd64,linux/arm64\n          pull: true\n          push: true', 'platforms: linux/amd64\n          pull: true\n          push: true', 1)"
-expect "the publishing job moves to a self-hosted runner" release-wf \
-  "${REL}" "s.replace('  image:\n    needs: version\n    runs-on: ubuntu-latest', '  image:\n    needs: version\n    runs-on: self-hosted', 1)"
-expect "the release boot test is switched off" release-wf \
-  "${REL}" "s.replace(\"      - name: Boot-test the image before pushing it\n        if: steps.exists.outputs.skip != 'true'\n\", \"      - name: Boot-test the image before pushing it\n        if: false\n\", 1)"
-expect "the release boot test may fail and the push goes on" release-wf \
-  "${REL}" "s.replace(\"      - name: Boot-test the image before pushing it\n        if: steps.exists.outputs.skip != 'true'\n\", \"      - name: Boot-test the image before pushing it\n        if: steps.exists.outputs.skip != 'true'\n        continue-on-error: true\n\", 1)"
+# The generator's own akkoma-release.yml was retired: the image is published from the
+# hugmesh-akkoma repository, and a second publisher here pushed an older build under the
+# same name. Each control plants one way it could come back.
+plant_old_release() { # the retired workflow, rebuilt from the mesh-node template
+  sed -e 's/hugmesh-mesh-node/hugmesh-akkoma/g' -e 's/mesh-node-v/akkoma-v/g' \
+    "${T}/${WF}/mesh-node-release.yml" > "${T}/${WF}/akkoma-release.yml"
+}
+plant_renamed_release() { # the same publisher under another file name
+  plant_old_release && mv "${T}/${WF}/akkoma-release.yml" "${T}/${WF}/images-extra.yml"
+}
+PRE=plant_old_release NEED=akkoma-release.yml expect "the retired akkoma-release.yml is back" release-wf
+PRE=plant_renamed_release NEED=images-extra.yml expect "a renamed workflow pushes hugmesh-akkoma again" release-wf
+expect "the PR build starts pushing hugmesh-akkoma" release-wf \
+  "${WF}/akkoma-image-ci.yml" "s.replace('push: false', 'push: true', 1)"
+expect "repos.tsv publishes hugmesh-akkoma from the generator again" release-wf \
+  "${TSV}" "s.replace('9|hugmesh-akkoma|img|VERSION|v|release.yml|hugmesh-akkoma', '9|hugmesh-generator@akkoma|img|images/akkoma/VERSION|akkoma-v|akkoma-release.yml|hugmesh-akkoma', 1)"
+expect "repos.tsv loses its hugmesh-akkoma row" release-wf \
+  "${TSV}" "s.replace('9|hugmesh-akkoma|img|VERSION|v|release.yml|hugmesh-akkoma\n', '', 1)"
 expect "the PR boot test is switched off" pr-wf \
   "${CI}" "s.replace('      - name: Boot-test the image\n', '      - name: Boot-test the image\n        if: false\n', 1)"
 expect "the PR build no longer runs when akkoma.yaml changes" pr-wf \

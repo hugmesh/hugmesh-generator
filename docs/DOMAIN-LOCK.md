@@ -87,7 +87,7 @@ Leg 1 is the foundation. Leg 2 is the Mastodon-specific layer on top.
 | `ROLE_*_DOMAINLOCKED` seeds | **LIVE** (empty roles, inert) | — |
 | `homeserver-egress.yaml` NetworkPolicy | **LIVE**: listed in `manifests/networkpolicy/kustomization.yaml`, which the auto-sync (prune + selfHeal) app `apps/08-networkpolicy.yaml` applies | remove the line from the kustomization to roll back |
 | `egress-proxy` deploy | ships **PASS-THROUGH** (forwards all); its app `apps/29a-egress-proxy.yaml` is **MANUAL-sync** | `DOMAINLOCK_EGRESS_ENABLED` (default `"false"`) |
-| akkoma MRF `.ex` + `images/akkoma/Dockerfile` | **built** by `.github/workflows/akkoma-release.yml` (compiled in, inert until listed in `:mrf policies`); **not yet published**, so every Akkoma ref carries a marked placeholder digest and `akkoma` is DEFAULT-OFF | publish, then pin the digest (`images/akkoma/README.md`, "Pinning") |
+| akkoma MRF `.ex` + `images/akkoma/Dockerfile` | **built** by the hugmesh-akkoma repository's `release.yml` (compiled in, inert until listed in `:mrf policies`); **not yet published**, so every Akkoma ref carries a marked placeholder digest and `akkoma` is DEFAULT-OFF | publish, then pin the digest (`images/akkoma/README.md`, "Pinning") |
 | `:mrf policies` in `akkoma-config` | **commented out** | uncomment after the custom image exists |
 | `domainlock-sync-job.yaml` | **not wired** into `manifests/akkoma/kustomization.yaml`; its `image` is `hugmesh-akkoma` at the same digest as `akkoma.yaml` | `homeserver.domainlock.enabled` |
 

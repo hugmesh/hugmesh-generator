@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # hugmesh-akkoma: Akkoma built from upstream source at a pinned commit, with the
-# HugMesh ForceLocalForUsers MRF compiled in. Published as ghcr.io/hugmesh/hugmesh-akkoma
-# by .github/workflows/akkoma-release.yml (cosign keyless signature, build provenance
-# and SPDX SBOM attestations); built without pushing by akkoma-image-ci.yml on PRs.
+# HugMesh ForceLocalForUsers MRF compiled in. ghcr.io/hugmesh/hugmesh-akkoma is now
+# published from the hugmesh-akkoma repository (cosign keyless signature, build provenance
+# and SPDX SBOM attestations); here it is built without pushing by akkoma-image-ci.yml on PRs.
 #
 # Why we build it: upstream publishes no container image (its compose file builds
 # locally and its CI publishes OTP release zips only), and the registry host the

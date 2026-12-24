@@ -43,6 +43,8 @@
 # 18 scenarios fail (a dispatch created a Release over the unsigned digest). Without
 # PyYAML it prints FATAL and exits 2 rather than passing. A NEGATIVE guard, hence
 # debian (which installs pyyaml).
+# 2026-12-24: akkoma-release.yml was retired (the image publishes from the
+# hugmesh-akkoma repository), so the suite now runs mesh-node-release.yml only: 9 passed.
 #
 # MEASURED, 2026-11-09: tests/scripts/test-compose-no-literal-passwords.sh and
 # tests/stack/test-gen-stack-db-env.sh (hugmesh-generator#857) were executed in
