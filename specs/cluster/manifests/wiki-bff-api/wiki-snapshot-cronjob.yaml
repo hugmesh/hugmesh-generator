@@ -59,7 +59,7 @@ spec:
             seccompProfile: { type: RuntimeDefault }
             seLinuxOptions:
               type: container_t
-              level: "s0:c94"
+              level: "s0:c98"
           containers:
             - name: snapshot
               image: hugmesh/wiki-snapshot
