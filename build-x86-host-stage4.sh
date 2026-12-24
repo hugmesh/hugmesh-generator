@@ -206,9 +206,9 @@ USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio ch
 # Gating on `gate: != none` still accepts coturn/meshbridge, which this script
 # honours nowhere, so SELECTABLE stays strictly narrower than GATED. Each refusal
 # below names the reason and the lever that DOES work.
-KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
-GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
-SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
+KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
+GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
+SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant egress-vpn tor workloadConsole headwind attestation-server anubis"
 # DESELECTABLE_OPTIONAL_SERVICES = the subset for which the `-<slug>`/`no-<slug>`
 # EXPLICIT-DESELECT spelling has a real consumer. Exactly one slug does, and the
 # reason is structural rather than historical: the spelling is read ONLY by
@@ -481,6 +481,7 @@ EDGE_AI_RUNTIME="ollama"   # --edge-ai-runtime : ollama | vllm
 EDGE_AI_MODELS=""          # --edge-ai-models  : comma list of models to PRELOAD (patches the ConfigMap)
 EDGE_AI_MODEL_DEFAULT=""   # --edge-ai-model-default : default model when an OpenAI request omits one
 WANT_EDGE_AI_ANALYSIS=""   # --with-edge-ai-analysis : also bake the analysis API (separate image; dependsOn edge-ai)
+WANT_ASSISTANT=""          # --with-assistant : also bake the AI chat web app (dependsOn edge-ai)
 # edge-ai-tts is CPU-only + self-contained (baked-in voice model, no upstream call),
 # so — UNLIKE edge-ai-analysis — it has NO dependsOn edge-ai and is NOT folded by
 # --with-edge-ai; it is its own independent tri-state (--with-edge-ai-tts / --no-edge-ai-tts).
@@ -955,6 +956,8 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
       --with-edge-ai-analysis  Also bake the edge-ai-analysis task API (image NSFW/abuse
                             classify + perceptual-hash, log triage verdicts to the mesh).
                             Needs edge-ai + a SEPARATE container image (DEFAULT-OFF).
+      --with-assistant      Also bake the AI assistant: Open WebUI, a chat web app for people at
+                            assistant.<domain>. Brings edge-ai with it (DEFAULT-OFF).
       --with-edge-ai-tts     Bake the edge-ai-tts voice-synthesis API (Piper TTS +
                             viseme timeline for the VN voice feature). CPU-only,
                             self-contained — NO edge-ai dependency. A SEPARATE
@@ -1374,6 +1377,7 @@ while [[ $# -gt 0 ]]; do
         --edge-ai-models) EDGE_AI_MODELS="$2"; shift 2 ;;
         --edge-ai-model-default) EDGE_AI_MODEL_DEFAULT="$2"; shift 2 ;;
         --with-edge-ai-analysis) WANT_EDGE_AI_ANALYSIS=true; shift ;;
+        --with-assistant) WANT_ASSISTANT=true; shift ;;
         # edge-ai-tts (VN voice synthesis) — CPU-only, self-contained (NO edge-ai
         # dependency). Independent tri-state, unlike --with-edge-ai-analysis's fold.
         --with-edge-ai-tts) WANT_EDGE_AI_TTS=true; shift ;;
@@ -1702,6 +1706,11 @@ fi
 if [ "${WANT_EDGE_AI_ANALYSIS}" = "true" ]; then
     case " ${OPTIONAL_SERVICES} " in *" edge-ai "*) ;; *) OPTIONAL_SERVICES="${OPTIONAL_SERVICES} edge-ai" ;; esac
     case " ${OPTIONAL_SERVICES} " in *" edge-ai-analysis "*) ;; *) OPTIONAL_SERVICES="${OPTIONAL_SERVICES} edge-ai-analysis" ;; esac
+fi
+# --with-assistant does the same for the AI chat web app.
+if [ "${WANT_ASSISTANT}" = "true" ]; then
+    case " ${OPTIONAL_SERVICES} " in *" edge-ai "*) ;; *) OPTIONAL_SERVICES="${OPTIONAL_SERVICES} edge-ai" ;; esac
+    case " ${OPTIONAL_SERVICES} " in *" assistant "*) ;; *) OPTIONAL_SERVICES="${OPTIONAL_SERVICES} assistant" ;; esac
 fi
 # NOTE (2026-08-26): the edge-ai-analysis dependsOn-edge-ai guard USED TO SIT HERE,
 # at top level — i.e. BEFORE the EXCLUDE_SERVICES subtraction ~30 lines below. That
@@ -2126,7 +2135,7 @@ if ${ROLE_CLIENT} && _opt_selected tor; then
 fi
 
 # ── Cluster-only optional services: CLIENT roles never carry them (#615) ──────────
-# edge-ai, edge-ai-analysis, character-studio, character-forge and edge-ai-tts are k8s NODE services
+# edge-ai, edge-ai-analysis, character-studio, character-forge, edge-ai-tts and assistant are k8s NODE services
 # (a cluster tree to bake into); a CLIENT / standalone / unaffiliated desktop has no
 # cluster tree. Same shape as the tor drop above and for the same reason: the folds
 # above run BEFORE the role case, and the refusals that used to sit beside them read
@@ -2134,7 +2143,7 @@ fi
 # the flag did nothing, and the slug rode in OPTIONAL_SERVICES to every later reader.
 # ROLE_CLIENT is FINAL here, so the drop (however the slug arrived: --with-*,
 # --optional-services or brand.conf) is warned and applied once, for every role.
-for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-ai-tts; do
+for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-ai-tts assistant; do
     if ${ROLE_CLIENT} && _opt_selected "${_cs_slug}"; then
         warn "${_cs_slug} selected on CLIENT role '${ROLE}' — dropped: it is a k8s NODE service (no cluster tree on a desktop); nothing ${_cs_slug}-related is baked."
         _cs_kept=""
@@ -3803,12 +3812,12 @@ gate_env_apps() {
         # each baked Application (#530); the manifest edit below only keeps the
         # baked copy honest for anything that applies it directly.
         local ga
-        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml"; do
+        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml" "${apps}/57-assistant.yaml"; do
             [ -f "${ga}" ] && sed -i -E \
                 's/(op: replace, path: \/spec\/ingressClassName, value: )nginx( \})/\1nginx-internal\2/' "${ga}"
         done
         local gi
-        for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
+        for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml" "${cluster}/manifests/assistant/ingress.yaml"; do
             if [ -f "${gi}" ]; then
                 sed -i -E 's/^([[:space:]]*ingressClassName: )nginx$/\1nginx-internal/' "${gi}"
             fi

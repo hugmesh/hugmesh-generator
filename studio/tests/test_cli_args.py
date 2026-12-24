@@ -1949,6 +1949,7 @@ _FIELD_PROBE = {
     "edge_ai_models": {"edge_ai_service": True, "edge_ai_models": "llama3"},
     "edge_ai_model_default": {"edge_ai_service": True, "edge_ai_model_default": "llama3"},
     "edge_ai_analysis": {"edge_ai_analysis": True},
+    "edge_ai_assistant": {"edge_ai_assistant": True},
     "edge_ai_tts": {"edge_ai_tts": True},
     "tor_onion_service": {"tor_onion_service": True},
     # thin-desktop stream host (§8b): plain on tri-state; the builder warn-drops
