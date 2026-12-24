@@ -638,6 +638,7 @@ jobs:
             tests/scripts/test-seed-host-nullmail.sh
             tests/scripts/test-outbound-mtls-client.sh
             tests/scripts/test-password-reset-front-door.sh
+            tests/scripts/test-password-rotation-per-run.sh
             tests/scripts/test-platform-key-spelling.sh
             tests/scripts/test-portage-config-sync.sh
             tests/scripts/test-lowmem-package-env.sh

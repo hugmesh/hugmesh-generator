@@ -753,6 +753,20 @@ spec:
                   name: appstore-effector-tokens
                   key: federation-auth-token
                   optional: true
+            # APPSTORE_CERTS_ENABLED (app.appstore.certs.enabled) — STAYS FALSE until an
+            #    operator has seeded secret/<brand>/appstore-certs-token with a token that
+            #    carries ONLY vault-pki-init's appstore-cert-roles policy. When true, a
+            #    provision whose app profile has a `certs` section writes the service's own
+            #    Vault PKI role and adds manifests/appstore-service-cert as a second source of
+            #    its Application (service-catalog-ui#3). The admin-BFF refuses to boot with the
+            #    flag true and no token, so the flag is the one switch.
+            - { name: APPSTORE_CERTS_ENABLED, value: "false" }
+            - name: APPSTORE_CERTS_VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: appstore-certs-token
+                  key: vault-token
+                  optional: true
             # app.appstore.argocd.base-url — the ArgoCD API server the effector in (1)
             # above actually dials. The packaged default is
             # `https://argocd-server.argocd.svc.cluster.local` (application.yml:759),
@@ -814,6 +828,13 @@ spec:
             # time anything is inserted above it. The per-slug toggles are the
             # runtime surface (the OptionalService CRs); this master switch is not.
             - { name: APP_OPTIONAL_SERVICES_RECONCILE_ENABLED, value: "false" }
+            # ── FIRST-START DOMAIN IMPORT (hugmesh-generator#266) ──────────────────
+            # app.domain-registry.import-path. "" in git (the importer does nothing); the
+            # builder sets it, with the domain rows, when --domain-idp names own-Casdoor
+            # domains (manifests/admin-bff-api/domain-registry-import.yaml says how).
+            - name: APP_DOMAIN_REGISTRY_IMPORT_PATH
+              valueFrom:
+                configMapKeyRef: { name: admin-bff-domain-registry-import, key: import-path, optional: true }
             # ── A3+A5 Casdoor-MFA step-up leg (app.casdoor.mfa.enabled) — GO-LIVE ──
             # Platform-wide rollout: a FRESH bff_session MFA stamp becomes a co-equal,
             # license-independent step-up satisfier alongside the existing token-based
@@ -1069,9 +1090,19 @@ spec:
             # NodeReportClientProvisioner reads /var/run/secrets/node-report/node-report-<deviceId>,
             # its default node-report.provision.secret-dir, so no env is set for it.
             - { name: node-report, mountPath: /var/run/secrets/node-report, readOnly: true }
+            # The build's domain rows (volume `domain-registry-import` below).
+            - { name: domain-registry-import, mountPath: /etc/hugmesh/domain-registry, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
+        # The build's own-Casdoor domain rows for the first-start import (#266):
+        # domains.json is "[]" in git. optional: true, so a missing ConfigMap never
+        # holds the admin plane in ContainerCreating.
+        - name: domain-registry-import
+          configMap:
+            name: admin-bff-domain-registry-import
+            optional: true
+            items: [{ key: domains.json, path: domains.json }]
         # Vault-PKI-issued mTLS material, synced by ESO (kubernetes.io/tls).
         - name: pki
           secret:

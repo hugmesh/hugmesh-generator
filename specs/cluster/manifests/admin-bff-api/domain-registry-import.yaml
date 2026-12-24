@@ -1,0 +1,23 @@
+# admin-bff-domain-registry-import — the build's own-Casdoor domains, for the admin-bff's
+# first-start import (hugmesh-generator#266, decision 2026-12-23: "the build puts the
+# domain rows into the admin service's settings, and the service imports them at first
+# start"). The build hands out each domain's SELinux MCS pair (apps/05b-casdoor-domains.yaml)
+# before any admin-bff exists; the admin-bff's own allocator only sees domain_registry.
+# Importing these rows first makes it treat those pairs as taken, so it never re-issues a
+# pair a running pod already holds (DomainRegistryFirstStartImporter, decision 85c = D).
+#
+# THE GIT COPY IS EMPTY and stays empty: import-path "" makes the importer a no-op. The
+# builder's domain_idp_render_appset (scripts/_domain-idp-lib.sh) writes ONE JSON-6902 op
+# into the BAKED apps/31-admin-bff-api.yaml that replaces both keys, from the same rows it
+# writes into 05b. Pinned by tests/scripts/test-domain-idp-appset.sh.
+#
+# The importer reads the file only while domain_registry is empty, so a stale list can
+# never block a restart once the first start has imported it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-bff-domain-registry-import
+  labels: { app.kubernetes.io/name: hugmesh-admin-bff-api, app.kubernetes.io/part-of: hugmesh.net }
+data:
+  import-path: ""
+  domains.json: "[]"

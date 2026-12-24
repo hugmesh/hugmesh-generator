@@ -86,6 +86,10 @@ resources:
   # secret/<brand>/appstore-effector-tokens; consumed as optional secretKeyRefs, so the
   # path being unseeded leaves the BFF exactly as it is today (empty Bearer).
   - appstore-effector-externalsecrets.yaml   # appstore-effector-tokens
+  # admin-bff App-Store CERTIFICATE leg's Vault token (ns hugmesh-backend, key vault-token)
+  # - OPERATOR-SEEDED from secret/<brand>/appstore-certs-token with only the
+  # appstore-cert-roles policy; optional secretKeyRef, and the leg ships off.
+  - appstore-certs-externalsecrets.yaml   # appstore-certs-token
   # Azure Intune (Graph) phone-lock credential — DEFAULT-OFF, OPT-IN. Intune is a
   # CO-EQUAL second MDM provider alongside the sovereign self-hosted Headwind DPC;
   # Headwind is the DEFAULT. This leg routes lock traffic through Microsoft
