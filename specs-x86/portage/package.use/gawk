@@ -1,0 +1,5 @@
+# sys-apps/gawk-5.3.2 builds its translations with `gmsgfmt -c`, and the freshly
+# msgmerge'd tr.po is rejected ("'msgstr' is not a valid C format string, unlike 'msgid'"),
+# which fails the whole compile phase and with it the image (thick build, 2026-12-24).
+# gawk is in @world on every role and its translations are not needed on an image.
+sys-apps/gawk -nls
