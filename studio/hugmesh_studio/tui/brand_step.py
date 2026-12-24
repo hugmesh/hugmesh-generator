@@ -53,6 +53,8 @@ import dataclasses
 from ..core import (brand_look, brand_model, domain_reach, mesh_accounts, mesh_sso, plain_words,
                     platform_info, reach_apply)
 from ..core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN, SIGNIN_FROM_MESH,
+                           SIGNIN_HANDLE_LABELS, SIGNIN_HANDLE_PROVIDERS, clean_signin_handle,
+                           signin_handle_problem,
                            USER_ROLE_CHOICES, User, users_table_applies,
                            SIGNIN_METHOD_LABELS, SIGNIN_METHODS, SIGNIN_METHODS_EXTERNAL,
                            SIGNIN_METHODS_NOT_APPLIED, SIGNIN_SOURCE_WORDS, Domain,
@@ -678,9 +680,13 @@ class BrandView:
                 "belongs to the mesh's root domain, so it is listed on the mesh's own "
                 "domain.")
 
-    def add_person(self, username: str, roles=(), email: str = "") -> list[str]:
+    def add_person(self, username: str, roles=(), email: str = "", *,
+                   signin: str = "", handle: str = "") -> list[str]:
         """Add a planned person to this domain. Returns the problems; nothing is written
-        while there is one."""
+        while there is one. ``signin`` is how they register and sign in beyond the
+        password every account starts with: "" (password), "google" or "discord";
+        ``handle`` is their Google account (email) or Discord username, and a Google
+        person with none takes their email."""
         cfg = self.people_config()
         if cfg is None:
             return [self.people_refusal()]
@@ -700,12 +706,29 @@ class BrandView:
                             f"{', '.join(bad)}.")
         if email and ("@" not in email or " " in email):
             problems.append("That email address is not one.")
+        signin = (signin or "").strip().lower()
+        handles: dict[str, str] = {}
+        if signin:
+            if signin not in SIGNIN_HANDLE_PROVIDERS:
+                problems.append(f"Not a way to sign in: {signin}.")
+            else:
+                value = (handle or "").strip() or (email if signin == "google" else "")
+                if not value:
+                    problems.append(f"Enter their {SIGNIN_HANDLE_LABELS[signin]}.")
+                else:
+                    why = signin_handle_problem(signin, value)
+                    if why:
+                        problems.append(why[0].upper() + why[1:] + ".")
+                    else:
+                        handles = {signin: clean_signin_handle(signin, value)}
         if problems:
             return problems
         roles = list(roles or ()) or ["user"]
         domain = (cfg.effective_superdomain() if "superadmin" in roles else self.name)
-        cfg.users = list(cfg.users or []) + [User(username=username, domain=domain,
-                                                  roles=roles, email=email)]
+        cfg.users = list(cfg.users or []) + [User(
+            username=username, domain=domain, roles=roles, email=email,
+            registration={"google": "gmail", "discord": "discord"}.get(signin, ""),
+            signin_handles=handles)]
         if getattr(cfg, "mode", "") == "mesh":
             # the users choice's 'configure them' card: without it the mesh flow drops
             # the table (users_table_applies) and these rows would never ship

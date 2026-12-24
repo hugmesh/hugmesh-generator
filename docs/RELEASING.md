@@ -490,29 +490,22 @@ job runs before anything else. Run it locally with
 
 ### The Akkoma image (hugmesh-akkoma)
 
-`.github/workflows/akkoma-release.yml` publishes `ghcr.io/hugmesh/hugmesh-akkoma`
-(Akkoma built from upstream source, `images/akkoma/README.md`) by exactly the mesh-node
-rules above, with the tag prefix `akkoma-v` and the version in `images/akkoma/VERSION`.
-That is the IMAGE's version; the Akkoma release it builds is `AKKOMA_VERSION` in the
-Dockerfile. Its X.Y must stay on the mesh-node image's line, because hugmesh-generator
-has one `release/X.Y` branch (`tests/scripts/test-akkoma-image-pin.sh` enforces it).
-The workflow boot-tests the image before it pushes, and its signing, attestation and
-tag steps are held equal to `mesh-node-release.yml`'s by the same test.
+`ghcr.io/hugmesh/hugmesh-akkoma` is published from its own repository,
+[hugmesh-akkoma](https://github.com/hugmesh/hugmesh-akkoma), by that repository's
+`release.yml` (tag prefix `v`, version in its `VERSION`). It is the `hugmesh-akkoma` row
+of `scripts/release/repos.tsv`, and the web image is the artifact row
+`hugmesh-akkoma@web`.
 
-It is in `scripts/release/repos.tsv` as the ARTIFACT row `hugmesh-generator@akkoma`:
-a second artifact of a repository gets a row whose ID is `<repository>@<artifact>`, its
-GitHub calls go to the repository, and `--only hugmesh-generator@akkoma` names it. A
-whole-org beta run therefore classifies and tags it like any stage-9 row. Artifact rows
-are beta-only: the stable channel cuts one `release/X.Y` and opens one bump PR per
-repository, so it skips them (and refuses one named with `--only`). A stable
-`akkoma-vX.Y.Z` is cut by hand on the generator's `release/X.Y` after the mesh-node
-row's stable has cut that branch:
-
-```
-# on release/X.Y, with images/akkoma/VERSION bumped to X.Y.Z in a PR there
-git tag akkoma-vX.Y.Z origin/release/X.Y
-git push origin akkoma-vX.Y.Z
-```
+This repository's `.github/workflows/akkoma-release.yml` published the image up to
+`0.5.0-beta.1` and was retired on 2026-12-24. After the split it kept pushing the same
+name from the older copy in `images/akkoma/`, and GitHub refused those pushes from
+2026-12-03 on (`denied: permission_denied: write_package`), because the package does
+not grant this repository Write. Granting it would let the older copy replace the
+`:main` tag. `tests/scripts/test-akkoma-image-pin.sh` ([release-wf]) fails if any
+workflow here logs in, pushes, signs or attests while it names hugmesh-akkoma, or if
+`repos.tsv` publishes it from anywhere but the hugmesh-akkoma repository. Pull requests
+that touch `images/akkoma/` still build and boot-test it here, without pushing
+(`akkoma-image-ci.yml`).
 
 ## Testing the script
 

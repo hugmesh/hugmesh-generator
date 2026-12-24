@@ -1,9 +1,11 @@
 # hugmesh-akkoma
 
 Akkoma built from upstream source, with the HugMesh ForceLocalForUsers MRF compiled in.
-Published as `ghcr.io/hugmesh/hugmesh-akkoma` by
-[`.github/workflows/akkoma-release.yml`](../../.github/workflows/akkoma-release.yml).
-Pull requests that touch this directory build it, without pushing, in
+Published as `ghcr.io/hugmesh/hugmesh-akkoma` from its own repository,
+[hugmesh-akkoma](https://github.com/hugmesh/hugmesh-akkoma) (split out of this directory on
+2026-11-19), by that repository's `release.yml`. This repository's `akkoma-release.yml`
+published up to `0.5.0-beta.1` and was retired on 2026-12-24: it pushed the same image name
+from this older copy, and GitHub refused its pushes from 2026-12-03 on. Pull requests that touch this directory build it, without pushing, in
 [`akkoma-image-ci.yml`](../../.github/workflows/akkoma-image-ci.yml).
 
 ## Why HugMesh builds its own

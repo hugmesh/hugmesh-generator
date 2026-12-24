@@ -6862,7 +6862,17 @@ echo "[build-x86] Native Steam: enabling + syncing the steam-overlay"
 echo "==> Emerge group: tools"
 emerge --noreplace --quiet-build app-eselect/eselect-repository 2>/dev/null || emerge --quiet-build app-eselect/eselect-repository || true
 eselect repository enable steam-overlay 2>/dev/null || true
-emaint sync -r steam-overlay 2>/dev/null || emerge --sync steam-overlay 2>/dev/null || echo "[build-x86] WARN: steam-overlay sync failed; native Steam may not resolve (rebuild with --steam flatpak)"'
+# The clone of github.com/anyc/steam-overlay from inside the builder container is reset
+# ("Recv failure: Connection reset by peer") often enough that two attempts in a row failed
+# and masked steam-launcher (thin/thick builds, 2026-12-23/24): retry with a growing pause.
+steam_synced=0
+for steam_try in 1 2 3 4 5 6; do
+    if emaint sync -r steam-overlay 2>/dev/null || emerge --sync steam-overlay 2>/dev/null; then steam_synced=1; break; fi
+    echo "[build-x86] steam-overlay sync attempt ${steam_try}/6 failed; retrying in $((steam_try * 20))s"
+    rm -rf /var/db/repos/steam-overlay 2>/dev/null || true
+    sleep $((steam_try * 20))
+done
+[ "${steam_synced}" = 1 ] || echo "[build-x86] WARN: steam-overlay sync failed; native Steam may not resolve (rebuild with --steam flatpak)"'
 fi
 # ── BEGIN shared block: emerge-plan preview (lib staging) ─────────────────────
 # The plan-preview emission (scripts/_emerge-plan-lib.sh) runs INSIDE the payload

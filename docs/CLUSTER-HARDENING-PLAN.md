@@ -368,7 +368,7 @@ against the running image** (`kubectl exec -- id`) before you apply.
 > **Superseded 2026-11-11.** The premise below was wrong: upstream publishes no
 > container image at all, and `git.akkoma.dev` does not resolve. HugMesh now builds
 > its own, `ghcr.io/hugmesh/hugmesh-akkoma`, from upstream source
-> (`images/akkoma/`, `.github/workflows/akkoma-release.yml`). Every ref listed
+> (`images/akkoma/`, now published from the hugmesh-akkoma repository). Every ref listed
 > below now names that image at one digest, a marked placeholder until the first
 > release, with `akkoma` DEFAULT-OFF meanwhile; `tests/scripts/test-akkoma-image-pin.sh`
 > enforces both. The pin step is `images/akkoma/README.md`, "Pinning". The original

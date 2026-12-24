@@ -9,7 +9,7 @@
 #   scripts/release.sh --apply --from java          # resume at a phase (re-running skips DONE work anyway)
 #   scripts/release.sh --apply --only hugmesh-admin-ui   # act on these repos only (repeatable);
 #                                                   # stages with none of them are skipped, never a stop
-#   scripts/release.sh --apply --only hugmesh-generator@akkoma
+#   scripts/release.sh --apply --only hugmesh-akkoma@web
 #                                                   # an ARTIFACT row: a repository's second artifact
 #                                                   # (repos.tsv; beta channel only)
 #   scripts/release.sh --urls                       # only list the packages that are not public yet

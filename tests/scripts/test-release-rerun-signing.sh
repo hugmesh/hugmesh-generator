@@ -20,9 +20,9 @@
 #
 # This suite:
 #   1. checks the harness's own expression rules (--self-test);
-#   2. runs it on mesh-node-release.yml and akkoma-release.yml: every scenario must
+#   2. runs it on mesh-node-release.yml: every scenario must
 #      hold;
-#   3. runs it on mutated copies of both, each a way the repair has been or could be
+#   3. runs it on mutated copies of it, each a way the repair has been or could be
 #      lost, and requires the harness to catch every one. A mutation that does not
 #      change its file is a failure of this suite, not a pass.
 #
@@ -54,8 +54,9 @@ else
 fi
 
 # name|workflow|image|tag prefix
-WORKFLOWS="mesh-node|.github/workflows/mesh-node-release.yml|ghcr.io/hugmesh/hugmesh-mesh-node|mesh-node-v
-akkoma|.github/workflows/akkoma-release.yml|ghcr.io/hugmesh/hugmesh-akkoma|akkoma-v"
+# (akkoma-release.yml was retired: the Akkoma image publishes from the hugmesh-akkoma
+# repository, whose release.yml carries the same re-run repair.)
+WORKFLOWS="mesh-node|.github/workflows/mesh-node-release.yml|ghcr.io/hugmesh/hugmesh-mesh-node|mesh-node-v"
 
 run_harness() { # run_harness WORKFLOW IMAGE PREFIX -> $h_rc, $h_out
   h_rc=0
