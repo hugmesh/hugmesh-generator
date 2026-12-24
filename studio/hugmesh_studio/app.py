@@ -402,6 +402,10 @@ def main(argv=None) -> int:
                     help="headless: print the Desktop step's catalog — environments, window "
                          "managers/compositors, video cards, apps (native/Flatpak), Python "
                          "targets — and its rules; --json for automation")
+    ap.add_argument("--ai-help-options", action="store_true",
+                    help="headless: print which options carry an 'AI help' badge (local model, "
+                         "loopback only, never applied without approval) and what each is for; "
+                         "--json for automation")
     ap.add_argument("--software-search", metavar="QUERY", default=None,
                     help="headless: search the software catalog (the whole Gentoo tree and "
                          "Flathub, merged) the Desktop step's 'Browse all software' dialog "
@@ -644,6 +648,10 @@ def main(argv=None) -> int:
     if args.desktop_options:
         from .core import desktop_cli
         return desktop_cli.options(as_json=args.json)
+
+    if args.ai_help_options:
+        from .core import ai_help
+        return ai_help.options(as_json=args.json)
 
     if args.software_search is not None:
         from .core import desktop_cli

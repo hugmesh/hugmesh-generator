@@ -240,7 +240,7 @@ fi
 build_sandbox "${SB}" >/dev/null
 D="${SB}/specs/cluster/manifests/federation-api/register-superadmin-service-catalog.descriptor.yaml"
 cp "${D}" "${W}/b6.before"
-sed -i 's|changeset: "046-register-superadmin-service-catalog-module.xml"|changeset: "023-register-superadmin-service-catalog-module.xml"|' "${D}"
+sed -i 's|changeset: "048-register-superadmin-service-catalog-module.xml"|changeset: "023-register-superadmin-service-catalog-module.xml"|' "${D}"
 if mutated "${D}" "${W}/b6.before"; then
   run_sandbox "${SB}"; expect "B6 descriptor collides with a taken number is RED" 1 "ALREADY TAKEN"
 fi

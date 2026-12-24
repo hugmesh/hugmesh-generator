@@ -70,7 +70,8 @@ DOCKER_SERVICES_NOTE = (
     "ON THIS LOCAL DOCKER MESH: what you tick here runs. The mesh starts every service "
     "any of its domains chose (one copy each, shared by the domains that chose it); the "
     "mesh's own infrastructure (Tor, the egress VPN, Anubis, the AI services, the wiki) "
-    "is chosen once for the whole mesh.")
+    "is chosen once for the whole mesh. The forum is always deployed, but it can only hold "
+    "categories and posts when the phpBB service is ticked.")
 
 #: A domain row's name: a lowercase dotted hostname (the TUI Domains steps' shape).
 DOMAIN_NAME_RE = re.compile(
