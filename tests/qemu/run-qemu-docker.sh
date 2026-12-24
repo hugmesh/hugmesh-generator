@@ -258,12 +258,6 @@ open_windows() {
 WINDOW=false
 # --board: the board for the multi-board ARM platforms (la-frite|le-potato|...); frite defaults to la-frite.
 BOARD=""
-# --medium: boot ONE Frite live/installer medium (<stem>.live.img / .installer.img).
-# Those are not golden disks and their names carry a .live/.installer suffix after
-# the build stamp, so discover_rows (and its Python twin) do not list them; this
-# flag makes the file itself the single row. The entrypoint boots it through
-# launch-arm.sh --medium.
-MEDIUM_FILE=""
 # What the images of THIS run are known to do on a viewer resize, forwarded to
 # every row's record as display_resize: "scale" (the picture scales to the
 # window) until an image's guest-side resize is proven, then DISPLAY_RESIZE=guest
@@ -357,9 +351,6 @@ Usage: $0 [OPTIONS]
                     and locked with a per-run random password FILE (0600, named
                     in the record, never printed). auto = desktop rows only.
   --board BOARD     board id for the multi-board ARM platforms (la-frite, le-potato, ...); frite defaults to la-frite.
-  --medium FILE     boot ONE Frite live/installer medium (<stem>.live.img or <stem>.installer.img)
-                    instead of the session's golden disks. It is the only row; combine it with
-                    --window to see its desktop, or --keep-alive to leave it up.
   --window          bring the devices up and OPEN a window on each desktop (--keep-alive + the
                     SPICE door + --open-display): you see the greeter and log in yourself with the
                     keyboard and mouse. Pick the viewer with --viewer. Implies --keep-alive and
@@ -465,8 +456,6 @@ while [[ $# -gt 0 ]]; do
         --artifacts)    ARTIFACTS="$2"; shift 2 ;;
         --work)         WORK="$2"; shift 2 ;;
         --platform)     PLATFORM_FILTER="$2"; shift 2 ;;
-        --medium)       [ $# -ge 2 ] || { echo "--medium needs a live/installer medium file" >&2; usage 1; }
-                        MEDIUM_FILE="$2"; shift 2 ;;
         --board)        [ $# -ge 2 ] || { echo "--board needs a board id" >&2; usage 1; }
                         BOARD="$2"; shift 2 ;;
         --role)         ROLE_FILTER="$2"; shift 2 ;;
@@ -2303,18 +2292,6 @@ newest_session_with_images() {
     return 1
 }
 
-if [ -n "${MEDIUM_FILE}" ]; then
-    case "${MEDIUM_FILE}" in
-        *.live.img|*.installer.img) ;;
-        *) die "--medium wants a <stem>.live.img or <stem>.installer.img (got: ${MEDIUM_FILE})" ;;
-    esac
-    [ -s "${MEDIUM_FILE}" ] || die "--medium: no such (or empty) file: ${MEDIUM_FILE}"
-    MEDIUM_FILE="$(readlink -f "${MEDIUM_FILE}")"
-    # The medium's own folder is the artifacts dir this row mounts read-only.
-    [ -n "${ARTIFACTS}" ] || ARTIFACTS="$(dirname "${MEDIUM_FILE}")"
-    [ "$(dirname "${MEDIUM_FILE}")" = "$(readlink -f "${ARTIFACTS}")" ] \
-        || die "--medium ${MEDIUM_FILE} is not inside --artifacts ${ARTIFACTS}"
-fi
 if [ -z "${ARTIFACTS}" ]; then
     if [ -n "${SESSION}" ] && [ ! -d "${SESSION}" ]; then
         named="$(find_session_by_name "${SESSION}")"
@@ -2450,13 +2427,7 @@ while IFS=$'\t' read -r platform role env img; do
     [ -n "${platform}" ] || continue
     row_matches_filters "${platform}" "${role}" || continue
     ROWS+=("$(row_rank "${platform}" "${role}")|${platform}|${role}|${env}|${img}")
-done < <(if [ -n "${MEDIUM_FILE}" ]; then
-             # ONE row: platform<TAB>role<TAB>env<TAB>file (collapse_rows' output shape).
-             _mb="$(basename "${MEDIUM_FILE}")"
-             printf 'frite\tdesktop\t%s\t%s\n' "$(case "${_mb}" in *.installer.img) echo installer ;; *) echo live ;; esac)" "${MEDIUM_FILE}"
-         else
-             discover_rows | collapse_rows
-         fi)
+done < <(discover_rows | collapse_rows)
 boot_save_preflight
 boot_save_filter_rows
 
