@@ -376,6 +376,7 @@ class DomainServicesBody:
         #: ``_selection``: it is a field of its own, never a service slug.
         self._greeter: dict[str, bool] = {}
         self._greeter_box: QtWidgets.QCheckBox | None = None
+        self._greeter_item: QtWidgets.QTreeWidgetItem | None = None
         #: domain name -> where its web shell puts the main menu (``Domain.menu_placement``:
         #: "" = top, else one of core/menu_placement.PLACEMENTS). Same shape as ``_greeter``.
         self._placement: dict[str, str] = {}
@@ -987,10 +988,14 @@ class DomainServicesBody:
                               describe_carried_over(slug), True)
         # ── the per-domain infra slugs: today exactly one, the Tor front door ──────
         self.front_door_table.clear()
+        # Tor is a WAY TO REACH the domain, not a service: it is chosen on the Ways tab (the same
+        # working value, ``_tor``), so it has no row here (hugmesh-generator#1662). The table keeps
+        # the greeter and menu rows.
+        self._tor_item = None
+        self._tor_box = None
         for slug in PER_DOMAIN_INFRA:
             assert _offerable(slug), \
                 f"{slug} is not domain-scoped and must not be offered per domain"
-            self._front_door_row(name)
         self._greeter_row(name)
         self._placement_row(name)
         self._pages_show(name)
@@ -1038,6 +1043,7 @@ class DomainServicesBody:
         A checkbox for every domain except the mesh's OWN one (its shell is not served by
         Host, so there is nothing for this row to switch; the row says so)."""
         item = QtWidgets.QTreeWidgetItem(self.front_door_table)
+        self._greeter_item = item
         item.setText(_COL_NAME, GREETER_ROW_LABEL)
         item.setText(_COL_SCOPE, GREETER_SCOPE)
         item.setToolTip(_COL_SCOPE, GREETER_SCOPE_TIP)
@@ -1117,8 +1123,6 @@ class DomainServicesBody:
             if name not in self._tor:
                 return
             self._tor[name] = bool(on)
-            if self._tor_box is not None:
-                self._tor_box.setChecked(bool(on))
             view = self.brand_tabs.view
             if view is not None and not view.own:
                 view.set_tor(bool(on))

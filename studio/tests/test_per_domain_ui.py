@@ -247,11 +247,11 @@ def test_the_ways_tab_writes_vpn_and_egress_and_tor_follows_the_front_door(qapp,
     tabs.tailnet_combo.setCurrentIndex(tabs.tailnet_combo.findData("inherit"))
     tabs.tailnet_combo.activated.emit(tabs.tailnet_combo.currentIndex())
     assert "tailnet" not in row.ways
-    # Tor: ONE choice with the Services tab's front door, both ways round
+    # Tor: chosen on the Ways tab only (it is a way to reach the domain, not a service row, #1662)
     tabs.tor_box.click()
     assert page.tor_front_door("shop.example") is True
-    assert page._tor_box.isChecked()
-    page._tor_box.setChecked(False)
+    tabs.tor_box.click()
+    assert page.tor_front_door("shop.example") is False
     assert not tabs.tor_box.isChecked()
     page._record(wiz.cfg)
     assert row.tor is False

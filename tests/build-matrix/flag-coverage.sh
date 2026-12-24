@@ -49,6 +49,7 @@ all --no-grow — pure alias of '--grow none' (the fielded spelling)
 x86 --nvidia — pure alias of '--gpu-driver nvidia' (the fielded matrix spelling)
 x86 --pretend-only — the Desktop step's emerge --pretend check, not an image option: core/desktop_pretend.py appends it to its own throwaway run (own --build-subdir), never to a build
 x86 --nvidia-driver — back-compat open|proprietary alias of --gpu-driver
+x86 --compile-heavy-apps — CLI-first opt-in: compile firefox/thunderbird/libreoffice from source instead of the default prebuilt -bin twins (specs-x86/portage/heavy-apps-bin.map); not an ImageConfig field yet, Studio follow-up
 x86 --skip-mesh — alias posture; the Studio emits the explicit --no-tailscale pair
 x86 --skip-sso — alias posture; the Studio emits the explicit --no-sso pair
 x86 --trust-ca — fielded through ImageConfig.base_ca_certs (the Secrets store step's CA list), emitted for a CLOUD build only (_trust_ca_args, #588). Kept out of PLATFORM_FIELD_SUPPORT on purpose: that table's per-platform strip would erase a mesh worklist's recorded CA palette on boards that cannot bake it (config.py says why), so this battery cannot see it. Pinned by studio/tests/test_trust_ca.py and tests/scripts/test-trust-ca-flag.sh

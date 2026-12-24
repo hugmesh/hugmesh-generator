@@ -1259,6 +1259,42 @@ spec:
       federationModule: null
       casdoorSeed: null
 
+    # ── home — home and building management (Home Assistant Core) ────────────
+    # Design: docs/HOME-BUILDING.md. Registered BEFORE it can be selected, the same way
+    # metrics-server was: the manifests under manifests/home exist (image pinned by tag and
+    # digest, config on a claim, SELinux category reserved in docs/SECURITY.md), but no
+    # Application in apps/ renders them, so no mesh runs them. tier: infra because the `all`
+    # sentinel must not start expanding to it before the building BFF and UI exist.
+    - slug: home
+      displayName: "Home and building management (Home Assistant)"
+      namespace: hugmesh-home
+      default: off
+      tier: user-level
+      gate: build-time
+      buildGate: [rpi5, x86]
+      apps:
+        - apps/42-home-assistant.yaml
+        - apps/38c-home-bff-db.yaml
+        - apps/39c-home-bff-api.yaml
+        - apps/49e-home-ui.yaml
+      sharedApps: []
+      manifestPath: manifests/home
+      extraManifestPaths:
+        - manifests/home-bff-api
+        - manifests/home-bff-db
+        - manifests/home-ui
+      esoFile: null
+      esoKeys: []
+      gatewayHost: null
+      gatewayRouteIds: [home-ui, hugmesh-home-bff-api]
+      routeAccessRows:
+        - { gateway: hugmesh-fe-gateway, urlPattern: /home/** }
+        - { gateway: hugmesh-fe-gateway, urlPattern: /bff/home/** }
+      # federation row: NOT yet registered (hugmesh-federation-api has no home changeset);
+      # mountAt /home, requiresRole ROLE_HOME, exposed ./Home when it lands (#1643).
+      federationModule: null
+      casdoorSeed: null
+
   # ── games subdomain / TLD configuration ──────────────────────────────────────
   # GAMES_DOMAIN (brand.conf knob, default games.${CLUSTER_DOMAIN}) is the single
   # value that drives every games host / OIDC issuer / redirect URI. The default

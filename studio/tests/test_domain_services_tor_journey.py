@@ -46,6 +46,13 @@ HOST = HostInfo(os="linux", is_gentoo=True, has_docker=False, has_bash=True,
 DOMAIN = "acme.example"
 SLUG = "acme-example"
 
+def _tick_tor(page, on):
+    """Set the domain's Tor choice the way a person does: on the Ways tab (Tor is a way to reach the
+    domain, not a service row; hugmesh-generator#1662)."""
+    page.brand_tabs.tor_changed.emit(bool(on))             # the Ways tab's tick, as the host receives it
+    page.brand_tabs.show_tor(True, bool(on))
+
+
 
 @pytest.fixture(autouse=True)
 def _isolated_state_dir(tmp_path, monkeypatch):
@@ -61,9 +68,9 @@ def test_tui_local_mesh_journey_hands_over_the_front_door_the_bring_up_reads(tmp
     j.feed("2")                                 # Generate a new mesh
     j.feed(f"a {DOMAIN}")
     j.feed("")                                  # -> Domain services, the own domain
-    assert "t=toggle the Tor front door" not in "\n".join(j.lines())
+    assert "t=toggle this domain's own Tor address" not in "\n".join(j.lines())
     j.feed("n")                                 # -> acme.example
-    assert "t=toggle the Tor front door" in "\n".join(j.lines())
+    assert "t=toggle this domain's own Tor address" in "\n".join(j.lines())
     j.feed("t")
     text = "\n".join(j.lines())
     assert f"{ds.TOR_ROW_LABEL}: on — its own onion, key directory ‘{SLUG}’" in text
@@ -179,10 +186,10 @@ def test_gui_local_mesh_journey_hands_the_front_door_to_the_stack(wiz, monkeypat
     # Domain services: the own domain has no front door; the added one gets its tick
     _to(wiz, localmesh_mod.LocalMeshDomainServicesPage)
     body = ctl.domain_services
-    assert body._tor_box is None
+    assert body.current_domain() not in body._tor
     body._step(1)
-    assert body.current_domain() == DOMAIN and body._tor_box is not None
-    body._tor_box.setChecked(True)
+    assert body.current_domain() == DOMAIN and body.current_domain() in body._tor
+    _tick_tor(body, True)
     assert ds.TOR_REACH[ds.TOR_ROUTE_COMPOSE] in body.tor_note.text()
     # Back to the Domains step and Next through it again, as a person who goes back to
     # fix a title would: the table has no front-door cell, so it carries the tick by
@@ -193,7 +200,7 @@ def test_gui_local_mesh_journey_hands_the_front_door_to_the_stack(wiz, monkeypat
     _to(wiz, localmesh_mod.LocalMeshDomainServicesPage)
     if body.current_domain() != DOMAIN:
         body._step(1)
-    assert body.current_domain() == DOMAIN and body._tor_box.isChecked()
+    assert body.current_domain() == DOMAIN and bool(body._tor.get(body.current_domain(), False))
     # on to the mesh page: Tor on for the mesh, then Start
     _to(wiz, localmesh_mod.LocalMeshPage)
     ctl.with_tor.setChecked(True)
@@ -228,10 +235,10 @@ def test_gui_image_journey_puts_the_front_door_into_the_mesh_manifest(wiz):
     dom = advance_to(wiz, wizard_mod.DomainsPage)
     dom._add(DOMAIN, "Acme")
     page = advance_to(wiz, page_mod.DomainServicesPage)
-    assert page.current_domain() == wiz.cfg.cluster_domain and page._tor_box is None
+    assert page.current_domain() == wiz.cfg.cluster_domain and page.current_domain() not in page._tor
     page._step(1)
     assert page.current_domain() == DOMAIN
-    page._tor_box.setChecked(True)
+    _tick_tor(page, True)
     # this route only RECORDS the tick, and the page says so before Next is pressed
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in page.tor_note.text()
     assert page.validatePage()
@@ -248,5 +255,5 @@ def test_gui_image_journey_puts_the_front_door_into_the_mesh_manifest(wiz):
     assert back_to(wiz, wizard_mod.DomainsPage) is dom
     page = advance_to(wiz, page_mod.DomainServicesPage)
     page._step(1)
-    assert page.current_domain() == DOMAIN and page._tor_box.isChecked()
+    assert page.current_domain() == DOMAIN and bool(page._tor.get(page.current_domain(), False))
     assert wiz.cfg.mesh_manifest()["domains"][0]["tor"] is True
