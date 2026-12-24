@@ -241,7 +241,7 @@ spec:
           # that /login/** never is.
           - id: remote-deeplink-to-host-shell
             uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/home/**,/admin/**,/mod/**,/user/**,/games/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**
             header: "Accept, .*text/html.*"
           - id: matrix-ui
             uri: http://hugmesh-matrix-ui.hugmesh-frontend.svc.cluster.local:80
@@ -314,12 +314,12 @@ spec:
             path: /character-forge/**
             filters:
               - StripPrefix=1
-          # Home and building remote (/home/** -> hugmesh-home-ui on :8080, non-root
+          # Home and building remote (/building/** -> hugmesh-home-ui on :8080, non-root
           # nginx). Role floor ROLE_HOME (route-DB). OPTIONAL slug `home`:
           # gate_optional_services REMOVES this route and /bff/home/** below.
           - id: home-ui
             uri: http://hugmesh-home-ui.hugmesh-frontend.svc.cluster.local:8080
-            path: /home/**
+            path: /building/**
             filters:
               - StripPrefix=1
           # Games member + games admin SCREENS (2026-10-28) — the kind twins of

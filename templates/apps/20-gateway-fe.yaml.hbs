@@ -95,7 +95,7 @@ spec:
           # routes below.
           - id: remote-deeplink-to-host-shell
             uri: http://{{BRAND}}-host-shell.{{BRAND}}-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/home/**,/admin/**,/mod/**,/user/**,/games/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**
             header: "Accept, .*text/html.*"
           # Each remote below is its own standalone nginx bundle (own
           # index.html/remoteEntry.json at its own webroot), so StripPrefix maps
@@ -149,7 +149,7 @@ spec:
               - StripPrefix=1
           - id: home-ui
             uri: http://{{BRAND}}-home-ui.{{BRAND}}-frontend.svc.cluster.local:8080
-            path: /home/**
+            path: /building/**
             filters:
               - StripPrefix=1
           # games-bff (/games/api/**) BEFORE games-ui (/games/**), or the

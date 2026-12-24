@@ -237,7 +237,7 @@ gate_optional_services() {
                        "${tree}/manifests/home-ui"
                 _opt_drop_route "${apps}/20-gateway-fe.yaml" home-ui hugmesh-home-bff-api
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
-                    '/home/**' '/bff/home/**'
+                    '/building/**' '/bff/home/**'
                 ;;
             tube)
                 # LocalTube (YouTube archive) — GPU-gated x86 service (DEFAULT-OFF). Owns
@@ -850,7 +850,7 @@ _opt_render_federation_modules() {
     local got
     local rendered
     rendered=""
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home; do
         mod="$(_opt_federation_module "${reg}" "${slug}")"
         if [ -z "${mod}" ]; then
             warn "federation-modules-gate: '${slug}' declares no federationModule in optional-services.yaml — nothing to gate"

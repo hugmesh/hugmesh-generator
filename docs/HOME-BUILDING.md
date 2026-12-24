@@ -1,6 +1,15 @@
-# Home and building management (design)
+# Home and building management
 
-Status: design and plan. Nothing in this page is built yet; the work is tracked in the epic linked at the end.
+Status: the service works: Home Assistant, the building BFF, the web app at `/building`, and the screen that puts people into rooms. Devices, scenes, cameras, building addresses, wall terminals, voice, ESP32 images and TVs are still a plan. The work is tracked in the epic linked at the end.
+
+## Setting it up on a mesh
+
+1. Switch the `home` service on for the mesh. The app answers "not connected" until step 2.
+2. Run `scripts/home-assistant-connect.sh` once. It makes Home Assistant's owner account, puts its login and a token in Vault, and restarts the building BFF.
+3. Run `scripts/home-assistant-open.sh --show-login` and open the address it prints. Home Assistant has no public address: the mesh lets only the building BFF reach it, so this command forwards its pages to your own computer until you press Ctrl+C.
+4. In Home Assistant, make the floors and the areas (rooms). Give each room one label that starts with `building`, such as `building main house`. The rooms with that label are the building `main-house`.
+5. Give people a home role (`ROLE_HOME`, `ROLE_HOME_MANAGER`, `ROLE_HOME_CAMERA` or `ROLE_HOME_KIOSK`) in Casdoor. The admin console can do it too once `CASDOOR_ADMIN_ENABLED` is on.
+6. Open `/building`. An administrator gives a manager a whole building; a manager puts people into its rooms. Taking someone out works at once.
 
 A domain can switch on **Home and building management**. A mesh then runs Home Assistant for the devices, and HugMesh puts its own sign-in, its own web app and its own wall-terminal kiosk in front of it. People sign in once, as they do everywhere else on the mesh.
 
@@ -37,10 +46,10 @@ Home Assistant already has **areas** (rooms) and **floors**. It has no notion of
 
 | Thing | Where it lives |
 |---|---|
-| Room | a Home Assistant area; the BFF reads and edits it |
+| Room | a Home Assistant area; the BFF reads it |
 | Floor | a Home Assistant floor |
 | Building and its address | the building BFF's own database table |
-| Which room is in which building | a Home Assistant label on the area, set by the BFF |
+| Which room is in which building | a Home Assistant label on the area, set in Home Assistant |
 
 So one domain can run several buildings, each with an address, and a device, room or camera belongs to exactly one.
 

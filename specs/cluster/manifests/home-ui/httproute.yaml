@@ -1,11 +1,11 @@
-# HTTPRoute (Gateway API) for the home remote at the /home
+# HTTPRoute (Gateway API) for the home remote at the /building
 # mountAt.
 #
 # ⚠ ROUTING-MODEL NOTE: the LIVE hugmesh mesh routes through Spring Cloud Gateway
 # (apps/20-gateway-{be,fe}.yaml helm values + the route-access DB), NOT the Gateway
 # API. The ACTIVE route for this remote is the `home-ui` SCG route added
-# to apps/20-gateway-fe.yaml (path /home/** -> this Service on :8080) +
-# its gateway_route_access row (/home/** = ROLE_HOME). This HTTPRoute is
+# to apps/20-gateway-fe.yaml (path /building/** -> this Service on :8080) +
+# its gateway_route_access row (/building/** = ROLE_HOME). This HTTPRoute is
 # provided per the optional-service manifest contract and lets a cluster that ADOPTS
 # the Gateway API (ingress-nginx Gateway / Envoy Gateway) attach the same path with
 # no manifest change. It is INERT until a gateway.networking.k8s.io controller +
@@ -29,7 +29,7 @@ spec:
       namespace: hugmesh-frontend
   rules:
     - matches:
-        - path: { type: PathPrefix, value: /home }
+        - path: { type: PathPrefix, value: /building }
       backendRefs:
         - name: hugmesh-home-ui
           port: 8080

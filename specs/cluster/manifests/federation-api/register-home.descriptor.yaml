@@ -1,0 +1,21 @@
+# The federation_modules registration of the Home and building remote (hugmesh-home-ui). Not
+# applied by kustomize: hugmesh-federation-api's Liquibase changeset named below inserts the row.
+# It is written down here because the mount (/building) and the Service (hugmesh-home-ui) do not
+# share a name, so tests/scripts/cluster_manifest_integrity.py needs the pairing stated.
+# The mount is not /home: that is the host shell's own public page, and where the gateway sends a
+# person it refuses.
+apiVersion: hugmesh.net/v1
+kind: FederationModuleRegistration
+metadata:
+  name: home
+  changeset: "046-register-home-module.xml"
+spec:
+  slug: home
+  displayName: "Home and building"
+  remoteEntry: "http://hugmesh-home-ui.hugmesh-frontend.svc.cluster.local:8080/remoteEntry.json"
+  exposedModule: "./Home"
+  mountAt: /building
+  kind: remote-shell
+  visibility: public        # an internal row reaches admins only; its users hold ROLE_HOME
+  requiresRole: HOME
+  ownerUserId: null
