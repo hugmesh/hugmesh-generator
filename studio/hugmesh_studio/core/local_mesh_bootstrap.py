@@ -959,6 +959,7 @@ class LocalMeshBootstrap:
                               own_idp_domains=self.cfg.own_idp_domains,
                               kind_addons=self.cfg.kind_addons,
                               tor_domains=self.tor_domains(),
+                              signin_methods=self.signin_methods_by_domain(),
                               app_env=self.app_env()[0],
                               external_idp_domains=self.external_idp_domains(),
                               superbrand_look=self.superbrand_look(),
@@ -1076,6 +1077,20 @@ class LocalMeshBootstrap:
         (core/app_attributes.lane_env). The lane runs one copy of each app, so a setting two
         domains both edit takes the first domain's value and the note says so."""
         return app_attributes.lane_env(self.cfg.domains or ())
+
+    def signin_methods_by_domain(self) -> list[tuple[str, list[str]]]:
+        """``[(name, methods)]`` for every recorded domain, the mesh's own included: the ways it
+        offers to sign in (``Domain.signin_methods``; password alone when none is chosen).
+        What LocalStackNode threads as user-bff's ``APP_BFF_OAUTH_DOMAIN_METHODS`` (#1107)."""
+        from .config import effective_signin_methods
+        out = []
+        for r in self.cfg.domains or ():
+            if not isinstance(r, dict):
+                continue
+            name = str(r.get("name") or "").strip()
+            if name:
+                out.append((name, effective_signin_methods(r.get("signin_methods"))))
+        return out
 
     def tor_domains(self) -> list[tuple[str, str, str]]:
         """``[(name, slug, tenant), ...]`` — the recorded domains with their OWN Tor

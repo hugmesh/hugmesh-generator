@@ -863,6 +863,22 @@ def tor_onion_domains_env(entries) -> str:
     return " ".join(f"{slug}={tenant}" for _name, slug, tenant in entries or ())
 
 
+def oauth_domain_methods_env(entries) -> str:
+    """The ``APP_BFF_OAUTH_DOMAIN_METHODS`` value user-bff reads (#1107): ``name=password,
+    google;other=password``, one entry per domain with the ways it offers to sign in. "" when
+    no domain offers Google or Discord (an untouched mesh's env stays byte-identical, and
+    user-bff stays dark). ``entries`` is ``[(name, [methods])]``."""
+    out, any_provider = [], False
+    for name, methods in entries or ():
+        name = (name or "").strip()
+        ms = [m for m in methods or () if m]
+        if not name or not ms:
+            continue
+        any_provider = any_provider or any(m != "password" for m in ms)
+        out.append(f"{name}={','.join(ms)}")
+    return ";".join(out) if any_provider else ""
+
+
 def tor_slug_clash(domain, domains=(), own_name: str = "") -> str:
     """The name of the EARLIER Tor domain whose key directory name ``domain`` would
     share, or "". Two names can slug alike ("a-b.example" and "a.b.example"); there is

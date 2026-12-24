@@ -366,6 +366,7 @@ class LocalStackNode:
                  own_idp_domains: tuple[str, ...] = (),
                  kind_addons=None,
                  tor_domains=(),
+                 signin_methods=(),
                  app_env=None,
                  external_idp_domains=(),
                  superbrand_look=None,
@@ -535,6 +536,12 @@ class LocalStackNode:
         # each in the gateway's host map (hugmesh-gateway#38). Empty (the default, and
         # every caller from before this existed) passes nothing new.
         self.tor_domains = tuple(tuple(e) for e in (tor_domains or ()))
+        # Each domain's sign-in methods (#1107), threaded to user-bff as
+        # APP_BFF_OAUTH_DOMAIN_METHODS (+ the enable switch) only when some domain offers
+        # Google or Discord. A provider still shows only when its client id AND secret are
+        # set in the start environment (OAUTH_GOOGLE_CLIENT_ID/_SECRET, OAUTH_DISCORD_...):
+        # secrets are never kept in the config.
+        self.signin_methods = tuple((n, tuple(m)) for n, m in (signin_methods or ()))
         # The domains' app ATTRIBUTES as stack variables (core/app_attributes.lane_env): the
         # compose files read them as ${HUG_ATTR_<APP>_<KEY>:-<old value>}. Empty = nothing new.
         self.app_env = {str(k): str(v) for k, v in (app_env or {}).items()
@@ -1071,6 +1078,14 @@ class LocalStackNode:
             env["TOR_ONION_DOMAINS"] = tor_doms
         else:
             env.pop("TOR_ONION_DOMAINS", None)
+        from .domain_services import oauth_domain_methods_env
+        methods = oauth_domain_methods_env(self.signin_methods)
+        if methods:
+            env["APP_BFF_OAUTH_DOMAIN_METHODS"] = methods
+            env["APP_BFF_OAUTH_ENABLED"] = "true"
+        else:                       # an inherited value must not light the sign-in up
+            env.pop("APP_BFF_OAUTH_DOMAIN_METHODS", None)
+            env.pop("APP_BFF_OAUTH_ENABLED", None)
         # App attributes: an INHERITED HUG_ATTR_* must not change a mesh's apps (the SOCIAL/TOR
         # rule), so they are removed and only what this mesh's domains chose is set.
         for k in [k for k in env if k.startswith("HUG_ATTR_")]:

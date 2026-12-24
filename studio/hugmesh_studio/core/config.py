@@ -3366,9 +3366,10 @@ DEFAULT_SIGNIN_METHODS: tuple[str, ...] = ("password",)
 SIGNIN_METHOD_LABELS = {"password": "Password", "google": "Google", "discord": "Discord"}
 #: What every screen says beside the methods until the cluster side reads them.
 SIGNIN_METHODS_NOT_APPLIED = (
-    "Kept with this configuration, not applied yet: sign-in still offers a password "
-    "only, until the login page and user-bff read this list "
-    "(hugmesh-generator#1107).")
+    "Kept with this configuration. A local Docker mesh applies it at its next start, for a "
+    "provider whose app id and secret are in the start environment (OAUTH_GOOGLE_CLIENT_ID and "
+    "_SECRET, OAUTH_DISCORD_CLIENT_ID and _SECRET); anywhere else it is not applied yet and "
+    "sign-in offers a password only (hugmesh-generator#1107).")
 #: Why a domain with an external provider offers no choice of methods.
 SIGNIN_METHODS_EXTERNAL = ("this domain signs in through an external provider, which "
                            "decides its own ways to sign in")
