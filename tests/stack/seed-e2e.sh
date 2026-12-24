@@ -465,7 +465,7 @@ ensure_oauth_providers() { # <base-url>
     names+=(google)
   fi
   if [ -n "${OAUTH_DISCORD_CLIENT_ID:-}" ] && [ -n "${OAUTH_DISCORD_CLIENT_SECRET:-}" ]; then
-    ensure_oauth_provider "${base}" discord Discord '{"type":"Custom","customType":"Discord","customAuthUrl":"https://discord.com/oauth2/authorize","customTokenUrl":"https://discord.com/api/oauth2/token","customUserInfoUrl":"https://discord.com/api/users/@me","scopes":"identify email"}' "${OAUTH_DISCORD_CLIENT_ID}" "${OAUTH_DISCORD_CLIENT_SECRET}"
+    ensure_oauth_provider "${base}" discord Discord '{"type":"Custom","customType":"Discord","customAuthUrl":"https://discord.com/oauth2/authorize","customTokenUrl":"https://discord.com/api/oauth2/token","customUserInfoUrl":"https://discord.com/api/users/@me","scopes":"identify email","userMapping":{"id":"id","username":"username","displayName":"global_name","email":"email","avatarUrl":"avatar"}}' "${OAUTH_DISCORD_CLIENT_ID}" "${OAUTH_DISCORD_CLIENT_SECRET}"
     names+=(discord)
   fi
   [ "${#names[@]}" -gt 0 ] || { log "no Google/Discord sign-in clients in the environment: providers not seeded"; return 0; }
