@@ -180,12 +180,12 @@ gate_optional_services() {
                 ;;
             owncast)
                 # Owncast live-streaming — GPU-gated x86 service (DEFAULT-OFF). Owns its
-                # bootstrap Application + manifests dir + its fe-gateway BFF route-access
-                # rows (no gateway HOST route + no per-service ESO today). When deselected
+                # bootstrap Application + manifests dir + its fe-gateway routes and BFF route-access
+                # rows (its keys and database ship in the manifests dir). When deselected
                 # the user/admin live-stream panels grey out (installed-services "false").
                 rm -f "${apps}/52-owncast.yaml"
                 rm -rf "${tree}/manifests/owncast"
-                _opt_drop_route "${apps}/20-gateway-fe.yaml" hugmesh-owncast-bff-api
+                _opt_drop_route "${apps}/20-gateway-fe.yaml" owncast-hls owncast-ui hugmesh-owncast-bff-api
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
                     '/bff/owncast/admin/**' '/bff/owncast/**'
                 ;;
@@ -241,15 +241,11 @@ gate_optional_services() {
                 ;;
             tube)
                 # LocalTube (YouTube archive) — GPU-gated x86 service (DEFAULT-OFF). Owns
-                # its bootstrap Application + manifests dir + its per-service ESO file
-                # (tube-externalsecrets.yaml; standalone, not in the ESO kustomization) +
-                # its fe/be route-access rows. When deselected the tube panel greys out.
+                # its bootstrap Application + manifests dir (keys and database included) + its
+                # fe/be routes and route-access rows. When deselected the tube panel greys out.
                 rm -f "${apps}/53-tube.yaml"
                 rm -rf "${tree}/manifests/tube"
-                _opt_drop_served_eso "${tree}" tube-externalsecrets.yaml
-                rm -f "${tree}/manifests/external-secrets/tube-externalsecrets.yaml"
-                _opt_drop_kustomize_line "${tree}/manifests/external-secrets/kustomization.yaml" tube-externalsecrets.yaml
-                _opt_drop_route "${apps}/20-gateway-fe.yaml" hugmesh-tube-bff-api tube-content
+                _opt_drop_route "${apps}/20-gateway-fe.yaml" tube-ui hugmesh-tube-bff-api tube-content
                 _opt_drop_route "${apps}/20-gateway-be.yaml" tube-content
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
                     '/bff/tube/**'

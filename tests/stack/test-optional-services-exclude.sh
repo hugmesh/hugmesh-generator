@@ -395,7 +395,7 @@ seed_tree() {
   cp "${SRC}/apps/20-gateway-be.yaml" "${tree}/apps/" 2>/dev/null || :
   cp "${SRC}/apps/20-gateway-fe.yaml" "${tree}/apps/" 2>/dev/null || :
   # owned ESO halves
-  for e in akkoma-externalsecrets tuwunel-externalsecrets tube-externalsecrets; do
+  for e in akkoma-externalsecrets tuwunel-externalsecrets; do
     [ -f "${SRC}/manifests/external-secrets/${e}.yaml" ] && \
       cp "${SRC}/manifests/external-secrets/${e}.yaml" "${tree}/manifests/external-secrets/"
   done
@@ -509,7 +509,8 @@ gate_optional_services
 grep -q "'/bff/owncast/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "owncast row survived" || ok "owncast: /bff/owncast route-access row removed"
 grep -q "'/bff/tube/\*\*'"   "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube row survived"    || ok "tube: /bff/tube route-access row removed"
 grep -q "'/tube/content/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube media row survived" || ok "tube: /tube/content route-access row removed"
-[ ! -f "${TREE}/manifests/external-secrets/tube-externalsecrets.yaml" ] && ok "tube: per-service ESO file pruned" || bad "tube ESO survived exclusion"
+[ ! -d "${TREE}/manifests/tube" ] && [ ! -d "${TREE}/manifests/owncast" ] && ok "owncast + tube: manifests (database and keys included) removed" || bad "owncast or tube manifests survived exclusion"
+grep -qE 'hugmesh-(owncast|tube)\.svc' "${TREE}/apps/20-gateway-fe.yaml" && bad "an owncast or tube gateway route survived" || ok "owncast + tube: every fe-gateway route removed"
 # character-studio excluded (default-off): its ONE fe-gateway route + route-access row removed.
 grep -q 'id: character-studio-ui' "${TREE}/apps/20-gateway-fe.yaml" && bad "character-studio gateway route survived" || ok "character-studio: fe-gateway character-studio-ui route removed"
 grep -q "'/character-studio/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "character-studio row survived" || ok "character-studio: /character-studio route-access row removed"

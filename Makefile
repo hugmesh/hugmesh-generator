@@ -2386,7 +2386,7 @@ STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/s
 # name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
 # so a Google token is never sealed with the sample key compose.local.yaml spells.
 STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD
-STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-}}" 
+STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-$$(bash tests/stack/gen-media-keys-env.sh --google-app ID)}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-$$(bash tests/stack/gen-media-keys-env.sh --google-app SECRET)}}" 
 STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
              STACK_SRC='$(STACK_SRC)' CASDOOR_ISSUER_URI='$(CASDOOR_ISSUER)' \
              PUBLIC_HOST_PORT='$(PUBLIC_HOST_PORT)' \

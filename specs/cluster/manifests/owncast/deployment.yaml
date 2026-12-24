@@ -1,5 +1,5 @@
 # Owncast + owncast-bff-api + owncast-ui — GPU-gated x86 optional service.
-# All three containers share one Deployment so the BFF and UI co-locate with
+# All four containers share one Deployment so the BFF and UI co-locate with
 # the Owncast process on the GPU node (amd64 + hugmesh.net/compute=gpu).
 # owncast data directory is emptyDir for dev; swap to a PV for persistent state.
 apiVersion: apps/v1
@@ -33,17 +33,40 @@ spec:
           # bind :8080 (the second to start dies "address already in use" and the pod
           # CrashLoops). The UI keeps 8080 (federation-api's remote_entry_url names it);
           # the BFF and owncast itself move, and the Services' targetPorts follow.
-          args: ["-webserverport", "8082"]
+          # Its built-in stream key and admin password are public: ours come from owncast-keys.
+          command: ["/bin/sh", "-c"]
+          args:
+            - exec /app/owncast -webserverport 8082 -streamkey "$OWNCAST_STREAM_KEY" -adminpassword "$OWNCAST_ADMIN_PASSWORD"
           ports:
             - { name: http,  containerPort: 8082, protocol: TCP }
             - { name: rtmp,  containerPort: 1935, protocol: TCP }
           env:
             - { name: DATA_DIRECTORY, value: /app/data }
+            - { name: OWNCAST_STREAM_KEY, valueFrom: { secretKeyRef: { name: owncast-keys, key: streamKey } } }
+            - { name: OWNCAST_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: owncast-keys, key: adminPassword } } }
           resources:
             requests: { cpu: 500m,  memory: 512Mi }
             limits:   { cpu: "2",   memory: 2Gi }
           volumeMounts:
             - { name: owncast-data, mountPath: /app/data }
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+
+        # ── owncast-ingest — turns a browser's recording into the stream ("Go live") ──
+        # owncast-bff-api checks the broadcast grant and posts to it on localhost. No probe may
+        # open port 9000: a connection uses up the turn (see the script).
+        - image: owncast/owncast
+          name: owncast-ingest
+          command: ["/bin/sh", "/ingest/owncast-ingest.sh"]
+          env:
+            - { name: OWNCAST_STREAM_KEY, valueFrom: { secretKeyRef: { name: owncast-keys, key: streamKey } } }
+            - { name: OWNCAST_INGEST_LISTEN, value: "127.0.0.1" }
+            - { name: OWNCAST_RTMP_HOST, value: "127.0.0.1" }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: "2",  memory: 1Gi }
+          volumeMounts:
+            - { name: owncast-ingest, mountPath: /ingest, readOnly: true }
           securityContext:
             seccompProfile: { type: RuntimeDefault }
 
@@ -54,6 +77,10 @@ spec:
             - { name: bff-http, containerPort: 8081, protocol: TCP }
           env:
             - { name: SERVER_PORT, value: "8081" }
+            # Where a browser's recording goes, and where viewers find the stream (same origin,
+            # the owncast-hls route in apps/20-gateway-fe.yaml).
+            - { name: OWNCAST_INGEST_URL, value: "http://127.0.0.1:9000/live" }
+            - { name: OWNCAST_PLAYBACK_URL_TEMPLATE, value: "/owncast/hls/stream.m3u8" }
             # Systems-realm Casdoor (NOT casdoor-games): the signing keys come from
             # CASDOOR_JWKS_URI below; this value is the `iss` claim only.
             # WAS http://casdoor.hugmesh-casdoor.svc.cluster.local:8000, which is
@@ -78,6 +105,13 @@ spec:
             # so networkpolicy/casdoor-jwks-ingress.yaml admits it to casdoor:8000;
             # pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
             - { name: CASDOOR_JWKS_URI, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
+            - { name: SPRING_R2DBC_POOL_INITIAL_SIZE, value: "1" }
+            - { name: SPRING_R2DBC_POOL_MAX_SIZE, value: "4" }   # 2 pods in a rollout stay under the login's limit of 20
+            # Runs as the app login; only Liquibase (startup) is the owner. See db.yaml.
+            - { name: SPRING_R2DBC_USERNAME, value: "owncast_bff_app" }
+            - { name: SPRING_R2DBC_PASSWORD, valueFrom: { secretKeyRef: { name: owncast-db-auth, key: app_password } } }
+            - { name: SPRING_LIQUIBASE_USER, value: "owncast_bff" }
+            - { name: SPRING_LIQUIBASE_PASSWORD, valueFrom: { secretKeyRef: { name: owncast-db-auth, key: password } } }
             - { name: SPRING_R2DBC_URL,
                 value: "r2dbc:postgresql://hugmesh-owncast-db.hugmesh-owncast.svc.cluster.local:5432/owncast_bff" }
             # Liquibase's JDBC handle, used once at startup. Its packaged default is
@@ -105,6 +139,8 @@ spec:
       volumes:
         - name: owncast-data
           emptyDir: {}   # dev default; replace with a PVC for persistent streams
+        - name: owncast-ingest
+          configMap: { name: owncast-ingest }
 
 ---
 # ── Services ─────────────────────────────────────────────────────────────────

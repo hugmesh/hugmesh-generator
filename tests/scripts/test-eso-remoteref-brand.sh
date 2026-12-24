@@ -103,6 +103,8 @@ APPS=(
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/39c-home-bff-api.yaml|specs/cluster/manifests/home-bff-api|1|no"
   "specs/cluster/apps/57-assistant.yaml|specs/cluster/manifests/assistant|4|no"
+  "specs/cluster/apps/52-owncast.yaml|specs/cluster/manifests/owncast|4|no"
+  "specs/cluster/apps/53-tube.yaml|specs/cluster/manifests/tube|7|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
 
@@ -140,15 +142,17 @@ APPS=(
 # 163/161: +1 for home-assistant-token (hugmesh/home-assistant), which ships with its own optional
 # service instead of apps/04 (OWNED below).
 # 167/165: +4 for the assistant slug (hugmesh/assistant-sso, read into two namespaces), same way.
-EXP_TOTAL=167      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=165       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+# 173/171: owncast +4 (stream key, admin password, two database logins) and tube +2 (two database
+# logins); tube's five moved from the unserved file into its own Application.
+EXP_TOTAL=173      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=171       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
 EXP_SERVED=138     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
-EXP_OWNED=5        # ... carried by an optional service's own Application (an APPS row above)
+EXP_OWNED=16       # ... carried by an optional service's own Application (an APPS row above)
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
-EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,
+EXP_UNSERVED=13    # ... in files NOT listed in resources: azure-intune 3 (commented out,
                    #     opt-in), device-ssh .tpl 4 (a template), node-report .tpl 1 (a
-                   #     template), meshbridge 5, tube 4.
+                   #     template), meshbridge 5.
                    #     Not served, so not read; add one to resources and target (a) of
                    #     the replacements block picks it up automatically.
 
@@ -233,7 +237,9 @@ for fn in sorted(os.listdir(served)):
 # Files an optional service serves through its own Application. Each needs an APPS row, which is what
 # proves that its base follows the brand.
 OWNED = {"specs/cluster/manifests/home-bff-api/externalsecret.yaml",
-         "specs/cluster/manifests/assistant/externalsecret.yaml"}
+         "specs/cluster/manifests/assistant/externalsecret.yaml",
+         "specs/cluster/manifests/owncast/externalsecret.yaml",
+         "specs/cluster/manifests/tube/externalsecret.yaml"}
 json.dump({
     "owned": sum(per.get(k, 0) for k in OWNED),
     "total": total, "live": live, "in_resources": in_res, "out_of_resources": out_res,

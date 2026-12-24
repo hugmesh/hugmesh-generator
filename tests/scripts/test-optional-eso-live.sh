@@ -83,9 +83,6 @@ sys.exit(rc)
 PY
 then ok "nothing selected: one delete per object of the four wired files, each target selects exactly one object"
 else bad "nothing selected: the delete entries do not match the served objects"; fi
-grep -q 'tube-externalsecrets' "${APP}" \
-    && bad "tube's file is not served from git, yet it got delete entries (they would fail the render)" \
-    || ok "tube's unwired file gets no entry"
 
 T_TWICE="$(gated "")" || exit 1
 ( . "${REPO}/scripts/_optional-services-lib.sh"

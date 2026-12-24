@@ -88,6 +88,15 @@ spec:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-games } }
       ports:
         - { protocol: TCP, port: 8080 }
+    # 2b. fe-gateway -> the live-streaming and My Tube pods (optional slugs, their own namespaces).
+    #     The pod ports behind their Services: UI 8080, BFF 8081 / 8082, the stream 8082.
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-owncast } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-tube } }
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 8081 }
+        - { protocol: TCP, port: 8082 }
     # 3. route-access-db (:5432) + Cassandra (:9042) live in hugmesh-pki; fe-gateway
     #    reads route-access + Cassandra. Pin the namespace + ports.
     - to:

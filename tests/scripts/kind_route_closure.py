@@ -86,6 +86,16 @@ EXEMPT: dict[str, str] = {
         "character-forge tier (apps/38b/39b) not in the profile; /bff/character-forge/** 503s on kind.",
     "hugmesh-character-forge-ui.hugmesh-frontend":
         "character-forge UI (apps/49c) not in the profile; /character-forge/** 503s on kind.",
+    "hugmesh-owncast.hugmesh-owncast":
+        "live streaming (apps/52-owncast.yaml) not in the profile; /owncast/hls/** 503s on kind.",
+    "hugmesh-owncast-ui.hugmesh-owncast":
+        "live streaming UI (apps/52-owncast.yaml) not in the profile; /owncast/** 503s on kind.",
+    "hugmesh-owncast-bff-api.hugmesh-owncast":
+        "live streaming BFF (apps/52-owncast.yaml) not in the profile; /bff/owncast/** 503s on kind.",
+    "hugmesh-tube-ui.hugmesh-tube":
+        "My Tube UI (apps/53-tube.yaml) not in the profile; /tube/** 503s on kind.",
+    "hugmesh-tube-bff-api.hugmesh-tube":
+        "My Tube BFF (apps/53-tube.yaml) not in the profile; /bff/tube/** 503s on kind.",
     "hugmesh-home-bff-api.hugmesh-backend":
         "home tier (apps/42, 38c, 39c, 49e) not in the profile; /bff/home/** 503s on kind.",
     "hugmesh-home-ui.hugmesh-frontend":
