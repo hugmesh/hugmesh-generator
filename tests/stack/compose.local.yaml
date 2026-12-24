@@ -1178,6 +1178,20 @@ services:
       APP_BFF_OIDC_CLIENT_ID: ${CASDOOR_APP_CLIENT_ID:-app-user-bff}
       APP_BFF_OIDC_CLIENT_SECRET: ${CASDOOR_APP_SECRET:-dev-app-user-bff-secret}
       APP_BFF_OIDC_REDIRECT_URI: ${CASDOOR_APP_REDIRECT_URI:-http://hugmesh-user-bff-api:8080/bff/auth/callback}
+      # Google / Discord sign-in and invite-gated sign-up (#1107). DARK unless APP_BFF_OAUTH_ENABLED=true AND a provider
+      # has BOTH its id and secret AND the host's domain lists the method. These are the SAME OAuth clients the Casdoor
+      # providers of those names use. Values come from the operator's environment (never committed); a provider with
+      # either half empty is simply not offered.
+      # Behind the gateway user-bff sees its own service name as the Host; the sign-in matches the browser's domain
+      # (X-Forwarded-Host, set by the gateway). Reachable only on the compose network behind the gateway.
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      APP_BFF_OAUTH_ENABLED: ${APP_BFF_OAUTH_ENABLED:-false}
+      APP_BFF_OAUTH_GOOGLE_CLIENT_ID: ${OAUTH_GOOGLE_CLIENT_ID:-}
+      APP_BFF_OAUTH_GOOGLE_CLIENT_SECRET: ${OAUTH_GOOGLE_CLIENT_SECRET:-}
+      APP_BFF_OAUTH_DISCORD_CLIENT_ID: ${OAUTH_DISCORD_CLIENT_ID:-}
+      APP_BFF_OAUTH_DISCORD_CLIENT_SECRET: ${OAUTH_DISCORD_CLIENT_SECRET:-}
+      # per-domain sign-in methods, `domain=password,google,discord;other=password`
+      APP_BFF_OAUTH_DOMAIN_METHODS: ${APP_BFF_OAUTH_DOMAIN_METHODS:-}
       APP_BFF_CUSTODY_KEY: ${APP_BFF_CUSTODY_KEY:-aHVnbWVzaC1sb2NhbC1kZXYtY3VzdG9keS1rZXktMzI=}
       # ── Self-service Casdoor account writes (change password / change email) ──
       # user-bff's /bff/user/profile/{password,email} relay to Casdoor's
