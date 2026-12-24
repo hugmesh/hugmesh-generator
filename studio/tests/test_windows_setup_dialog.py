@@ -19,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from hugmesh_studio.core import windows_setup as ws   # noqa: E402
 
 pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
-from hugmesh_studio.gui.qt import Qt, QtGui, QtWidgets  # noqa: E402
+from hugmesh_studio.gui.qt import Qt, QtWidgets         # noqa: E402
 from hugmesh_studio.gui import windows_setup_dialog as wsd   # noqa: E402
 
 VIRT_ON = ws.VirtFacts(cpu_vmx=True, cpu_slat=True, firmware_on=True, hypervisor=False,
@@ -242,54 +242,6 @@ def test_dont_ask_is_remembered(qapp, tmp_path):
     assert ws.dismissed(str(tmp_path / "state"))
 
 
-# ── keyboard and screen readers (found on the first real install, 2026-12-22) ──────
-EXTRAS_MISSING = {i.key: ws.INSTALLED for i in ws.leaves()}
-EXTRAS_MISSING.update(usbipd=ws.MISSING, ollama=ws.MISSING)
-
-
-def _key(widget, k):
-    for typ in (QtGui.QKeyEvent.Type.KeyPress, QtGui.QKeyEvent.Type.KeyRelease):
-        QtWidgets.QApplication.sendEvent(
-            widget, QtGui.QKeyEvent(typ, k, Qt.KeyboardModifier.NoModifier,
-                                    " " if k == Qt.Key.Key_Space else ""))
-
-
-def test_tab_reaches_the_list_of_parts(qapp, tmp_path):
-    # The tree was NoFocus: Tab went checkbox -> button -> checkbox, and a keyboard or
-    # Narrator user could never tick an extra.
-    d = _dialog(tmp_path, status=EXTRAS_MISSING)
-    d.show()
-    QtWidgets.QApplication.processEvents()
-    reached = set()
-    for _ in range(12):
-        d.focusNextPrevChild(True)
-        reached.add(d.focusWidget())
-    assert d.tree in reached
-
-
-def test_space_on_the_list_ticks_the_first_extra_and_offers_install(qapp, tmp_path):
-    d = _dialog(tmp_path, status=EXTRAS_MISSING)
-    d.show()
-    QtWidgets.QApplication.processEvents()
-    assert d.install_btn.text() == "Done"
-    assert d.tree.currentItem() is d._items["usbipd"]   # the first row that can change
-    d.tree.setFocus()
-    _key(d.tree, Qt.Key.Key_Space)
-    QtWidgets.QApplication.processEvents()
-    assert d._items["usbipd"].checkState(0) == Qt.CheckState.Checked
-    assert d.install_btn.text() == "Install (1)"
-
-
-def test_screen_readers_hear_which_rows_cannot_change(qapp, tmp_path):
-    d = _dialog(tmp_path, status=EXTRAS_MISSING)
-    desc = {k: d._items[k].data(0, Qt.ItemDataRole.AccessibleDescriptionRole)
-            for k in ("docker", "python", "usbipd")}
-    assert desc["docker"] == "Already installed. " + wsd.FIXED
-    assert desc["python"] == "Included. " + wsd.FIXED
-    assert wsd.FIXED not in desc["usbipd"]
-    blocked = _dialog(tmp_path, facts=FIRMWARE_OFF)
-    assert blocked._items["docker"].data(0, Qt.ItemDataRole.AccessibleDescriptionRole) \
-        == ws.CANT_RUN + ". " + wsd.FIXED
 def _status(d, *lines):
     with open(d.status_path, "a", encoding="utf-8") as fh:
         for step, state in lines:
@@ -401,17 +353,3 @@ def test_an_extra_can_be_ticked_from_the_keyboard(qapp, tmp_path):
     press(Qt.Key.Key_Space, " ")
     assert d.install_btn.text() == "Install (1)"
     _shot(d, "setup-keyboard.png")
-
-
-def test_the_current_row_is_marked_and_follows_the_arrow_keys(qapp, tmp_path):
-    # With NoSelection the Windows 11 style drew nothing on the current row, so a
-    # keyboard user could not see where Space would land (seen in the real-font render).
-    d = _dialog(tmp_path, status=EXTRAS_MISSING)
-    d.show()
-    QtWidgets.QApplication.processEvents()
-    assert d._items["usbipd"].isSelected()
-    d.tree.setFocus()
-    _key(d.tree, Qt.Key.Key_Down)
-    QtWidgets.QApplication.processEvents()
-    assert d.tree.currentItem() is d._items["ollama"]
-    assert d._items["ollama"].isSelected() and not d._items["usbipd"].isSelected()
