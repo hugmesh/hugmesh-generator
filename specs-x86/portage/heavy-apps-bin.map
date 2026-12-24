@@ -1,0 +1,14 @@
+# Heavy userland apps that Gentoo also ships as a prebuilt -bin package. By DEFAULT the
+# x86 builder swaps each SOURCE atom on the left for the -bin atom on the right, so an
+# image build downloads the upstream binary instead of compiling for hours (firefox
+# alone is multi-hour and ~16 GB RAM at -j4; libreoffice and thunderbird are similar).
+# Pass --compile-heavy-apps to keep the source atoms and compile them instead (for a
+# fully source-built, hardened-flags image).
+#
+# Format: "<source atom> <bin atom>" per line; '#' comments and blank lines ignored.
+# Only add pairs where the -bin ebuild exists in the gentoo tree. There is no -bin for
+# dev-qt/qtwebengine (pulled by neochat), so that one stays a capped source build
+# (env/qtwebengine-lowmem.conf).
+www-client/firefox        www-client/firefox-bin
+mail-client/thunderbird   mail-client/thunderbird-bin
+app-office/libreoffice    app-office/libreoffice-bin

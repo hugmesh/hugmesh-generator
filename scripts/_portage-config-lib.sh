@@ -311,3 +311,27 @@ pcs_sync_dir() {
         cp -R -- "${f}" "${dest}/" || return 1
     done
 }
+
+# pcs_prefer_binary_apps MAPFILE < atoms  >  atoms
+#
+# Heavy userland apps (firefox, thunderbird, libreoffice) that Gentoo also ships as a
+# prebuilt -bin package: replace each SOURCE atom listed in MAPFILE ("<source> <bin>")
+# with its -bin twin so an image build does not compile them for hours (a source
+# firefox build was SIGTERMed by the low-memory killer mid-compile and, with
+# --keep-going, silently dropped from the image / failed it — 2026-12-23). Atoms
+# not in the map pass through untouched; the output is de-duplicated, first
+# occurrence kept (the full desktop list already names firefox-bin). Reads one
+# atom per line on stdin, writes one per line. A missing/empty MAPFILE is a no-op.
+pcs_prefer_binary_apps() {
+    local map="$1"
+    if [ ! -s "${map}" ]; then cat; return 0; fi
+    awk -v mapfile="${map}" '
+        BEGIN {
+            while ((getline line < mapfile) > 0) {
+                sub(/#.*/, "", line)
+                if (split(line, f, /[ \t]+/) >= 2 && f[1] != "" && f[2] != "") m[f[1]] = f[2]
+            }
+        }
+        NF { a = ($1 in m) ? m[$1] : $1; if (!(a in seen)) { seen[a] = 1; print a } }
+    '
+}
