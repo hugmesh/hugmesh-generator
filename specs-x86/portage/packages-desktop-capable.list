@@ -35,12 +35,6 @@ app-office/libreoffice
 mail-client/thunderbird
 
 # ── Media / graphics / audio / video ──
-# vulkan headers on the image: gst-plugins-bad[vulkan] (built here, and as abi_x86_32 for Steam)
-# includes <vulkan/vulkan_core.h>, but the ebuild only names vulkan-loader, which carries the
-# headers as a build-only dependency. When vulkan-loader is installed from a binpkg, that
-# build dependency is never pulled and gst-plugins-bad fails at configure with "C header
-# 'vulkan/vulkan_core.h' not found" (thick image, 2026-12-23). Name it so it is always there.
-dev-util/vulkan-headers
 media-gfx/gimp
 media-gfx/inkscape
 media-gfx/krita
