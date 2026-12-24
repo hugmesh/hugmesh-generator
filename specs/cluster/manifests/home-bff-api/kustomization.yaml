@@ -6,6 +6,7 @@ resources:
   - service.yaml
   - hpa.yaml
   - pdb.yaml
+  - externalsecret.yaml   # home-assistant-token, operator-seeded by scripts/home-assistant-connect.sh
 # First-party images pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project
 # path = <group>/<repo>). The CI in each repo pushes :<branch> + :<sha>; we track
@@ -27,7 +28,7 @@ patches:
 # issuer/JWKS move HERE, at render time, the way the Vault base does (#285). The
 # idp-trust ConfigMap is local-config: kustomize never emits it, it is only the
 # value surface. Its platform.hugmesh.net/idp-* annotations are set by a one-line
-# JSON-6902 op in apps/39b-home-bff-api.yaml, which IS baked, so
+# JSON-6902 op in apps/39c-home-bff-api.yaml, which IS baked, so
 # rewrite_idp_sysroot() re-points that op at the external IdP for --idp != casdoor,
 # and `replacements` copies it onto the env below. At the casdoor defaults this
 # block is a byte no-op. Pinned by tests/scripts/test-eso-remoteref-brand.sh (7).

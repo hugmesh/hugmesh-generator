@@ -1924,8 +1924,16 @@ def check_remote_route_targets(root):
              "pair to check. See [remote-strip-prefix] for why discovery came up empty; "
              "this check must not report a pass on an empty set.")
         return
+    declared = {}
+    for _rel, doc in _federation_descriptors(root):
+        spec = doc.get("spec") or {}
+        m = REMOTE_ENTRY_RE.match(spec.get("remoteEntry") or "")
+        if m and spec.get("mountAt"):
+            declared[spec["mountAt"].rstrip("/")] = "%s.%s" % (m.group(1), m.group(2))
     bad = 0
     for gw, r, path, _depth, key, _wl_rel in strip_checked:
+        if declared.get(path[:-3].rstrip("/")) == key:
+            continue   # a descriptor pairs this mount with this Service outright
         svc = key.split(".", 1)[0]
         want = _slug_tokens(path[:-3].strip("/").split("/")[-1])
         have = _slug_tokens(svc)
@@ -4728,6 +4736,85 @@ def check_appstore_cert_template(root):
                                 len(APPSTORE_CERT_POLICY_PINS)))
 
 
+def check_app_source_owner(root):
+    """No two Applications may render the same manifests/ directory.
+
+    apps/49e-home-ui.yaml was written as a copy of the Home Assistant one and kept
+    its `path: specs/cluster/manifests/home`. Both Applications then owned Home
+    Assistant and fought over it, and nothing deployed manifests/home-ui: the gateway
+    route to the UI answered 503 while every manifest on its own was valid.
+    """
+    owners = defaultdict(set)
+    for path in sorted(glob.glob(os.path.join(root, "apps", "*.yaml"))):
+        for doc in docs_of(path):
+            if not isinstance(doc, dict) or doc.get("kind") != "Application":
+                continue
+            spec = doc.get("spec") or {}
+            sources = spec.get("sources") or [spec.get("source") or {}]
+            for source in sources:
+                where = (source.get("path") or "").strip("/")
+                if "/manifests/" in where:
+                    owners[where].add("%s (%s)" % ((doc.get("metadata") or {}).get("name"),
+                                                   os.path.basename(path)))
+    shared = {w: o for w, o in owners.items() if len(o) > 1}
+    for where, names in sorted(shared.items()):
+        fail("[app-source-owner]",
+             "%s is rendered by %d Applications: %s. They overwrite each other, and the "
+             "directory one of them was meant to deploy is deployed by nobody."
+             % (where, len(names), ", ".join(sorted(names))))
+    if len(owners) < 20:
+        fail("[app-source-owner]",
+             "only %d Application source paths found; the scan is not reading apps/" % len(owners))
+    elif not shared:
+        ok("[app-source-owner]",
+           "%d manifests directories are each deployed by one Application" % len(owners))
+
+
+# Pages the host shell serves itself, signed in or not. The gateway sends a person it
+# refuses to /home?denied=<path>.
+SHELL_PUBLIC_PAGES = ("/home", "/about")
+
+
+def check_shell_public_pages(root):
+    """No remote or role floor may sit on a page the host shell serves to everyone.
+
+    The Home and building UI was first mounted at /home. A role floor there refuses
+    the page people are sent to WHEN they are refused, so everybody without the role
+    gets a redirect loop instead of the denied notice.
+    """
+    def on_shell_page(pattern):
+        return any(pattern == page or pattern.startswith(page + "/")
+                   for page in SHELL_PUBLIC_PAGES)
+
+    routes = 0
+    for doc in docs_of(os.path.join(root, "apps", "20-gateway-fe.yaml")):
+        values = (((doc.get("spec") or {}).get("source") or {}).get("helm") or {})
+        for uri, path in re.findall(r"uri:\s*(\S+)\s*\n\s*path:\s*(\S+)", values.get("values") or ""):
+            routes += 1
+            if "hugmesh-host-shell" in uri:
+                continue
+            for pattern in path.split(","):
+                if on_shell_page(pattern):
+                    fail("[shell-public-page]",
+                         "apps/20-gateway-fe.yaml routes %s to %s, but the host shell serves "
+                         "that page itself. Mount the remote on its own prefix." % (pattern, uri))
+    rows = re.findall(r"\('hugmesh-fe-gateway',\s*'([^']+)',\s*'([^']+)'",
+                      text_of(os.path.join(root, "manifests/route-access/initdb/20-schema.sql")))
+    for pattern, role in rows:
+        if on_shell_page(pattern) and role != "PUBLIC":
+            fail("[shell-public-page]",
+                 "20-schema.sql puts %s on %s, the host shell's public page: a refused person "
+                 "is sent to /home, is refused again and loops." % (role, pattern))
+    if routes < 20 or len(rows) < 60:
+        fail("[shell-public-page]",
+             "read only %d fe-gateway routes and %d seed rows; the scan is not reading them"
+             % (routes, len(rows)))
+    elif not any(c == "[shell-public-page]" for c, _ in failures):
+        ok("[shell-public-page]",
+           "%d fe-gateway routes and %d role floors leave %s to the host shell"
+           % (routes, len(rows), " and ".join(SHELL_PUBLIC_PAGES)))
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -4761,6 +4848,8 @@ def main():
     check_workload_service_accounts(root)
     check_image_pins(root)
     check_appstore_cert_template(root)
+    check_app_source_owner(root)
+    check_shell_public_pages(root)
     for check, msg in notes:
         print("  PASS %-24s %s" % (check, msg))
     for check, msg in failures:

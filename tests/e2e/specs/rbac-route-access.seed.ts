@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 186 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 118, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
-// Pattern shapes: literal 32, prefix-glob 152, segment-glob 2
+// Rows: 199 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 131, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
+// Pattern shapes: literal 36, prefix-glob 161, segment-glob 2
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -197,6 +197,19 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-be-gateway', urlPattern: '/tube/content/**', role: 'ROLE_TUBE', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/tube/admin/access/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/tube/admin/storage-budget/**', role: 'ROLE_ADMIN', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/**', role: 'ROLE_HOME', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/**', role: 'ROLE_HOME_MANAGER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/**', role: 'ROLE_HOME_KIOSK', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/me', role: 'ROLE_HOME', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/me', role: 'ROLE_HOME_MANAGER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/me', role: 'ROLE_HOME_KIOSK', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/me', role: 'ROLE_HOME_CAMERA', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/camera/**', role: 'ROLE_HOME_CAMERA', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/manager/**', role: 'ROLE_HOME_MANAGER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/bff/home/admin/**', role: 'ROLE_ADMIN', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/building/**', role: 'ROLE_HOME', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/building/**', role: 'ROLE_HOME_MANAGER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/building/**', role: 'ROLE_HOME_KIOSK', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/wiki/**', role: 'ROLE_WIKI', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/owncast/**', role: 'ROLE_OWNCAST', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/tube/**', role: 'ROLE_TUBE', allow: true },

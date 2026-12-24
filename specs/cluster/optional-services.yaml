@@ -1288,11 +1288,10 @@ spec:
       gatewayHost: null
       gatewayRouteIds: [home-ui, hugmesh-home-bff-api]
       routeAccessRows:
-        - { gateway: hugmesh-fe-gateway, urlPattern: /home/** }
+        - { gateway: hugmesh-fe-gateway, urlPattern: /building/** }
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/home/** }
-      # federation row: NOT yet registered (hugmesh-federation-api has no home changeset);
-      # mountAt /home, requiresRole ROLE_HOME, exposed ./Home when it lands (#1643).
-      federationModule: null
+      # /building, not /home: /home is the host shell's own public page.
+      federationModule: { slug: home, mountAt: /building, changeset: "046-register-home-module.xml" }
       casdoorSeed: null
 
   # ── games subdomain / TLD configuration ──────────────────────────────────────

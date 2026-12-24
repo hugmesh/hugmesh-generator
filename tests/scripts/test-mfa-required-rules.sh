@@ -2949,19 +2949,19 @@ s = s.replace(a, "", 1)'
 # (14 / 15: before the two /bff/tube/admin/... rows of 2026-10-15) or deletes the
 # sentence: both must move DOC_COUNT_BAD.
 nd "the §9 C3 expectation reverts to (14 rows) for verify (a correct cluster would read as a failed seed)" DOC_COUNT_BAD 0 \
-   'a = "Expect `(19 rows)` for `verify`"
+   'a = "Expect `(20 rows)` for `verify`"
 anchor(a)
 s = s.replace(a, "Expect `(14 rows)` for `verify`", 1)'
 nd "the phase F floor count reverts to (15 rows)" DOC_COUNT_BAD 0 \
-   'a = "block (still `(20 rows)`"
+   'a = "block (still `(21 rows)`"
 anchor(a)
 s = s.replace(a, "block (still `(15 rows)`", 1)'
 nd "the header's flipped + deny count reverts to 14 + 1" DOC_COUNT_BAD 0 \
-   'a = "(19 flipped + 1 deny row"
+   'a = "(20 flipped + 1 deny row"
 anchor(a)
 s = s.replace(a, "(14 flipped + 1 deny row", 1)'
 nd "the §9 C3 sentence is reworded so its counts are no longer read (a vanished claim is reported, not skipped)" DOC_COUNT_BAD 0 \
-   'a = "seeded rules are what §1.2 says** — 19 flipped, 20 carrying the floor."
+   'a = "seeded rules are what §1.2 says** — 20 flipped, 21 carrying the floor."
 anchor(a)
 s = s.replace(a, "seeded rules are what section 1.2 says** — see below.", 1)'
 

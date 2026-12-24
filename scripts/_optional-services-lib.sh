@@ -237,7 +237,7 @@ gate_optional_services() {
                        "${tree}/manifests/home-ui"
                 _opt_drop_route "${apps}/20-gateway-fe.yaml" home-ui hugmesh-home-bff-api
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
-                    '/home/**' '/bff/home/**'
+                    '/building/**' '/bff/home/**'
                 ;;
             tube)
                 # LocalTube (YouTube archive) — GPU-gated x86 service (DEFAULT-OFF). Owns
