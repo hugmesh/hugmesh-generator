@@ -416,7 +416,8 @@ if scen == "mixed":
         files={"pom.xml": pom("0.2.0-beta.1"), ".github/workflows/release.yml": wf()},
         runs=[run(701, sha="m-fx-api-old", concl="failure", days=40)])
     add(8, "fx-ui-ready", "img", "package.json", "v", "release.yml", "fx-ui-ready",
-        files={"package.json": pj("0.3.0-beta.2"), ".github/workflows/release.yml": wf()},
+        # FX_FALLBACK is not set: with GITHUB_TOKEN behind it that is no reason to refuse
+        files={"package.json": pj("0.3.0-beta.2"), ".github/workflows/release.yml": wf(extra="        env: {T: '${{ secrets.FX_FALLBACK || secrets.GITHUB_TOKEN }}'}\n")},
         tags={"v0.3.0-beta.1": "old", "v0.3.1-beta": "odd"}, runs=[run(801, sha="m-fx-ui-ready")])
     add(8, "fx-ui-bump", "img", "package.json", "v", "release.yml", "fx-ui-bump",
         files={"package.json": pj("0.2.0-beta.1"), ".github/workflows/release.yml": wf()},

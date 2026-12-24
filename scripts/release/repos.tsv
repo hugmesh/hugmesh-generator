@@ -13,7 +13,7 @@
 # stage    dependency order. 1-4 the Maven chain (build-config -> parent -> commons ->
 #          auth-core), 5 the gateway base image, 6 its be/fe/pki overlays (FROM the
 #          gateway image), 7 the Java BFF/API images, 8 the Angular UIs, 9 games,
-#          forum-api and the mesh-node image. scripts/release-beta.sh holds which stage
+#          forum-api, the mesh-node image and the standalone images. scripts/release-beta.sh holds which stage
 #          needs which.
 # kind     mvn = Maven library on GitHub Packages; img = container image(s) on GHCR.
 # version  the file on main that carries the version; the release is <tag prefix><that
@@ -50,6 +50,7 @@
 7|hugmesh-wiki-bff-api|img|pom.xml|v|release.yml|hugmesh-wiki-bff-api
 7|hugmesh-tube-bff-api|img|pom.xml|v|release.yml|hugmesh-tube-bff-api
 7|hugmesh-owncast-bff-api|img|pom.xml|v|release.yml|hugmesh-owncast-bff-api
+7|hugmesh-home-bff-api|img|pom.xml|v|release.yml|hugmesh-home-bff-api
 7|hugmesh-mesh-bff-api|img|pom.xml|v|release.yml|hugmesh-mesh-bff-api
 7|hugmesh-character-forge-bff-api|img|pom.xml|v|release.yml|hugmesh-character-forge-bff-api|frontend/package.json
 7|hugmesh-actions|img|pom.xml|v|release.yml|hugmesh-actions
@@ -65,6 +66,7 @@
 8|hugmesh-wiki-ui|img|package.json|v|release.yml|hugmesh-wiki-ui
 8|hugmesh-tube-ui|img|package.json|v|release.yml|hugmesh-tube-ui
 8|hugmesh-owncast-ui|img|package.json|v|release.yml|hugmesh-owncast-ui
+8|hugmesh-home-ui|img|package.json|v|release.yml|hugmesh-home-ui
 8|hugmesh-superadmin-service-catalog-ui|img|package.json|v|release.yml|hugmesh-superadmin-service-catalog-ui
 8|hugmesh-character-studio-ui|img|package.json|v|release.yml|hugmesh-character-studio-ui
 8|hugmesh-api-docs|img|package.json|v|release.yml|hugmesh-api-docs
@@ -76,3 +78,5 @@
 9|hugmesh-akkoma@web|img|web/VERSION|web-v|release-web.yml|hugmesh-akkoma-web
 9|hugmesh-tuwunel|img|VERSION|v|release.yml|hugmesh-tuwunel
 9|hugmesh-tuwunel@web|img|web/VERSION|web-v|release-web.yml|hugmesh-tuwunel-web
+9|hugmesh-homeassistant|img|VERSION|v|release.yml|hugmesh-homeassistant
+9|hugmesh-discord-bridge|img|VERSION|v|release.yml|hugmesh-discord-bridge
