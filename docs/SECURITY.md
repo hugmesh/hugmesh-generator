@@ -181,7 +181,6 @@ columns are the design target; see the status note under the table.
 | `home-bff-db` (home — optional, default-off) | (pod default SA, no token) | `s0:c95` | — | — |
 | `home-bff-api` (home — optional, default-off) | per-app SA | `s0:c96` | — | — |
 | `home-ui` (home — optional, default-off) | per-app SA | `s0:c97` | — | — |
-| `hugmesh-assistant` (Open WebUI, the AI chat web app — optional, default-off; its own policy allows DNS, edge-ai and user-bff only) | (pod default SA, no token) | `s0:c102` | — | (non-Java: PEM, the nginx sidecar's client certificate for user-bff) |
 
 The matrix is the contract for `seLinuxOptions.level` per Deployment and a
 `ServiceAccount` per app. Each MCS category (`s0:cNN`) is **unique** — no two

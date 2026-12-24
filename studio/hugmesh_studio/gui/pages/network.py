@@ -281,10 +281,6 @@ _HELP_EDGE_AI_ANALYSIS = (
     "Also bake the edge-ai-analysis task API: image NSFW/abuse classification, "
     "perceptual hashing and log triage. A separate image on the same GPU node, so "
     "it needs edge-AI above.")
-_HELP_EDGE_AI_ASSISTANT = (
-    "A chat web app for people at assistant.<domain>, answered by the models above. "
-    "People sign in with their mesh account and need the AI assistant role. Brings "
-    "edge-AI with it.")
 
 # Services are MESH-WIDE, not per-node — stated on the page because the operator
 # reasonably asked whether they were selectable per node (as the worklist's per-node
@@ -1139,11 +1135,6 @@ class NetworkPage(QtWidgets.QWizardPage):
             "(a separate image on the same node).")
         self.edge_ai_analysis = QtWidgets.QCheckBox()
         self.services_table.setItemWidget(_ai_analysis_item, _SVC_COL_ON, self.edge_ai_analysis)
-        _ai_assistant_item = self._svc_row(
-            self.edge_ai_item, "AI assistant",
-            "Chat web app for people at assistant.<domain>.")
-        self.edge_ai_assistant = QtWidgets.QCheckBox()
-        self.services_table.setItemWidget(_ai_assistant_item, _SVC_COL_ON, self.edge_ai_assistant)
         # The edge-AI ROW is always on screen — it is one service among the others, which
         # is the whole point of the table. What folds is its SUB-OPTIONS, and that is the
         # surviving half of the old section's "an all-default optional section folds away"
@@ -1537,7 +1528,6 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.edge_ai_models.setText(c.edge_ai_models)
         self.edge_ai_default.setText(c.edge_ai_model_default)
         self.edge_ai_analysis.setChecked(c.edge_ai_analysis)
-        self.edge_ai_assistant.setChecked(c.edge_ai_assistant)
         # edge-AI is a GPU CLUSTER service — only meaningful for cloud/mesh node builds.
         # The gate now hides the table's AI GROUP ROW, which takes the edge-AI row and its
         # two child rows with it. Hiding the ROW rather than the widgets is what keeps
@@ -1897,8 +1887,7 @@ class NetworkPage(QtWidgets.QWizardPage):
             # services_box entry above: edge_ai_service is x86-ONLY while optional_services
             # is x86+rpi5, so the group grey would under-grey edge-AI on an rpi5 mesh.
             "edge_ai_service": (self.edge_ai, self.edge_ai_runtime, self.edge_ai_models,
-                                self.edge_ai_default, self.edge_ai_analysis,
-                                self.edge_ai_assistant),
+                                self.edge_ai_default, self.edge_ai_analysis),
             # NO per-field entries for tor / character-studio / character-forge /
             # edge-ai-tts / games any more, and their absence is a BUG FIX, not an
             # oversight. Each of those rows is reachable through TWO channels and
@@ -2078,7 +2067,6 @@ class NetworkPage(QtWidgets.QWizardPage):
             (self.edge_ai_models, _HELP_EDGE_AI_MODELS),
             (self.edge_ai_default, _HELP_EDGE_AI_DEFAULT),
             (self.edge_ai_analysis, _HELP_EDGE_AI_ANALYSIS),
-            (self.edge_ai_assistant, _HELP_EDGE_AI_ASSISTANT),
         )
 
     def _apply_default_expansion(self):
@@ -2117,7 +2105,6 @@ class NetworkPage(QtWidgets.QWizardPage):
         edge_default = (
             self.edge_ai.isChecked() == _on_off(_field_default("edge_ai_service"))
             and self.edge_ai_analysis.isChecked() == _field_default("edge_ai_analysis")
-            and self.edge_ai_assistant.isChecked() == _field_default("edge_ai_assistant")
             and self.edge_ai_models.text().strip() == _field_default("edge_ai_models")
             and self.edge_ai_default.text().strip() == _field_default("edge_ai_model_default")
             and self.edge_ai_runtime.currentText() == _field_default("edge_ai_runtime"))
@@ -2322,7 +2309,6 @@ class NetworkPage(QtWidgets.QWizardPage):
         c.edge_ai_models = self.edge_ai_models.text().strip()
         c.edge_ai_model_default = self.edge_ai_default.text().strip()
         c.edge_ai_analysis = self.edge_ai_analysis.isChecked()
-        c.edge_ai_assistant = self.edge_ai_assistant.isChecked()
         # ── the service rows, collected through whichever channel this platform uses ──
         # A row is written to its dedicated field OR contributed to the optional-services
         # allow-list, never both, and never to a channel this builder does not parse (see
@@ -2486,7 +2472,7 @@ class NetworkPage(QtWidgets.QWizardPage):
             "sso", "games_domain", "release_state", "egress_vpn", "egress_vpn_locked",
             "proxy_stack", "snort", "aide",
             "edge_ai_service", "edge_ai_runtime", "edge_ai_models",
-            "edge_ai_model_default", "edge_ai_analysis", "edge_ai_assistant", "edge_ai_tts", "tor_onion_service",
+            "edge_ai_model_default", "edge_ai_analysis", "edge_ai_tts", "tor_onion_service",
             "character_studio", "character_forge",
             "optional_services", "exclude_services", "enable_games", "anubis",
             "managed_services",

@@ -115,7 +115,6 @@ OPT_EDGE_AI_RUNTIME="ollama"  # edge-ai inference runtime (ollama | vllm)
 OPT_EDGE_AI_MODELS=""         # comma list of models to PRELOAD (empty = builder default)
 OPT_EDGE_AI_MODEL_DEFAULT=""  # default model when an OpenAI request omits one (empty = builder default)
 OPT_X86_EDGE_AI_ANALYSIS="no" # yes => also bake the edge-ai-analysis task API (image/log verdicts; separate image)
-OPT_X86_ASSISTANT="no"       # yes => also bake the AI assistant (Open WebUI chat web app; brings edge-ai)
 # edge-ai-tts is CPU-only + self-contained (NO edge-ai dependency, unlike
 # edge-ai-analysis) — it is its own independent toggle, wired alongside Tor /
 # Character Studio below (not gated to the GPU-target case).
@@ -273,7 +272,6 @@ save_conf() {
         printf 'OPT_EDGE_AI_MODELS=%q\n'  "${OPT_EDGE_AI_MODELS}"
         printf 'OPT_EDGE_AI_MODEL_DEFAULT=%q\n' "${OPT_EDGE_AI_MODEL_DEFAULT}"
         printf 'OPT_X86_EDGE_AI_ANALYSIS=%q\n' "${OPT_X86_EDGE_AI_ANALYSIS}"
-        printf 'OPT_X86_ASSISTANT=%q\n' "${OPT_X86_ASSISTANT}"
         printf 'OPT_EDGE_AI_TTS=%q\n'   "${OPT_EDGE_AI_TTS}"
         printf 'OPT_TOR_ONION=%q\n'     "${OPT_TOR_ONION}"
         printf 'OPT_SUNSHINE=%q\n'      "${OPT_SUNSHINE}"
@@ -1346,7 +1344,6 @@ build_make_cmd() {
                 # --with-edge-ai-analysis folds edge-ai too (its dependency), so it applies
                 # on any GPU target incl. the edge-ai role.
                 [ "${OPT_X86_EDGE_AI_ANALYSIS}" = yes ] && bf+=" --with-edge-ai-analysis"
-                [ "${OPT_X86_ASSISTANT}" = yes ] && bf+=" --with-assistant"
                 ;;
         esac
         # Advanced branding OVERRIDES — single artwork/palette pieces layered on top
@@ -1434,7 +1431,7 @@ _warn_dropped_opts() {
     [ -n "${OPT_IDP:-}" ] && [ "${OPT_IDP}" != casdoor ] && d+=" idp"
     [ -n "${OPT_MANAGED_SERVICES:-}" ] && d+=" managed-services"
     { [ "${OPT_CHARACTER_STUDIO:-no}" = yes ] || [ "${OPT_CHARACTER_FORGE:-no}" = yes ]; } && d+=" character-studio/forge"
-    { [ "${OPT_X86_EDGE_AI:-no}" = yes ] || [ "${OPT_X86_EDGE_AI_ANALYSIS:-no}" = yes ] || [ "${OPT_X86_ASSISTANT:-no}" = yes ] || [ "${OPT_EDGE_AI_TTS:-no}" = yes ]; } && d+=" edge-ai"
+    { [ "${OPT_X86_EDGE_AI:-no}" = yes ] || [ "${OPT_X86_EDGE_AI_ANALYSIS:-no}" = yes ] || [ "${OPT_EDGE_AI_TTS:-no}" = yes ]; } && d+=" edge-ai"
     { [ -n "${OPT_BR_WALLPAPER:-}" ] || [ -n "${OPT_BR_GRUB_BG:-}" ] || [ -n "${OPT_BR_LOGIN_BG:-}" ] \
         || [ -n "${OPT_BR_ACCENT:-}" ] || [ -n "${OPT_BR_SCHEME:-}" ] || [ -n "${OPT_BR_LOGO:-}" ]; } && d+=" branding-overrides"
     { [ -n "${OPT_HOME_MODE:-}" ] || [ -n "${OPT_HOME_DEVICE:-}" ] || [ -n "${OPT_HOME_BACKUP:-}" ] \
@@ -1702,13 +1699,11 @@ edge_ai_options_screen() {
             models  "Preload models ........ ${OPT_EDGE_AI_MODELS:-<builder default>}" \
             default "Default model ......... ${OPT_EDGE_AI_MODEL_DEFAULT:-<builder default>}" \
             analysis "Analysis API .......... $([ "${OPT_X86_EDGE_AI_ANALYSIS}" = yes ] && echo on || echo off)   (image/log verdicts; separate image)" \
-            assistant "AI assistant .......... $([ "${OPT_X86_ASSISTANT}" = yes ] && echo on || echo off)   (chat web app for people; brings edge-ai)" \
             tts     "Voice synthesis (TTS) . $([ "${OPT_EDGE_AI_TTS}" = yes ] && echo on || echo off)   (Piper TTS + visemes; CPU-only, no edge-ai needed; separate image)" \
             back    "‹ back")" || return 0
         case "${c}" in
             toggle)  OPT_X86_EDGE_AI="$([ "${OPT_X86_EDGE_AI}" = yes ] && echo no || echo yes)" ;;
             analysis) OPT_X86_EDGE_AI_ANALYSIS="$([ "${OPT_X86_EDGE_AI_ANALYSIS}" = yes ] && echo no || echo yes)" ;;
-            assistant) OPT_X86_ASSISTANT="$([ "${OPT_X86_ASSISTANT}" = yes ] && echo no || echo yes)" ;;
             tts)     OPT_EDGE_AI_TTS="$([ "${OPT_EDGE_AI_TTS}" = yes ] && echo no || echo yes)" ;;
             runtime) OPT_EDGE_AI_RUNTIME="$([ "${OPT_EDGE_AI_RUNTIME}" = ollama ] && echo vllm || echo ollama)" ;;
             models)  OPT_EDGE_AI_MODELS="$(ui_input "Preload models" "Comma list of model tags to preload (e.g. llama3.2:3b,nomic-embed-text; empty = builder default)" "${OPT_EDGE_AI_MODELS}")" ;;

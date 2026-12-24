@@ -242,11 +242,6 @@ TUBE_GOOGLE_STATE_HMAC_KEY="$(openssl rand -base64 32)"
 # signs its stateless authorization codes with (>= 32 chars). Shared by tuwunel and user-bff.
 MATRIX_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
 MATRIX_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
-# AI assistant sign-in (optional slug `assistant`): the client secret and code-signing key as for
-# Matrix, plus the key the app signs its own sessions with.
-ASSISTANT_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
-ASSISTANT_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
-ASSISTANT_SESSION_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-$(keyfile_get tube.google_client_id)}"
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID:-REPLACE_WITH_GOOGLE_OAUTH_CLIENT_ID}"
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET:-$(keyfile_get tube.google_client_secret)}"
@@ -686,10 +681,6 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/matrix-sso" \
             client_secret="${MATRIX_SSO_CLIENT_SECRET}" \
             signing_key="${MATRIX_SSO_SIGNING_KEY}"
-        vault kv put "${VAULT_KV_MOUNT}/${BASE}/assistant-sso" \
-            client_secret="${ASSISTANT_SSO_CLIENT_SECRET}" \
-            signing_key="${ASSISTANT_SSO_SIGNING_KEY}" \
-            session_key="${ASSISTANT_SESSION_KEY}"
         # phpBB forum (backend-only, isolated hugmesh-forum ns). phpbb-secrets
         # multi-key (DB_PASSWORD owner + ADMIN_PASSWORD first-install admin) at
         # /forum; the phpbb_app runtime role password at /forum-db (app_password).
@@ -918,9 +909,6 @@ TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
 TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
 MATRIX_SSO_CLIENT_SECRET="${MATRIX_SSO_CLIENT_SECRET}" \
 MATRIX_SSO_SIGNING_KEY="${MATRIX_SSO_SIGNING_KEY}" \
-ASSISTANT_SSO_CLIENT_SECRET="${ASSISTANT_SSO_CLIENT_SECRET}" \
-ASSISTANT_SSO_SIGNING_KEY="${ASSISTANT_SSO_SIGNING_KEY}" \
-ASSISTANT_SESSION_KEY="${ASSISTANT_SESSION_KEY}" \
 TUBE_GOOGLE_CLIENT_ID="${TUBE_GOOGLE_CLIENT_ID}" \
 TUBE_GOOGLE_CLIENT_SECRET="${TUBE_GOOGLE_CLIENT_SECRET}" \
 FEDERATION_DB_APP_PASSWORD="${FEDERATION_DB_APP_PASSWORD}" \
@@ -1109,10 +1097,6 @@ data = {
         "matrix-sso": {
             "clientSecret": os.environ["MATRIX_SSO_CLIENT_SECRET"],
             "signingKey": os.environ["MATRIX_SSO_SIGNING_KEY"],
-        },
-        "assistant-sso": {
-            "clientSecret": os.environ["ASSISTANT_SSO_CLIENT_SECRET"],
-            "signingKey": os.environ["ASSISTANT_SSO_SIGNING_KEY"],
         },
         "clickhouse-auth": {
             "password": os.environ["CLICKHOUSE_PASSWORD"],
@@ -1311,10 +1295,6 @@ data = {
     # bff-internal-token is also mounted here — same value as the backend ns entry,
     # same Vault path; the ESO fetches it independently per namespace.
     f"{brand}-frontend": {
-        "assistant-app": {
-            "clientSecret": os.environ["ASSISTANT_SSO_CLIENT_SECRET"],
-            "sessionKey": os.environ["ASSISTANT_SESSION_KEY"],
-        },
         "route-access-fe-gateway": {
             "password": os.environ["ROUTE_ACCESS_FE_GATEWAY_PASSWORD"],
         },

@@ -260,46 +260,6 @@ Services*, the `edge-ai-tts` row in the services table's Characters & Avatars gr
 until the image is pushed, so no node fails its ImagePull. Everything stays on-prem:
 synthesis is local CPU work.
 
-## 4d. Chat web app for people (`assistant`)
-
-[Open WebUI](https://github.com/open-webui/open-webui) at `https://assistant.<domain>`: people chat
-with the models on the edge-ai node, and can give it documents. **DEFAULT-OFF, needs `edge-ai`**; the
-build drops it with a warning when the model server is not selected.
-
-```bash
-./build-x86-host-stage4.sh --role edge-ai --with-assistant
-```
-
-In Studio it is a row under Edge-AI on the *Domain, Mesh, and Services* page; in
-`scripts/build-menu.sh`, *Options → Edge-AI inference*.
-
-**Who gets in.** Only people signed in to the mesh who hold the *AI assistant* role
-(`ROLE_ASSISTANT`), and administrators, who also administer the app. The app's own sign-up and
-password form are off. Its first account would otherwise be an administrator, so an init container
-creates one that nobody can sign in to.
-
-**Setting it up.** `scripts/gen-cluster-secrets.sh` makes the sign-in secrets. On a mesh that was
-provisioned before this service existed, write them once and restart user-bff, which reads them at
-start (`<brand>` is `hugmesh` unless the image has its own):
-
-```bash
-rnd() { openssl rand -base64 48 | tr -d '/+=\n'; }
-vault kv put secret/<brand>/assistant-sso client_secret="$(rnd)" signing_key="$(rnd)" session_key="$(rnd)"
-kubectl -n hugmesh-backend rollout restart deploy/hugmesh-user-bff-api
-```
-
-The certificate role `hugmesh-assistant` comes from `manifests/vault-pki`; an older mesh gets it when
-that job runs again. `*.<domain>` in DNS or the tunnel already covers the name; a mesh that lists its
-hostnames one by one needs `assistant.<domain>` added. While the service is off its sign-in route
-answers 503.
-
-**What it can reach.** DNS, the model server and user-bff, by NetworkPolicy; not the internet, so its
-web search and web-page tools do nothing. `/oauth/assistant/authorize` on the site hands it a
-one-time code, and it redeems that at user-bff over mutual TLS through a sidecar.
-
-Chats and documents live on the volume `assistant-data` (10 GiB). Documents need the model
-`nomic-embed-text` in the model library.
-
 ## 5. Jetson Orin Nano (arm64 platform — EXPERIMENTAL, buildable)
 
 The NVIDIA **Jetson Orin Nano** (aarch64 + Ampere, 67 TOPS) runs the same `edge-ai`

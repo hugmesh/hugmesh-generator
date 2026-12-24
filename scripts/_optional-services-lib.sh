@@ -89,18 +89,18 @@ gate_optional_services() {
     local tree="${SYSROOT}/var/lib/hugmesh/cluster"
     local apps="${tree}/apps"
     [ -d "${apps}" ] || return 0
-    local slug dep
-    # edge-ai-analysis and assistant dependOn edge-ai: drop them if the model server is not selected
-    # (their prune cases then run) — never ship either with no upstream.
-    if ! _opt_selected edge-ai; then
-        for dep in edge-ai-analysis assistant; do
-            _opt_selected "${dep}" || continue
-            OPTIONAL_SERVICES=" ${OPTIONAL_SERVICES} "
-            OPTIONAL_SERVICES="${OPTIONAL_SERVICES// ${dep} / }"
-            warn "${dep} requires edge-ai — dropping it (no model server selected)"
-        done
-    fi
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts assistant; do
+    local slug
+    # edge-ai-analysis dependsOn edge-ai: drop it if the model server is not selected
+    # (its prune case then runs) — never ship the wrapper with no upstream.
+    case " ${OPTIONAL_SERVICES} " in
+        *" edge-ai-analysis "*)
+            case " ${OPTIONAL_SERVICES} " in
+                *" edge-ai "*) ;;
+                *) OPTIONAL_SERVICES="${OPTIONAL_SERVICES//edge-ai-analysis/}"
+                   warn "edge-ai-analysis requires edge-ai — dropping it (no model server selected)" ;;
+            esac ;;
+    esac
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
         _opt_selected "${slug}" && continue
         info "OPTIONAL_SERVICES: '${slug}' NOT selected — pruning it from the baked tree"
         case "${slug}" in
@@ -379,12 +379,6 @@ gate_optional_services() {
                 _opt_drop_route "${apps}/20-gateway-be.yaml" edge-ai-tts
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-be-gateway \
                     '/v1/synthesize/**'
-                ;;
-            assistant)
-                # Open WebUI at assistant.<domain>, with its own Ingress and ExternalSecrets in its
-                # own directory. Its sign-in route and row stay: user-bff answers 503 there.
-                rm -f "${apps}/57-assistant.yaml"
-                rm -rf "${tree}/manifests/assistant"
                 ;;
         esac
     done
@@ -697,7 +691,7 @@ _opt_render_installed_services() {
     [ -f "${cm}" ] || return 0
     local slug val
     # The base optional services follow plain presence in OPTIONAL_SERVICES.
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server workloadConsole edge-ai edge-ai-analysis edge-ai-tts assistant; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
         if _opt_selected "${slug}"; then val="true"; else val="false"; fi
         sed -i -E "s#^([[:space:]]*)${slug}:[[:space:]]*\"(true|false)\"#\\1${slug}: \"${val}\"#" "${cm}"
         # Mirror the same flag into the optional-services ApplicationSet element so the
@@ -746,7 +740,7 @@ _opt_render_optionalservice_cr() {
     local seed="${SYSROOT}/var/lib/hugmesh/cluster/manifests/optional-services-operator/seed-optionalservices.yaml"
     [ -f "${seed}" ] || return 0
     local slug val
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts; do
         if _opt_selected "${slug}"; then val="true"; else val="false"; fi
         _opt_set_cr_enabled "${seed}" "${slug}" "${val}"
     done

@@ -133,7 +133,7 @@ def test_kind_rows_are_informational_not_inert_checkboxes():
     passed three of them: it must be excluded from the selectable set, included in
     the rendered set, carry a non-empty mechanism label AND a description that names
     where the thing actually lives."""
-    assert set(ls.kind_slugs()) == {"argocd", "workloadConsole", "home", "assistant"}
+    assert set(ls.kind_slugs()) == {"argocd", "workloadConsole", "home"}
     for slug in ls.kind_slugs():
         svc = ls.by_slug(slug)
         # 1. not selectable — no checkbox may be built for it
@@ -174,7 +174,7 @@ def test_kind_lane_rows_name_the_make_target_that_runs_them():
     mk = _read(MAKEFILE)
     assert "kind-up:" in mk and "bootstrap-kind.sh" in mk
     assert "kind-down:" in mk
-    assert set(ls.kind_slugs()) == {"argocd", "workloadConsole", "home", "assistant"}
+    assert set(ls.kind_slugs()) == {"argocd", "workloadConsole", "home"}
     # the mechanism column's text must be the target a human can actually run
     assert ls.KIND_LANE_TARGET == "make kind-up"
     assert "kind-up:" in mk

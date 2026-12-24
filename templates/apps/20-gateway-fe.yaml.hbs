@@ -267,12 +267,6 @@ spec:
             path: /oauth/matrix/authorize
             filters:
               - SetPath=/bff/user/matrix-sso/authorize
-          # The same for the AI assistant (optional slug `assistant`): 503 while the slug is off.
-          - id: assistant-sso-authorize
-            uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
-            path: /oauth/assistant/authorize
-            filters:
-              - SetPath=/bff/user/assistant-sso/authorize
           - id: matrix-cs-api
             uri: https://tuwunel-proxy.{{BRAND}}-backend.svc.cluster.local:4443
             path: /_matrix/**

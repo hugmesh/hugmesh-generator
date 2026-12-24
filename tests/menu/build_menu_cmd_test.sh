@@ -90,7 +90,7 @@ reset_opts() {
     OPT_BRAND="" OPT_DOMAIN="" OPT_RESUME=no OPT_OMNIBUS=no OPT_PENTEST=no
     OPT_FRITE_FLEET=no OPT_JETSON_FLEET=no
     OPT_IMGFLAGS="" OPT_X86_EDGE_AI=no OPT_EDGE_AI_RUNTIME=ollama
-    OPT_EDGE_AI_MODELS="" OPT_EDGE_AI_MODEL_DEFAULT="" OPT_X86_EDGE_AI_ANALYSIS=no OPT_X86_ASSISTANT=no
+    OPT_EDGE_AI_MODELS="" OPT_EDGE_AI_MODEL_DEFAULT="" OPT_X86_EDGE_AI_ANALYSIS=no
     OPT_EDGE_AI_TTS=no
     OPT_TOR_ONION=no OPT_CHARACTER_STUDIO=no OPT_CHARACTER_FORGE=no OPT_SERVICES="" OPT_INSTALLER_UI=""
     OPT_EXTRA_FLAGS=""
@@ -213,12 +213,6 @@ build_make_cmd x86-edge-ai "edge" 1
 assert_has "edge-ai role: default model" "--edge-ai-model-default llama3.2:3b"
 assert_not "edge-ai role: no --with"    "--with-edge-ai"
 
-# assistant: GPU targets only, like the analysis API.
-reset_opts; OPT_X86_ASSISTANT=yes
-build_make_cmd x86-backend-gpu "be-gpu" 1
-assert_has "assistant: flag on a GPU role" "--with-assistant"
-build_make_cmd x86-frontend "fe" 1
-assert_not "assistant: not on a non-GPU role" "--with-assistant"
 # edge-ai-tts: CPU-only, NO edge-ai dependency — must reach argv on a NON-GPU
 # cluster role (unlike edge-ai-analysis, which is scoped to the GPU-target case).
 reset_opts; OPT_EDGE_AI_TTS=yes

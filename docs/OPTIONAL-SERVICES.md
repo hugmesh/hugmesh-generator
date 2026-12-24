@@ -16,9 +16,6 @@ The platform has two tiers:
   - **edge-ai** (a GPU inference node serving an OpenAI-compatible model API to the
     mesh; DEFAULT-OFF, GPU-gated, auto-selected by the `edge-ai` node role; see
     [EDGE-AI.md](EDGE-AI.md)).
-  - **assistant** (Open WebUI, a chat web app for edge-ai at `assistant.<domain>`; DEFAULT-OFF,
-    needs edge-ai and the assistant role; see
-    [EDGE-AI.md](EDGE-AI.md#4d-chat-web-app-for-people-assistant)).
   - **character-studio** (the VN character-studio frontend remote: character creator and
     chat surface at `/character-studio`, ROLE_USER; DEFAULT-OFF, admin gate).
   - **character-forge** (the 3D character maker and XR-chat avatar source: a MULTI-APP
@@ -59,7 +56,7 @@ The platform has two tiers:
 |---|---|---|
 | user-level, build-time gate | `akkoma`, `tuwunel`, `phpbb` | on |
 | user-level, build-time gate | `games`, `owncast`, `tube`, `character-studio`, `character-forge` | off |
-| infra, build-time gate | `edge-ai`, `edge-ai-analysis`, `edge-ai-tts`, `assistant`, `workloadConsole`, `headwind`, `attestation-server` | off |
+| infra, build-time gate | `edge-ai`, `edge-ai-analysis`, `edge-ai-tts`, `workloadConsole`, `headwind`, `attestation-server` | off |
 | infra, node-scoped | `egress-vpn`, `tor` | off |
 | infra, runtime gate | `coturn`, `meshbridge` (no build gate), `anubis` | off |
 | infra, no gate (always deployed) | `metrics-server`, `keda`, `kyverno`, `service-catalog-builder`, `optional-services-operator` (on); `observability` (off) | as listed |
@@ -852,7 +849,7 @@ When a service is **absent**, a user sees:
 **🚧 CLUSTER-GATED FOLLOW-UP (needs a live cluster to verify):**
 
 - **The cut-over.** Not "delete the hardcoded apps": see §10.3 for the derived matrix.
-  Nine slugs are single-app (akkoma, tuwunel, owncast, tube, character-studio, assistant, edge-ai,
+  Eight slugs are single-app (akkoma, tuwunel, owncast, tube, character-studio, edge-ai,
   edge-ai-analysis, edge-ai-tts) and could be cut over one at a time; three are multi-app
   (phpbb 4 apps, games 3, character-forge 3) and need a design decision first, because one
   13a element covers ONE manifest directory. An earlier version of this bullet omitted the
@@ -1010,9 +1007,8 @@ tree. The invariants, each with an isolating negative control in the suite:
 | edge-ai | single-app | `54-edge-ai.yaml` | - | name hugmesh-edge-ai -> optional-edge-ai; sync-wave 2 |
 | edge-ai-analysis | single-app | `55-edge-ai-analysis.yaml` | - | name hugmesh-edge-ai-analysis -> optional-edge-ai-analysis; sync-wave 3 |
 | edge-ai-tts | single-app | `55b-edge-ai-tts.yaml` | - | name hugmesh-edge-ai-tts -> optional-edge-ai-tts; sync-wave 2 |
-| assistant | single-app | `57-assistant.yaml` | - | name hugmesh-assistant -> optional-assistant; sync-wave 3 |
 
-elements: 16 (single-app 9, multi-app 4, runtime-only 3)
+elements: 15 (single-app 8, multi-app 4, runtime-only 3)
 13a template finalizers: none; template sync-wave: none
 finalizers on the hardcoded owners: none
 <!-- cutover-matrix:end -->

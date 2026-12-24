@@ -831,7 +831,7 @@ def test_the_in_table_edge_ai_cells_have_help_that_survives_their_gate(wiz):
     # the branch that writes "" over whatever __init__ had put there.
     assert page.edge_ai_runtime.isVisibleTo(page) and page.edge_ai_runtime.isEnabled()
     for name in ("edge_ai", "edge_ai_runtime", "edge_ai_models",
-                 "edge_ai_default", "edge_ai_analysis", "edge_ai_assistant"):
+                 "edge_ai_default", "edge_ai_analysis"):
         w = getattr(page, name)
         # `edge_ai_default` / `edge_ai_analysis` sit in the sub-rows the page folds by
         # default, so visibility is not the property — the gate blanks them either way.

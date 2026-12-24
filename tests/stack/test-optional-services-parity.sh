@@ -99,12 +99,12 @@ seed_tree() {  # $1 = destination SYSROOT
     for a in 30-akkoma 30-tuwunel 30-phpbb 38-forum-bff-db 39-forum-bff-api 49-forum-ui \
              45-social-ui 06-casdoor-games 50-games 13c-games-instances 52-owncast 53-tube \
              49b-character-studio-ui 38b-character-forge-bff-db 39b-character-forge-bff-api \
-             49c-character-forge-ui 54-edge-ai 55-edge-ai-analysis 55b-edge-ai-tts 57-assistant 13e-egress-vpn; do
+             49c-character-forge-ui 54-edge-ai 55-edge-ai-analysis 55b-edge-ai-tts 13e-egress-vpn; do
         [ -f "${SRC}/apps/${a}.yaml" ] && cp "${SRC}/apps/${a}.yaml" "${tree}/apps/"
     done
     for m in akkoma tuwunel forum games casdoor-games games-instances owncast tube \
              character-studio character-forge character-forge-bff-api character-forge-bff-db \
-             edge-ai edge-ai-analysis edge-ai-tts assistant egress-vpn; do
+             edge-ai edge-ai-analysis edge-ai-tts egress-vpn; do
         [ -d "${SRC}/manifests/${m}" ] && cp -r "${SRC}/manifests/${m}" "${tree}/manifests/"
     done
     for e in akkoma-externalsecrets tuwunel-externalsecrets tube-externalsecrets; do
@@ -144,7 +144,7 @@ run_builder() {  # $1=builder $2=OPTIONAL_SERVICES $3=EXCLUDE_SERVICES $4=ENV $5
         ROLE_CLIENT=false
         ENABLE_GAMES=false
         WANT_CHARACTER_STUDIO=false; WANT_CHARACTER_FORGE=false
-        WANT_EDGE_AI=false; WANT_EDGE_AI_ANALYSIS=false; WANT_ASSISTANT=false; WANT_EDGE_AI_TTS=false
+        WANT_EDGE_AI=false; WANT_EDGE_AI_ANALYSIS=false; WANT_EDGE_AI_TTS=false
         WANT_TOR=false; EDGE_AI=false; EDGE_AI_WANT=false
         # THE THREE --edge-ai-* KNOBS ARE **NOT** INVENTED HERE. This harness used to
         # pre-seed EDGE_AI_RUNTIME/EDGE_AI_MODELS/EDGE_AI_MODEL_DEFAULT="" for BOTH
@@ -340,7 +340,7 @@ done <<< "${ANUBIS_CASES}"
 echo "-- D3: --exclude-services edge-ai drops the orphan analysis wrapper (both builders) --"
 for b in ${BUILDERS}; do
     root="${WORK}/depguard-$(bn "${b}")"; seed_tree "${root}"
-    run_builder "${b}" "akkoma assistant edge-ai edge-ai-analysis" "edge-ai" test "${root}"
+    run_builder "${b}" "akkoma edge-ai edge-ai-analysis" "edge-ai" test "${root}"
     rc=$?
     [ "${rc}" -eq 0 ] || { bad "$(bn "${b}"): selection+gate did not run (rc=${rc})"; continue; }
     t="$(tree_of "${root}")"
@@ -359,11 +359,6 @@ for b in ${BUILDERS}; do
     [ "$(appset_flag "${root}" edge-ai-analysis)" = "false" ] \
         && ok "$(bn "${b}"): 13a element edge-ai-analysis \"false\"" \
         || bad "$(bn "${b}"): 13a element edge-ai-analysis is $(appset_flag "${root}" edge-ai-analysis), expected false"
-    # The AI assistant dependsOn edge-ai the same way.
-    [ ! -f "${t}/apps/57-assistant.yaml" ] && [ ! -d "${t}/manifests/assistant" ] \
-        && [ "$(cm_flag "${root}" assistant)" = "false" ] && [ "$(appset_flag "${root}" assistant)" = "false" ] \
-        && ok "$(bn "${b}"): assistant dropped with its model server" \
-        || bad "$(bn "${b}"): assistant SHIPPED with no edge-ai behind it"
     grep -qE "'/v1/analyze/\*\*'" "${t}/manifests/route-access/initdb/20-schema.sql" \
         && bad "$(bn "${b}"): /v1/analyze/** route-access row outlived the wrapper (stale grant)" \
         || ok "$(bn "${b}"): /v1/analyze/** route-access row removed"
@@ -379,7 +374,7 @@ diff -r "$(tree_of "${_da}")" "$(tree_of "${_dx}")" >/dev/null 2>&1 \
 echo "-- D3 control: wrapper SURVIVES when edge-ai is genuinely selected --"
 for b in ${BUILDERS}; do
     root="${WORK}/depkeep-$(bn "${b}")"; seed_tree "${root}"
-    run_builder "${b}" "akkoma assistant edge-ai edge-ai-analysis" "" test "${root}"
+    run_builder "${b}" "akkoma edge-ai edge-ai-analysis" "" test "${root}"
     t="$(tree_of "${root}")"
     # SPLIT into its two halves. The CONTROL is the surviving Application: that is
     # what proves the dependsOn guard is a guard and not "delete edge-ai-analysis
@@ -389,9 +384,6 @@ for b in ${BUILDERS}; do
     [ -f "${t}/apps/55-edge-ai-analysis.yaml" ] \
         && ok "$(bn "${b}"): edge-ai selected — wrapper 55-edge-ai-analysis.yaml KEPT (the guard is a dependency guard, not a blanket prune)" \
         || bad "$(bn "${b}"): edge-ai selected but the wrapper was dropped anyway (blanket prune, not a dependency guard)"
-    [ -f "${t}/apps/57-assistant.yaml" ] && [ -d "${t}/manifests/assistant" ] \
-        && ok "$(bn "${b}"): edge-ai selected — assistant KEPT" \
-        || bad "$(bn "${b}"): edge-ai selected but the assistant was dropped anyway"
     _want13a="$(expected_appset_flag "${root}" edge-ai-analysis)"
     [ "$(appset_flag "${root}" edge-ai-analysis)" = "${_want13a}" ] \
         && ok "$(bn "${b}"): edge-ai selected — edge-ai-analysis 13a element \"${_want13a}\" per the no-double-management rule" \

@@ -2687,12 +2687,12 @@ gate_env_apps() {
         # each baked Application (#530); the manifest edit below only keeps the
         # baked copy honest for anything that applies it directly.
         local ga
-        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml" "${apps}/57-assistant.yaml"; do
+        for ga in "${apps}/50-games.yaml" "${apps}/06-casdoor-games.yaml"; do
             [ -f "${ga}" ] && sed -i -E \
                 's/(op: replace, path: \/spec\/ingressClassName, value: )nginx( \})/\1nginx-internal\2/' "${ga}"
         done
         local gi
-        for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml" "${cluster}/manifests/assistant/ingress.yaml"; do
+        for gi in "${cluster}/manifests/games-portal/ingress.yaml" "${cluster}/manifests/casdoor-games/ingress.yaml"; do
             if [ -f "${gi}" ]; then
                 sed -i -E 's/^([[:space:]]*ingressClassName: )nginx$/\1nginx-internal/' "${gi}"
             fi

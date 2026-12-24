@@ -29,7 +29,7 @@ info() { :; }
 # shellcheck disable=SC2329
 warn() { printf 'WARN %s\n' "$*" >&2; }
 
-ALL="akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts assistant"
+ALL="akkoma tuwunel phpbb games owncast tube character-studio character-forge headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts"
 
 # gated <OPTIONAL_SERVICES> -> path of the baked cluster tree
 gated() {
