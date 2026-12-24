@@ -1,28 +1,39 @@
 #!/usr/bin/env bash
 # =============================================================================
-# test-tuwunel-instance-block-sync.sh — the Matrix instance-block reconciler
-# (hugmesh-generator#564): the config-edit script embedded in
-# manifests/tuwunel/instance-block-sync-job.yaml, and the manifest around it.
+# test-tuwunel-instance-block-sync.sh — the Matrix instance-block apply CronJob
+# (hugmesh-generator#564; operator choice 2026-12-23, 2A: the job edits the live
+# setting, the cluster sync leaves that one setting alone, and the job restarts the
+# Matrix server).
 #
-# Offline: python3 (PyYAML, tomllib) and bash; kubectl is optional (its legs SKIP
-# loudly without it). The script under test is EXTRACTED from the manifest, so a
-# test cannot pass against a copy that is not the shipped one.
+# Offline: python3 (PyYAML, tomllib) and bash; kubectl is optional (its leg SKIPs
+# loudly without it). The script under test is EXTRACTED from the manifest and RUN,
+# so a test cannot pass against a copy that is not the shipped one.
 #
 # WHAT THIS PINS
-#   1. The edit against the REAL tuwunel-config toml: the key lands inside
-#      [global] (not in [global.well_known], which the file requires to stay last),
-#      exactly one line is added and none is removed or changed.
-#   2. Each entry is an anchored, escaped regex (tuwunel reads the key as a
-#      RegexSet): it matches the blocked host and not a look-alike or a suffix.
-#   3. Idempotent: a second run over its own output changes nothing.
-#   4. Additive: operator-written entries, in a multi-line array with a comment,
-#      survive in value and order (the array becomes one line); an empty approved list changes nothing.
-#   5. Refusals (exit 2, no output file): a malformed name, an IP, a port, a regex
-#      smuggled in as a name, this server's own name in any spelling.
-#   6. A missing approved file means nothing approved, not an error.
-#   7. The manifest: dark (not in the tuwunel kustomization, and the shipped
-#      kustomization renders none of it), renders under kustomize, and the Job holds
-#      no Secret, no ServiceAccount token, a read-only root and no capabilities.
+#   1. plan over the REAL tuwunel-config: one anchored pattern per blocked server,
+#      sorted and de-duplicated, a dot as [.] (no backslash anywhere), and the value
+#      reads the same as JSON and as a TOML array.
+#   2. The patterns match the blocked host and not a look-alike, a sub-domain or a
+#      longer name.
+#   3. tuwunel.toml's own entries are kept first, in order (an env value replaces the
+#      file's key); an empty answer with none of them is "[]".
+#   4. Refusals (exit 2): a malformed name, an IP, a port, a regex smuggled in as a
+#      name, this server's own name (from the toml or the server-name override), an
+#      answer that is not a list.
+#   5. apply, with the network and the Kubernetes API stubbed: inert (exit 0, nothing
+#      called) without the Casdoor login or the client cert; a new list writes the
+#      ConfigMap and sets the Deployment hash; the same list again changes nothing; a
+#      written ConfigMap with a stale Deployment hash restarts only; a federation-api
+#      failure (exit 1) and a refusal (exit 2) write nothing.
+#   6. The manifests: the CronJob is in the tuwunel kustomization, hardened (non-root,
+#      read-only root, no capabilities, its own ServiceAccount, both Secrets optional);
+#      the Role grants get/patch on exactly the one ConfigMap and the one Deployment;
+#      the ConfigMap ships with no `forbidden` key; the Deployment reads the env from it
+#      optionally; apps/30-tuwunel ignores exactly those two fields, by name, and syncs
+#      with RespectIgnoreDifferences.
+#   7. The wiring: the Casdoor app (casdoor-init APPS, init_data user, ROLE_SERVICE
+#      member), its Vault key (CASDOOR_APPS) and ExternalSecret, the client cert's
+#      Vault PKI role and ExternalSecret (named in the base-rewrite reject list).
 # =============================================================================
 set -uo pipefail
 
@@ -42,14 +53,14 @@ python3 -I -c 'import yaml, tomllib' 2>/dev/null || { echo "  FAIL python3 needs
 W="$(mktemp -d "${TMPDIR:-/tmp}/test-tuwunel-instance-block-sync.XXXXXX")" || exit 2
 trap 'rm -rf "$W"' EXIT
 
-echo "== tuwunel instance-block reconciler =="
+echo "== tuwunel instance-block apply CronJob (#564) =="
 
 # --- extract the shipped script and the shipped config -----------------------
 python3 -I - "$JOB" "${MAN}/tuwunel.yaml" "$W" <<'PY' || { echo "  FAIL cannot extract the script/config"; exit 2; }
 import sys, yaml
 job, tuw, w = sys.argv[1:]
 for d in yaml.safe_load_all(open(job)):
-    if d and d["kind"] == "ConfigMap":
+    if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "tuwunel-instance-block-sync-script":
         open(w + "/sync.py", "w").write(d["data"]["sync.py"])
 for d in yaml.safe_load_all(open(tuw)):
     if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "tuwunel-config":
@@ -58,132 +69,198 @@ PY
 [ -s "$W/sync.py" ] && [ -s "$W/real.toml" ] || { echo "  FAIL extraction produced an empty file"; exit 2; }
 
 SYNC="$W/sync.py"
-run(){ python3 -I "$SYNC" "$@"; }
+plan(){ python3 -I "$SYNC" plan "$@"; }
 
-printf 'evil.example\nBad.Example.\n# a comment\n\nbad.example\n' > "$W/approved.txt"
+printf '[{"server":"spam.example","requestId":3},{"server":"Evil.Example.","requestId":1},{"server":"evil.example","requestId":2}]' > "$W/answer.json"
 
-# --- 1. the real config ------------------------------------------------------
-run "$W/real.toml" "$W/approved.txt" --out "$W/real.out" > "$W/real.diff" 2> "$W/real.err"; rc=$?
-[ "$rc" = 0 ] && ok "1 real config: exit 0" || bad "1 real config: exit $rc: $(head -c 300 "$W/real.err")"
-python3 -I - "$W/real.toml" "$W/real.out" <<'PY' && ok "1 key lands in [global], well_known intact, one added line only" || bad "1 placement"
-import sys, tomllib
-old, new = (open(p).read() for p in sys.argv[1:3])
-o, n = tomllib.loads(old), tomllib.loads(new)
-key = "forbidden_remote_server_names"
-assert n["global"][key] == [r"^bad\.example$", r"^evil\.example$"], n["global"].get(key)
-assert key not in n["global"]["well_known"]
-assert n["global"]["well_known"] == o["global"]["well_known"]
-n["global"].pop(key)
-assert n == o, "something other than the key changed"
-ol, nl = old.splitlines(), new.splitlines()
-assert len(nl) == len(ol) + 1
-assert [l for l in nl if l not in ol] == [l for l in nl if l.startswith(key)] and len([l for l in ol if l not in nl]) == 0
+# --- 1 / 2. the real config ---------------------------------------------------
+plan "$W/real.toml" "$W/answer.json" > "$W/value" 2> "$W/err"; rc=$?
+[ "$rc" = 0 ] && ok "1 plan over the real config: exit 0" || bad "1 plan: exit $rc: $(head -c 300 "$W/err")"
+python3 -I - "$W/value" <<'PY' && ok "1 one anchored pattern per server, sorted, [.] for a dot, no backslash; JSON and TOML read it alike" || bad "1 the value is wrong: $(cat "$W/value")"
+import json, sys, tomllib
+v = open(sys.argv[1]).read().strip()
+assert "\\" not in v, v
+j = json.loads(v)
+assert j == ["^evil[.]example$", "^spam[.]example$"], j
+assert tomllib.loads("k = " + v)["k"] == j
+PY
+python3 -I - "$W/value" <<'PY' && ok "2 the patterns match the blocked host and not a look-alike, sub-domain or longer name" || bad "2 the patterns match the wrong hosts"
+import json, re, sys
+ps = json.loads(open(sys.argv[1]).read())
+rs = [re.compile(p) for p in ps]
+hit = lambda h: any(r.search(h) for r in rs)
+assert hit("evil.example") and hit("spam.example")
+for miss in ("evilXexample", "a.evil.example", "evil.example.com", "notevil.example", "evil-example"):
+    assert not hit(miss), miss
 PY
 
-# --- 2. anchored + escaped ---------------------------------------------------
-python3 -I - "$W/real.out" <<'PY' && ok "2 patterns are anchored and escaped" || bad "2 patterns"
-import re, sys, tomllib
-rx = [re.compile(p) for p in tomllib.loads(open(sys.argv[1]).read())["global"]["forbidden_remote_server_names"]]
-hit = lambda h: any(r.search(h) for r in rx)
-assert hit("evil.example") and hit("bad.example")
-for h in ("notevil.example", "evil.example.org", "evilXexample", "xevil.example", "evil.examples"):
-    assert not hit(h), h
+# --- 3. the file's own entries --------------------------------------------------
+python3 -I - "$W/real.toml" "$W/ops.toml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace('server_name = "hugmesh.net"', 'server_name = "hugmesh.net"\nforbidden_remote_server_names = ["^zz[.]operator$", "^aa[.]operator$"]', 1)
+open(sys.argv[2], "w").write(s)
 PY
+plan "$W/ops.toml" "$W/answer.json" > "$W/ops.value" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$W/ops.value")" = '["^zz[.]operator$","^aa[.]operator$","^evil[.]example$","^spam[.]example$"]' ] \
+  && ok "3 tuwunel.toml's own entries come first, in their order" || bad "3 file entries (rc=$rc): $(cat "$W/ops.value")"
+echo '[]' > "$W/empty.json"
+[ "$(plan "$W/real.toml" "$W/empty.json")" = "[]" ] && ok "3 nothing blocked and no file entries: []" || bad "3 an empty answer is not []"
 
-# --- 3. idempotent -----------------------------------------------------------
-run "$W/real.out" "$W/approved.txt" --out "$W/real.out2" > "$W/idem.out" 2>&1; rc=$?
-if [ "$rc" = 0 ] && cmp -s "$W/real.out" "$W/real.out2" && grep -q "no change" "$W/idem.out"; then
-  ok "3 idempotent: second run is byte-identical and says no change"
-else bad "3 idempotent (rc=$rc)"; fi
-
-# --- 4. additive, operator entries survive ------------------------------------
-cat > "$W/ops.toml" <<'TOML'
-[global]
-server_name = "hugmesh.net"
-forbidden_remote_server_names = [
-  'badserver\.tld$',   # operator entry (the next one has a ] inside a quoted class)
-  "[a-z]+\\.spam",
-  "badphrase",
-]
-allow_federation = true
-
-[global.well_known]
-client = "https://matrix.hugmesh.net"
-TOML
-run "$W/ops.toml" "$W/approved.txt" --out "$W/ops.out" > /dev/null 2>"$W/ops.err"; rc=$?
-python3 -I - "$W/ops.out" <<'PY' && [ "$rc" = 0 ] && ok "4 operator entries kept, in order, new ones appended" || bad "4 additive (rc=$rc)"
-import sys, tomllib
-c = tomllib.loads(open(sys.argv[1]).read())
-assert c["global"]["forbidden_remote_server_names"] == [
-    r"badserver\.tld$", r"[a-z]+\.spam", "badphrase", r"^bad\.example$", r"^evil\.example$"]
-assert c["global"]["allow_federation"] is True and c["global"]["well_known"]["client"]
-PY
-if [ "$(grep -c '^forbidden_remote_server_names = \[.*\]$' "$W/ops.out")" = 1 ] && ! grep '# operator entry' "$W/ops.out" >/dev/null; then
-  ok "4 an existing array is rewritten as one line (its inner comment is lost)"
-else bad "4 the rewritten array is not one line"; fi
-: > "$W/empty.txt"
-run "$W/ops.toml" "$W/empty.txt" --out "$W/ops.empty" > "$W/ops.empty.log" 2>&1
-if cmp -s "$W/ops.toml" "$W/ops.empty" && grep -q "no change" "$W/ops.empty.log"; then
-  ok "4 an empty approved list leaves the config untouched"
-else bad "4 empty approved list changed the config"; fi
-
-# --- 5. refusals --------------------------------------------------------------
-refuse(){ # name, approved-line, [config]
-  rm -f "$W/ref.out"; cfg="${3:-$W/real.toml}"
-  printf 'fine.example\n%s\n' "$2" > "$W/ref.txt"
-  run "$cfg" "$W/ref.txt" --out "$W/ref.out" > "$W/ref.stdout" 2> "$W/ref.stderr"; rc=$?
-  if [ "$rc" = 2 ] && [ ! -e "$W/ref.out" ] && [ ! -s "$W/ref.stdout" ] && grep -q REFUSED "$W/ref.stderr"; then
-    ok "5 refuses $1"
-  else bad "5 $1: rc=$rc out=$([ -e "$W/ref.out" ] && echo written || echo none) stdout=$(head -c 80 "$W/ref.stdout")"; fi
+# --- 4. refusals --------------------------------------------------------------
+refuse(){  # refuse LABEL ANSWER_JSON [SERVER_NAME]
+  printf '%s' "$2" > "$W/ref.json"
+  plan "$W/real.toml" "$W/ref.json" ${3:+"$3"} > "$W/ref.out" 2>&1; local rc=$?
+  if [ "$rc" = 2 ] && grep -F "REFUSED" "$W/ref.out" >/dev/null; then ok "4 refuses $1"
+  else bad "4 $1: rc=$rc $(head -c 120 "$W/ref.out")"; fi
 }
-refuse "an underscore name"        'evil_example.com'
-refuse "an IPv4 address"           '192.0.2.7'
-refuse "a name with a port"        'evil.example:8448'
-refuse "a regex posing as a name"  'evil.com$|.*'
-refuse "a single label"            'localhost'
-refuse "a leading hyphen"          '-evil.example'
-refuse "this server's own name"    'hugmesh.net'
-refuse "its own name, upper case"  'HUGMESH.NET'
-refuse "its own name, trailing dot" 'hugmesh.net.'
+refuse "a malformed name" '[{"server":"evil..example"}]'
+refuse "an IP" '[{"server":"10.0.0.1"}]'
+refuse "a port" '[{"server":"evil.example:8448"}]'
+refuse "a regex as a name" '[{"server":".*"}]'
+refuse "this server's own name (toml)" '[{"server":"HugMesh.net."}]'
+refuse "this server's own name (override)" '[{"server":"matrix.acme.example"}]' matrix.acme.example
+refuse "an answer that is not a list" '{"server":"evil.example"}'
+refuse "a row without a server" '[{"target":"evil.example"}]'
 
-# --- 6. missing approved file -------------------------------------------------
-run "$W/real.toml" "$W/does-not-exist.txt" --out "$W/miss.out" > "$W/miss.log" 2>&1; rc=$?
-if [ "$rc" = 0 ] && cmp -s "$W/real.toml" "$W/miss.out"; then ok "6 a missing approved file means nothing approved"
-else bad "6 missing approved file (rc=$rc)"; fi
+# --- 5. apply, stubbed --------------------------------------------------------
+python3 -I - "$SYNC" "$W/real.toml" <<'PY' && ok "5 apply: inert without secrets; writes then restarts; no change twice; restart-only retry; failures write nothing" || bad "5 apply (see above)"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("sync", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+toml = open(sys.argv[2]).read()
 
-# --- 7. the manifest ----------------------------------------------------------
-if grep -v '^\s*#' "${MAN}/kustomization.yaml" | grep "instance-block-sync" >/dev/null; then
-  bad "7 the tuwunel kustomization lists the dark Job"
-else ok "7 dark: the tuwunel kustomization does not list the Job"; fi
+def harness(files, answer, cm_data, dep_hash, fail=None):
+    state = {"cm": dict(cm_data), "hash": dep_hash, "patches": [], "fed": 0}
+    def _read(p):
+        if p == "/etc/tuwunel/tuwunel.toml": return toml
+        return files.get(p, "")
+    def exists(p): return p in files
+    def service_token(*a): return "tok"
+    def _call(method, url, **kw):
+        state["fed"] += 1
+        if fail == "federation": raise OSError("connection refused")
+        return answer
+    def kube(method, path, body=None):
+        if method == "GET" and "/configmaps/" in path: return {"data": dict(state["cm"])}
+        if method == "GET": return {"spec": {"template": {"metadata": {"annotations": {m.HASH_ANNOTATION: state["hash"]} if state["hash"] else {}}}}}
+        state["patches"].append((path.rsplit("/", 2)[-2], body))
+        if "/configmaps/" in path: state["cm"].update(body["data"])
+        else: state["hash"] = body["spec"]["template"]["metadata"]["annotations"][m.HASH_ANNOTATION]
+    m._read, m.service_token, m._call, m.kube = _read, service_token, _call, kube
+    m.os.path.exists = exists
+    class Ctx:
+        def load_cert_chain(self, *a): pass
+    m.ssl.create_default_context = lambda **kw: Ctx()
+    rc = m.apply()
+    return rc, state
 
-python3 -I - "$JOB" <<'PY' && ok "7 Job: no Secret, no SA token, non-root, read-only root, caps dropped, mounts read-only" || bad "7 Job hardening"
-import sys, yaml, json
+secrets = {"/casdoor/clientId": "app-instance-block", "/casdoor/clientSecret": "s",
+           "/mtls/tls.crt": "c", "/mtls/tls.key": "k", "/mtls/ca.crt": "a"}
+ans = [{"server": "evil.example"}]
+want = '["^evil[.]example$"]'
+
+for missing in ("/casdoor/clientSecret", "/mtls/tls.key"):
+    f = {k: v for k, v in secrets.items() if k != missing}
+    rc, st = harness(f, ans, {}, None)
+    assert rc == 0 and st["fed"] == 0 and not st["patches"], (missing, rc, st)
+
+rc, st = harness(secrets, ans, {}, None)
+assert rc == 0 and [p[0] for p in st["patches"]] == ["configmaps", "deployments"], st
+assert st["cm"]["forbidden"] == want and st["hash"] == m.value_hash(want), st
+
+rc, st2 = harness(secrets, ans, {"forbidden": want}, m.value_hash(want))
+assert rc == 0 and not st2["patches"], st2
+
+rc, st3 = harness(secrets, ans, {"forbidden": want}, "stale")
+assert rc == 0 and [p[0] for p in st3["patches"]] == ["deployments"], st3
+
+rc, st4 = harness(secrets, ans, {}, None, fail="federation")
+assert rc == 1 and not st4["patches"], st4
+
+rc, st5 = harness(secrets, [{"server": "hugmesh.net"}], {}, None)
+assert rc == 2 and not st5["patches"], st5
+
+rc, st6 = harness(secrets, [], {"forbidden": want}, m.value_hash(want))   # an approved un-block
+assert rc == 0 and st6["cm"]["forbidden"] == "[]" and st6["hash"] == m.value_hash("[]"), st6
+PY
+
+# --- 6. the manifests ---------------------------------------------------------
+grep -v '^\s*#' "${MAN}/kustomization.yaml" | grep -F "instance-block-sync-job.yaml" >/dev/null \
+  && ok "6 the tuwunel kustomization lists the CronJob" || bad "6 the tuwunel kustomization does not list the CronJob"
+python3 -I - "$JOB" "${MAN}/tuwunel.yaml" "${REPO}/specs/cluster/apps/30-tuwunel.yaml" <<'PY' && ok "6 CronJob hardened, Role exact, ConfigMap empty, env optional, Argo ignores exactly the two fields" || bad "6 the manifests (see above)"
+import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-job = next(d for d in docs if d["kind"] == "Job")
-spec = job["spec"]["template"]["spec"]
-assert spec["automountServiceAccountToken"] is False
-assert "serviceAccountName" not in spec
-assert spec["securityContext"]["runAsNonRoot"] is True
-text = json.dumps(job)
-for forbidden in ("secretName", "secretRef", "secretKeyRef", "envFrom"):
-    assert forbidden not in text, forbidden
-for c in spec["containers"]:
+kind = lambda k, n: next(d for d in docs if d["kind"] == k and d["metadata"]["name"] == n)
+cj = kind("CronJob", "tuwunel-instance-block-sync")
+assert cj["spec"]["concurrencyPolicy"] == "Forbid", cj["spec"]
+pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+assert pod["serviceAccountName"] == "tuwunel-instance-block-sync"
+assert pod["securityContext"]["runAsNonRoot"] is True
+for c in pod["containers"]:
     sc = c["securityContext"]
     assert sc["readOnlyRootFilesystem"] is True and sc["allowPrivilegeEscalation"] is False
     assert sc["capabilities"]["drop"] == ["ALL"]
-    assert all(m.get("readOnly") is True for m in c["volumeMounts"]), c["volumeMounts"]
-assert job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PostSync"
+    assert all(v.get("readOnly") is True for v in c["volumeMounts"]), c["volumeMounts"]
+    assert c["command"][-1] == "apply"
+secrets = {v["secret"]["secretName"]: v["secret"] for v in pod["volumes"] if "secret" in v}
+assert set(secrets) == {"tuwunel-instance-block-casdoor", "tuwunel-instance-block-mtls"}, secrets
+assert all(s.get("optional") is True for s in secrets.values()), secrets
+role = kind("Role", "tuwunel-instance-block-sync")
+got = sorted((r["apiGroups"][0], r["resources"][0], tuple(r["resourceNames"]), tuple(sorted(r["verbs"]))) for r in role["rules"])
+assert got == [("", "configmaps", ("tuwunel-instance-blocks",), ("get", "patch")),
+               ("apps", "deployments", ("tuwunel",), ("get", "patch"))], got
+rb = kind("RoleBinding", "tuwunel-instance-block-sync")
+assert rb["subjects"] == [{"kind": "ServiceAccount", "name": "tuwunel-instance-block-sync", "namespace": "hugmesh-backend"}]
+cm = kind("ConfigMap", "tuwunel-instance-blocks")
+assert "forbidden" not in (cm.get("data") or {}), cm
+tuw = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "tuwunel"][0]
+env = [e for c in tuw["spec"]["template"]["spec"]["containers"] for e in c.get("env", []) if e["name"] == "TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES"]
+assert env == [{"name": "TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES",
+                "valueFrom": {"configMapKeyRef": {"name": "tuwunel-instance-blocks", "key": "forbidden", "optional": True}}}], env
+app = yaml.safe_load(open(sys.argv[3]))
+assert "RespectIgnoreDifferences=true" in app["spec"]["syncPolicy"]["syncOptions"]
+ign = sorted((i.get("group", ""), i["kind"], i["name"], tuple(i["jsonPointers"])) for i in app["spec"]["ignoreDifferences"])
+assert ign == [("", "ConfigMap", "tuwunel-instance-blocks", ("/data",)),
+               ("apps", "Deployment", "tuwunel", ("/spec/template/metadata/annotations/hugmesh.net~1instance-blocks-hash",))], ign
+src = open(sys.argv[1]).read()
+assert 'HASH_ANNOTATION = "hugmesh.net/instance-blocks-hash"' in src
+PY
+
+# --- 7. the wiring ------------------------------------------------------------
+python3 -I - "$REPO" <<'PY' && ok "7 Casdoor app, ROLE_SERVICE member, Vault key, both ExternalSecrets and the PKI role are wired" || bad "7 the wiring (see above)"
+import json, re, sys, yaml
+r = sys.argv[1]
+init = open(r + "/specs/cluster/manifests/casdoor/init-job.yaml").read()
+assert re.search(r'^\s*"instance-block": "ROLE_SERVICE",', init, re.M), "casdoor-init APPS"
+data = [d for d in yaml.safe_load_all(open(r + "/specs/cluster/manifests/casdoor/init-data-configmap.yaml")) if d]
+blob = json.loads(next(v for d in data for v in (d.get("data") or {}).values() if '"roles"' in v))
+svc = next(x for x in blob["roles"] if x["name"] == "ROLE_SERVICE")
+assert "hugmesh/svc-instance-block" in svc["users"], svc
+assert any(u["name"] == "svc-instance-block" for u in blob["users"])
+gen = open(r + "/scripts/gen-cluster-secrets.sh").read()
+apps = re.search(r'^CASDOOR_APPS="([^"]+)"', gen, re.M).group(1).split()
+assert "instance-block" in apps, apps
+eso = [d for d in yaml.safe_load_all(open(r + "/specs/cluster/manifests/external-secrets/tuwunel-externalsecrets.yaml")) if d]
+cas = next(d for d in eso if d["kind"] == "ExternalSecret" and d["metadata"]["name"] == "tuwunel-instance-block-casdoor")
+assert cas["metadata"]["namespace"] == "hugmesh-backend"
+assert cas["spec"]["target"]["template"]["data"]["clientId"] == "app-instance-block"
+assert cas["spec"]["data"][0]["remoteRef"] == {"key": "hugmesh/casdoor-apps", "property": "instance-block"}
+gen_ = next(d for d in eso if d["kind"] == "VaultDynamicSecret" and d["metadata"]["name"] == "tuwunel-instance-block-mtls")
+assert gen_["spec"]["path"] == "pki_int/issue/tuwunel-instance-block"
+assert any(d["kind"] == "ExternalSecret" and d["metadata"]["name"] == "tuwunel-instance-block-mtls" for d in eso)
+pki = open(r + "/specs/cluster/manifests/vault-pki/pki-init-configmap.yaml").read()
+assert "tuwunel-instance-block:tuwunel-instance-block.hugmesh-backend" in pki
+k = yaml.safe_load(open(r + "/specs/cluster/manifests/external-secrets/kustomization.yaml"))
+rej = [x["name"] for t in k["replacements"][0]["targets"] for x in t.get("reject", [])]
+assert "tuwunel-instance-block-mtls" in rej, "the dataFrom-only ExternalSecret must be named out of the base rewrite"
 PY
 
 if command -v kubectl >/dev/null 2>&1; then
-  mkdir "$W/k" && cp "$JOB" "$W/k/" && printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - instance-block-sync-job.yaml\n' > "$W/k/kustomization.yaml"
-  n="$(kubectl kustomize "$W/k" 2>"$W/k.err" | grep -c '^kind: \(Job\|ConfigMap\)$')"
-  [ "$n" = 2 ] && ok "7 the Job and its script ConfigMap render under kustomize" || bad "7 kustomize rendered $n of 2 objects: $(head -c 200 "$W/k.err")"
-  if kubectl kustomize "$MAN" 2>"$W/k2.err" | grep 'tuwunel-instance-block-sync' >/dev/null; then
-    bad "7 the shipped tuwunel kustomization renders the dark Job"
-  else ok "7 the shipped tuwunel kustomization renders none of it"; fi
+  n="$(kubectl kustomize "$MAN" 2>"$W/k.err" | grep -c 'name: tuwunel-instance-block')"
+  [ "$n" -ge 5 ] && ok "6 the shipped tuwunel kustomization renders the CronJob and its objects" || bad "6 kustomize rendered $n: $(head -c 200 "$W/k.err")"
 else
-  skip "7 kustomize legs (no kubectl in this image)"
+  skip "6 kustomize leg (no kubectl in this image)"
 fi
 
 echo "== $P passed, $F failed, $S skipped =="

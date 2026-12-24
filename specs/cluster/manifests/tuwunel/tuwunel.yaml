@@ -302,6 +302,12 @@ spec:
             # so the script wipes the homeserver data with it; never flip this on a populated homeserver.
             - name: TUWUNEL_SERVER_NAME
               valueFrom: { configMapKeyRef: { name: matrix-server-name, key: name, optional: true } }
+            # The Matrix servers this homeserver refuses (hugmesh-generator#564): the instance
+            # blocks an admin approved, written by the tuwunel-instance-block-sync CronJob
+            # (instance-block-sync-job.yaml) as an array of anchored patterns. Key absent =>
+            # unset => tuwunel.toml's own forbidden_remote_server_names (none today) stands.
+            - name: TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES
+              valueFrom: { configMapKeyRef: { name: tuwunel-instance-blocks, key: forbidden, optional: true } }
             - name: TUWUNEL_WELL_KNOWN__SERVER
               valueFrom: { configMapKeyRef: { name: matrix-server-name, key: well-known-server, optional: true } }
             - name: MATRIX_SSO_CLIENT_SECRET

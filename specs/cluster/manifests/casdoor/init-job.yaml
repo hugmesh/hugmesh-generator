@@ -132,6 +132,12 @@ data:
         # See manifests/signup-gate/. Bound to ROLE_SERVICE in init_data.json so the
         # minted token satisfies the endpoint's INTERNAL/ROLE_SERVICE gate.
         "signup-gate": "ROLE_SERVICE",
+        # client-credentials machine app for the tuwunel instance-block apply CronJob
+        # (manifests/tuwunel/instance-block-sync-job.yaml, hugmesh-generator#564): it mints a
+        # SERVICE JWT to read federation-api's INTERNAL GET /api/federation/moderation/
+        # instance-blocks (ROLE_SERVICE/ADMIN/SUPERADMIN). Bound to ROLE_SERVICE in
+        # init_data.json, like signup-gate.
+        "instance-block": "ROLE_SERVICE",
         # client-credentials machine app for the in-cluster test-runner Job (hugmesh-generator#507,
         # finding 25): its reporter mints a token to POST live run/suite events to admin-bff's
         # /bff/admin/test-reports/{id}/ingest. Bound to the NARROW ROLE_TEST_INGEST (declared in

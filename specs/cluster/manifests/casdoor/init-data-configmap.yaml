@@ -164,8 +164,10 @@
 # ROLE_SERVICE ("Internal service-to-service") is the machine role for internal
 # client-credentials callers that need the INTERNAL/ROLE_SERVICE endpoints (e.g.
 # the signup-gate proxy calling the federation username-availability check). Its
-# only seeded member is svc-signup-gate (the app-signup-gate machine account, see
-# manifests/signup-gate/ + the casdoor-init APPS map). It grants no route-access
+# seeded members are svc-signup-gate (the app-signup-gate machine account, see
+# manifests/signup-gate/ + the casdoor-init APPS map) and svc-instance-block (the
+# app-instance-block machine account of the tuwunel instance-block apply CronJob,
+# hugmesh-generator#564, which reads federation-api's INTERNAL instance-blocks list). It grants no route-access
 # rows of its own — it exists so the federation availability endpoint can require
 # ROLE_SERVICE and the minted client-credentials token satisfies that gate.
 #
@@ -331,7 +333,7 @@ data:
         { "owner": "hugmesh", "name": "ROLE_GATEWAY",   "displayName": "Gateway service", "users": ["hugmesh/svc-pki-gateway","hugmesh/svc-be-gateway","hugmesh/svc-fe-gateway"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_API",       "displayName": "API service",     "users": ["hugmesh/svc-api"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_ADMIN_API", "displayName": "Admin API",       "users": ["hugmesh/svc-admin-bff"], "roles": [], "domains": [], "isEnabled": true },
-        { "owner": "hugmesh", "name": "ROLE_SERVICE",   "displayName": "Internal service-to-service", "users": ["hugmesh/svc-signup-gate"], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_SERVICE",   "displayName": "Internal service-to-service", "users": ["hugmesh/svc-signup-gate", "hugmesh/svc-instance-block"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_TEST_INGEST", "displayName": "Test-run event ingest (machine, ingest-only)", "users": ["hugmesh/svc-test-ingest"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_MOD_DELEGATE", "displayName": "Moderation delegate (machine, mod-bff ban and domain-lock writes)", "users": ["hugmesh/svc-mod-delegate"], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_NODE_REPORT", "displayName": "Node self-report (machine, one client per device)", "users": [], "roles": [], "domains": [], "isEnabled": true }
@@ -344,6 +346,7 @@ data:
         { "owner": "hugmesh", "name": "svc-admin-bff",   "displayName": "svc-admin-bff",   "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false },
         { "owner": "hugmesh", "name": "svc-signup-gate", "displayName": "svc-signup-gate", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false },
         { "owner": "hugmesh", "name": "svc-test-ingest", "displayName": "svc-test-ingest", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false },
-        { "owner": "hugmesh", "name": "svc-mod-delegate", "displayName": "svc-mod-delegate", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false }
+        { "owner": "hugmesh", "name": "svc-mod-delegate", "displayName": "svc-mod-delegate", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false },
+        { "owner": "hugmesh", "name": "svc-instance-block", "displayName": "svc-instance-block", "type": "normal-user", "isAdmin": false, "isForbidden": false, "isDeleted": false }
       ]
     }

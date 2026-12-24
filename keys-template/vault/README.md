@@ -134,8 +134,8 @@ secret/<brand>/casdoor    : google_client_id, google_client_secret,
 secret/<brand>/casdoor-apps : one key per Casdoor OAuth2 application = that app's
                             client_secret (pki-gateway, be-gateway, fe-gateway,
                             api, admin-bff, user-bff, matrix, mastodon,
-                            fragment-sync, signup-gate, test-ingest, mod-delegate, harbor,
-                            headscale), plus
+                            fragment-sync, signup-gate, instance-block, test-ingest,
+                            mod-delegate, harbor, headscale), plus
                             the signup-gate-webhook shared secret.
                             fragment-sync = the app-fragment-sync machine account
                             the remote-fragment sync sidecar uses (client_credentials
@@ -154,6 +154,12 @@ secret/<brand>/casdoor-apps : one key per Casdoor OAuth2 application = that app'
                             token bound to the NARROW ROLE_MOD_DELEGATE, valid only for
                             admin-bff's /bff/internal/moderation-delegate/**); materialized
                             by the mod-delegate-casdoor ExternalSecret (ns hugmesh-backend).
+                            instance-block = the app-instance-block machine account of the
+                            tuwunel instance-block apply CronJob (client_credentials -> a
+                            ROLE_SERVICE token for federation-api's INTERNAL
+                            instance-blocks list, hugmesh-generator#564); materialized by
+                            the tuwunel-instance-block-casdoor ExternalSecret (ns
+                            hugmesh-backend).
 secret/<brand>/clickhouse : password
 secret/<brand>/uptrace    : pg_password, project_token
 secret/<brand>/cloudflared: tunnel_token     (PROD go-live ONLY — read-if-present)

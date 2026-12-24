@@ -1,33 +1,51 @@
-# tuwunel-instance-block-sync — turns approved Matrix INSTANCE blocks into the
-# `forbidden_remote_server_names` key of tuwunel.toml (hugmesh-generator#564,
-# operator decision 50). It mirrors akkoma/domainlock-sync-job.yaml: a ConfigMap-
-# embedded stdlib Python script run by an ArgoCD PostSync Job as non-root, all caps
-# dropped, read-only root filesystem.
+# tuwunel-instance-block-sync — applies the Matrix instance blocks in force to tuwunel's
+# `forbidden_remote_server_names` (hugmesh-generator#564).
 #
-# DARK: this file is NOT listed in kustomization.yaml, so the auto-sync tuwunel
-# Application never renders it. tests/scripts/test-tuwunel-instance-block-sync.sh
-# pins that.
+# THE DECISIONS IT IMPLEMENTS
+#   - operator decision 50: a Matrix INSTANCE block is a moderation request an admin
+#     decides (tuwunel has no runtime per-server block verb), filed by mod-bff-api
+#     (decisions 84a-d) into federation-api's moderation trail;
+#   - 2026-12-22: un-block is in scope for this same job, and it goes through the same
+#     request and decide steps as a block (federation-api kind `instance-unblock`);
+#   - 2026-12-23 (2A): the job edits the live setting, the cluster sync leaves that one
+#     setting alone, and the job restarts the Matrix server.
 #
-# THIS SLICE IS A DRY RUN. The Job reads the live config (the tuwunel-config
-# ConfigMap mounted read-only), reads the approved domains from the optional
-# ConfigMap tuwunel-instance-blocks-approved (key approved.txt, one domain per
-# line), and prints the unified diff the config edit WOULD make. It holds no
-# ServiceAccount token and no Secret, so it has no credential to patch the
-# ConfigMap or restart a pod. Still open on #564, each its own decision:
-#   - where the approved list comes from (federation-api moderation_requests),
-#   - how the edit is applied (live ConfigMap patch vs a PR against this repo),
-#   - how tuwunel picks it up (reload vs rollout restart),
-#   - un-block (this script only ever ADDS entries).
+# HOW, EVERY FIVE MINUTES
+#   1. Mint a ROLE_SERVICE bearer from Casdoor (client credentials, app-instance-block,
+#      Secret tuwunel-instance-block-casdoor) and read federation-api's INTERNAL
+#      GET /api/federation/moderation/instance-blocks over mTLS (Secret
+#      tuwunel-instance-block-mtls). Per server, the latest approved block or un-block
+#      decides there.
+#   2. Build the value: the entries tuwunel.toml itself carries (kept, in order), then
+#      one ANCHORED pattern per blocked server, sorted. tuwunel reads the key as a
+#      RegexSet matched against the host, so `evil.example` becomes `^evil[.]example$`:
+#      a dot is a character class, never a backslash, so the value parses the same as
+#      a JSON array, a TOML array and a Conduit-family env array.
+#   3. Write it to key `forbidden` of ConfigMap tuwunel-instance-blocks. The Deployment
+#      reads it as TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES (an env value replaces the
+#      file's key, which is why step 2 carries the file's own entries).
+#   4. When the Deployment's pod template does not carry this value's hash in
+#      annotation hugmesh.net/instance-blocks-hash, set it: that change is a rollout,
+#      and the new pod starts with the new list. Comparing the HASH ON THE DEPLOYMENT
+#      (not the ConfigMap) means a run that wrote the ConfigMap but failed to restart
+#      restarts on the next run.
+#   apps/30-tuwunel.yaml ignores exactly those two fields (the ConfigMap's /data and
+#   that one annotation) and syncs with RespectIgnoreDifferences, so selfHeal never
+#   reverts them. Nothing else of tuwunel is left to the job.
 #
-# The script's rules (each pinned by the test):
-#   - every approved domain becomes an ANCHORED, escaped regex, because tuwunel
-#     reads the key as a RegexSet matched against the host: ^evil\.example$.
-#   - existing entries keep their values and order and none is removed; the array
-#     is rewritten as one line, so comments inside it are lost.
-#   - the key is written inside [global], before any sub-table such as
-#     [global.well_known], never after one (a bare key after a sub-table header
-#     lands in that sub-table).
-#   - a malformed domain, or this server's own name, refuses the whole run.
+# THE RESTART. tuwunel runs one replica with strategy Recreate (single RocksDB writer),
+# so each change is a short Matrix outage for every member of this homeserver. The
+# Spring services that call Matrix ride it out through their Resilience4j circuit
+# breakers (mod-bff's `tuwunel` breaker, for one; operator note 2026-12-23). The job
+# restarts only when the list changed.
+#
+# INERT UNTIL PROVISIONED. Both Secrets are mounted optional: a cluster without the
+# Casdoor app secret or the Vault PKI role logs one line and exits 0, changing nothing.
+#
+# REFUSALS (exit 2, nothing written): a malformed server name, an IP, a port, this
+# server's own name, or a federation-api answer that is not the expected list. A
+# transport failure exits 1 and changes nothing. Pinned by
+# tests/scripts/test-tuwunel-instance-block-sync.sh, which runs this script.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -37,19 +55,22 @@ metadata:
 data:
   sync.py: |
     #!/usr/bin/env python3
-    """Add approved Matrix instance blocks to forbidden_remote_server_names in a
-    tuwunel.toml and print the resulting diff. Pure stdlib (tomllib, difflib).
+    """Apply the Matrix instance blocks in force to tuwunel (hugmesh-generator#564).
 
-    usage: sync.py CONFIG APPROVED [--out FILE]
-      CONFIG    the current tuwunel.toml
-      APPROVED  approved domains, one per line ('#' comments and blanks ignored)
-      --out     also write the edited config to FILE
-    exit 0 = ok (diff printed); exit 2 = refused (argparse errors also exit 2)."""
-    import argparse, difflib, json, re, sys, tomllib
+    usage: sync.py plan CONFIG BLOCKS_JSON [SERVER_NAME]
+             print the TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES value for a tuwunel.toml
+             and a federation-api instance-blocks answer (offline; what the tests run)
+           sync.py apply
+             the CronJob: read federation-api, write the ConfigMap, restart tuwunel
+    exit 0 = done, no change, or inert; 1 = transport failure; 2 = refused."""
+    import hashlib, json, os, re, ssl, sys, time, tomllib, urllib.parse, urllib.request
 
     KEY = "forbidden_remote_server_names"
     LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     DOMAIN = re.compile(rf"^(?:{LABEL}\.)+{LABEL}$")
+    CM = "tuwunel-instance-blocks"
+    DEPLOYMENT = "tuwunel"
+    HASH_ANNOTATION = "hugmesh.net/instance-blocks-hash"
 
 
     class Refused(Exception):
@@ -57,163 +78,260 @@ data:
 
 
     def normalise(raw, own_server_name):
-        d = raw.strip().lower().rstrip(".")
+        d = str(raw).strip().lower().rstrip(".")
         if len(d) > 253 or not DOMAIN.match(d) or not re.search(r"[a-z]", d.rsplit(".", 1)[1]):
-            raise Refused(f"not a server name: {raw.strip()!r}")
-        if d == own_server_name.lower():
+            raise Refused(f"not a server name: {str(raw).strip()!r}")
+        if d == own_server_name.strip().lower().rstrip("."):
             raise Refused(f"refusing to block this server's own name: {d}")
         return d
 
 
     def pattern(domain):
-        # anchored + escaped: the key is a RegexSet matched against the host.
-        return "^" + re.escape(domain) + "$"
+        # anchored, and a dot as [.]: a server name holds only [a-z0-9.-], so no
+        # character needs a backslash and the value reads the same in every syntax.
+        return "^" + domain.replace(".", "[.]") + "$"
 
 
-    def approved_domains(text, own_server_name):
+    def blocked_servers(answer, own_server_name):
+        if not isinstance(answer, list):
+            raise Refused("federation-api did not answer a list")
         out = []
-        for line in text.splitlines():
-            line = line.split("#", 1)[0].strip()
-            if line:
-                d = normalise(line, own_server_name)
-                if d not in out:
-                    out.append(d)
+        for row in answer:
+            if not isinstance(row, dict) or "server" not in row:
+                raise Refused(f"federation-api row without a server: {row!r}")
+            d = normalise(row["server"], own_server_name)
+            if d not in out:
+                out.append(d)
         return sorted(out)
 
 
-    def toml_string(s):
-        return json.dumps(s)  # a JSON string is a valid TOML basic string
+    def plan(config_text, answer, server_name=""):
+        """(value, servers): the env value and the servers it blocks."""
+        cfg = tomllib.loads(config_text).get("global", {})
+        own = server_name or cfg.get("server_name", "")
+        if not own:
+            raise Refused("no server_name: cannot tell this server's own name")
+        servers = blocked_servers(answer, own)
+        existing = [str(p) for p in cfg.get(KEY, [])]
+        merged = existing + [p for p in (pattern(d) for d in servers) if p not in existing]
+        return json.dumps(merged, separators=(",", ":")), servers
 
 
-    def section_span(text, header):
-        """(start, end) of the [header] table body: end is the next table header."""
-        m = re.search(rf"^\[{re.escape(header)}\][ \t]*(?:#.*)?$", text, re.M)
-        if not m:
-            raise Refused(f"no [{header}] table")
-        nxt = re.compile(r"^\[", re.M).search(text, m.end())
-        return m.end(), nxt.start() if nxt else len(text)
+    def value_hash(value):
+        return hashlib.sha256(value.encode()).hexdigest()[:16]
 
 
-    def array_end(text, i):
-        """Index just past the ']' closing the array whose '[' is at text[i]."""
-        depth, quote = 0, None
-        while i < len(text):
-            c = text[i]
-            if quote:
-                if c == "\\" and quote == '"':
-                    i += 1
-                elif c == quote:
-                    quote = None
-            elif c in "\"'":
-                quote = c
-            elif c == "#":
-                i = text.index("\n", i) if "\n" in text[i:] else len(text)
-                continue
-            elif c == "[":
-                depth += 1
-            elif c == "]":
-                depth -= 1
-                if depth == 0:
-                    return i + 1
-            i += 1
-        raise Refused(f"unterminated {KEY} array")
+    # ── the CronJob ────────────────────────────────────────────────────────────
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    KUBE = "https://kubernetes.default.svc"
 
 
-    def edit(config_text, approved_text):
-        cfg = tomllib.loads(config_text)["global"]
-        own = cfg.get("server_name", "")
-        wanted = [pattern(d) for d in approved_domains(approved_text, own)]
-        existing = list(cfg.get(KEY, []))
-        merged = existing + [p for p in wanted if p not in existing]
-        if merged == existing:
-            return config_text
-        line = KEY + " = [" + ", ".join(toml_string(p) for p in merged) + "]"
-        start, end = section_span(config_text, "global")
-        body = config_text[start:end]
-        m = re.search(rf"^{KEY}[ \t]*=[ \t]*\[", body, re.M)
-        if m:
-            a = start + m.end() - 1
-            b = array_end(config_text, a)
-            new = config_text[:start + m.start()] + line + config_text[b:]
-        else:
-            # right after server_name: inside [global], and never below a sub-table
-            sn = re.search(r"^server_name[ \t]*=.*$", body, re.M)
-            if not sn:
-                raise Refused("no server_name in [global]")
-            at = start + sn.end()
-            new = config_text[:at] + "\n" + line + config_text[at:]
-        if tomllib.loads(new)["global"].get(KEY) != merged:
-            raise Refused("the edited config does not parse back to the intended list")
-        return new
+    def _read(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+
+    def _call(method, url, *, headers=None, body=None, context=None, timeout=20):
+        req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as r:
+            raw = r.read()
+        return json.loads(raw) if raw else None
+
+
+    def service_token(casdoor, client_id, client_secret):
+        form = urllib.parse.urlencode({"grant_type": "client_credentials",
+                                       "client_id": client_id,
+                                       "client_secret": client_secret}).encode()
+        tok = (_call("POST", f"{casdoor}/api/login/oauth/access_token", body=form,
+                     headers={"Content-Type": "application/x-www-form-urlencoded"}) or {})
+        if not tok.get("access_token"):
+            raise RuntimeError("Casdoor returned no access_token (client_credentials)")
+        return tok["access_token"]
+
+
+    def kube(method, path, body=None):
+        ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+        headers = {"Authorization": "Bearer " + _read(f"{SA}/token")}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/merge-patch+json"
+            data = json.dumps(body).encode()
+        return _call(method, KUBE + path, headers=headers, body=data, context=ctx)
+
+
+    def apply():
+        client_id = _read("/casdoor/clientId")
+        client_secret = _read("/casdoor/clientSecret")
+        cert, key, ca = "/mtls/tls.crt", "/mtls/tls.key", "/mtls/ca.crt"
+        if not client_id or not client_secret or not all(os.path.exists(p) for p in (cert, key, ca)):
+            print("tuwunel-instance-block-sync: inert: the Casdoor login (tuwunel-instance-block-casdoor) "
+                  "or the client cert (tuwunel-instance-block-mtls) is not provisioned; nothing changed")
+            return 0
+        casdoor = os.environ.get("CASDOOR_URL", "http://casdoor.hugmesh-pki.svc.cluster.local:8000")
+        federation = os.environ.get(
+            "FEDERATION_URL", "https://hugmesh-federation-api.hugmesh-backend.svc.cluster.local:8080")
+        ns = _read(f"{SA}/namespace") or "hugmesh-backend"
+        try:
+            token = service_token(casdoor, client_id, client_secret)
+            ctx = ssl.create_default_context(cafile=ca)
+            ctx.load_cert_chain(cert, key)
+            answer = _call("GET", f"{federation}/api/federation/moderation/instance-blocks",
+                           headers={"Authorization": f"Bearer {token}"}, context=ctx)
+        except Exception as e:  # noqa: BLE001
+            print(f"tuwunel-instance-block-sync: could not read the blocks in force: {e}; nothing changed",
+                  file=sys.stderr)
+            return 1
+        try:
+            value, servers = plan(_read("/etc/tuwunel/tuwunel.toml"), answer,
+                                  os.environ.get("TUWUNEL_SERVER_NAME", ""))
+        except (Refused, tomllib.TOMLDecodeError) as e:
+            print(f"tuwunel-instance-block-sync: REFUSED: {e}; nothing changed", file=sys.stderr)
+            return 2
+        want = value_hash(value)
+        try:
+            cm = kube("GET", f"/api/v1/namespaces/{ns}/configmaps/{CM}") or {}
+            if (cm.get("data") or {}).get("forbidden") != value:
+                kube("PATCH", f"/api/v1/namespaces/{ns}/configmaps/{CM}", {"data": {"forbidden": value}})
+                print(f"tuwunel-instance-block-sync: AUDIT wrote {len(servers)} blocked server(s): "
+                      f"{', '.join(servers) or '(none)'}")
+            dep = kube("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{DEPLOYMENT}") or {}
+            have = (((dep.get("spec") or {}).get("template") or {}).get("metadata") or {}) \
+                .get("annotations", {}).get(HASH_ANNOTATION)
+            if have != want:
+                kube("PATCH", f"/apis/apps/v1/namespaces/{ns}/deployments/{DEPLOYMENT}",
+                     {"spec": {"template": {"metadata": {"annotations": {HASH_ANNOTATION: want}}}}})
+                print(f"tuwunel-instance-block-sync: AUDIT restarting tuwunel for the new list "
+                      f"(hash {want}, at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})")
+            else:
+                print(f"tuwunel-instance-block-sync: no change ({len(servers)} blocked server(s))")
+        except Exception as e:  # noqa: BLE001
+            print(f"tuwunel-instance-block-sync: could not update tuwunel: {e}; the next run retries",
+                  file=sys.stderr)
+            return 1
+        return 0
 
 
     def main(argv):
-        ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-        ap.add_argument("config")
-        ap.add_argument("approved")
-        ap.add_argument("--out")
-        args = ap.parse_args(argv)
-        config_text = open(args.config, encoding="utf-8").read()
-        try:
-            approved = open(args.approved, encoding="utf-8").read()
-        except FileNotFoundError:
-            approved = ""  # optional ConfigMap not created: nothing approved
-        try:
-            new = edit(config_text, approved)
-        except (Refused, tomllib.TOMLDecodeError) as e:
-            print(f"tuwunel-instance-block-sync: REFUSED: {e}", file=sys.stderr)
-            return 2
-        diff = "".join(difflib.unified_diff(
-            config_text.splitlines(True), new.splitlines(True), "tuwunel.toml", "tuwunel.toml (edited)"))
-        print(diff or "tuwunel-instance-block-sync: no change")
-        if args.out:
-            open(args.out, "w", encoding="utf-8").write(new)
-        return 0
+        if len(argv) >= 3 and argv[0] == "plan":
+            try:
+                value, _ = plan(open(argv[1], encoding="utf-8").read(),
+                                json.loads(open(argv[2], encoding="utf-8").read()),
+                                argv[3] if len(argv) > 3 else "")
+            except (Refused, tomllib.TOMLDecodeError, json.JSONDecodeError) as e:
+                print(f"tuwunel-instance-block-sync: REFUSED: {e}", file=sys.stderr)
+                return 2
+            print(value)
+            return 0
+        if argv == ["apply"]:
+            return apply()
+        print(__doc__, file=sys.stderr)
+        return 2
 
 
     if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
 ---
-apiVersion: batch/v1
-kind: Job
+# The live value. Ships with NO `forbidden` key, so TUWUNEL_FORBIDDEN_REMOTE_SERVER_NAMES
+# is unset and tuwunel.toml's own key (none today) stands. The CronJob writes the key;
+# apps/30-tuwunel.yaml ignores this ConfigMap's /data so selfHeal keeps the job's value.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tuwunel-instance-blocks
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: tuwunel, app.kubernetes.io/part-of: hugmesh.net }
+---
+apiVersion: v1
+kind: ServiceAccount
 metadata:
   name: tuwunel-instance-block-sync
   namespace: hugmesh-backend
   labels: { app.kubernetes.io/name: tuwunel, app.kubernetes.io/part-of: hugmesh.net }
-  annotations:
-    argocd.argoproj.io/hook: PostSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+---
+# Exactly the two writes the job makes: the one ConfigMap and the one Deployment, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuwunel-instance-block-sync
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: tuwunel, app.kubernetes.io/part-of: hugmesh.net }
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tuwunel-instance-blocks"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["tuwunel"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuwunel-instance-block-sync
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: tuwunel, app.kubernetes.io/part-of: hugmesh.net }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: tuwunel-instance-block-sync }
+subjects:
+  - { kind: ServiceAccount, name: tuwunel-instance-block-sync, namespace: hugmesh-backend }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tuwunel-instance-block-sync
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: tuwunel, app.kubernetes.io/part-of: hugmesh.net }
 spec:
-  backoffLimit: 1
-  ttlSecondsAfterFinished: 600
-  template:
-    metadata:
-      labels: { app: tuwunel-instance-block-sync }
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
     spec:
-      restartPolicy: Never
-      automountServiceAccountToken: false
-      nodeSelector:
-        hugmesh.net/backend: "true"
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        seccompProfile: { type: RuntimeDefault }
-      containers:
-        - name: sync
-          image: python:3.12-alpine
-          command: ["python3", "/script/sync.py", "/etc/tuwunel/tuwunel.toml", "/approved/approved.txt"]
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels: { app: tuwunel-instance-block-sync }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: tuwunel-instance-block-sync
+          nodeSelector:
+            hugmesh.net/backend: "true"
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: ["ALL"] }
-          volumeMounts:
-            - { name: script,   mountPath: /script, readOnly: true }
-            - { name: config,   mountPath: /etc/tuwunel, readOnly: true }
-            - { name: approved, mountPath: /approved, readOnly: true }
-      volumes:
-        - name: script
-          configMap: { name: tuwunel-instance-block-sync-script, defaultMode: 0555 }
-        - name: config
-          configMap: { name: tuwunel-config }
-        - name: approved
-          configMap: { name: tuwunel-instance-blocks-approved, optional: true }
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: sync
+              image: python:3.12-alpine
+              command: ["python3", "/script/sync.py", "apply"]
+              env:
+                # the homeserver's identity, as the tuwunel Deployment reads it (absent =>
+                # tuwunel.toml's server_name): a block of this server's own name is refused.
+                - name: TUWUNEL_SERVER_NAME
+                  valueFrom: { configMapKeyRef: { name: matrix-server-name, key: name, optional: true } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits:   { cpu: 200m, memory: 64Mi }
+              volumeMounts:
+                - { name: script,  mountPath: /script,      readOnly: true }
+                - { name: config,  mountPath: /etc/tuwunel, readOnly: true }
+                - { name: casdoor, mountPath: /casdoor,     readOnly: true }
+                - { name: mtls,    mountPath: /mtls,        readOnly: true }
+          volumes:
+            - name: script
+              configMap: { name: tuwunel-instance-block-sync-script, defaultMode: 0555 }
+            - name: config
+              configMap: { name: tuwunel-config }
+            - name: casdoor
+              secret: { secretName: tuwunel-instance-block-casdoor, optional: true }
+            - name: mtls
+              secret: { secretName: tuwunel-instance-block-mtls, optional: true }

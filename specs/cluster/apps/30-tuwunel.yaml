@@ -18,4 +18,18 @@ spec:
     namespace: hugmesh-backend
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [CreateNamespace=true]
+    syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true]
+  # The two fields the instance-block CronJob owns (hugmesh-generator#564, operator choice
+  # 2026-12-23: the job edits the live setting and the cluster sync leaves it alone): the
+  # blocked list and the pod-template hash that rolls tuwunel onto it. Both are addressed
+  # by NAME, never by an array index, so neither can drift onto another field.
+  ignoreDifferences:
+    - kind: ConfigMap
+      name: tuwunel-instance-blocks
+      namespace: hugmesh-backend
+      jsonPointers: [/data]
+    - group: apps
+      kind: Deployment
+      name: tuwunel
+      namespace: hugmesh-backend
+      jsonPointers: [/spec/template/metadata/annotations/hugmesh.net~1instance-blocks-hash]
