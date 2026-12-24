@@ -585,13 +585,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
 #   BUILDER_DESELECTABLE_SERVICES the subset with a real `-<slug>` / `no-<slug>` spelling
 REGISTRY_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
-    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "coturn",
+    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "coturn",
     "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
     "observability", "service-catalog-builder", "optional-services-operator")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
-    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "egress-vpn",
+    "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "egress-vpn",
     "tor", "workloadConsole", "headwind", "attestation-server", "anubis")
 BUILDER_DESELECTABLE_SERVICES = ("anubis",)
 
@@ -1521,6 +1521,7 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # edge-AI (x86 only).
     "edge_ai_service": _X86, "edge_ai_runtime": _X86, "edge_ai_models": _X86,
     "edge_ai_model_default": _X86, "edge_ai_analysis": _X86,
+    "edge_ai_assistant": _X86,
     # edge_ai_tts is CPU-only + self-contained (NO edge-ai dependency) — wired on
     # BOTH x86 AND rpi5 (unlike edge_ai_analysis, which is x86/GPU-only).
     "edge_ai_tts": _X86_RPI5,
@@ -4174,6 +4175,7 @@ class ImageConfig:
     edge_ai_models: str = ""           # comma list of models to PRELOAD (empty = builder default)
     edge_ai_model_default: str = ""    # default model when an OpenAI request omits one
     edge_ai_analysis: bool = False     # also bake the edge-ai-analysis task API (image/log verdicts; separate image)
+    edge_ai_assistant: bool = False    # also bake the AI assistant (Open WebUI chat web app; brings edge-ai)
     # edge-ai-tts is CPU-only + self-contained (baked-in voice model, no upstream
     # call) — UNLIKE edge_ai_analysis it has NO edge-ai dependency, so it is its own
     # independent tri-state (mirrors character_studio's shape, not edge_ai_analysis's
@@ -6240,6 +6242,9 @@ class ImageConfig:
         # the analysis API (folds edge-ai too, its dependency)
         if self.edge_ai_analysis:
             a += ["--with-edge-ai-analysis"]
+        # the AI chat web app (folds edge-ai the same way)
+        if self.edge_ai_assistant:
+            a += ["--with-assistant"]
 
         # edge-ai-tts (VN voice synthesis) — CPU-only, self-contained, NO edge-ai
         # dependency (unlike the analysis API above). Independent tri-state.

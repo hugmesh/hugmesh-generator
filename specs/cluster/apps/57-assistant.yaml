@@ -1,0 +1,35 @@
+# The AI assistant: Open WebUI at assistant.<domain>, a chat web app for the mesh's own model server.
+# Optional slug `assistant`, default off, needs edge-ai: gate_optional_services drops it without the
+# model server. Sign-in is the mesh's own and needs the assistant role. docs/EDGE-AI.md section 4d.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hugmesh-assistant
+  namespace: devops
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"   # after edge-ai (wave 2)
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/hugmesh/hugmesh-generator.git
+    targetRevision: main
+    path: specs/cluster/manifests/assistant
+    kustomize:
+      # This object comes from the image, the manifests from git, so this mesh's own brand, domain and
+      # ingress class reach the cluster through these values. The image builders rewrite them.
+      patches:
+        - target: { version: v1, kind: ConfigMap, name: assistant-mesh }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1vault-base, value: "hugmesh" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1assistant-host, value: "assistant.hugmesh.net" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1assistant-url, value: "https://assistant.hugmesh.net" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1assistant-callback, value: "https://assistant.hugmesh.net/oauth/oidc/callback" }
+        - target: { group: networking.k8s.io, version: v1, kind: Ingress, name: hugmesh-assistant }
+          patch: |-
+            - { op: replace, path: /spec/ingressClassName, value: nginx }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hugmesh-frontend
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

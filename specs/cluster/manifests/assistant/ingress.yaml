@@ -1,0 +1,26 @@
+# assistant.<domain>, straight from ingress-nginx. Open WebUI cannot live under a path, and the
+# gateway's access rules go by path only, so its /api/** would meet the rows of the platform's own.
+# The app lets nobody in without the mesh sign-in. An exact host wins over the *.<domain> wildcard.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hugmesh-assistant
+  namespace: hugmesh-frontend
+  labels: { app: hugmesh-assistant, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m       # documents people upload
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"     # answers stream word by word
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"  # the first question loads the model
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: assistant.hugmesh.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: hugmesh-assistant
+                port: { name: http }

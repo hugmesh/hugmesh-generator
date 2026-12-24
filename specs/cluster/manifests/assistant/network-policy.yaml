@@ -1,0 +1,28 @@
+# The app fetches addresses its users type in (web pages, tool servers). It may only reach what it
+# needs: DNS, the model server and the sign-in provider. Not the internet, not the rest of the mesh.
+# Who may reach the app is the namespace's tier-ingress policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hugmesh-assistant
+  namespace: hugmesh-frontend
+  labels: { app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector: { matchLabels: { app: hugmesh-assistant } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-inference } }
+          podSelector: { matchLabels: { app: hugmesh-edge-ai } }
+      ports:
+        - { protocol: TCP, port: 11434 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-backend } }
+          podSelector: { matchLabels: { app: hugmesh-user-bff-api } }
+      ports:
+        - { protocol: TCP, port: 8080 }

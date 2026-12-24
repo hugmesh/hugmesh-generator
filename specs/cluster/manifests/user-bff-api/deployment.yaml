@@ -129,6 +129,19 @@ spec:
               valueFrom: { secretKeyRef: { name: matrix-sso, key: signingKey, optional: true } }
             - name: APP_MATRIX_SSO_PUBLIC_URL
               valueFrom: { configMapKeyRef: { name: matrix-sso-public, key: url, optional: true } }
+            # ── Single sign-on provider for the AI assistant (optional slug `assistant`) ──
+            # Dark without the Secret assistant-sso, which ships with that slug. Only holders of the
+            # assistant role and administrators may sign in to it.
+            - { name: APP_ASSISTANT_SSO_ENABLED, value: "true" }
+            - { name: APP_ASSISTANT_SSO_REQUIRE_ROLE, value: "true" }
+            # Where the app calls for token + userinfo: the nginx sidecar in its own pod.
+            - { name: APP_ASSISTANT_SSO_INTERNAL_URL, value: "http://127.0.0.1:8090" }
+            - { name: APP_ASSISTANT_SSO_PUBLIC_URL, value: "https://hugmesh.net" }
+            - { name: APP_ASSISTANT_SSO_REDIRECT_URI, value: "https://assistant.hugmesh.net/oauth/oidc/callback" }
+            - name: APP_ASSISTANT_SSO_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: assistant-sso, key: clientSecret, optional: true } }
+            - name: APP_ASSISTANT_SSO_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: assistant-sso, key: signingKey, optional: true } }
             # ── API-to-API mTLS (server side) ─────────────────────────────────
             # Require a client cert chaining to the cluster CA. Store passwords come
             # from /stores/application.properties (in-pod generated, loaded via

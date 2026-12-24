@@ -35,6 +35,9 @@ spec:
             # (no MANAGED_SERVICES selection) leaves these byte-identical.
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1pg-r2dbc-url, value: "r2dbc:postgresql://user-bff-db.hugmesh-backend.svc.cluster.local:5432/userbff" }
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1pg-liquibase-url, value: "jdbc:postgresql://user-bff-db.hugmesh-backend.svc.cluster.local:5432/userbff" }
+            # The AI assistant's sign-in: this mesh's site and the app's callback.
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1assistant-site, value: "https://hugmesh.net" }
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1assistant-callback, value: "https://assistant.hugmesh.net/oauth/oidc/callback" }
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-backend

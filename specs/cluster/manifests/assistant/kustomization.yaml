@@ -1,0 +1,58 @@
+# The AI assistant: Open WebUI, a chat web app for the mesh's own model server (edge-ai). Optional
+# slug `assistant`, default off. How it fits together and how to switch it on: docs/EDGE-AI.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - externalsecret.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - ingress.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: assistant-files
+    namespace: hugmesh-frontend
+    files:
+      - nginx.conf
+      - seed-owner.sh
+  # The mesh's own values, set by apps/57-assistant.yaml and copied below. Never applied itself.
+  - name: assistant-mesh
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/vault-base: "hugmesh"
+        platform.hugmesh.net/assistant-host: "assistant.hugmesh.net"
+        platform.hugmesh.net/assistant-url: "https://assistant.hugmesh.net"
+        platform.hugmesh.net/assistant-callback: "https://assistant.hugmesh.net/oauth/oidc/callback"
+replacements:
+  - source: { version: v1, kind: ConfigMap, name: assistant-mesh, fieldPath: "metadata.annotations.[platform.hugmesh.net/vault-base]" }
+    targets:
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: assistant-sso }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: assistant-app }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
+  - source: { version: v1, kind: ConfigMap, name: assistant-mesh, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-host]" }
+    targets:
+      - select: { group: networking.k8s.io, kind: Ingress, name: hugmesh-assistant }
+        fieldPaths: [spec.rules.0.host]
+  - source: { version: v1, kind: ConfigMap, name: assistant-mesh, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-url]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-assistant }
+        fieldPaths:
+          - spec.template.spec.initContainers.[name=seed-owner].env.[name=WEBUI_URL].value
+          - spec.template.spec.initContainers.[name=seed-owner].env.[name=CORS_ALLOW_ORIGIN].value
+          - spec.template.spec.containers.[name=open-webui].env.[name=WEBUI_URL].value
+          - spec.template.spec.containers.[name=open-webui].env.[name=CORS_ALLOW_ORIGIN].value
+  - source: { version: v1, kind: ConfigMap, name: assistant-mesh, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-callback]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-assistant }
+        fieldPaths:
+          - spec.template.spec.initContainers.[name=seed-owner].env.[name=OPENID_REDIRECT_URI].value
+          - spec.template.spec.containers.[name=open-webui].env.[name=OPENID_REDIRECT_URI].value
+images:
+  # Bump the tag and the digest together.
+  - name: ghcr.io/open-webui/open-webui
+    newTag: v0.13.5
+    digest: sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22

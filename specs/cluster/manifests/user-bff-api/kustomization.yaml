@@ -45,6 +45,9 @@ configMapGenerator:
         # above: the carrier here, the op below in apps/37-user-bff-api.yaml.
         platform.hugmesh.net/pg-r2dbc-url: "r2dbc:postgresql://user-bff-db.hugmesh-backend.svc.cluster.local:5432/userbff"
         platform.hugmesh.net/pg-liquibase-url: "jdbc:postgresql://user-bff-db.hugmesh-backend.svc.cluster.local:5432/userbff"
+        # The AI assistant's sign-in: this mesh's site and the app's callback, set in apps/37.
+        platform.hugmesh.net/assistant-site: "https://hugmesh.net"
+        platform.hugmesh.net/assistant-callback: "https://assistant.hugmesh.net/oauth/oidc/callback"
 replacements:
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
@@ -66,3 +69,13 @@ replacements:
       - select: { group: apps, kind: Deployment, name: hugmesh-user-bff-api }
         fieldPaths:
           - spec.template.spec.containers.[name=hugmesh-user-bff-api].env.[name=SPRING_LIQUIBASE_URL].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-site]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-user-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-user-bff-api].env.[name=APP_ASSISTANT_SSO_PUBLIC_URL].value
+  - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-callback]" }
+    targets:
+      - select: { group: apps, kind: Deployment, name: hugmesh-user-bff-api }
+        fieldPaths:
+          - spec.template.spec.containers.[name=hugmesh-user-bff-api].env.[name=APP_ASSISTANT_SSO_REDIRECT_URI].value
