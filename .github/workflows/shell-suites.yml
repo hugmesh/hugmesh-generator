@@ -788,6 +788,7 @@ jobs:
               tests/scripts/test-casdoor-login-budget.sh
               tests/scripts/test-cassandra-cluster-wiring.sh
               tests/scripts/test-client-connect-routes.sh
+              tests/scripts/test-domain-favicon-route.sh
               tests/scripts/test-compose-no-literal-passwords.sh
               tests/scripts/test-stack-restart-policy.sh
               tests/scripts/test-control-endpoint-lan-first.sh
