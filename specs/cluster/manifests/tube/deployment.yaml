@@ -81,10 +81,6 @@ spec:
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientId } } }
             - { name: TUBE_GOOGLE_CLIENT_SECRET,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: clientSecret } } }
-            # Google sends members back to the host they came from
-            # (https://<host>/bff/tube/google-connect/callback, registered for the app); the BFF
-            # reads that host from the gateway's X-Forwarded-* headers.
-            - { name: SERVER_FORWARD_HEADERS_STRATEGY, value: "framework" }
             # base64 HMAC key for the OAuth state parameter; the BFF refuses to start without it.
             - { name: TUBE_GOOGLE_STATE_HMAC_KEY,
                 valueFrom: { secretKeyRef: { name: google-oauth, key: stateHmacKey } } }

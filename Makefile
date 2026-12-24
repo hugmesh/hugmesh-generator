@@ -2382,12 +2382,7 @@ STACK_DB_KEYS := $(shell bash tests/stack/gen-stack-db-env.sh --keys 2>/dev/null
 STACK_DB_ENV  := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-stack-db-env.sh --read $(k))}" )
 STACK_DB_READ_PLACEHOLDER := read-only-placeholder-not-a-password
 STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-stack-db-env.sh --read $(k) | grep . || echo $(STACK_DB_READ_PLACEHOLDER))}" )
-# My Tube reads YouTube through the Google app members sign in with, unless TUBE_GOOGLE_CLIENT_ID/_SECRET
-# name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
-# so a Google token is never sealed with the sample key compose.local.yaml spells.
-STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD
-STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-}}" 
-STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
+STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
              STACK_SRC='$(STACK_SRC)' CASDOOR_ISSUER_URI='$(CASDOOR_ISSUER)' \
              PUBLIC_HOST_PORT='$(PUBLIC_HOST_PORT)' \
              PUBLIC_HTTPS_PORT='$(PUBLIC_HTTPS_PORT)' \
@@ -2678,10 +2673,6 @@ stack-route-access-env: ## ensure tests/stack/.env holds ROUTE_ACCESS_DB_PASSWOR
 stack-db-env: ## ensure tests/stack/.env holds the local stack's per-role DB passwords (create-if-missing, adopts existing volumes)
 	@bash tests/stack/gen-stack-db-env.sh
 
-.PHONY: stack-media-env
-stack-media-env: ## ensure tests/stack/.env holds this stack's own keys for My Tube and the streaming server (create-if-missing; stack-up runs it first)
-	@bash tests/stack/gen-media-keys-env.sh
-
 stack-build: stack-java-libs-check stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
 	$(STACK_BUILD_NET_GEN)
 	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
@@ -2697,7 +2688,7 @@ stack-build: stack-java-libs-check stack-db-env stack-clone stack-certs stack-ph
 # would otherwise send the seed to that server and leave this table stale.
 # stack-halt -> stack-up is the resume path, so this covers it (and the Studio,
 # which shells out to `make stack-up`). Guard: tests/stack/test-route-access-reconcile.sh.
-stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-media-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_GAMES_DEP) $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
+stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_GAMES_DEP) $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
 	@echo "==> Local stack: ENV=$(ENV), issuer=$(CASDOOR_ISSUER), host port=$(PUBLIC_HOST_PORT), social=$(if $(strip $(SOCIAL)),on,off)$(if $(strip $(MFA)), mfa=ON(explicit),)$(if $(strip $(MFA_FLOOR)), mfa-floor=ON,)$(if $(wildcard $(STACK_M2_ENV)), m2-registry=on,)"
 	$(STACK_BUILD_NET_GEN)
 	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
