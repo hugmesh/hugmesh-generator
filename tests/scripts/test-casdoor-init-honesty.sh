@@ -1130,5 +1130,27 @@ else
 fi
 
 echo
+echo "== 7. every role the local stack creates also exists on a real mesh =="
+# A role that only the local stack creates works here and cannot be granted on a mesh
+# (ROLE_ASSISTANT, until 2026-12-23).
+if ROLES="$(python3 - "${CLUSTER}/manifests/casdoor/init-data-configmap.yaml" "${REPO}/tests/stack/seed-e2e.sh" 2>&1 <<'PY'
+import re, sys
+init, seed = (open(p, encoding="utf-8").read() for p in sys.argv[1:3])
+listed = re.search(r'^REQUIRED_ROLES="(.*?)"', seed, re.S | re.M)
+if not listed:
+    sys.exit("could not find REQUIRED_ROLES")
+local = set(re.findall(r"ROLE_\w+", listed.group(1)))
+mesh = set(re.findall(r'^\s*\{ "owner": "hugmesh", "name": "(ROLE_\w+)"', init, re.M))
+if not local or not mesh or local - mesh:
+    sys.exit("missing from init-data: %s" % (sorted(local - mesh) or "could not read the lists"))
+print("%d roles" % len(local))
+PY
+)"; then
+    ok "(7) ${ROLES}, all seeded on a mesh"
+else
+    bad "(7) ${ROLES}"
+fi
+
+echo
 echo "== casdoor bootstrap honesty: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

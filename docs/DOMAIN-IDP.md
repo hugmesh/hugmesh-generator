@@ -146,9 +146,18 @@ The build-time writer uses the SAME rule (operator choice 2026-12-22): slot n is
 `(s0:c<256+2n>, s0:c<257+2n>)`, n being the own domain's position in the flags, and
 `slug = casdoorOrg = nsPrefix` (decision 29a). It refuses two domains with one id, an
 id the platform's namespaces use (`hugmesh` and the brand), an id longer than 59
-characters, and more than 384 domains. When the runtime DomainReconciler lands, the
-registry has to take over the build's rows (their slots included) before it
-allocates, or both writers start at slot 0.
+characters, and more than 384 domains.
+
+The registry takes over the build's rows before it allocates (operator choice
+2026-12-23, #266): the same writer puts the same rows, with the same pairs, into the
+baked `apps/31-admin-bff-api.yaml` as one op on the `admin-bff-domain-registry-import`
+ConfigMap (`manifests/admin-bff-api/domain-registry-import.yaml`, empty in git). The
+Deployment reads `app.domain-registry.import-path` from it and mounts its
+`domains.json` at `/etc/hugmesh/domain-registry/`. The admin-bff's
+`DomainRegistryFirstStartImporter` (decision 85c = D) reads that file only while
+`domain_registry` is empty, refuses to start on a bad row, and from then on its
+`McsCategoryAllocator` sees those slots as taken, so the two writers never hand out
+one pair twice. Pinned by `tests/scripts/test-domain-idp-appset.sh` (H).
 
 ## Lane 2 — tenant set (brand repo)
 
@@ -235,7 +244,8 @@ start applies and that the kind lane does not (`SIGNIN_DOCKER_APPLIED`).
   children when one element fails `missingkey=error` templating (#266 box 7): it
   needs a real cluster, before the first real element ships.
 * admin-bff DomainReconciler (cross-repo). The #118 DomainEntry `idp` field has
-  landed; the `appsetRegistered` ack reuse is still open.
+  landed; the `appsetRegistered` ack reuse is still open. The build's rows already
+  reach its registry through the first-start import (Lane 1, MCS allocation).
 * per-domain gateway/BFF registry env threading (build-time + runtime rollout;
   the row-restamp gate above).
 * ~~`origin` env-interpolation validation against casbin/casdoor:3.80.0~~ —

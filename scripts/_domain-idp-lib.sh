@@ -173,6 +173,10 @@ DOMAIN_IDP_MCS_MAX_SLOT=383
 # never land in one of them.
 DOMAIN_IDP_RESERVED_SLUGS="hugmesh"
 
+# Where the admin-bff pod reads the build's domain rows (the domain-registry-import
+# ConfigMap's domains.json, mounted by manifests/admin-bff-api/deployment.yaml).
+DOMAIN_IDP_IMPORT_FILE="/etc/hugmesh/domain-registry/domains.json"
+
 # domain_idp_default_slug NAME — the Studio's default_brand_id: lowercase, every run of
 # characters outside [a-z0-9] becomes one '-', leading and trailing '-' dropped.
 domain_idp_default_slug() {
@@ -197,15 +201,17 @@ domain_idp_elements() {
 }
 
 # domain_idp_render_appset TREE [BRAND] — write the own domains into
-# TREE/apps/05b-casdoor-domains.yaml (TREE is the BAKED cluster tree, after
-# rebrand_sysroot, which renames the platform's hugmesh-* namespaces to BRAND-*, so
-# BRAND is reserved beside hugmesh). No own domain: nothing is touched, so the image is
+# TREE/apps/05b-casdoor-domains.yaml, and the same rows (with the same SELinux pairs)
+# into TREE/apps/31-admin-bff-api.yaml for the admin-bff's first-start import. TREE is
+# the BAKED cluster tree, after rebrand_sysroot, which renames the platform's hugmesh-*
+# namespaces to BRAND-*, so BRAND is reserved beside hugmesh. No own domain: nothing is touched, so the image is
 # byte-identical to one built without the flag. Any refusal writes nothing and exits 1.
 domain_idp_render_appset() {
-    local tree brand appset n slug name seen r lines tmp
+    local tree brand appset admin n slug name seen r lines tmp json
     tree="${1:?domain_idp_render_appset needs the baked cluster tree}"
     brand="${2:-}"
     appset="${tree}/apps/05b-casdoor-domains.yaml"
+    admin="${tree}/apps/31-admin-bff-api.yaml"
     lines="$(domain_idp_elements)"
     [ -n "${lines}" ] || return 0
     # A client image bakes no cluster tree: /etc/hugmesh/domain-idp is its whole record.
@@ -236,6 +242,12 @@ domain_idp_render_appset() {
     if [ "${n}" -gt $((DOMAIN_IDP_MCS_MAX_SLOT + 1)) ]; then
         err "--domain-idp: ${n} own domains, but the SELinux category range holds $((DOMAIN_IDP_MCS_MAX_SLOT + 1))"; exit 1
     fi
+    if [ ! -f "${admin}" ]; then
+        err "--domain-idp: own domains were given but the baked tree has no apps/31-admin-bff-api.yaml to hand them to the admin-bff"; exit 1
+    fi
+    if [ "$(grep -cE '^      patches:$' "${admin}")" != 1 ]; then
+        err "--domain-idp: apps/31-admin-bff-api.yaml no longer carries exactly one '      patches:' line; refusing to guess where the domain import goes"; exit 1
+    fi
     tmp="$(mktemp)"
     n=0
     {
@@ -251,6 +263,30 @@ domain_idp_render_appset() {
     awk -v f="${tmp}" '
         /^[[:space:]]+elements: \[\]$/ { while ((getline l < f) > 0) print l; next }
         { print }' "${appset}" > "${appset}.new" && mv "${appset}.new" "${appset}"
+    # The same rows, for the admin-bff's first-start import (#266): its allocator then
+    # treats these MCS pairs as taken. JSON has no single quote, and every value here is
+    # a DNS name, a DNS label or s0:cN, so a single-quoted YAML scalar holds it verbatim.
+    json="["
+    n=0
+    while read -r slug name; do
+        [ "${n}" = 0 ] || json="${json},"
+        json="${json}$(printf '{"clusterDomain":"%s","nsPrefix":"%s","casdoorOrg":"%s","idp":"own","selinuxLevel":"s0:c%d","selinuxLevelPg":"s0:c%d"}' \
+            "${name}" "${slug}" "${slug}" \
+            $((DOMAIN_IDP_MCS_FLOOR + 2 * n)) $((DOMAIN_IDP_MCS_FLOOR + 2 * n + 1)))"
+        n=$((n + 1))
+    done <<< "${lines}"
+    json="${json}]"
+    {
+        echo "        # Written by the builder from --domain-idp (#266): the own-Casdoor domains, for"
+        echo "        # the admin-bff's first-start import (manifests/admin-bff-api/domain-registry-import.yaml)."
+        echo "        - target: { version: v1, kind: ConfigMap, name: admin-bff-domain-registry-import }"
+        echo "          patch: |-"
+        echo "            - { op: replace, path: /data/import-path, value: \"${DOMAIN_IDP_IMPORT_FILE}\" }"
+        printf "            - { op: replace, path: /data/domains.json, value: '%s' }\n" "${json}"
+    } > "${tmp}"
+    awk -v f="${tmp}" '
+        { print }
+        /^      patches:$/ { while ((getline l < f) > 0) print l }' "${admin}" > "${admin}.new" && mv "${admin}.new" "${admin}"
     rm -f "${tmp}"
     if declare -F info >/dev/null 2>&1; then
         info "Rendered ${n} own-Casdoor domain(s) into apps/05b-casdoor-domains.yaml ($(printf '%s\n' "${lines}" | awk '{print $2}' | paste -sd, -))"

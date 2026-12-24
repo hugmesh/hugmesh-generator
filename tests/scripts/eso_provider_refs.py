@@ -169,6 +169,18 @@ DELIVERY_PATHS = {
 YAML_ROOTS = ["specs"]
 GENERATOR_API = "generators.external-secrets.io"
 
+# Directories that hold a generator TEMPLATE, not a deployed generator: no Application in
+# this tree applies them, and the namespace their provider refs resolve in is chosen at
+# RUNTIME. Each entry is a reviewed exemption with its reason, and a listed directory that
+# still exists but no longer holds a namespace-less generator is reported as stale.
+RUNTIME_GENERATOR_TEMPLATES = {
+    "specs/cluster/manifests/appstore-service-cert":
+        "the App-Store certificate template (service-catalog-ui#3): the admin-BFF adds it as "
+        "the second source of each service's Application, whose destination <domain>-be is "
+        "the namespace; no delivery path seeds vault-token/vault-ca there yet, which is a "
+        "live step on that issue, not something this checker can see",
+}
+
 # Text that marks a file as declaring an ESO provider even when it cannot be
 # parsed as YAML.
 PROVIDER_SIGNATURE = re.compile(
@@ -286,6 +298,7 @@ def _secret_refs_in_auth(auth, ns, origin, owner, out):
 def collect_refs(repo, loader):
     """Provider references from ESO generators and SecretStores."""
     refs, problems, generators = [], [], 0
+    templates_seen = set()
     for root in YAML_ROOTS:
         base = os.path.join(repo, root)
         if not os.path.isdir(base):
@@ -321,6 +334,9 @@ def collect_refs(repo, loader):
                                 providers.append(v)
 
                 cluster_scoped = (kind == "ClusterSecretStore")
+                if is_gen and not ns and os.path.dirname(rel) in RUNTIME_GENERATOR_TEMPLATES:
+                    templates_seen.add(os.path.dirname(rel))
+                    continue
                 if is_gen and not ns:
                     problems.append(
                         "%s: %s has no metadata.namespace; a generator's provider "
@@ -363,6 +379,11 @@ def collect_refs(repo, loader):
                     auth_refs = []
                     _secret_refs_in_auth(prov.get("auth"), ns, rel, owner, auth_refs)
                     refs.extend([r for r in auth_refs if r.ns])
+    for stale in sorted(set(RUNTIME_GENERATOR_TEMPLATES) - templates_seen):
+        if os.path.isdir(os.path.join(repo, stale)):
+            problems.append(
+                "%s is listed in RUNTIME_GENERATOR_TEMPLATES but holds no namespace-less "
+                "generator any more; drop the stale exemption" % stale)
     return refs, problems, generators
 
 

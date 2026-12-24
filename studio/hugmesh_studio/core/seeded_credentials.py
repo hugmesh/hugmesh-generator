@@ -114,6 +114,7 @@ ROLE_APPS = {
     "ROLE_MASTODON": "Mastodon",
     "ROLE_FORUM": "Forum",
     "ROLE_WIKI": "Wiki",
+    "ROLE_ASSISTANT": "AI assistant",
     "ROLE_GAMES": "Games",
     "ROLE_ADMIN": "Admin",
     "ROLE_MOD": "Moderation",
