@@ -35,6 +35,7 @@ COMMANDS = (
     ("py single TARGET|-", "PYTHON_SINGLE_TARGET"),
     ("use LINE | use rm LINE", "a package.use line"),
     ("kw LINE | kw rm LINE", "a package.accept_keywords line"),
+    ("ai", "which Desktop options carry an AI help badge, and its state (Local AI screen runs it)"),
     ("p", "check with emerge --pretend (x86; runs the builder, minutes)"),
     ("a / u", "apply portage's own suggested changes / undo that apply"),
     ("row N", "mesh: edit desktop row N"),
@@ -239,6 +240,9 @@ class DesktopScreen:
                 spec.extra_users = [u for u in spec.extra_users if u.name != args[1]]
             else:
                 return "user add|rm"
+        elif cmd == "ai":
+            from ..core import ai_help
+            return "; ".join(f"{r['option']}: {r['badge']}" for r in ai_help.table())
         elif cmd == "find":
             from ..core import software_catalog as sc
             source = args[-1] if args and args[-1] in ("native", "flatpak") else "all"
