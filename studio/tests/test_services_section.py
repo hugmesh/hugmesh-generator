@@ -404,8 +404,13 @@ def test_group_grey_never_over_greys_a_supported_service(wiz):
 
     (This is the test gui/pages/network.py's GATING NOTE names.)"""
     svc_platforms = set(PLATFORM_FIELD_SUPPORT["optional_services"])
+    # The ONE named exception (#579): tor_onion_service is parsed on jetson, which gets no
+    # --optional-services from the Studio. NetworkPage re-enables the group on a Jetson
+    # NODE for exactly that row, so it is not dead there; that re-enable is pinned by
+    # test_pages_network_sections.py::test_a_jetson_node_offers_the_tor_row_and_nothing_else_live.
+    reenabled = {"tor": {"jetson"}}
     for slug, (fld, _tri) in _FLAG_SERVICE_FIELDS.items():
-        flag_platforms = set(PLATFORM_FIELD_SUPPORT[fld])
+        flag_platforms = set(PLATFORM_FIELD_SUPPORT[fld]) - reenabled.get(slug, set())
         assert flag_platforms <= svc_platforms, (
             f"{slug} ({fld}) is parsed on {flag_platforms - svc_platforms}, where the "
             "services group is greyed as a unit — its row would be dead there")

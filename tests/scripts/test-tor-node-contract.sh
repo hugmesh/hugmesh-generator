@@ -860,8 +860,12 @@ leg "jetson CLIENT desktop --optional-services tor" "off"      build-jetson-stag
 has "${LEG_OUT}" "tor selected on CLIENT role 'desktop' — dropped" && ok "F jetson CLIENT desktop: the drop is warned" || bad "F jetson CLIENT desktop: no drop warning"
 out="$(plan build-orangepi5-stage4.sh --board orange-pi-5-plus --role backend --ram-gb 8 --optional-services "akkoma egress-vpn")"
 has "${out}" "optional service(s) egress-vpn need a host daemon" && ok "F orangepi5: egress-vpn is still refused (only tor left the host-daemon refusal)" || bad "F orangepi5: egress-vpn no longer refused"
-grep -E '^NODE_ROLE_UNSUPPORTED_HOST_SLUGS=' "${REPO}/scripts/_node-role-lib.sh" | grep -vqw tor \
-    && ok "F _node-role-lib.sh: tor is no longer a refused host-daemon slug" || bad "F _node-role-lib.sh still refuses tor"
+nrl="$(grep -E '^NODE_ROLE_UNSUPPORTED_HOST_SLUGS=' "${REPO}/scripts/_node-role-lib.sh")"
+nrl="${nrl#*=}"; nrl="${nrl//\"/}"
+case " ${nrl} " in
+    *" tor "*) bad "F _node-role-lib.sh still refuses tor" ;;
+    *) [ -n "${nrl}" ] && ok "F _node-role-lib.sh: tor is no longer a refused host-daemon slug (${nrl})" || bad "F NODE_ROLE_UNSUPPORTED_HOST_SLUGS not found" ;;
+esac
 
 # the shared bake lib == the rpi5 builder's own tor bake (same files, same places)
 rpi_dsts="$(grep -aE '^cp "\$\{SHARED_SPECS\}/[^"]*tor[^"]*"[[:space:]]+"\$\{SYSROOT\}' "${RPI5}" \
