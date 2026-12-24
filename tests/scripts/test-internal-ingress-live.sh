@@ -59,7 +59,7 @@ gated_tree() {
 }
 
 GIT="${REPO}/specs/cluster/manifests"
-APPS="06-casdoor-games:casdoor-games 50-games:games 08-networkpolicy:networkpolicy"
+APPS="06-casdoor-games:casdoor-games 50-games:games 57-assistant:assistant 08-networkpolicy:networkpolicy"
 
 oracle_diff() { # <app> <git-dir> <baked-dir> -> prints diff count, or ERR
     python3 "${RENDER}" oracle "$1" "$2" "$3" | python3 -c '

@@ -142,7 +142,7 @@ def test_no_widget_in_the_services_section_has_a_third_state(wiz):
     mesh(wiz)
     net = advance_to(wiz, wizard_mod.NetworkPage)
     boxes = net.services_section.findChildren(QtWidgets.QCheckBox)
-    boxes += list(net.service_boxes.values()) + [net.edge_ai, net.edge_ai_analysis]
+    boxes += list(net.service_boxes.values()) + [net.edge_ai, net.edge_ai_analysis, net.edge_ai_assistant]
     assert boxes, "found no checkboxes at all — the sweep would be vacuous"
     for box in boxes:
         assert not box.isTristate(), f"{box.objectName() or box.text()} is 3-state"
@@ -174,6 +174,7 @@ def test_every_service_defaults_to_off(wiz):
         assert not box.isChecked(), f"service {slug} arrives pre-checked"
     assert not net.edge_ai.isChecked(), "edge AI arrives pre-checked (ask 1)"
     assert not net.edge_ai_analysis.isChecked()
+    assert not net.edge_ai_assistant.isChecked()
     assert not net.aide.isChecked()
     assert not net.tor_onion.isChecked(), "tor onion arrives pre-checked (ask 4)"
     # the whole-set preset arrives on "pick individually", not on a set-replacing shortcut
@@ -1252,7 +1253,7 @@ def test_the_client_role_overrides_cannot_fire_before_the_role_case():
         assert not [i for i, l in enumerate(src) if dead in l], (
             f"the dead pre-role-case guard {dead!r} is back in the builder")
     cs_loop = line_of("for _cs_slug in edge-ai edge-ai-analysis character-studio "
-                      "character-forge edge-ai-tts; do")
+                      "character-forge edge-ai-tts assistant; do")
     cs_drop = line_of('if ${ROLE_CLIENT} && _opt_selected "${_cs_slug}"; then')
     assert cs_loop < cs_drop <= cs_loop + 2
     assert cs_loop > max(i + 1 for i, l in enumerate(src) if "ROLE_CLIENT=true" in l), (

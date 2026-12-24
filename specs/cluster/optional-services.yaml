@@ -620,6 +620,29 @@ spec:
       federationModule: null
       casdoorSeed: null
 
+    # ── assistant — Open WebUI, the chat web app for edge-ai (DEFAULT-OFF) ──────
+    # dependsOn edge-ai. Its own host with its own Ingress, because the app cannot live under a path
+    # and the gateway's access rows go by path only. Sign-in is user-bff's provider and needs the
+    # assistant role; that route is always there and answers 503 while the slug is off.
+    - slug: assistant
+      displayName: "AI assistant (chat web app)"
+      namespace: hugmesh-frontend
+      default: off
+      tier: infra
+      gate: build-time
+      buildGate: [rpi5, x86]
+      apps:
+        - apps/57-assistant.yaml
+      sharedApps: []
+      manifestPath: manifests/assistant
+      esoFile: null
+      esoKeys: []
+      gatewayHost: null
+      gatewayRouteIds: []
+      routeAccessRows: []
+      federationModule: null
+      casdoorSeed: null
+
     # ── coturn — TURN/STUN relay for Matrix WebRTC audio/video (DEFAULT-OFF) ───
     # coturn relays peer-to-peer Matrix (tuwunel) voice/video when a direct ICE
     # path fails. It lands in hugmesh-backend ALONGSIDE tuwunel so the

@@ -520,8 +520,16 @@ out="$(plan build-x86-host-stage4.sh --role backend --with-edge-ai-analysis)"
 hasnt "${out}" "on CLIENT role" && [ "$(plan_val "${out}" OPTIONAL_SERVICES)" = "akkoma tuwunel phpbb edge-ai edge-ai-analysis" ] \
     && ok "B615 x86 NODE backend --with-edge-ai-analysis keeps edge-ai + edge-ai-analysis (no CLIENT warning)" \
     || bad "B615 x86 NODE backend --with-edge-ai-analysis: lost a slug or was warned as CLIENT"
+out="$(plan build-x86-host-stage4.sh --role backend --with-assistant)"
+[ "$(plan_val "${out}" OPTIONAL_SERVICES)" = "akkoma tuwunel phpbb edge-ai assistant" ] \
+    && ok "x86 NODE backend --with-assistant brings edge-ai with it" \
+    || bad "x86 NODE backend --with-assistant: $(plan_val "${out}" OPTIONAL_SERVICES)"
+out="$(plan build-x86-host-stage4.sh --role laptop --with-assistant)"
+has "${out}" "assistant selected on CLIENT role 'laptop' — dropped" \
+    && ok "x86 CLIENT laptop --with-assistant: the drop is WARNED" \
+    || bad "x86 CLIENT laptop --with-assistant: dropped SILENTLY"
 # the refusal must run AFTER the role case and the STANDALONE fold
-x86_cs_ln="$(grep -n -F 'for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-ai-tts; do' "${X86}" | head -1 | cut -d: -f1)"
+x86_cs_ln="$(grep -n -F 'for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-ai-tts assistant; do' "${X86}" | head -1 | cut -d: -f1)"
 [ -n "${x86_cs_ln}" ] && [ "${x86_cs_ln}" -gt "$(grep -n -E '^if [$][{]STANDALONE[}]; then$' "${X86}" | head -1 | cut -d: -f1)" ] \
     && ok "B615 x86: the cluster-service CLIENT drop (line ${x86_cs_ln}) is after the STANDALONE fold" \
     || bad "B615 x86: cluster-service CLIENT drop at '${x86_cs_ln}' is not after the STANDALONE fold"

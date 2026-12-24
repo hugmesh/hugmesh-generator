@@ -340,6 +340,12 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
                    "in its own namespace and rooms come from Casdoor groups, neither of "
                    "which the docker lane has."),
     LocalService(
+        slug="assistant", mechanism=MECH_KIND,
+        default_on=False,
+        local_note="Open WebUI, the chat web app for the mesh's model server. This switch is the "
+                   "DevOps (Kubernetes) lane; the docker lane has it as a compose profile of its "
+                   "own, open-webui."),
+    LocalService(
         slug="egress-vpn", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_EGRESS_VPN,
         default_on=False,
         # Graduated from UNAVAILABLE_LOCALLY (operator ask 2026-08-14): the page
@@ -379,6 +385,8 @@ LOCAL_ONLY_DESCRIPTIONS: dict[str, str] = {
     "argocd": "GitOps delivery — ArgoCD keeps the mesh's workloads matching what is "
               "committed in git, and shows every app's sync/health state in its own "
               "web UI.",
+    # On the node wizard this is a row under Edge-AI, not one of SERVICE_GROUPS.
+    "assistant": "AI chat web app for people, answered by the mesh's own model server.",
 }
 
 # Where a local-only slug lands in the SHARED grouping (core.config.SERVICE_GROUPS).
@@ -386,7 +394,8 @@ LOCAL_ONLY_DESCRIPTIONS: dict[str, str] = {
 # earning a one-row group of its own — which would make the local services surface
 # grouped differently from the node wizard's for no operator gain.
 LOCAL_ONLY_GROUP: dict[str, str] = {"wiki": "Social & Community",
-                                    "argocd": "Network & Access"}
+                                    "argocd": "Network & Access",
+                                    "assistant": "Social & Community"}
 
 
 # ── the DevOps lane's OWN selection channel (operator ask 2026-08-26) ───────────
@@ -515,7 +524,7 @@ KIND_ADDONS: tuple[KindAddon, ...] = (
     KindAddon(
         slug="edge-ai", default_on=False,
         label="Edge AI",
-        note="Edge-ai, analysis and TTS services. Part of the whole-mesh payload (KIND_ADDONS=all)."),
+        note="Edge-ai, analysis, TTS and AI assistant services. Part of the whole-mesh payload (KIND_ADDONS=all)."),
     KindAddon(
         slug="platform", default_on=False,
         label="Platform services",

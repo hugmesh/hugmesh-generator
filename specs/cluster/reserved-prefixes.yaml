@@ -123,9 +123,12 @@ metadata:
   # revision 10 -> 11: the Home and building UI is mounted at `/building/**`, because `/home` is
   # the host shell's own public page (and where the gateway sends people it refuses). `building`
   # is reserved for the mount; `home` stays, for the shell page and `/bff/home/**`.
-  revision: "11"
+  # revision 11 -> 12: reserve `apple-touch-icon.png`, the fe route (apps/20-gateway-fe.yaml
+  # route[domain-touch-icon]) and route-access row that send a domain's touch icon to admin-bff
+  # (#1587). Ships with the route. The app-repo ReservedNames copies should add it too.
+  revision: "12"
 spec:
-  # The canonical reserved set (83 labels). KEEP SORTED BY CATEGORY (comments) but
+  # The canonical reserved set (85 labels). KEEP SORTED BY CATEGORY (comments) but
   # the validator treats it as an unordered SET. Do not duplicate; the validator
   # also asserts there are no duplicates.
   #
@@ -241,6 +244,8 @@ spec:
     # matches literal path first-segments, not prefixes.
     - index.html
     - favicon.ico
+    # revision 12: the Apple touch icon, a domain's own from admin-bff (#1587)
+    - apple-touch-icon.png
     - importmap.json
     - remoteEntry.json
     # --- infra / ops names (never a user) ---

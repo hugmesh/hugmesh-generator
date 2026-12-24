@@ -631,6 +631,7 @@ def test_no_part_checked_state_survives_anywhere_on_the_page(wiz):
     net = advance_to(wiz, wizard_mod.NetworkPage)
     for name, box in (("aide", net.aide), ("edge-ai", net.edge_ai),
                       ("edge_ai_analysis", net.edge_ai_analysis),
+                      ("edge_ai_assistant", net.edge_ai_assistant),
                       *net.service_boxes.items()):
         assert not box.isTristate(), f"{name} is still a 3-state box"
         assert box.checkState() != Qt.CheckState.PartiallyChecked, f"{name} is half-checked"

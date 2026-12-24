@@ -279,7 +279,8 @@ if [ -z "${br}" ]; then ok "each row's service sets its ctr_env from that key an
 undeclared="$(python3 - "${HERE}" "${TABLE}" <<'PY'
 import glob, os, re, sys
 keys = {l.split("\t")[0] for l in open(sys.argv[2], encoding="utf-8") if l.strip() and not l.startswith("#")}
-known = keys | {"ROUTE_ACCESS_DB_PASSWORD"}
+# The second one is made by gen-media-keys-env.sh, which test-gen-media-keys-env.sh checks.
+known = keys | {"ROUTE_ACCESS_DB_PASSWORD", "OWNCAST_ADMIN_PASSWORD"}
 out = set()
 for p in glob.glob(os.path.join(sys.argv[1], "compose*.yaml")):
     # (?<!\$): a $${VAR} is a shell variable inside a command, not compose's.

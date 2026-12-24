@@ -122,6 +122,8 @@ spec:
           # dependsOn (CPU-only, self-contained). Image is a separate build artifact
           # (keep off until built).
           - { slug: edge-ai-tts, path: specs/cluster/manifests/edge-ai-tts, namespace: hugmesh-inference, installed: "false" }
+          # assistant — Open WebUI, the chat web app for edge-ai. DEFAULT-OFF, dependsOn edge-ai.
+          - { slug: assistant, path: specs/cluster/manifests/assistant, namespace: hugmesh-frontend, installed: "false" }
         # Keep ONLY installed elements — a slug flipped to "false" is dropped and
         # its Application pruned. This is the runtime add/remove lever.
       selector:

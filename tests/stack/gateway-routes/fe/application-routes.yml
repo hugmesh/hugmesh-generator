@@ -216,6 +216,15 @@ spring:
                 - Path=/wiki/**
               filters:
                 - StripPrefix=1
+            # The stream itself, and nothing else of the streaming server (no admin page, no
+            # chat). Before owncast-ui, which would answer /owncast/hls/** with a 404; the
+            # /owncast=ROLE_OWNCAST route-access row covers it like the page.
+            - id: owncast-hls
+              uri: http://owncast:8080
+              predicates:
+                - Path=/owncast/hls/**
+              filters:
+                - StripPrefix=1
             - id: owncast-ui
               uri: http://hugmesh-owncast-ui:8080
               predicates:
@@ -691,6 +700,23 @@ spring:
               uri: http://hugmesh-be-gateway:8080
               predicates:
                 - Path=/v1/**
+            # A domain's own browser icon (hugmesh-generator#1587): the two root files go to admin-bff's public
+            # per-domain icon instead of the host shell's static file (see the cluster table's note).
+            # PreserveHostHeader so admin-bff sees the browser's host, not its own service name.
+            - id: domain-favicon
+              uri: http://hugmesh-admin-bff-api:8080
+              predicates:
+                - Path=/favicon.ico
+              filters:
+                - PreserveHostHeader
+                - SetPath=/bff/public/favicon.ico
+            - id: domain-touch-icon
+              uri: http://hugmesh-admin-bff-api:8080
+              predicates:
+                - Path=/apple-touch-icon.png
+              filters:
+                - PreserveHostHeader
+                - SetPath=/bff/public/apple-touch-icon.png
             # A member's personal card, served at <name>.<domain>: a request for the ROOT path on a three-label host whose first
             # label is not one of the platform's own service names goes to user-bff, which renders the card (public) or a
             # "members only" page, or a plain 404 for a name nobody enabled. Every other path, the apex and every service host

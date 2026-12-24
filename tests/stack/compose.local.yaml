@@ -1534,6 +1534,9 @@ services:
       SPRING_LIQUIBASE_URL: "jdbc:postgresql://owncast-bff-db:5432/owncast_bff"
       SPRING_LIQUIBASE_USER: owncast_bff
       SPRING_LIQUIBASE_PASSWORD: ${OWNCAST_BFF_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
+      # Where a browser's recording goes, and where viewers find the stream (same origin).
+      OWNCAST_INGEST_URL: http://owncast-ingest:9000/live
+      OWNCAST_PLAYBACK_URL_TEMPLATE: /owncast/hls/stream.m3u8
     depends_on:
       owncast-bff-db: { condition: service_healthy }
       casdoor: { condition: service_started }
@@ -1544,14 +1547,44 @@ services:
       retries: 30
       start_period: 60s
 
-  # NOTE: the third-party `owncast/owncast` HLS streaming server itself (RTMP
-  # ingest + the live-video pod owncast-bff-api fronts, see
-  # specs/cluster/manifests/owncast/deployment.yaml) is intentionally NOT wired
-  # here — this task's scope is the UI+BFF pair only (the always-present
-  # federated console + its resource-server BFF), matching the task's own framing.
-  # owncast-bff-api boots and serves the console/admin-grant surface without a
-  # live streaming backend (documented limitation, same class as forum's phpBB
-  # omission above).
+  # The live-streaming server. Members go live from the browser (owncast-ui "Go live"):
+  # page -> owncast-bff-api (checks the broadcast grant) -> owncast-ingest -> here, and the
+  # gateway serves only its /hls/** to viewers. Nothing is published on the host, and its own
+  # admin pages have no route. Its data is not kept: it holds settings and a few seconds of video.
+  owncast:
+    restart: unless-stopped
+    <<: *amd64
+    image: owncast/owncast:0.3.0@sha256:0f35b568b1098d2badbde2dbf3c73a902009c95eb687c647edea04d6da079a78
+    environment:
+      OWNCAST_STREAM_KEY: ${OWNCAST_STREAM_KEY:-}
+      OWNCAST_ADMIN_PASSWORD: ${OWNCAST_ADMIN_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$OWNCAST_STREAM_KEY" ] || [ -z "$$OWNCAST_ADMIN_PASSWORD" ]; then
+          echo "owncast: no keys of its own, not starting (tests/stack/gen-media-keys-env.sh)" >&2; exit 1
+        fi
+        exec /app/owncast -webserverport 8080 -streamkey "$$OWNCAST_STREAM_KEY" -adminpassword "$$OWNCAST_ADMIN_PASSWORD"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/status >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # The converter in front of it (the header of owncast-ingest.sh says why there is no port check).
+  owncast-ingest:
+    restart: unless-stopped
+    <<: *amd64
+    image: owncast/owncast:0.3.0@sha256:0f35b568b1098d2badbde2dbf3c73a902009c95eb687c647edea04d6da079a78
+    environment:
+      OWNCAST_STREAM_KEY: ${OWNCAST_STREAM_KEY:-}
+    entrypoint: ["/bin/sh", "/owncast-ingest.sh"]
+    volumes:
+      - ./owncast-ingest.sh:/owncast-ingest.sh:ro
+    depends_on:
+      owncast: { condition: service_healthy }
 
   hugmesh-tube-bff-api:
     restart: unless-stopped
@@ -1575,9 +1608,15 @@ services:
       #   but was blank
       # These are DEV-ONLY placeholders of the required shape (base64 of 32 bytes),
       # identical in spirit to the repo's own application-test.yml values, and exist
-      # only so the local stack boots. They encrypt nothing real: no Google OAuth
-      # client is configured locally, so no refresh token is ever minted. Override via
-      # the environment to exercise the real Google-connect path.
+      # only so the local stack boots. `make stack-up` passes keys of this stack's own
+      # (tests/stack/gen-media-keys-env.sh) and, only along with them, the Google app.
+      TUBE_GOOGLE_CLIENT_ID: ${TUBE_GOOGLE_CLIENT_ID:-}
+      TUBE_GOOGLE_CLIENT_SECRET: ${TUBE_GOOGLE_CLIENT_SECRET:-}
+      # Empty: Google sends members back to the host they came from, which the BFF reads
+      # from the gateway's X-Forwarded-* headers. Register
+      # https://<host>/bff/tube/google-connect/callback for the app, per host.
+      TUBE_GOOGLE_REDIRECT_URI: ${TUBE_GOOGLE_REDIRECT_URI:-}
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
       TUBE_GOOGLE_DEK: "${TUBE_GOOGLE_DEK:-MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}"
       TUBE_GOOGLE_STATE_HMAC_KEY: "${TUBE_GOOGLE_STATE_HMAC_KEY:-MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}"
       # Same story one bean over: TubeMediaTokenService refuses to construct without
