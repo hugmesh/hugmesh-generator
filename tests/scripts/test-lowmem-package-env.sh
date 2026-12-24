@@ -38,6 +38,13 @@ for pair in "www-client/firefox:firefox-lowmem.conf" \
     else bad "${conf} has no MAKEOPTS -j<=4 (got '${j}')"; fi
 done
 
+echo "-- 3b) ninja-built heavy packages also cap NINJAOPTS (the ebuild's eninja reads it, not MAKEOPTS) --"
+for conf in qtwebengine-lowmem.conf llvm-lowmem.conf; do
+    n="$(sed -n 's/^NINJAOPTS="[^"]*-j\([0-9][0-9]*\).*/\1/p' "${SPEC}/env/${conf}" | head -1)"
+    if [ -n "${n}" ] && [ "${n}" -le 4 ]; then ok "${conf} caps NINJAOPTS at -j${n}"
+    else bad "${conf} has no NINJAOPTS -j<=4 (got '${n}')"; fi
+done
+
 echo "-- 4) env files stay key=value only (no bash: it aborts every emerge resolution) --"
 if grep -Ev '^[[:space:]]*(#|$|[A-Z_]+=)' "${SPEC}/env/firefox-lowmem.conf" | grep -q .; then
     bad "firefox-lowmem.conf has a non key=value line"
