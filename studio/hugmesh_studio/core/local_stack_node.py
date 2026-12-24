@@ -370,8 +370,6 @@ class LocalStackNode:
                  external_idp_domains=(),
                  superbrand_look=None,
                  own_pages=None,
-                 own_greeter=False,
-                 own_menu="",
                  look_brands=None,
                  project: str = _COMPOSE_PROJECT,
                  host_ports: dict | None = None,
@@ -552,8 +550,6 @@ class LocalStackNode:
         self.superbrand_look = dict(superbrand_look or {})
         # the mesh's own domain's public pages (hugmesh-generator#1652), served like an added domain's
         self.own_pages = list(own_pages or [])
-        self.own_greeter = own_greeter is True
-        self.own_menu = str(own_menu or "")
         self.look_brands = None if look_brands is None else tuple(look_brands)
         # The mesh's OWN tailnet control server (HEADSCALE=1, docs/LOCAL-MESH-HEADSCALE.md):
         # a production mesh that runs its own headscale instead of joining another
@@ -1473,8 +1469,7 @@ class LocalStackNode:
         if self.look_brands is None:
             return None
         return look_serving.with_own_domain(self.look_brands, self.domain,
-                                            self.superbrand_look, self.own_pages,
-                                            self.own_greeter, self.own_menu)
+                                            self.superbrand_look, self.own_pages)
 
     def _write_looks(self, brands=None) -> None:
         """A DOMAIN'S OWN LOOK (core/look_serving.py): write tests/stack/.looks/ for
@@ -1495,8 +1490,7 @@ class LocalStackNode:
         if brands is None:
             return
         # the own domain's pages are served from disk like an added domain's (#1652)
-        brands = look_serving.own_pages_brand(brands, self.domain, self.own_pages,
-                                              self.own_greeter, self.own_menu)
+        brands = look_serving.own_pages_brand(brands, self.domain, self.own_pages)
         self.looks_error = ""
         try:
             look_serving.write(self.generator_dir, self.superbrand_look, brands)

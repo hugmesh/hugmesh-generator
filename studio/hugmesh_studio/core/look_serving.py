@@ -197,8 +197,7 @@ KIND_BUILTIN_NAME = "hugmesh.net"
 
 def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
                     mesh_look: Mapping[str, Any] | None,
-                    own_pages: Any = None, own_greeter: bool = False,
-                    own_menu: str = "") -> list[ServedBrand]:
+                    own_pages: Any = None) -> list[ServedBrand]:
     """``brands`` plus the mesh's OWN domain, carrying the mesh's whole look, for the kind
     lane's look door.
 
@@ -222,16 +221,13 @@ def with_own_domain(brands: Iterable[ServedBrand], own_name: str,
         n += 1
     look = dict(mesh_look) if isinstance(mesh_look, Mapping) else {}
     out.append(ServedBrand(name=own, bid=bid, look=look, port=VIEW_PORT_BASE + len(out),
-                           pages=_served_pages(own_pages), public_greeter=own_greeter is True,
-                           menu_placement=menu_placement.clean(own_menu)))
+                           pages=_served_pages(own_pages)))
     return out
 
 
 def own_pages_brand(brands: Iterable[ServedBrand], own_name: str,
-                    own_pages: Any, own_greeter: bool = False,
-                    own_menu: str = "") -> list[ServedBrand]:
-    """``brands`` plus the mesh's OWN name, carrying ONLY its public pages and shell options
-    (hugmesh-generator#1652, #1662).
+                    own_pages: Any) -> list[ServedBrand]:
+    """``brands`` plus the mesh's OWN name, carrying ONLY its public pages (hugmesh-generator#1652).
 
     The Docker lane's own name needs no door for its look (its sign-in page takes the mesh's look
     from HUG_THEME_CSS), but its pages are served from disk like an added domain's, so a mesh with
@@ -239,10 +235,8 @@ def own_pages_brand(brands: Iterable[ServedBrand], own_name: str,
     no pages, an empty or invalid name, or a name a recorded domain already serves."""
     out = list(brands)
     pages = _served_pages(own_pages)
-    greeter = own_greeter is True
-    menu = menu_placement.clean(own_menu)
     own = (own_name or "").strip().lower()
-    if not (pages or greeter or menu) or not own or not _DNS_NAME_RE.fullmatch(own) or any(b.name == own for b in out):
+    if not pages or not own or not _DNS_NAME_RE.fullmatch(own) or any(b.name == own for b in out):
         return out
     taken = {b.bid for b in out} | {"default", HOSTS_DIRNAME}
     base = default_brand_id(own)
@@ -251,7 +245,7 @@ def own_pages_brand(brands: Iterable[ServedBrand], own_name: str,
         bid = f"{base[:50]}-{n}"
         n += 1
     out.append(ServedBrand(name=own, bid=bid, port=VIEW_PORT_BASE + len(out), pages=pages,
-                           public_greeter=greeter, menu_placement=menu, pages_only=True))
+                           pages_only=True))
     return out
 
 

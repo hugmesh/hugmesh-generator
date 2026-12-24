@@ -46,7 +46,7 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
 from . import (app_attributes, brand_model, domain_reach, look_serving, mesh_domain, own_casdoor, platform_info,
-               menu_placement, public_pages, reach_apply, theme)
+               public_pages, reach_apply, theme)
 from .config import DOMAIN_FIELDS, IDP_CHOICES, IDP_LABELS, _IDP_CLIENT_ID_RE, _IDP_URL_RE, \
     clean_signin_methods, domain_signin_problems, effective_signin, github_org_problem, \
     has_external_signin, signin_methods_problem, \
@@ -963,22 +963,12 @@ class LocalMeshBootstrap:
                               external_idp_domains=self.external_idp_domains(),
                               superbrand_look=self.superbrand_look(),
                               own_pages=self.own_pages(),
-                              own_greeter=self.own_row().get("public_greeter") is True,
-                              own_menu=menu_placement.clean(self.own_row().get("menu_placement")),
                               look_brands=self.look_brands(),
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
                               **({"headscale": True}
                                  if self.runs_own_headscale() else {}))
-
-    def own_row(self) -> dict:
-        """The recorded ``domains`` row of the mesh's own domain (row 0 on the local-mesh route), or {}."""
-        own = (self.cfg.cluster_domain or "").strip() or self.cfg.resolved_domain()
-        for r in self.cfg.domains or ():
-            if isinstance(r, dict) and str(r.get("name") or "").strip().lower() == own.lower():
-                return r
-        return {}
 
     def own_pages(self) -> list:
         """The mesh's own domain's public pages (hugmesh-generator#1652): its own ``domains`` row's

@@ -402,11 +402,6 @@ class WorklistDriver:
             # the own domain's public pages (#1652): OMIT-WHEN-EMPTY
             **({"cluster_pages": list(base.cluster_pages)}
                if getattr(base, "cluster_pages", None) else {}),
-            # the own domain's shell options (#1662): OMIT-WHEN-EMPTY
-            **({"cluster_public_greeter": True}
-               if getattr(base, "cluster_public_greeter", False) else {}),
-            **({"cluster_menu_placement": base.cluster_menu_placement}
-               if getattr(base, "cluster_menu_placement", "") else {}),
         }
 
     def manifest_users(self) -> list[User]:

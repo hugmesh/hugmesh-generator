@@ -510,16 +510,14 @@ def test_a_click_in_the_front_door_tables_column_toggles_the_greeter(host):
     assert box.isChecked() is False and body._greeter.get(body.current_domain(), False) is False
 
 
-def test_the_own_domains_greeter_row_takes_a_click_like_any_domains(host):
-    # the mesh's own domain has a public greeter control too (hugmesh-generator#1662)
+def test_the_own_domains_front_door_row_takes_no_click(host):
+    # the mesh's own domain has no control there (its front door is the mesh's onion)
     body, _window = host
     body._step(-1)
-    box = body._greeter_box
-    assert box is not None and box.isChecked() is False
-    _click(body.front_door_table,
-           box.geometry().topLeft() + _indicator_rect(box).center())
-    assert box.isChecked() is True and body._greeter.get(body.current_domain()) is True
-    assert body.tor_front_door() is False                    # Tor is not a row here at all
+    assert body._greeter_box is None
+    item = body.front_door_table.topLevelItem(0)
+    _click(body.front_door_table, _cell(body.front_door_table, item).center())
+    assert body._greeter_box is None and body.tor_front_door() is False
 
 
 # ── 3. the width is NOT the header's ──────────────────────────────────────────────

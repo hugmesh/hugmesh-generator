@@ -80,39 +80,3 @@ def test_own_pages_brand_adds_only_pages_and_is_not_an_other_domain(tmp_path):
 def test_a_recorded_domain_of_the_same_name_wins():
     rec = look_serving.served_brands([{"name": "mesh.example", "id": "m"}], own_name="")
     assert look_serving.own_pages_brand(rec, "mesh.example", [PAGE]) == rec
-
-
-# ── the own domain's shell options: cluster_public_greeter / cluster_menu_placement (#1662) ──
-def test_shell_options_are_off_by_default_and_absent_from_every_serialisation():
-    c = _cfg()
-    assert c.cluster_public_greeter is False and c.cluster_menu_placement == ""
-    for out in (c.to_dict(), c.mesh_manifest()):
-        assert "cluster_public_greeter" not in out and "cluster_menu_placement" not in out
-
-
-def test_shell_options_are_written_and_reloaded():
-    c = _cfg(cluster_public_greeter=True, cluster_menu_placement="left")
-    assert c.to_dict()["cluster_public_greeter"] is True
-    assert c.mesh_manifest()["cluster_menu_placement"] == "left"
-    back = ImageConfig.from_dict(c.to_dict())
-    assert back.cluster_public_greeter is True and back.cluster_menu_placement == "left"
-
-
-@pytest.mark.parametrize("key,bad", [("cluster_public_greeter", "yes"), ("cluster_menu_placement", "diagonal")])
-def test_shell_option_junk_fails_loudly(key, bad):
-    d = _cfg().to_dict()
-    d[key] = bad
-    with pytest.raises(ValueError):
-        ImageConfig.from_dict(d)
-
-
-def test_own_domain_gets_a_door_for_greeter_and_menu_alone():
-    brands = look_serving.own_pages_brand([], "mesh.example", [], True, "left")
-    assert len(brands) == 1 and brands[0].public_greeter and brands[0].menu_placement == "left"
-    assert '"publicGreeter": true' in look_serving.shell_options_text(brands[0])
-    assert look_serving.own_pages_brand([], "mesh.example", [], False, "") == []
-
-
-def test_kind_lane_own_domain_carries_the_shell_options():
-    b = look_serving.with_own_domain([], "mesh.example", {}, [], True, "bottom")[0]
-    assert b.public_greeter and b.menu_placement == "bottom"
