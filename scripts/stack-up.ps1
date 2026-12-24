@@ -298,6 +298,30 @@ function Remove-StackDbEnv {
 }
 # <<< stack-db-env <<<
 
+# This stack's own keys for My Tube and the streaming server (twin of
+# tests/stack/gen-media-keys-env.sh): created once, never changed. The sign-in
+# Google app goes to My Tube only along with them.
+function Ensure-StackMediaEnv {
+  $keep = New-Object System.Collections.Generic.List[string]
+  if (Test-Path -LiteralPath $DotEnv) { foreach ($l in [System.IO.File]::ReadAllLines($DotEnv)) { $keep.Add($l) } }
+  $added = $false
+  foreach ($k in 'TUBE_GOOGLE_DEK', 'TUBE_GOOGLE_STATE_HMAC_KEY', 'TUBE_MEDIA_KEY', 'OWNCAST_STREAM_KEY', 'OWNCAST_ADMIN_PASSWORD') {
+    $v = Read-StackEnvKey $DotEnv $k
+    while (-not $v -or $v -match '[+/]') {
+      $bytes = New-Object byte[] 32
+      [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+      $v = [Convert]::ToBase64String($bytes).TrimEnd('=')
+      if ($v -notmatch '[+/]') { $keep.Add("$k=$v"); $added = $true }
+    }
+    if (-not [Environment]::GetEnvironmentVariable($k)) { Set-Item -Path "Env:$k" -Value $v }
+  }
+  if ($added) { Write-EnvAtomic $DotEnv ([string[]]$keep) }
+  foreach ($k in 'CLIENT_ID', 'CLIENT_SECRET') {
+    $signIn = [Environment]::GetEnvironmentVariable("OAUTH_GOOGLE_$k")
+    if ($signIn -and -not [Environment]::GetEnvironmentVariable("TUBE_GOOGLE_$k")) { Set-Item -Path "Env:TUBE_GOOGLE_$k" -Value $signIn }
+  }
+}
+
 if ($Down) {
   Write-Host '==> Tearing down the local stack (docker compose down -v)'
   Ensure-StackDbEnv   # compose interpolates the keys even to tear down
@@ -391,6 +415,7 @@ $env:ROUTE_ACCESS_DB_PASSWORD = $routeAccessPw
 
 # The per-role DB passwords (see the stack-db-env block above).
 Ensure-StackDbEnv
+Ensure-StackMediaEnv
 
 # ── 1. Clone / update all repos ────────────────────────────────────────────
 Write-Host "==> Cloning all repos into $StackSrc (base=$GitBase ref=$GitRef)"
