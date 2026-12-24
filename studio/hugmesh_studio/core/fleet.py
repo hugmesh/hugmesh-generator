@@ -65,8 +65,9 @@ JOBS_RANGE: tuple[int, int] = (1, 128)
 #: wraps, and this sentence on it made the fleet window 825 px wide at its 760 px
 #: default (the post-merge review of #645).
 WITH_TOR_NOTE = (
-    "Sent per builder through the channel it parses — x86 --with-tor, rpi5 ‘tor’ "
-    "folded into --optional-services. Client roles never carry it; build-all-roles.sh "
+    "Sent per builder through the channel it parses — x86 --with-tor; rpi5, Orange Pi "
+    "and Jetson nodes ‘tor’ folded into --optional-services. Client roles never carry "
+    "it; build-all-roles.sh "
     "refuses (exit 2, before any build) where a builder cannot bake it exactly.")
 
 #: The builders' own cluster domain when no ``--cluster-domain`` is passed (x86 and
@@ -253,8 +254,9 @@ class FleetConfig:
     # ── node services (#579) ──
     # WITH_TOR=1: every CLUSTER-NODE image of the run carries the Tor v3 onion
     # (net-vpn/tor + hugmesh-tor-reconcile). The script emits it per builder through
-    # the channel that builder parses — x86 --with-tor, rpi5 'tor' folded into its
-    # --optional-services — and nowhere a builder cannot bake it; it REFUSES (exit 2,
+    # the channel that builder parses — x86 --with-tor, rpi5 / Orange Pi / Jetson node
+    # roles 'tor' folded into their --optional-services — and nowhere a builder cannot
+    # bake it; it REFUSES (exit 2,
     # before any build) where it cannot be honoured exactly. Not an extra_flags
     # string: a pass-through --with-tor would reach builders that have no such flag.
     with_tor: bool = False             # WITH_TOR=1

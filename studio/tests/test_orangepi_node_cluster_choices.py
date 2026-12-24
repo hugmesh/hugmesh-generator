@@ -4,9 +4,10 @@ The 2026-10-21 skeptic: Studio sent --release-state / --idp / --optional-service
 and rpi5 only, so an Orange Pi pki or omnibus node silently baked the builder defaults
 (Casdoor, internal, akkoma tuwunel phpbb) while the Pi nodes of the same mesh baked what
 the mesh chose. These tests pin that an Orange Pi NODE row now emits the same choices,
-that the Orange Pi DESKTOP still emits none (its builder refuses them), that the two
-host-daemon slugs the Orange Pi node image does not carry (tor, egress-vpn) are neither
-offered nor emitted there, and that the Network page shows the controls on a node row.
+that the Orange Pi DESKTOP still emits none (its builder refuses them), that the
+host-daemon slug the Orange Pi node image does not carry (egress-vpn) is neither offered
+nor emitted there while tor is (baked since hugmesh-generator#579), and that the Network
+page shows the controls on a node row.
 """
 import os
 
@@ -61,16 +62,19 @@ def test_rpi5_desktop_scope_is_unchanged():
 
 @pytest.mark.parametrize("platform", ["orangepi5", "orangepi4-lts"])
 def test_host_daemon_slugs_are_not_offered_and_are_dropped(platform):
-    assert "tor" not in OPTIONAL_SERVICES_BY_PLATFORM[platform]
+    # tor left this refusal with #579 (both Orange Pi node builders bake it now);
+    # egress-vpn is still a host daemon those images do not carry.
+    assert "tor" in OPTIONAL_SERVICES_BY_PLATFORM[platform]
     assert "egress-vpn" not in OPTIONAL_SERVICES_BY_PLATFORM[platform]
     assert "owncast" in OPTIONAL_SERVICES_BY_PLATFORM[platform]
     cfg = ImageConfig(mode="mesh", platform=platform, role="frontend", ram_gb="4",
                       optional_services=["akkoma", "tor", "egress-vpn"])
     cleared = strip_platform_unsupported(cfg)
-    assert cfg.optional_services == ["akkoma"]
+    assert cfg.optional_services == ["akkoma", "tor"]
     assert "optional_services" in cleared
     args = cfg.to_cli_args()
-    assert "tor" not in " ".join(args) and "egress-vpn" not in " ".join(args)
+    svcs = args[args.index("--optional-services") + 1].split()
+    assert "tor" in svcs and "egress-vpn" not in svcs
 
 
 def test_tui_anubis_row_follows_the_same_class_rule():
@@ -171,9 +175,10 @@ def test_node_row_page_shows_release_state_and_the_services(wiz):
                                          page.release_state.isEnabled(),
                                          page.release_state.size())
     assert _usable(page.service_boxes["owncast"], min_w=10), page.service_boxes["owncast"].size()
-    for slug in ("tor", "egress-vpn"):
-        box = page.service_boxes.get(slug)
-        assert box is None or not box.isVisible(), f"{slug} is offered on an Orange Pi node"
+    # tor is offered since #579 (the Orange Pi node builders bake it); egress-vpn is not.
+    assert _usable(page.service_boxes["tor"], min_w=10), page.service_boxes["tor"].size()
+    box = page.service_boxes.get("egress-vpn")
+    assert box is None or not box.isVisible(), "egress-vpn is offered on an Orange Pi node"
 
 
 def _build(wiz, **cfg_kw):

@@ -490,16 +490,18 @@ def test_saved_mesh_without_tor_builds_no_tor(wiz, monkeypatch, tmp_path):
         assert "net-vpn/tor" not in atoms, rid
 
 
-def test_tor_note_is_inline_and_names_the_platform_that_cannot_carry_it(
+def test_tor_note_is_inline_and_names_every_node_board_as_carrying_it(
         wiz, monkeypatch):
+    # Before #579 the note named jetson as unable to carry Tor. Every node board this
+    # gate builds bakes it now, so the note lists them all and names none as unable.
     monkeypatch.setattr(lc_mod, "local_mesh_identity",
                         lambda _gd: (CANNED_DOMAIN, list(CANNED_USERS), True))
     pick_mode(wiz, "localcloud")
     page = advance_to(wiz, wizard_mod.LocalCloudNodesPage)
     assert page.tor_note.isVisible()                   # an inline label, no modal
     text = page.tor_note.text()
-    assert "cannot carry Tor" in text and "jetson" in text
-    assert "x86" in text and "rpi5" in text
+    assert "cannot carry Tor" not in text
+    assert "x86" in text and "rpi5" in text and "Jetson" in text and "Orange Pi" in text
     assert "Tor onion: <b>on</b>" in page.summary.text()
 
 

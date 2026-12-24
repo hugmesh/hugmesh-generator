@@ -46,7 +46,7 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import NamedTuple
 
 from . import (app_attributes, brand_model, domain_reach, look_serving, mesh_domain, own_casdoor, platform_info,
-               public_pages, reach_apply, theme)
+               menu_placement, public_pages, reach_apply, theme)
 from .config import DOMAIN_FIELDS, IDP_CHOICES, IDP_LABELS, _IDP_CLIENT_ID_RE, _IDP_URL_RE, \
     clean_signin_methods, domain_signin_problems, effective_signin, github_org_problem, \
     has_external_signin, signin_methods_problem, \
@@ -963,12 +963,22 @@ class LocalMeshBootstrap:
                               external_idp_domains=self.external_idp_domains(),
                               superbrand_look=self.superbrand_look(),
                               own_pages=self.own_pages(),
+                              own_greeter=self.own_row().get("public_greeter") is True,
+                              own_menu=menu_placement.clean(self.own_row().get("menu_placement")),
                               look_brands=self.look_brands(),
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
                               **({"headscale": True}
                                  if self.runs_own_headscale() else {}))
+
+    def own_row(self) -> dict:
+        """The recorded ``domains`` row of the mesh's own domain (row 0 on the local-mesh route), or {}."""
+        own = (self.cfg.cluster_domain or "").strip() or self.cfg.resolved_domain()
+        for r in self.cfg.domains or ():
+            if isinstance(r, dict) and str(r.get("name") or "").strip().lower() == own.lower():
+                return r
+        return {}
 
     def own_pages(self) -> list:
         """The mesh's own domain's public pages (hugmesh-generator#1652): its own ``domains`` row's
@@ -2423,7 +2433,9 @@ def saved_mesh_choice_text(rec) -> str:
 def tor_carrier_platforms(platforms) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split ``platforms`` into (can carry the Tor onion, cannot) — by what the
     builders actually express: x86's dedicated ``--with-tor`` or a platform whose
-    ``--optional-services`` catalogue lists ``tor`` (rpi5). Every other builder bakes
+    ``--optional-services`` catalogue lists ``tor`` (rpi5, orangepi5, orangepi4-lts),
+    or Jetson, whose ``tor_onion_service`` field becomes its service list (#579).
+    Every other builder bakes
     no net-vpn/tor, so a node there is built WITHOUT the onion whatever the mesh ran
     (worklist._apply_infra_services drops it rather than emit a dead flag)."""
     from .config import OPTIONAL_SERVICES_BY_PLATFORM, PLATFORM_FIELD_SUPPORT
@@ -2442,7 +2454,8 @@ def localcloud_tor_note(platforms) -> str:
             "Tor v3 onion service too (net-vpn/tor + hugmesh-tor-reconcile) — the "
             "mesh-wide Tor row on the Network step starts ticked; untick it there to "
             "build without. Carried on " + (", ".join(can) or "no platform")
-            + " node images (x86 via --with-tor, rpi5 as the tor node service); a "
+            + " node images (x86 via --with-tor, rpi5, the Orange Pi boards and Jetson as the "
+            "tor node service); a "
             "laptop/desktop image never carries it.")
     if cannot:
         text += (" This platform cannot carry Tor: " + ", ".join(cannot)

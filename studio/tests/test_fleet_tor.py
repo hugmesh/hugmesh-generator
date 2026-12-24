@@ -72,11 +72,20 @@ _BUILDERS = ("build-rpi5-stage4.sh", "build-x86-host-stage4.sh", "build-frite-st
 _DEFAULT_RE = re.compile(r'^OPTIONAL_SERVICES="\$\{OPTIONAL_SERVICES:-(.*)\}"$', re.M)
 
 
-def _real_rpi5_default() -> str:
-    with open(os.path.join(GENERATOR_DIR, "build-rpi5-stage4.sh"), encoding="utf-8") as fh:
+def _real_default(builder: str) -> str:
+    with open(os.path.join(GENERATOR_DIR, builder), encoding="utf-8") as fh:
         m = _DEFAULT_RE.search(fh.read())
-    assert m, "the rpi5 builder no longer declares its OPTIONAL_SERVICES default"
+    assert m, f"{builder} no longer declares its OPTIONAL_SERVICES default"
     return m.group(1)
+
+
+def _real_rpi5_default() -> str:
+    return _real_default("build-rpi5-stage4.sh")
+
+
+# The builders the fold READS a default from (#579: Jetson too; the Orange Pi node
+# builders read theirs from the rpi5 builder, so their stubs carry none).
+_DEFAULT_CARRIERS = ("build-rpi5-stage4.sh", "build-jetson-stage4.sh")
 
 
 @pytest.fixture
@@ -88,9 +97,9 @@ def tree(tmp_path):
         shutil.copy2(os.path.join(GENERATOR_DIR, "scripts", name), root / "scripts" / name)
     for b in _BUILDERS:
         stub = root / b
-        # the rpi5 stub carries the REAL default line: the script must READ it there
-        default = (f'OPTIONAL_SERVICES="${{OPTIONAL_SERVICES:-{_real_rpi5_default()}}}"\n'
-                   if b == "build-rpi5-stage4.sh" else "")
+        # the rpi5 and Jetson stubs carry the REAL default line: the script must READ it there
+        default = (f'OPTIONAL_SERVICES="${{OPTIONAL_SERVICES:-{_real_default(b)}}}"\n'
+                   if b in _DEFAULT_CARRIERS else "")
         stub.write_text("#!/usr/bin/env bash\n" + default
                         + f'printf "__ARGV__ %s\\n" "{b}"\n'
                         + 'for a in "$@"; do printf "  [%s]\\n" "$a"; done\n'
@@ -148,10 +157,42 @@ def test_with_tor_emits_each_builders_real_channel_on_node_roles_only(tree):
     assert rpi["backend"][rpi["backend"].index("--optional-services") + 1] == want
     assert "--optional-services" not in rpi["desktop"]          # client: never
     assert "--with-tor" not in rpi["backend"]                   # rpi5 has no such flag
-    for name, argv in calls:                                    # frite/jetson: nothing
-        if name in ("build-frite-stage4.sh", "build-jetson-stage4.sh"):
+    for name, argv in calls:                                    # frite: nothing
+        if name == "build-frite-stage4.sh":
             assert "--with-tor" not in argv and "--optional-services" not in argv, name
+    jet = _by_role(calls, "build-jetson-stage4.sh")             # #579: the Jetson node too
+    assert jet["edge-ai"][jet["edge-ai"].index("--optional-services") + 1] == (
+        f"{_real_default('build-jetson-stage4.sh')} tor")
+    assert "--with-tor" not in jet["edge-ai"]
     assert "Tor onion:   ON" in r.stdout
+
+
+def test_with_tor_reaches_the_orange_pi_and_jetson_node_roles_only(tree):
+    # #579: the Orange Pi 5 / 4 LTS and Jetson node builders bake net-vpn/tor now.
+    r = _run(tree, {"SKIP_RPI": "1", "X86_ROLES": "pki", "ORANGEPI5": "1",
+                    "ORANGEPI5_ROLES": "backend desktop", "ORANGEPI4LTS": "1",
+                    "ORANGEPI4LTS_ROLES": "frontend desktop", "JETSON": "1",
+                    "JETSON_ROLES": "edge-ai desktop", "WITH_TOR": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _invocations(r.stdout)
+    want_pi = f"{_real_rpi5_default()} tor"
+    opi5 = _by_role(calls, "build-orangepi5-stage4.sh")
+    assert opi5["backend"][opi5["backend"].index("--optional-services") + 1] == want_pi
+    opi4 = _by_role(calls, "build-orangepi4-lts-stage4.sh")
+    assert opi4["frontend"][opi4["frontend"].index("--optional-services") + 1] == want_pi
+    jet = _by_role(calls, "build-jetson-stage4.sh")
+    assert jet["edge-ai"][jet["edge-ai"].index("--optional-services") + 1] == (
+        f"{_real_default('build-jetson-stage4.sh')} tor")
+    for name, argv in calls:                                    # desktops: never
+        if "--role" not in argv or argv[argv.index("--role") + 1] == "desktop":
+            assert "--optional-services" not in argv and "--with-tor" not in argv, (name, argv)
+
+
+def test_jetson_only_tor_run_refuses_a_pass_through_service_list(tree):
+    r = _run(tree, {"SKIP_RPI": "1", "SKIP_X86": "1", "JETSON": "1", "WITH_TOR": "1"},
+             "--optional-services", "akkoma")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "__ARGV__" not in r.stdout
 
 
 def test_without_with_tor_no_builder_hears_about_tor(tree):

@@ -750,14 +750,19 @@ class DomainServicesBody:
                      for name in self._names if name != self._own_name}
         # The public greeter, the same rule; the mesh's OWN domain has no row for it (its
         # shell is served from the stack's own host-shell copy, not by Host).
+        own_implicit = bool(self._own_name) and self._own_name not in rows
         self._greeter = {name: (self._greeter[name] if name in self._greeter
-                                else bool(getattr(rows.get(name), "public_greeter", False)))
-                         for name in self._names if name != self._own_name}
+                                else bool(getattr(cfg, "cluster_public_greeter", False)
+                                          if own_implicit and name == self._own_name
+                                          else getattr(rows.get(name), "public_greeter", False)))
+                         for name in self._names}
         # The menu position, the same rule (own domain: none).
         self._placement = {name: (self._placement[name] if name in self._placement
                                   else menu_placement.clean(
-                                      getattr(rows.get(name), "menu_placement", "")))
-                           for name in self._names if name != self._own_name}
+                                      getattr(cfg, "cluster_menu_placement", "")
+                                      if own_implicit and name == self._own_name
+                                      else getattr(rows.get(name), "menu_placement", "")))
+                           for name in self._names}
         # The public pages, the _tor rule (a surviving name keeps its working list, a new one
         # starts from a COPY of what the config carries). Every domain has them, the mesh's OWN
         # included (#1652): a row carries its own, the implicit own domain reads ``cluster_pages``.
@@ -1504,6 +1509,8 @@ class DomainServicesBody:
         # the implicit own domain's pages (#1652); a row's were written with its row above
         if own and own in self._pages and own not in {n for _d, n in rows}:
             cfg.cluster_pages = [dict(p) for p in self._pages[own]]
+            cfg.cluster_public_greeter = bool(self._greeter.get(own, False))
+            cfg.cluster_menu_placement = menu_placement.clean(self._placement.get(own, ""))
         # REBUILT from the domains that still exist (record_reviewed does the
         # restriction), so a renamed or deleted domain cannot leave a stranded marker
         # that would let the gate pass for a domain nobody configured.

@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|138|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|139|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -122,7 +122,7 @@ APPS=(
 # standalone file outside resources; the OAuth state HMAC the tube BFF refuses to start without).
 # 156/154/132: +2 served for matrix-sso-externalsecrets.yaml (client_secret + signing_key, shared by
 # tuwunel's identity_provider and user-bff's provider).
-# The apps/04 render count (133, APPS above) is one more than EXP_SERVED: node-report-clients'
+# The apps/04 render count (139, APPS above) is one more than EXP_SERVED: node-report-clients'
 # dataFrom.find.path (hugmesh/device) is a brand-bearing Vault path but not a `key:` literal,
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
 # 157/155/133: main's count (incl. mod-delegate-casdoor, hugmesh-admin-bff-api#110) +2 for this lane:
@@ -131,9 +131,13 @@ APPS=(
 # (hugmesh/appstore-certs-token, the admin-BFF certificate leg's Vault token, service-catalog-ui#3).
 # 161/159/137: +1 served for tuwunel-instance-block-casdoor (hugmesh/casdoor-apps, property
 # instance-block: the tuwunel instance-block apply CronJob's Casdoor machine account, #564).
-EXP_TOTAL=161      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=159       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=137     # ... carried by apps/04 (files listed in its kustomization resources)
+# 162/160/138: main's count (161/159/137 above) ALSO +1 served for wiki-bff-db-snapshot-auth
+# (hugmesh/wiki-bff-db, property snapshot_password: the wiki snapshot job's read-only login,
+# hugmesh-wiki-bff-api#39) — both land from the same 160/158/136 base, so the final count is
+# base+2, not base+1 twice. The apps/04 render count moves with it, 138 -> 139.
+EXP_TOTAL=162      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=160       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=138     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,

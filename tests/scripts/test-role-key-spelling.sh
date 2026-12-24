@@ -1499,10 +1499,16 @@ case "${e9_out}" in
         ok "orangepi5 pki --print-plan carries the mesh's optional services, release state and IdP" ;;
     *) bad "orangepi5 pki plan lost a cluster choice: $(printf '%s' "${e9_out}" | grep -a -E 'PLAN_(OPTIONAL|RELEASE|IDP)|ERROR|exit=' | tr '\n' ' ')" ;;
 esac
+e9_out="$(OPTIONAL_SERVICES='egress-vpn games' e9_p5 --role pki --ram-gb 8)"
+case "${e9_out}" in
+    *"optional service(s) egress-vpn need a host daemon"*"exit=1"*) ok "orangepi5 node refuses OPTIONAL_SERVICES='egress-vpn games' from the environment (exit 1)" ;;
+    *) bad "orangepi5 node accepted egress-vpn from the environment: $(printf '%s' "${e9_out}" | tail -n 2 | tr '\n' ' ')" ;;
+esac
+# tor is carried since hugmesh-generator#579: the same environment route now BAKES it.
 e9_out="$(OPTIONAL_SERVICES='tor games' e9_p5 --role pki --ram-gb 8)"
 case "${e9_out}" in
-    *"optional service(s) tor need a host daemon"*"exit=1"*) ok "orangepi5 node refuses OPTIONAL_SERVICES='tor games' from the environment (exit 1)" ;;
-    *) bad "orangepi5 node accepted tor from the environment: $(printf '%s' "${e9_out}" | tail -n 2 | tr '\n' ' ')" ;;
+    *"PLAN_TOR_ONION=on packages=net-vpn/tor services=tor hugmesh-tor-reconcile"*"exit=0"*) ok "orangepi5 node takes OPTIONAL_SERVICES='tor games' from the environment and plans the Tor onion (#579)" ;;
+    *) bad "orangepi5 node did not plan tor from the environment: $(printf '%s' "${e9_out}" | grep -a -E 'PLAN_TOR|ERROR|exit=' | tr '\n' ' ')" ;;
 esac
 e9_out="$( (cd "${GEN}" && TMPDIR="${E_TMP}" ./build-orangepi4-lts-stage4.sh --role frontend --ram-gb 4 --optional-services 'akkoma egress-vpn' --print-plan 2>&1); echo "exit=$?")"
 case "${e9_out}" in

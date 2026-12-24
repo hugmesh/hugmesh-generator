@@ -59,10 +59,21 @@ def test_no_mesh_wide_tor_adds_nothing_to_rpi5(flag):
     assert _svcs(got["backend.rpi5"]) is None           # builder default, untouched
 
 
-def test_mesh_wide_tor_is_dropped_where_no_builder_can_bake_it():
+def test_mesh_wide_tor_reaches_a_jetson_node_as_its_service_list():
+    # #579: the Jetson node builder bakes tor now. It has no --with-tor, so the field
+    # becomes its --optional-services allow-list: the builder default plus tor.
     got = _mat(ImageConfig(mode="mesh", platform="x86", tor_onion_service=True),
                WorklistEntry(role="edge-ai", platform="jetson"))
     argv = got["edge-ai.jetson"].to_cli_args()
+    assert "--with-tor" not in argv
+    assert _svcs(got["edge-ai.jetson"]) == list(BUILTIN_DEFAULT_SERVICES) + ["tor"]
+
+
+def test_mesh_wide_tor_is_dropped_on_a_jetson_desktop():
+    # the onion is a cluster-node service: the Jetson desktop row emits nothing
+    got = _mat(ImageConfig(mode="mesh", platform="x86", tor_onion_service=True),
+               WorklistEntry(role="jetson-desktop", platform="jetson"))
+    argv = got["jetson-desktop.jetson"].to_cli_args()
     assert "--with-tor" not in argv and "--optional-services" not in argv
 
 

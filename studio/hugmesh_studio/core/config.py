@@ -560,11 +560,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
     "x86": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
     "rpi5": OPTIONAL_SERVICES_CHOICES + INFRA_SERVICES_CHOICES,
     # Orange Pi NODE roles (EXPERIMENTAL): the user-level set plus the two cluster-plane
-    # infra slugs. NOT tor / egress-vpn: those are host daemons the Orange Pi node image
-    # does not carry, and its builder refuses them (scripts/_node-role-lib.sh
+    # infra slugs and tor. Tor is a host daemon both Orange Pi node builders bake since
+    # hugmesh-generator#579 (net-vpn/tor + the distro tor service + hugmesh-tor-reconcile,
+    # the rpi5 contract). NOT egress-vpn: that host daemon the Orange Pi node image does
+    # not carry yet, and its builder refuses it (scripts/_node-role-lib.sh
     # NODE_ROLE_UNSUPPORTED_HOST_SLUGS) rather than bake the cluster app alone.
-    "orangepi5": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
-    "orangepi4-lts": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis"),
+    "orangepi5": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis", "tor"),
+    "orangepi4-lts": OPTIONAL_SERVICES_CHOICES + ("workloadConsole", "anubis", "tor"),
 }
 
 # The CLOSED SET of service names. OPTIONAL_SERVICES_CHOICES above is what the wizard
@@ -1538,7 +1540,11 @@ _FIELD_PLATFORMS: dict[str, tuple[str, ...]] = {
     # flag with this reason, and test_trust_ca.py pins the emission instead.
     "vault_addr": _X86_RPI5_OPI, "vault_external_addr": _X86_RPI5_OPI,
     # tor / character-studio / character-forge / services.
-    "tor_onion_service": _X86, "character_studio": _X86_RPI5,
+    # The Tor onion as a FLAG field: x86 parses --with-tor; Jetson has no such flag, but
+    # its node builder bakes tor since #579, so _jetson_args turns the field into its
+    # --optional-services list (the builder default plus tor). rpi5 and the Orange Pi
+    # node boards reach tor through their optional_services catalogue instead.
+    "tor_onion_service": _X86 + ("jetson",), "character_studio": _X86_RPI5,
     "character_forge": _X86_RPI5,
     "optional_services": _X86_RPI5_OPI, "exclude_services": _X86_RPI5_OPI,
     "enable_games": _X86_RPI5_OPI, "anubis": _X86_RPI5_OPI,
@@ -3135,8 +3141,8 @@ def strip_platform_unsupported(cfg: "ImageConfig") -> list[str]:
             continue
         if _reset_field(cfg, fld):
             cleared.append(fld)
-    # An INFRA slug this platform's builder cannot bake (tor / egress-vpn on an Orange Pi
-    # node: host daemons that image does not carry, and its builder refuses them) is
+    # An INFRA slug this platform's builder cannot bake (egress-vpn on an Orange Pi
+    # node: a host daemon that image does not carry, and its builder refuses it) is
     # dropped from a mesh-wide selection that reached this row, exactly like the
     # worklist's per-node infra fold drops a slug the platform cannot express.
     catalog = OPTIONAL_SERVICES_BY_PLATFORM.get(plat)
@@ -4062,6 +4068,12 @@ class ImageConfig:
     # and rules (core/public_pages.py). OMIT-WHEN-EMPTY in to_dict and both manifests, so every
     # config and manifest that never met it keeps its bytes.
     cluster_pages: list[dict[str, str]] = field(default_factory=list)
+    # The shell options of the MESH'S OWN domain (``Domain.public_greeter`` / ``menu_placement`` for the
+    # implicit own domain, hugmesh-generator#1662 — the cluster_pages precedent): the public greeter
+    # as its anonymous landing page, and where its shell puts the main menu. OMIT-WHEN-EMPTY
+    # (False / "") in to_dict and both manifests, so nothing that never met them changes a byte.
+    cluster_public_greeter: bool = False
+    cluster_menu_placement: str = ""
     # ── hardware ──
     gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
@@ -4345,6 +4357,10 @@ class ImageConfig:
             d.pop("cluster_domain_go_live", None)
         if not d.get("cluster_pages"):
             d.pop("cluster_pages", None)
+        if not d.get("cluster_public_greeter"):
+            d.pop("cluster_public_greeter", None)
+        if not d.get("cluster_menu_placement"):
+            d.pop("cluster_menu_placement", None)
         # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
         # secret twin never appears unless a caller asked for secrets AND one was typed
         if not d.get("desktop_spec"):
@@ -4614,6 +4630,18 @@ class ImageConfig:
                 if problems:
                     raise ValueError("cluster_pages: " + "; ".join(problems))
                 d["cluster_pages"] = pgs
+        # The own domain's shell options (#1662): the per-domain rules — absent/null is off, junk fails loudly.
+        if "cluster_public_greeter" in d:
+            v = d["cluster_public_greeter"]
+            v = False if v is None else v
+            if not isinstance(v, bool):
+                raise ValueError(f"cluster_public_greeter must be true or false, got {v!r}")
+            d["cluster_public_greeter"] = v
+        if "cluster_menu_placement" in d:
+            why = menu_placement.problem(d["cluster_menu_placement"])
+            if why:
+                raise ValueError(f"cluster_menu_placement: {why}")
+            d["cluster_menu_placement"] = menu_placement.clean(d["cluster_menu_placement"])
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -5931,7 +5959,22 @@ class ImageConfig:
             a += ["--no-img"]
         if self.image_only:
             a += ["--image-only"]
+        a += self._jetson_tor_args()
         return a
+
+    def _jetson_tor_args(self) -> list[str]:
+        """The Tor onion on a Jetson NODE role (#579). build-jetson-stage4.sh has no
+        --with-tor; it bakes tor (net-vpn/tor + the distro tor service +
+        hugmesh-tor-reconcile) when ``tor`` is in its --optional-services, which is an
+        allow-list that REPLACES the builder default. So the field emits the builder
+        default plus tor (``with_service_slug``, the rpi5 worklist fold's rule); the
+        builder folds its role's own edge-ai on top. Nothing on the desktop role (no
+        cluster to front), and nothing for "off": the default bakes no tor."""
+        if self._tri(self.tor_onion_service) != "on":
+            return []
+        if roles.builder_role(self.role, "jetson") == "desktop":
+            return []
+        return ["--optional-services", " ".join(with_service_slug([], "tor"))]
 
     def _check_unaffiliated_conflicts(self) -> None:
         """Mirror build-x86-host-stage4.sh's standalone-unaffiliated HARD CONFLICTS.
@@ -6389,6 +6432,10 @@ class ImageConfig:
             # the own domain's public pages (#1652) — OMIT-WHEN-EMPTY
             **({"cluster_pages": [dict(p) for p in self.cluster_pages]}
                if self.cluster_pages else {}),
+            # the own domain's shell options (#1662) — OMIT-WHEN-EMPTY
+            **({"cluster_public_greeter": True} if self.cluster_public_greeter else {}),
+            **({"cluster_menu_placement": menu_placement.clean(self.cluster_menu_placement)}
+               if menu_placement.clean(self.cluster_menu_placement) else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:

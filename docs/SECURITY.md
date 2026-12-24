@@ -164,6 +164,8 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
+| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions) | (non-Java: no JKS) |
+| `wiki-snapshot-db-role` (PostSync Job that keeps `wikibff_snapshot` in place, wiki slug) | (pod default SA, no token) | `s0:c101` | — (connects as the wiki-bff-db owner role) | (non-Java: no JKS) |
 | `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
 | `edge-ai-tts` (Piper TTS) | per-app SA | `s0:c72` | — | (non-Java: no JKS) |
