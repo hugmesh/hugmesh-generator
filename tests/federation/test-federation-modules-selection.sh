@@ -113,7 +113,7 @@ err(){  echo "    builder-ERR: $*" >&2; }
 echo "== federation_modules build-time selection test =="
 
 # The eight slugs that own a federation module (every user-level optional slug).
-GATED_SLUGS="akkoma tuwunel phpbb games owncast tube character-studio character-forge home"
+GATED_SLUGS="akkoma tuwunel phpbb games owncast tube character-studio character-forge"
 # specs/cluster/optional-services.yaml's DEFAULT-INCLUSION POLICY (user 2026-06-17).
 DEFAULT_ON="akkoma tuwunel phpbb"
 

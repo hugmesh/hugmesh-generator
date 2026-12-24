@@ -1,7 +1,7 @@
 # hugmesh-home-ui — the Home and building Angular native-federation REMOTE. Its
 # own nginx pod in the hugmesh-frontend namespace, federated into the hugmesh.net
 # host: it serves a remoteEntry.json the host's loadRemoteModule consumes, mounted
-# at /building (ROLE_HOME floor). It talks only to its OWN BFF via the same-origin
+# at /home (ROLE_HOME floor). It talks only to its OWN BFF via the same-origin
 # /bff/home/** fe-gateway route. See docs/HOME-BUILDING.md.
 #
 # Repo: github.com/hugmesh/hugmesh-home-ui (image ghcr.io/hugmesh/hugmesh-home-ui,
@@ -9,7 +9,7 @@
 #
 # OPTIONAL service (DEFAULT-OFF, admin gate): when the slug is deselected,
 # gate_optional_services() prunes this Application + this manifest dir + the
-# fe-gateway /building/** + /bff/home/** routes + the route-access rows, and the
+# fe-gateway /home/** + /bff/home/** routes + the route-access rows, and the
 # installed-services ConfigMap renders home:"false" so the host greys the entry out.
 #
 # CONTAINER: nginxinc/nginx-unprivileged:1.27-alpine (uid 101, :8080), baking the

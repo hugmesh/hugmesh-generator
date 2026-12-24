@@ -81,8 +81,6 @@ spec:
               cat > /stores/application.properties <<EOF
               server.ssl.key-store-password=${P}
               server.ssl.trust-store-password=${P}
-              hugmesh.mtls.client.key-store-password=${P}
-              hugmesh.mtls.client.trust-store-password=${P}
               EOF
               echo "keystore + truststore + application.properties built"
           volumeMounts:
@@ -124,26 +122,9 @@ spec:
             # stays the `iss` claim only. Same value as the gateway chart's
             # casdoor.jwksUri; pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
             - { name: CASDOOR_JWKS_URI, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
-            # ── Home Assistant ────────────────────────────────────────────────
-            # A long-lived token of a Home Assistant ADMINISTRATOR (its template endpoint, the
-            # only way to read rooms, is admin-only). Home Assistant mints it, so nothing can
-            # generate it ahead of time: scripts/home-assistant-connect.sh creates it once and
-            # writes it to Vault. Until then the value is empty and the BFF answers 503 "not
-            # connected" for rooms. The env is read at start, so the script restarts this
-            # Deployment. optional: the pod starts before the Secret has synced.
-            - name: HOME_ASSISTANT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: home-assistant-token
-                  key: token
-                  optional: true
-            # ── Who can use a room is changed by admin-bff ────────────────────
-            # It holds the Casdoor credential; this BFF passes on the person's own token.
-            # admin-bff serves client-auth=need, so this pod presents its own certificate, with
-            # the store passwords the init container writes for hugmesh.mtls.client.*.
-            - { name: ADMIN_BFF_BASE_URL, value: "https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080" }
-            - { name: HUGMESH_MTLS_CLIENT_ENABLED, value: "true" }
-            # Datastore: the building table. The app's
+            # NO downstream homeserver leg (unlike forum-bff's phpBB extension):
+            # the home datastore below is this BFF's only dependency.
+            # Datastore: the character_forge_character table. The app's
             # application.yml defaults spring.r2dbc + spring.liquibase to a literal
             # `hugmesh-pg` host that does NOT exist; OVERRIDE both here to the
             # dedicated home-bff-db (mirrors how user-bff/admin-bff/federation

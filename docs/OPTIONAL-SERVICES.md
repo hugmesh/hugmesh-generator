@@ -993,14 +993,13 @@ tree. The invariants, each with an isolating negative control in the suite:
 | slug | class | hardcoded owner of the element dir | apps the element does NOT cover (orphaned by a plain delete) | what the generated Application loses |
 |---|---|---|---|---|
 | akkoma | single-app | `30-akkoma.yaml` | - | name akkoma -> optional-akkoma |
-| tuwunel | single-app | `30-tuwunel.yaml` | - | name tuwunel -> optional-tuwunel; ignoreDifferences; syncOptions ['CreateNamespace=true', 'RespectIgnoreDifferences=true'] vs template ['CreateNamespace=true'] |
+| tuwunel | single-app | `30-tuwunel.yaml` | - | name tuwunel -> optional-tuwunel |
 | phpbb | multi-app | `30-phpbb.yaml` | `38-forum-bff-db.yaml`, `39-forum-bff-api.yaml`, `49-forum-ui.yaml` | name phpbb -> optional-phpbb |
 | games | multi-app | `50-games.yaml` | `06-casdoor-games.yaml`, `50a-games-ui.yaml`, `13c-games-instances.yaml` (ApplicationSet) | name hugmesh-games -> optional-games; sync-wave 2 |
 | owncast | single-app | `52-owncast.yaml` | - | name hugmesh-owncast -> optional-owncast; sync-wave 2 |
 | tube | single-app | `53-tube.yaml` | - | name hugmesh-tube -> optional-tube; sync-wave 2 |
 | character-studio | single-app | `49b-character-studio-ui.yaml` | - | name hugmesh-character-studio-ui -> optional-character-studio |
 | character-forge | multi-app | `39b-character-forge-bff-api.yaml` | `38b-character-forge-bff-db.yaml`, `49c-character-forge-ui.yaml` | name character-forge-bff-api -> optional-character-forge |
-| home | multi-app | `39c-home-bff-api.yaml` | `42-home-assistant.yaml`, `38c-home-bff-db.yaml`, `49e-home-ui.yaml` | name home-bff-api -> optional-home |
 | anubis | runtime-only | none | - | - |
 | coturn | runtime-only | none | - | - |
 | meshbridge | runtime-only | none | - | - |
@@ -1008,7 +1007,7 @@ tree. The invariants, each with an isolating negative control in the suite:
 | edge-ai-analysis | single-app | `55-edge-ai-analysis.yaml` | - | name hugmesh-edge-ai-analysis -> optional-edge-ai-analysis; sync-wave 3 |
 | edge-ai-tts | single-app | `55b-edge-ai-tts.yaml` | - | name hugmesh-edge-ai-tts -> optional-edge-ai-tts; sync-wave 2 |
 
-elements: 15 (single-app 8, multi-app 4, runtime-only 3)
+elements: 14 (single-app 8, multi-app 3, runtime-only 3)
 13a template finalizers: none; template sync-wave: none
 finalizers on the hardcoded owners: none
 <!-- cutover-matrix:end -->

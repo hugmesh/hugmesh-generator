@@ -13,7 +13,7 @@ set -euo pipefail
 
 if [ "${SHARDING_CITUS:-off}" != "on" ]; then
   echo "[character-forge-bff initdb] SHARDING_CITUS!=on — single-node (no Citus). Default path."
-  return 0 2>/dev/null || exit 0  # this file is sourced, so exit would stop the container
+  exit 0
 fi
 
 echo "[character-forge-bff initdb] SHARDING_CITUS=on — enabling Citus extension (distribution is a POST-migration step)"

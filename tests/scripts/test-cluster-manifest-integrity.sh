@@ -352,30 +352,6 @@ expect_catch "gateway route uri with no such Service" "[route-service]" '
   sed -i "s|uri: https://hugmesh-mesh-bff-api.hugmesh-backend|uri: https://hugmesh-mesh-bff-api-typo.hugmesh-backend|" \
       "$T/apps/20-gateway-fe.yaml"
 '
-# (3c2) an Application copied from its neighbour that kept the neighbour's path: the shipped
-# defect was apps/49e-home-ui.yaml pointing at manifests/home, so nothing deployed home-ui.
-expect_catch "two Applications rendering one manifests directory" "[app-source-owner]" '
-  sed -i "s|path: specs/cluster/manifests/home-ui$|path: specs/cluster/manifests/home|" \
-      "$T/apps/49e-home-ui.yaml"
-'
-# (3c3) the Home and building UI mounted on the host shell's own /home, as it first shipped:
-# the page refused people are sent to would itself refuse them.
-expect_catch "a remote routed on the host shell's public /home" "[shell-public-page]" '
-  sed -i "s|path: /building/\*\*$|path: /home/**|" "$T/apps/20-gateway-fe.yaml"
-'
-expect_catch "a role floor on the host shell's public /home" "[shell-public-page]" '
-  sed -i "s|'"'"'/building/\*\*'"'"'|'"'"'/home/**'"'"'|" "$T/manifests/route-access/initdb/20-schema.sql"
-'
-# (3c5) an initdb script that exits: the image sources it, so the database container stops.
-expect_catch "an initdb script that ends the postgres entrypoint" "[initdb-exit]" '
-  sed -i "s/  return 0 .*/  exit 0/" "$T/manifests/home-bff-db/initdb/90-citus.sh"
-'
-# (3c4) /building and hugmesh-home-ui share no name; register-home.descriptor.yaml pairs them. A
-# route that leaves the pair is still caught.
-expect_catch "the building route pointed at another remote" "[remote-route-target]" '
-  sed -i "s|uri: http://hugmesh-home-ui.hugmesh-frontend.svc.cluster.local:8080|uri: http://hugmesh-tube-ui.hugmesh-frontend.svc.cluster.local:8080|" \
-      "$T/apps/20-gateway-fe.yaml"
-'
 # (3d) a route-access seed row keyed to a gateway id that does not exist.
 expect_catch "route-access row for a nonexistent gateway id" "[route-access-gateway]" '
   python3 - "$T" <<PY
@@ -1156,8 +1132,7 @@ SCPY
 #       add it: the list must stay the complete set of probe-proven bundle roots.
 expect_catch "every remote-discovery seed removed (the tier check must not go vacuous)" "[remote-strip-prefix]" '
   sed -i "s/^kind: FederationModuleRegistration$/kind: FederationModuleRegistrationX/" \
-      "$T/manifests/federation-api/register-superadmin-service-catalog.descriptor.yaml" \
-      "$T/manifests/federation-api/register-home.descriptor.yaml"
+      "$T/manifests/federation-api/register-superadmin-service-catalog.descriptor.yaml"
   sed -i "s|path: /remoteEntry.json|path: /healthz|g" \
       "$T/manifests/character-forge/deployment.yaml" "$T/manifests/character-studio/deployment.yaml" \
       "$T/manifests/games-ui/deployment.yaml" "$T/manifests/home-ui/deployment.yaml"

@@ -89,7 +89,7 @@ EXEMPT: dict[str, str] = {
     "hugmesh-home-bff-api.hugmesh-backend":
         "home tier (apps/42, 38c, 39c, 49e) not in the profile; /bff/home/** 503s on kind.",
     "hugmesh-home-ui.hugmesh-frontend":
-        "home UI (apps/49e) not in the profile; /building/** 503s on kind.",
+        "home UI (apps/49e) not in the profile; /home/** 503s on kind.",
     "hugmesh-character-studio-ui.hugmesh-frontend":
         "character-studio UI (apps/49b) not in the profile; /character-studio/** 503s on kind.",
     "hugmesh-games-ui.hugmesh-frontend":

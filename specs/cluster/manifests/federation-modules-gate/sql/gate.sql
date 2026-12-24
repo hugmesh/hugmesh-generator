@@ -89,8 +89,6 @@ UPDATE federation_modules SET enabled = false WHERE slug = 'owncast';
 UPDATE federation_modules SET enabled = false WHERE slug = 'character-studio';
 -- ── Character Forge (3D) — catalogue slug: character-forge ───────────────────
 UPDATE federation_modules SET enabled = false WHERE slug = 'character-forge';
--- ── Home and building management — catalogue slug: home ──────────────────────
-UPDATE federation_modules SET enabled = false WHERE slug = 'home';
 
 -- Read the registry BACK into the Job log rather than trusting the UPDATEs — a
 -- silent no-op here is a menu entry that never appears (or one that never goes

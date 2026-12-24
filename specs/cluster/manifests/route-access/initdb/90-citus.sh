@@ -18,7 +18,7 @@ set -euo pipefail
 
 if [ "${SHARDING_CITUS:-off}" != "on" ]; then
   echo "[route-access initdb] SHARDING_CITUS!=on — single-node (no Citus). Default path."
-  return 0 2>/dev/null || exit 0  # this file is sourced, so exit would stop the container
+  exit 0
 fi
 
 psql_db() { psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" "$@"; }

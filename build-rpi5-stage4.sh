@@ -928,8 +928,8 @@ OPTIONS
 
     --optional-services "<slugs>"
         The SUBSET of user-level OPTIONAL services to bake (allow-list). Choose from
-        akkoma tuwunel phpbb games owncast tube character-studio character-forge home,
-        or the literal "all" (every user-level slug). Unlisted slugs are pruned from the
+        akkoma tuwunel phpbb games owncast tube character-studio character-forge, or
+        the literal "all" (every user-level slug). Unlisted slugs are pruned from the
         baked GitOps tree by gate_optional_services. Built-in DEFAULT (no selection
         given) is "akkoma tuwunel phpbb"; games/owncast/tube/character-studio/
         character-forge are DEFAULT-OFF (opt-in).

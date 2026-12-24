@@ -117,15 +117,12 @@ metadata:
   # games-vn-maker siblings; see docs/XR-CHAT.md). The four app-repo
   # ReservedNames copies should add all three labels too to stay in sync.
   # revision 9 -> 10: reserve `home` for the Home and building optional service's fe-gateway
-  # routes (a UI remote + `/bff/home/**` BFF — apps/20-gateway-fe.yaml route[home-ui]
+  # routes (`/home/**` UI remote + `/bff/home/**` BFF — apps/20-gateway-fe.yaml route[home-ui]
   # + route[hugmesh-home-bff-api]). Ships with the routes. The app-repo ReservedNames
   # copies (federation-api, actions, auth-core) should add `home` too (#1643).
-  # revision 10 -> 11: the Home and building UI is mounted at `/building/**`, because `/home` is
-  # the host shell's own public page (and where the gateway sends people it refuses). `building`
-  # is reserved for the mount; `home` stays, for the shell page and `/bff/home/**`.
-  revision: "11"
+  revision: "10"
 spec:
-  # The canonical reserved set (83 labels). KEEP SORTED BY CATEGORY (comments) but
+  # The canonical reserved set (82 labels). KEEP SORTED BY CATEGORY (comments) but
   # the validator treats it as an unordered SET. Do not duplicate; the validator
   # also asserts there are no duplicates.
   #
@@ -308,7 +305,6 @@ spec:
     # optional-service slug (docs/XR-CHAT.md).
     - character-forge
     - home
-    - building
     # --- planned / not-yet-deployed publicly-routable services -----------------
     # These have NO kind:Service / gateway route in the GitOps tree YET, so the
     # route-consistency drift check will NOT demand them — they are reserved here

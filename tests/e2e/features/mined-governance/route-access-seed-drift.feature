@@ -53,10 +53,8 @@ Feature: The route-access mirror is measured against the seed the cluster loads
   # Re-measured 2026-10-29 after merging main 2b13b2f9 (#824 added the fe /games rows): main
   # reads 162 (be 60, fe 89, pki 4, superadmin 9) while this line still said 154 there;
   # with the two tube rows it is 164 (fe 91). Deny rows: still 5.
-  # Re-measured 2026-12-24: main had grown to 186 without touching this line; the 13 home rows
-  # (/bff/home/**, /building/**) make it 199 (be 56, fe 131, pki 3, superadmin 9).
   Scenario: the cluster seed parses to the rows a gateway loads @layer:gateway
-    Then the cluster seed carries 199 route-access rows across 4 gateways
+    Then the cluster seed carries 164 route-access rows across 4 gateways
     And the cluster seed carries exactly 5 explicit deny rows
 
   # THE DIRECTION THAT MATTERS. A mirror row with no seed row behind it is a

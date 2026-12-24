@@ -1403,7 +1403,7 @@ jobs:
     container:
       image: alpine:3
     env:
-      LAYERA_BFF_PIN: 35ac10feba084c4e33361e0b00e77eda0ff71678
+      LAYERA_BFF_PIN: 69247fb26783f8a1dd4e1b9ede4eaed438418f10
     steps:
       - run: apk add --no-cache bash coreutils diffutils gawk git grep jq openssl py3-yaml python3 sed
       - uses: actions/checkout@v4
