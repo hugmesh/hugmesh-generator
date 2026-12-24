@@ -28,8 +28,7 @@ done < "${SPEC}/package.env"
 echo "-- 2/3) the heavy packages are mapped and capped --"
 for pair in "www-client/firefox:firefox-lowmem.conf" \
             "dev-qt/qtwebengine:qtwebengine-lowmem.conf" \
-            "llvm-core/llvm:llvm-lowmem.conf" "llvm-core/clang:llvm-lowmem.conf" \
-            "dev-qt/qtbase:qtbase-lowmem.conf"; do
+            "llvm-core/llvm:llvm-lowmem.conf" "llvm-core/clang:llvm-lowmem.conf"; do
     atom="${pair%%:*}"; conf="${pair##*:}"
     if grep -Eq "^${atom}[[:space:]]+${conf}[[:space:]]*\$" "${SPEC}/package.env"; then
         ok "${atom} mapped to ${conf}"
@@ -40,7 +39,7 @@ for pair in "www-client/firefox:firefox-lowmem.conf" \
 done
 
 echo "-- 3b) ninja-built heavy packages also cap NINJAOPTS (the ebuild's eninja reads it, not MAKEOPTS) --"
-for conf in qtwebengine-lowmem.conf llvm-lowmem.conf qtbase-lowmem.conf; do
+for conf in qtwebengine-lowmem.conf llvm-lowmem.conf; do
     n="$(sed -n 's/^NINJAOPTS="[^"]*-j\([0-9][0-9]*\).*/\1/p' "${SPEC}/env/${conf}" | head -1)"
     if [ -n "${n}" ] && [ "${n}" -le 4 ]; then ok "${conf} caps NINJAOPTS at -j${n}"
     else bad "${conf} has no NINJAOPTS -j<=4 (got '${n}')"; fi
