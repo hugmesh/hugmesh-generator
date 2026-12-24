@@ -27,7 +27,7 @@ import sys
 import traceback
 
 from ..qt import QtCore, QtWidgets, Signal
-from ...core import mesh_accounts
+from ...core import mesh_accounts, saved_meshes, vaults
 from ._sso_box import SignInOptionsBox
 
 __all__ = ["PeopleTab"]
@@ -104,6 +104,9 @@ class PeopleTab(QtWidgets.QWidget):
         self.view = None
         self._worker: _Worker | None = None
         self._listed_for = None
+        #: Is a mesh RUNNING on this computer? None = not asked yet / docker did not answer (the box
+        #: stays as it was); False = known stopped (the box is not shown: nothing it does can work).
+        self._mesh_up: bool | None = None
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
 
@@ -251,12 +254,28 @@ class PeopleTab(QtWidgets.QWidget):
         except Exception:                       # noqa: BLE001 — PyQt6 qFatal guard
             _swallowed("set_view")
 
+    def probe_mesh(self) -> None:
+        """Ask (off the UI thread) whether a mesh is running on this computer, then show or hide the
+        live box. Unanswered (docker down) leaves it as it was."""
+        try:
+            if self.view is None or not self.view.live_offered() or self._worker is not None:
+                return
+
+            def done(out):
+                self._mesh_up = out if isinstance(out, bool) else None
+                self._fill_live_where()
+
+            self._run(lambda: saved_meshes._compose_running(vaults.DEFAULT_PROJECT), done, "")
+        except Exception:                       # noqa: BLE001
+            _swallowed("probe_mesh")
+
     def shown(self) -> None:
         """The tab was opened. It does NOT sign in to list the accounts by itself: a
         Studio run from another checkout holds a different admin password, and every
         refused admin sign-in counts toward Casdoor's throttle on the running mesh.
         Refresh (or a create) reads them."""
         try:
+            self.probe_mesh()
             if (self.view is not None and self.live_box.isVisible()
                     and self._listed_for is not self.view and self._worker is None):
                 self.live_state.setStyleSheet(_MUTED)
@@ -297,8 +316,10 @@ class PeopleTab(QtWidgets.QWidget):
 
     def _fill_live_where(self) -> None:
         offered = self.view is not None and self.view.live_offered()
-        self.live_box.setVisible(offered)
-        if not offered:
+        # Not shown while a mesh is KNOWN to be stopped: the live accounts and temporary passwords
+        # cannot work, and the planned people above are what works while it is being made (#1662).
+        self.live_box.setVisible(offered and self._mesh_up is not False)
+        if not offered or self._mesh_up is False:
             return
         target, why = self._target()
         self.live_where.setStyleSheet("" if target else _WARN)

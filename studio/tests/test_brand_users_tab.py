@@ -201,3 +201,18 @@ def test_the_text_screen_adds_and_lists_planned_people(tmp_path):
     assert "2. Users — shop.example" in lines and "tess" in lines
     assert "Not added" in brand_step.feed_people(view, "add tess")
     assert "no longer" in brand_step.feed_people(view, "remove tess")
+
+
+# ── the running-mesh box is only shown once a mesh is running (hugmesh-generator#1662) ──
+@pytest.mark.parametrize("answer,shown", [(False, False), (True, True), (None, True)])
+def test_the_live_box_follows_whether_a_mesh_is_running(qapp, tmp_path, monkeypatch, answer, shown):
+    from hugmesh_studio.core import saved_meshes
+    monkeypatch.setattr(saved_meshes, "_compose_running", lambda project: answer)
+    widget, tab, _ = _users_tab(qapp, "docker", _gen(tmp_path), rows=[Domain(name="shop.example")])
+    widget.show()
+    tab.probe_mesh()
+    tab.wait()
+    assert tab.live_box.isVisibleTo(widget) is shown      # None = docker did not answer: as before
+    assert tab.plan_box.isVisibleTo(widget)               # planned people always work
+    tab.wait()
+    widget.close()
