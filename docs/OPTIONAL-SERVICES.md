@@ -852,7 +852,7 @@ When a service is **absent**, a user sees:
 **🚧 CLUSTER-GATED FOLLOW-UP (needs a live cluster to verify):**
 
 - **The cut-over.** Not "delete the hardcoded apps": see §10.3 for the derived matrix.
-  Eight slugs are single-app (akkoma, tuwunel, owncast, tube, character-studio, edge-ai,
+  Nine slugs are single-app (akkoma, tuwunel, owncast, tube, character-studio, assistant, edge-ai,
   edge-ai-analysis, edge-ai-tts) and could be cut over one at a time; three are multi-app
   (phpbb 4 apps, games 3, character-forge 3) and need a design decision first, because one
   13a element covers ONE manifest directory. An earlier version of this bullet omitted the
