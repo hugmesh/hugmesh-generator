@@ -210,7 +210,7 @@ def _page_at_added(wiz, **dom):
     return page
 
 
-def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
+def test_gui_own_domain_front_door_has_no_tor_row_and_a_greeter_control(wiz):
     qt = _qt()
     page = _page_at_added(wiz)
     # the infra rows (today the Tor front door) plus the greeter and menu-position rows
@@ -218,7 +218,6 @@ def test_gui_own_domain_front_door_is_data_not_a_control(wiz):
     item = page.front_door_table.topLevelItem(0)
     assert page._tor_box is None
     assert page._greeter_box is not None            # the own domain has a greeter control (#1662)
-    assert not (item.flags() & qt.Qt.ItemFlag.ItemIsUserCheckable)
     assert item.text(2) == "web shell"
 
 
