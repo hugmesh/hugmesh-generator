@@ -40,7 +40,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
         seLinuxOptions:
           type: container_t
-          level: "s0:c99"
+          level: "s0:c101"
       containers:
         - name: role
           image: postgres:16-alpine
