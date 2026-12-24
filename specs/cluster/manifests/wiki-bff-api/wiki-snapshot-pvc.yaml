@@ -1,0 +1,15 @@
+# wiki-snapshots — the offline wiki's snapshot volume (Tier 2 -> Tier 3, hugmesh-wiki-bff-api#39).
+# The wiki-snapshot CronJob writes one directory per brand here
+# (<brand>/<brand>_wiki_<stamp>.zim, its .json manifest, and current.zim / current.json
+# links to the newest snapshot that passed zimcheck). kiwix-serve (Tier 3, not built yet)
+# is meant to mount it read-only. Layout and naming: hugmesh-wiki-bff-api snapshot/README.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wiki-snapshots
+  namespace: hugmesh-backend
+  labels: { app: wiki-snapshot }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hugmesh-local
+  resources: { requests: { storage: 5Gi } }

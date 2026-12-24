@@ -6,6 +6,11 @@ resources:
   - service.yaml
   - hpa.yaml
   - pdb.yaml
+  # Tier 2 of the wiki (hugmesh-wiki-bff-api#39): the nightly offline snapshot job, its
+  # volume, and the PostSync Job that keeps its read-only database login in place.
+  - wiki-snapshot-pvc.yaml
+  - wiki-snapshot-cronjob.yaml
+  - wiki-snapshot-db-role-job.yaml
 # First-party images pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project
 # path = <group>/<repo>). The CI in each repo pushes :<branch> + :<sha>; we track
@@ -13,11 +18,19 @@ resources:
 # (ESO-materialized, see manifests/external-secrets).
 images:
   - { name: hugmesh/wiki-bff-api, newName: registry.hugmesh.net/hugmesh/hugmesh-wiki-bff-api, newTag: main }
+  # The snapshot job's image, pushed beside the BFF's by its GitLab CI (snapshot/Dockerfile).
+  - { name: hugmesh/wiki-snapshot, newName: registry.hugmesh.net/hugmesh/hugmesh-wiki-bff-api/snapshot, newTag: main }
 patches:
   - target: { kind: Deployment }
     patch: |
       - op: add
         path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: harbor-registry
+  - target: { kind: CronJob, name: wiki-snapshot }
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/imagePullSecrets
         value:
           - name: harbor-registry
 
