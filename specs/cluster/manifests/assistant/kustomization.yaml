@@ -42,7 +42,9 @@ replacements:
       - select: { group: apps, kind: Deployment, name: hugmesh-assistant }
         fieldPaths:
           - spec.template.spec.initContainers.[name=seed-owner].env.[name=WEBUI_URL].value
+          - spec.template.spec.initContainers.[name=seed-owner].env.[name=CORS_ALLOW_ORIGIN].value
           - spec.template.spec.containers.[name=open-webui].env.[name=WEBUI_URL].value
+          - spec.template.spec.containers.[name=open-webui].env.[name=CORS_ALLOW_ORIGIN].value
   - source: { version: v1, kind: ConfigMap, name: assistant-mesh, fieldPath: "metadata.annotations.[platform.hugmesh.net/assistant-callback]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-assistant }

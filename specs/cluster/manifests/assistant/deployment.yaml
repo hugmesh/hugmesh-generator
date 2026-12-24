@@ -25,6 +25,10 @@ spec:
           env: &env
             - { name: WEBUI_URL, value: "https://assistant.hugmesh.net" }
             - { name: WEBUI_AUTH, value: "true" }
+            # The app's defaults are cookies without Secure and any website's requests allowed.
+            - { name: CORS_ALLOW_ORIGIN, value: "https://assistant.hugmesh.net" }
+            - { name: WEBUI_AUTH_COOKIE_SECURE, value: "true" }
+            - { name: WEBUI_SESSION_COOKIE_SECURE, value: "true" }
             - name: WEBUI_SECRET_KEY
               valueFrom: { secretKeyRef: { name: assistant-app, key: sessionKey } }
             # These settings are the configuration; without this the first start saves them in the
