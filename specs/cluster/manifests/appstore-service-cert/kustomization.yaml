@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The certificate TEMPLATE for one App-Store service (service-catalog-ui#3). NOT applied by any
+# Application in this tree: the admin-BFF's AddServiceEffector adds this directory as the SECOND
+# source of the service's own ArgoCD Application, with kustomize patches that give both objects
+# the service's names, point the generator at the service's own Vault PKI role and set the
+# certificate's names and lifetime (ApplicationOverlay.certPatches in hugmesh-admin-bff-api).
+# The Application's destination namespace (<domain>-be) is the namespace both objects land in,
+# which is why neither sets one.
+#
+# UNPATCHED IT MINTS NOTHING: the placeholder issue path names the role
+# appstore-template-unpatched, which vault-pki-init never creates (it is listed as known
+# unprovisioned in the two PKI gates), and the names are under .invalid.
+#
+# The patch targets are a cross-repo contract: [appstore-cert-template] in
+# tests/scripts/cluster_manifest_integrity.py fails if a field the admin-BFF patches is renamed
+# or removed here.
+resources:
+  - vault-dynamic-secret.yaml
+  - external-secret.yaml

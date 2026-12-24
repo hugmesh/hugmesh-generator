@@ -370,18 +370,29 @@ awk '/^matrix_register e2e-user$/{r=NR} /^matrix_reconcile_password e2e-mod$/{m=
 
 # ── 7. the Studio keeps the run's password where it must ─────────────────────
 echo "-- 7) Studio: Add user and saved-mesh restore never rotate --"
-python3 - "${REPO}" <<'PY' && ok "compose Add user passes E2E_PASSWORD_KEEP=1 with EXTRA_ROLE_USERS" \
-                         || bad "compose Add user re-runs stack-seed WITHOUT E2E_PASSWORD_KEEP=1: it re-passwords every persona"
-import ast, sys
-src = open(sys.argv[1] + "/studio/hugmesh_studio/gui/pages/localmesh.py", encoding="utf-8").read()
-for node in ast.walk(ast.parse(src)):
-    if isinstance(node, ast.Dict):
-        keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
-        if "EXTRA_ROLE_USERS" in keys:
-            i = [k.value if isinstance(k, ast.Constant) else None for k in node.keys].index("E2E_PASSWORD_KEEP") \
-                if "E2E_PASSWORD_KEEP" in keys else -1
-            sys.exit(0 if i >= 0 and getattr(node.values[i], "value", None) == "1" else 1)
-sys.exit(1)
+# Add user creates the one account directly and never re-runs the seeder (#1144). If any
+# Studio code hands the seeder EXTRA_ROLE_USERS again, it must also keep the run's password.
+python3 - "${REPO}" <<'PY' && ok "no Studio code re-runs the seeder for one user without E2E_PASSWORD_KEEP=1" \
+                         || bad "Studio code re-runs stack-seed for one user WITHOUT E2E_PASSWORD_KEEP=1: it re-passwords every persona"
+import ast, pathlib, sys
+files = sorted(pathlib.Path(sys.argv[1], "studio/hugmesh_studio").rglob("*.py"))
+bad = [] if files else ["no Studio source found"]
+for f in files:
+    src = f.read_text(encoding="utf-8")
+    if "EXTRA_ROLE_USERS" not in src:
+        continue
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Dict):
+            env = {k.value: getattr(v, "value", None) for k, v in zip(node.keys, node.values)
+                   if isinstance(k, ast.Constant)}
+            if "EXTRA_ROLE_USERS" in env and env.get("E2E_PASSWORD_KEEP") != "1":
+                bad.append("%s:%d" % (f, node.lineno))
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
+              and getattr(node.slice, "value", None) == "EXTRA_ROLE_USERS"
+              and "E2E_PASSWORD_KEEP" not in src):
+            bad.append("%s:%d" % (f, node.lineno))
+print("\n".join(bad), file=sys.stderr)
+sys.exit(1 if bad else 0)
 PY
 python3 - "${REPO}" <<'PY' && ok "saved-mesh restore_env sets E2E_PASSWORD_KEEP=1 beside the saved credentials copy" \
                          || bad "saved-mesh restore does not keep the record's password"

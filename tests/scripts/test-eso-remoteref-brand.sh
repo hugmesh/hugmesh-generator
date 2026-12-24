@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|137|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|138|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
@@ -127,11 +127,13 @@ APPS=(
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
 # 157/155/133: main's count (incl. mod-delegate-casdoor, hugmesh-admin-bff-api#110) +2 for this lane:
 # tube google_state_hmac_key and the matrix-sso client secret / signing key.
-# 160/158/136: +1 served for tuwunel-instance-block-casdoor (hugmesh/casdoor-apps, property
+# 160/158/136: main's count (159/157/135) +1 served for appstore-certs-externalsecrets.yaml
+# (hugmesh/appstore-certs-token, the admin-BFF certificate leg's Vault token, service-catalog-ui#3).
+# 161/159/137: +1 served for tuwunel-instance-block-casdoor (hugmesh/casdoor-apps, property
 # instance-block: the tuwunel instance-block apply CronJob's Casdoor machine account, #564).
-EXP_TOTAL=160      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=158       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=136     # ... carried by apps/04 (files listed in its kustomization resources)
+EXP_TOTAL=161      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=159       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=137     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,

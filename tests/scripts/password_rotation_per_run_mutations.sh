@@ -21,9 +21,9 @@ SE=tests/stack/seed-e2e.sh
 BK=specs/cluster/bootstrap/kind-local/bootstrap-kind.sh
 QE=tests/qemu/run-qemu-e2e.sh
 SA=tests/qemu/seed-accounts.sh
-LM=studio/hugmesh_studio/gui/pages/localmesh.py
+MA=studio/hugmesh_studio/core/mesh_accounts.py
 SM=studio/hugmesh_studio/core/saved_meshes.py
-FILES=("${LIB}" "${SE}" "${BK}" "${QE}" "${SA}" "${LM}" "${SM}")
+FILES=("${LIB}" "${SE}" "${BK}" "${QE}" "${SA}" "${MA}" "${SM}")
 
 BAK="$(mktemp -d "${TMPDIR:-/tmp}/e2epw-mut.XXXXXX")"
 for f in "${FILES[@]}"; do mkdir -p "${BAK}/$(dirname "${f}")"; cp -p "${REPO}/${f}" "${BAK}/${f}"; done
@@ -110,8 +110,8 @@ mutate "M23 the stamp vouches for the file even when this seed's password is not
 mutate "M24 the stamp hashes nothing useful" "${LIB}" \
   $'    sha="$(sha256sum < "${E2E_CREDENTIALS_FILE}" | cut -d\' \' -f1)"' \
   $'    sha="$(printf x | sha256sum | cut -d\' \' -f1)"'
-mutate "M17 Studio compose Add user rotates every persona" "${LM}" \
-  $',\n               "E2E_PASSWORD_KEEP": "1"}' '}'
+mutate "M17 Studio Add user re-runs the seeder and rotates every persona" "${MA}" \
+  'FLOOR_ROLE = "ROLE_USER"' $'FLOOR_ROLE = "ROLE_USER"\nSEED_ENV = {"EXTRA_ROLE_USERS": "x:ROLE_USER"}'
 mutate "M18 Studio saved-mesh restore rotates the record's password" "${SM}" \
   '        env["E2E_PASSWORD_KEEP"] = "1"' '        pass'
 

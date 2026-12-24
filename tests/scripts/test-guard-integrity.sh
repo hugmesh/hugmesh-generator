@@ -1531,15 +1531,6 @@ PREMERGE_UNGATED=(
   # orphan-guards-verify. TO CLOSE THIS: add the path to that job's SUITES list, delete
   # this entry and raise PREMERGE_BASELINE by one to the number this file then prints.
   tests/scripts/test-local-ai-no-claude.sh
-  # NOT an exemption, a wiring gap: offline, bash + python3 + curl + jq + openssl
-  # (temp credentials files and a stub homeserver on 127.0.0.1), so it WOULD run in
-  # the shell-suites alpine or debian job. It is listed solely because the change that
-  # added it (the per-run e2e password rotation, 2026-10-15) was not permitted to edit
-  # .github/workflows/shell-suites.yml. It IS run post-merge, by .gitlab-ci.yml's
-  # lint:password-rotation-per-run, with its mutation battery. TO CLOSE THIS: add
-  # the path to a shell-suites job, delete this entry and raise PREMERGE_BASELINE by
-  # one to the number this file then prints.
-  tests/scripts/test-password-rotation-per-run.sh
   # RED ON MAIN, and the reds are real defects rather than suite bugs: a jetson
   # builder that bakes the cluster tree without resolving the gate at all, two
   # selection-rendered artefacts the boot path still sources from git, a git

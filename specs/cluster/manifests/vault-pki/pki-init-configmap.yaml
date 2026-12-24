@@ -280,4 +280,43 @@ data:
       key_type="${PKI_KEY_TYPE}" key_bits="${PKI_KEY_BITS}" signature_bits="${PKI_SIG_BITS}" \
       max_ttl=2160h ttl=720h
 
+    # appstore-cert-roles = the ONE policy the admin-BFF's App-Store certificate leg needs
+    # (service-catalog-ui#3; hugmesh-admin-bff-api ServiceCertIssuer, app.appstore.certs.*):
+    # write and delete the per-service roles ${PKI}/roles/appstore-<domain>-<service>, and
+    # nothing else. App-Store services are provisioned at RUNTIME, so their roles cannot be
+    # in the loop above; the admin-BFF writes each one with exactly the service's own names.
+    # The `appstore-` prefix keeps every core role (hugmesh-*, harbor, coturn, argocd-server,
+    # the DB roles) out of reach, and allowed_parameters pins every flag that would widen a
+    # role (subdomains, globs, any name, localhost, IP SANs, wildcards) to its safe value, so
+    # even a token holder bypassing the admin-BFF cannot write a wildcard role. What it CAN
+    # still choose is allowed_domains: the admin-BFF refuses any name the service does not
+    # own before it writes. No token is minted here: an operator issues one with this policy
+    # (`vault token create -policy=appstore-cert-roles`) and seeds it at
+    # secret/<brand>/appstore-certs-token (manifests/external-secrets/
+    # appstore-certs-externalsecrets.yaml). The leg stays off until APPSTORE_CERTS_ENABLED.
+    echo "==> policy appstore-cert-roles"
+    vault policy write appstore-cert-roles - <<POLICY
+    path "${PKI}/roles/appstore-*" {
+      capabilities = ["create", "update", "read", "delete"]
+      allowed_parameters = {
+        "allowed_domains"             = []
+        "allow_bare_domains"          = [true]
+        "allow_subdomains"            = [false]
+        "allow_glob_domains"          = [false]
+        "allow_any_name"              = [false]
+        "allow_localhost"             = [false]
+        "allow_ip_sans"               = [false]
+        "allow_wildcard_certificates" = [false]
+        "enforce_hostnames"           = [true]
+        "server_flag"                 = [true]
+        "client_flag"                 = [true]
+        "key_type"                    = []
+        "key_bits"                    = []
+        "signature_bits"              = []
+        "max_ttl"                     = ["2160h"]
+        "ttl"                         = []
+      }
+    }
+    POLICY
+
     echo "==> Vault PKI bootstrap complete"
