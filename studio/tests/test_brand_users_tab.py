@@ -214,32 +214,5 @@ def test_the_live_box_follows_whether_a_mesh_is_running(qapp, tmp_path, monkeypa
     tab.wait()
     assert tab.live_box.isVisibleTo(widget) is shown      # None = docker did not answer: as before
     assert tab.plan_box.isVisibleTo(widget)               # planned people always work
-    # the Google/Discord options stay on the page either way; stopped, they are read-only
-    # and a note says why
-    assert tab.sso_box.isVisibleTo(widget)
-    assert tab.sso_note.isVisibleTo(widget) is (answer is False)
-    if answer is False:
-        assert all(not add.isEnabled() for add, _ in tab.sso_box.buttons.values())
     tab.wait()
-    widget.close()
-
-
-def test_the_tab_adds_a_person_who_signs_in_with_google(qapp, tmp_path):
-    widget, tab, state = _users_tab(qapp, "docker", _gen(tmp_path))
-    tab.plan_name.setText("gina")
-    tab.plan_signin.setCurrentIndex(tab.plan_signin.findData("google"))
-    assert tab.plan_handle.isEnabled()
-    tab.plan_handle.setText("gina@gmail.example")
-    tab._plan_add_clicked()
-    assert "planned person" in tab.plan_msg.text()
-    cell = tab.plan_table.item(0, 3).text()
-    assert "Google" in cell and "gina@gmail.example" in cell
-    # the form is back to its starting point
-    assert tab.plan_signin.currentData() == "" and not tab.plan_handle.isEnabled()
-    # a provider with nothing to sign in as is refused inline
-    tab.plan_name.setText("hal")
-    tab.plan_signin.setCurrentIndex(tab.plan_signin.findData("discord"))
-    tab._plan_add_clicked()
-    assert "Not added" in tab.plan_msg.text() and "Discord username" in tab.plan_msg.text()
-    tab.wait()                                  # the running-mesh probe may still be in flight
     widget.close()

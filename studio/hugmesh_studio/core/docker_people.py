@@ -27,11 +27,10 @@ from __future__ import annotations
 
 import time
 
-from . import mesh_accounts, mesh_sso
-from .config import (DOMAIN_FIELDS, Domain, User, clean_signin_handles,
-                     normalize_user_roles, signin_handles_problem)
+from . import mesh_accounts
+from .config import DOMAIN_FIELDS, Domain, User, normalize_user_roles
 
-__all__ = ["ROLE_TO_CASDOOR", "PERSON_ROLES", "SIGNIN_REGISTRATIONS", "person_record", "PlannedPeople",
+__all__ = ["ROLE_TO_CASDOOR", "PERSON_ROLES", "person_record", "PlannedPeople",
            "create_planned_people"]
 
 #: the planned-people roles (config.USER_ROLE_CHOICES) a Casdoor on the Docker mesh can
@@ -46,10 +45,6 @@ ROLE_TO_CASDOOR = {
 }
 PERSON_ROLES = tuple(ROLE_TO_CASDOOR)
 
-#: how a planned person signs in, beyond the generated password every account starts
-#: with: ``User.registration`` values that name a provider (gmail = Google)
-SIGNIN_REGISTRATIONS = ("gmail", "discord")
-
 #: how long a freshly started mesh's Casdoor is given to answer before the people are
 #: left for the next start (a warm start returns before Casdoor is serving)
 WAIT_ATTEMPTS = 20
@@ -61,8 +56,7 @@ def person_record(x) -> dict | None:
     on a writable disk, so a row that is not an object is dropped, never invented)."""
     if isinstance(x, User):
         x = {"username": x.username, "domain": x.domain, "roles": list(x.roles),
-             "email": x.email, "registration": x.registration,
-             "signin_handles": dict(x.signin_handles or {})}
+             "email": x.email}
     if not isinstance(x, dict):
         return None
     name = str(x.get("username") or "").strip()
@@ -73,21 +67,8 @@ def person_record(x) -> dict | None:
         roles = [roles]
     roles = [r for r in normalize_user_roles([str(r) for r in roles])
              if r in ROLE_TO_CASDOOR] or ["user"]
-    rec = {"username": name, "domain": str(x.get("domain") or "").strip(),
-           "roles": roles, "email": str(x.get("email") or "").strip()}
-    # How the person signs in (2026-12-24: "no way to add a user who can register or log
-    # in with their Discord or Google"). OMIT-WHEN-EMPTY, so a record saved before this
-    # keeps its bytes. A handle that is not valid is dropped, never kept as typed.
-    reg = str(x.get("registration") or "").strip()
-    if reg in SIGNIN_REGISTRATIONS:
-        rec["registration"] = reg
-    raw = x.get("signin_handles")
-    raw = raw if isinstance(raw, dict) else {}
-    handles = {p: v for p, v in clean_signin_handles(raw).items()
-               if not signin_handles_problem({p: v})}
-    if handles:
-        rec["signin_handles"] = handles
-    return rec
+    return {"username": name, "domain": str(x.get("domain") or "").strip(),
+            "roles": roles, "email": str(x.get("email") or "").strip()}
 
 
 def _own_name(cfg) -> str:
@@ -118,9 +99,7 @@ class PlannedPeople:
             rec = person_record(x)
             if rec is not None:
                 out.append(User(username=rec["username"], domain=rec["domain"],
-                                roles=list(rec["roles"]), email=rec["email"],
-                                registration=rec.get("registration", ""),
-                                signin_handles=dict(rec.get("signin_handles") or {})))
+                                roles=list(rec["roles"]), email=rec["email"]))
         return out
 
     @users.setter
@@ -204,21 +183,14 @@ def create_planned_people(cfg, generator_dir: str, note, *, env=None, opener=Non
                 note(f"[people] {p['username']}: already on the mesh, left as it is")
                 continue
             roles = [ROLE_TO_CASDOOR[r] for r in p["roles"]]
-            handles = p.get("signin_handles") or {}
-            # The account carries the handle the provider will present, so the person's
-            # first Google sign-in matches an account by email; never a secret.
-            email = p["email"] or handles.get("google", "")
-            got = mesh_accounts.create_account(
-                target, generator_dir, p["username"], "", roles, email=email, env=env,
-                opener=opener, properties={f"signin_{k}": v for k, v in handles.items()})
+            got = mesh_accounts.create_account(target, generator_dir, p["username"], "",
+                                               roles, email=p["email"], env=env,
+                                               opener=opener)
             got.password = ""                   # never shown, logged or kept
             if got.ok:
-                via = [mesh_sso.KIND_WORDS.get(k, k) for k in handles]
-                tail = (f" They sign in with {' or '.join(via)}: that works once the "
-                        "domain's sign-in options turn it on (Users tab)." if via else "")
                 note(f"[people] {p['username']}: created in {target.words}, with "
                      f"{', '.join(got.accounts[0].roles)}. Give them a password with "
-                     f"'Issue a temporary password' in the Users tab.{tail}")
+                     "'Issue a temporary password' in the Users tab.")
             else:
                 note(f"[people] {p['username']}: not created. {got.message}")
                 all_ok = False

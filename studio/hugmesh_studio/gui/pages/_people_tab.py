@@ -27,7 +27,7 @@ import sys
 import traceback
 
 from ..qt import QtCore, QtWidgets, Signal
-from ...core import mesh_accounts, mesh_sso, saved_meshes, vaults
+from ...core import mesh_accounts, saved_meshes, vaults
 from ._sso_box import SignInOptionsBox
 
 __all__ = ["PeopleTab"]
@@ -77,14 +77,6 @@ def _fill(t: QtWidgets.QTableWidget, rows) -> None:
     t.resizeColumnsToContents()
 
 
-def _signin_words(user) -> str:
-    """The table cell: how this person signs in ("Password" when no provider is named)."""
-    handles = getattr(user, "signin_handles", None) or {}
-    if not handles:
-        return "Password"
-    return ", ".join(f"{mesh_sso.KIND_WORDS.get(k, k)}: {v}" for k, v in handles.items())
-
-
 class _Worker(QtCore.QThread):
     """One blocking core call off the GUI thread; never raises out of run()."""
     result = Signal(object)
@@ -124,7 +116,7 @@ class PeopleTab(QtWidgets.QWidget):
         pl = QtWidgets.QVBoxLayout(self.plan_box)
         self.plan_note = _label(name="brand_people_note", style=_MUTED)
         pl.addWidget(self.plan_note)
-        self.plan_table = _table("brand_people_table", ("User", "Roles", "Email", "Signs in with"))
+        self.plan_table = _table("brand_people_table", ("User", "Roles", "Email"))
         pl.addWidget(self.plan_table)
         form = QtWidgets.QHBoxLayout()
         form.setContentsMargins(0, 0, 0, 0)
@@ -137,22 +129,6 @@ class PeopleTab(QtWidgets.QWidget):
         form.addWidget(self.plan_name, 1)
         form.addWidget(self.plan_email, 1)
         pl.addLayout(form)
-        # How the person registers and signs in: the generated password every account
-        # starts with, or their Google / Discord account (2026-12-24).
-        way = QtWidgets.QHBoxLayout()
-        way.setContentsMargins(0, 0, 0, 0)
-        self.plan_signin = QtWidgets.QComboBox()
-        self.plan_signin.setObjectName("brand_people_signin")
-        self.plan_signin.addItem("Password (you give them one)", "")
-        self.plan_signin.addItem("Google account", "google")
-        self.plan_signin.addItem("Discord account", "discord")
-        self.plan_handle = QtWidgets.QLineEdit()
-        self.plan_handle.setObjectName("brand_people_handle")
-        self.plan_handle.setEnabled(False)
-        self.plan_signin.currentIndexChanged.connect(self._plan_signin_changed)
-        way.addWidget(self.plan_signin)
-        way.addWidget(self.plan_handle, 1)
-        pl.addLayout(way)
         self.plan_roles_row = QtWidgets.QWidget()
         self.plan_roles_row.setObjectName("brand_people_roles")
         _rl = QtWidgets.QHBoxLayout(self.plan_roles_row)
@@ -256,15 +232,9 @@ class PeopleTab(QtWidgets.QWidget):
         self.live_table.itemSelectionChanged.connect(self._selection_changed)
         self.live_msg = _label(name="brand_live_msg")
         ll.addWidget(self.live_msg)
-        lay.addWidget(self.live_box)
-        # The ways to sign in sit OUTSIDE the running-mesh box so they stay on the page while
-        # the mesh is stopped (2026-12-24: "no way to ... log in with their Discord or Google").
-        # While it is stopped the box is read-only and says why; its app id and secret go to
-        # the mesh's own sign-in service the moment it runs, and are never kept in the plan.
-        self.sso_note = _label(name="brand_sso_note", style=_MUTED)
-        lay.addWidget(self.sso_note)
         self.sso_box = SignInOptionsBox(self._target, self._generator_dir, self._run)
-        lay.addWidget(self.sso_box)
+        ll.addWidget(self.sso_box)
+        lay.addWidget(self.live_box)
         lay.addStretch(1)
         self.set_view(None)
 
@@ -323,7 +293,7 @@ class PeopleTab(QtWidgets.QWidget):
             return
         self.plan_box.setTitle(f"People planned for {v.name}")
         self.plan_note.setText(v.people_note())
-        _fill(self.plan_table, [(u.username, ", ".join(u.roles), u.email, _signin_words(u))
+        _fill(self.plan_table, [(u.username, ", ".join(u.roles), u.email)
                                 for u in v.people()])
         want = v.person_roles()
         if tuple(self.plan_role_boxes) != want:
@@ -348,21 +318,8 @@ class PeopleTab(QtWidgets.QWidget):
         offered = self.view is not None and self.view.live_offered()
         # Not shown while a mesh is KNOWN to be stopped: the live accounts and temporary passwords
         # cannot work, and the planned people above are what works while it is being made (#1662).
-        stopped = self._mesh_up is False
-        self.live_box.setVisible(offered and not stopped)
-        self.sso_box.setVisible(offered)
-        self.sso_note.setVisible(offered and stopped)
-        self.sso_note.setText(
-            "The mesh is not running, so Google and Discord sign-in cannot be switched on yet. "
-            "Plan who signs in with them above (Signs in with); once the mesh runs, enter the "
-            "provider's app id and secret here and they go straight to its sign-in service, "
-            "never into this plan." if stopped else "")
-        if not offered:
-            return
-        if stopped:
-            self.sso_box.set_enabled_for_target(False)
-            self.sso_box.end()
-            self.sso_box.summary.setText("Not available while the mesh is stopped.")
+        self.live_box.setVisible(offered and self._mesh_up is not False)
+        if not offered or self._mesh_up is False:
             return
         target, why = self._target()
         self.live_where.setStyleSheet("" if target else _WARN)
@@ -382,26 +339,13 @@ class PeopleTab(QtWidgets.QWidget):
         self.live_register.setVisible(bool(target and target.central))
 
     # ── planned people ─────────────────────────────────────────────────────────────
-    def _plan_signin_changed(self) -> None:
-        try:
-            kind = self.plan_signin.currentData() or ""
-            self.plan_handle.setEnabled(bool(kind))
-            self.plan_handle.setPlaceholderText(
-                {"google": "their Google email (default: the email above)",
-                 "discord": "their Discord username"}.get(kind, ""))
-        except Exception:                       # noqa: BLE001
-            _swallowed("_plan_signin_changed")
-
     def _plan_add_clicked(self) -> None:
         try:
             if self.view is None:
                 return
             roles = [r for r, b in self.plan_role_boxes.items() if b.isChecked()]
             name = self.plan_name.text().strip()
-            problems = self.view.add_person(
-                name, roles, self.plan_email.text(),
-                signin=self.plan_signin.currentData() or "",
-                handle=self.plan_handle.text())
+            problems = self.view.add_person(name, roles, self.plan_email.text())
             if problems:
                 self.plan_msg.setStyleSheet(_WARN)
                 self.plan_msg.setText("Not added: " + " ".join(problems))
@@ -410,8 +354,6 @@ class PeopleTab(QtWidgets.QWidget):
             self.plan_msg.setText(f"{name} is a planned person of {self.view.name}.")
             self.plan_name.clear()
             self.plan_email.clear()
-            self.plan_handle.clear()
-            self.plan_signin.setCurrentIndex(0)
             for b in self.plan_role_boxes.values():
                 b.setChecked(False)
             self._fill_plan()
