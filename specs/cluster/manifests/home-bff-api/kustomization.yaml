@@ -41,6 +41,11 @@ configMapGenerator:
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
         platform.hugmesh.net/idp-jwks: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
 replacements:
+  - source: { group: external-secrets.io, kind: ExternalSecret, name: home-assistant-token, fieldPath: "metadata.annotations.[platform.hugmesh.net/vault-base]" }
+    targets:
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: home-assistant-token }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-home-bff-api }

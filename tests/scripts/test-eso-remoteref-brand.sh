@@ -101,6 +101,7 @@ BUILDERS=(
 APPS=(
   "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|139|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
+  "specs/cluster/apps/39c-home-bff-api.yaml|specs/cluster/manifests/home-bff-api|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
 )
 
@@ -135,10 +136,13 @@ APPS=(
 # (hugmesh/wiki-bff-db, property snapshot_password: the wiki snapshot job's read-only login,
 # hugmesh-wiki-bff-api#39) — both land from the same 160/158/136 base, so the final count is
 # base+2, not base+1 twice. The apps/04 render count moves with it, 138 -> 139.
-EXP_TOTAL=162      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=160       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+# 163/161: +1 for home-assistant-token (hugmesh/home-assistant), which ships with its own optional
+# service instead of apps/04 (OWNED below).
+EXP_TOTAL=163      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=161       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
 EXP_SERVED=138     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
+EXP_OWNED=1        # ... carried by an optional service's own Application (an APPS row above)
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
 EXP_UNSERVED=18    # ... in files NOT listed in resources: azure-intune 3 (commented out,
                    #     opt-in), device-ssh .tpl 4 (a template), node-report .tpl 1 (a
@@ -224,13 +228,18 @@ for fn in sorted(os.listdir(served)):
     else:
         out_res += per[rel]
         offenders.append("%s(%d)" % (fn, per[rel]))
+# Files an optional service serves through its own Application. Each needs an APPS row, which is what
+# proves that its base follows the brand.
+OWNED = {"specs/cluster/manifests/home-bff-api/externalsecret.yaml"}
 json.dump({
+    "owned": sum(per.get(k, 0) for k in OWNED),
     "total": total, "live": live, "in_resources": in_res, "out_of_resources": out_res,
     "casdoor_domain": per.get("specs/cluster/manifests/casdoor-domain/external-secrets.yaml", 0),
     "cloudflared": per.get("specs/cluster/manifests/cloudflared/externalsecret.yaml", 0),
     "unserved_files": offenders,
     "other": {k: v for k, v in per.items()
               if not k.startswith("specs/cluster/manifests/external-secrets/")
+              and k not in OWNED
               and k not in ("specs/cluster/manifests/casdoor-domain/external-secrets.yaml",
                             "specs/cluster/manifests/cloudflared/externalsecret.yaml")},
 }, open(os.environ["CENSUS_OUT"], "w"))
@@ -238,7 +247,7 @@ PY
 cj() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "${CENSUS}" "$1"; }
 for pair in "total:${EXP_TOTAL}" "live:${EXP_LIVE}" "in_resources:${EXP_SERVED}" \
             "out_of_resources:${EXP_UNSERVED}" "casdoor_domain:${EXP_CASDOOR}" \
-            "cloudflared:${EXP_CLOUDFLARED}"; do
+            "cloudflared:${EXP_CLOUDFLARED}" "owned:${EXP_OWNED}"; do
   k="${pair%%:*}"; want="${pair##*:}"; got="$(cj "${k}")"
   [ "${got}" = "${want}" ] \
     && ok "census ${k} = ${got}" \
@@ -246,9 +255,9 @@ for pair in "total:${EXP_TOTAL}" "live:${EXP_LIVE}" "in_resources:${EXP_SERVED}"
 done
 other="$(cj other)"
 [ "${other}" = "{}" ] \
-  && ok "no Vault key literal outside the three accounted trees" \
+  && ok "no Vault key literal outside the accounted trees" \
   || bad "Vault key literals in an UNACCOUNTED file -- ${other}"
-sum=$(( $(cj in_resources) + $(cj out_of_resources) + $(cj casdoor_domain) + $(cj cloudflared) ))
+sum=$(( $(cj in_resources) + $(cj out_of_resources) + $(cj casdoor_domain) + $(cj cloudflared) + $(cj owned) ))
 [ "${sum}" -eq "$(cj live)" ] \
   && ok "census closes: ${sum} == live ${sum}" \
   || bad "census does NOT close: parts sum to ${sum}, live is $(cj live)"
