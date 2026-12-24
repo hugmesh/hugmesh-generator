@@ -122,6 +122,36 @@ def to_app(entry: Entry, delivery: str) -> desktop_spec.DesktopApp:
     raise ValueError(f"{entry.name} cannot be installed as {delivery}")
 
 
+def spec_add(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> bool:
+    """Add *entry* to *spec* in memory; False when that package is already there."""
+    app = to_app(entry, delivery)
+    for a in spec.apps:
+        if a.delivery == app.delivery and a.token() == app.token():
+            return False
+    spec.apps.append(app)
+    return True
+
+
+def spec_remove(spec: desktop_spec.DesktopSpec, entry: Entry, delivery: str) -> bool:
+    app = to_app(entry, delivery)
+    keep = [a for a in spec.apps if not (a.delivery == app.delivery and a.token() == app.token())]
+    if len(keep) == len(spec.apps):
+        return False
+    spec.apps = keep
+    return True
+
+
+def spec_installed(spec: desktop_spec.DesktopSpec, entry: Entry) -> list[str]:
+    """Which deliveries of *entry* the spec already carries."""
+    have = {(a.delivery, a.token()) for a in spec.apps}
+    out = []
+    if entry.native and ("native", entry.native["cp"]) in have:
+        out.append("native")
+    if entry.flatpak and any(d == "flatpak" and t.endswith(":" + entry.flatpak["app_id"]) for d, t in have):
+        out.append("flatpak")
+    return out
+
+
 def add_to_spec(cfg, entry: Entry, delivery: str) -> bool:
     """Add the entry to the image's Desktop spec; False when that package is already there
     (same atom or Flatpak id, whichever delivery)."""

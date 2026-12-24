@@ -106,7 +106,7 @@ spec:
         values: [akkoma, tuwunel, akkoma-db]
       - key: app
         operator: NotIn
-        values: [admin-bff-db, mod-bff-db, user-bff-db, federation-db, forum-bff-db, wiki-bff-db, mesh-bff-db, character-forge-bff-db]
+        values: [admin-bff-db, mod-bff-db, user-bff-db, federation-db, forum-bff-db, wiki-bff-db, mesh-bff-db, character-forge-bff-db, home-bff-db]
   policyTypes: [Ingress]
   ingress:
     - from:

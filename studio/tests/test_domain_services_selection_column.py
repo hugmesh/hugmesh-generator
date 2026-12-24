@@ -454,8 +454,8 @@ def test_the_checkbox_column_shows_the_whole_checkbox_on_every_host(styled_host)
     for s, b in body._boxes.items():
         _assert_whole_checkbox(body.table, body._rows[s], b)
     # the front-door table's checkbox too (an added domain has one)
-    assert body._tor_box is not None
-    _assert_whole_checkbox(body.front_door_table, body._tor_item, body._tor_box)
+    assert body._greeter_box is not None
+    _assert_whole_checkbox(body.front_door_table, body._greeter_item, body._greeter_box)
     # the explicit rule is what sized it: a fixed section, not a content-sized guess
     fixed = _qt().QtWidgets.QHeaderView.ResizeMode.Fixed
     for t in (body.table, body.front_door_table):
@@ -496,28 +496,28 @@ def test_a_click_in_the_selection_column_toggles_the_row(host):
     assert box.isChecked() is (not before)
 
 
-def test_a_click_in_the_front_door_tables_column_toggles_the_front_door(host):
+def test_a_click_in_the_front_door_tables_column_toggles_the_greeter(host):
     body, _window = host
-    box, item = body._tor_box, body._tor_item
-    assert box.isChecked() is False and body.tor_front_door() is False
+    box, item = body._greeter_box, body._greeter_item
+    assert box.isChecked() is False and body._greeter.get(body.current_domain(), False) is False
     _click(body.front_door_table,
            box.geometry().topLeft() + _indicator_rect(box).center())
-    assert box.isChecked() is True and body.tor_front_door() is True
+    assert box.isChecked() is True and body._greeter.get(body.current_domain(), False) is True
     cell = _cell(body.front_door_table, item)
     beside = cell.center()
     beside.setX(cell.right() - 1)
     _click(body.front_door_table, beside)
-    assert box.isChecked() is False and body.tor_front_door() is False
+    assert box.isChecked() is False and body._greeter.get(body.current_domain(), False) is False
 
 
 def test_the_own_domains_front_door_row_takes_no_click(host):
     # the mesh's own domain has no control there (its front door is the mesh's onion)
     body, _window = host
     body._step(-1)
-    assert body._tor_box is None
+    assert body._greeter_box is None
     item = body.front_door_table.topLevelItem(0)
     _click(body.front_door_table, _cell(body.front_door_table, item).center())
-    assert body._tor_box is None and body.tor_front_door() is False
+    assert body._greeter_box is None and body.tor_front_door() is False
 
 
 # ── 3. the width is NOT the header's ──────────────────────────────────────────────
@@ -536,7 +536,7 @@ def test_the_old_two_letter_header_no_longer_hides_the_checkbox(styled_host, qap
     slug, item, box = _first_service(body)
     assert body.table.headerItem().text(mod._COL_ON) == "On"
     _assert_whole_checkbox(body.table, item, box)
-    _assert_whole_checkbox(body.front_door_table, body._tor_item, body._tor_box)
+    _assert_whole_checkbox(body.front_door_table, body._greeter_item, body._greeter_box)
     before = box.isChecked()
     _click(body.table, box.geometry().topLeft() + _indicator_rect(box).center())
     assert box.isChecked() is (not before)
@@ -552,7 +552,7 @@ def test_a_style_with_a_bigger_checkbox_widens_the_column(styled_host, qapp):
     assert _indicator_width(box) >= 34          # the style really did change
     assert body.table.header().sectionSize(mod._COL_ON) > narrow
     _assert_whole_checkbox(body.table, item, box)
-    _assert_whole_checkbox(body.front_door_table, body._tor_item, body._tor_box)
+    _assert_whole_checkbox(body.front_door_table, body._greeter_item, body._greeter_box)
 
 
 # ── 4. the word ───────────────────────────────────────────────────────────────────
@@ -576,8 +576,8 @@ def test_every_rows_full_description_is_reachable_as_its_tooltip(host):
         text = item.text(mod._COL_DESC)
         assert text, slug
         assert item.toolTip(mod._COL_DESC) == text, slug
-    tor_text = body._tor_item.text(mod._COL_DESC)
-    assert tor_text and body._tor_item.toolTip(mod._COL_DESC) == tor_text
+    tor_text = body._greeter_item.text(mod._COL_DESC)
+    assert tor_text and body._greeter_item.toolTip(mod._COL_DESC) == tor_text
 
 
 def test_the_tui_tables_are_headed_like_the_gui_tables(host):
@@ -762,13 +762,13 @@ def _front_door_above_the_fold(body, qapp, where):
     sa = _scroll_area_of(body.table)
     vp = sa.viewport()
     for ticked in (False, True):
-        body._tor_box.setChecked(ticked)
+        body.brand_tabs.tor_changed.emit(ticked)       # Tor is chosen on the Ways tab (#1662)
         _settle(qapp)
         assert sa.verticalScrollBar().value() == 0, "the page had to scroll"
         assert body.tor_note.text().startswith("Tor front door: ")
         assert ("on — " in body.tor_note.text()
                 or "ticked — " in body.tor_note.text()) is ticked
-        for name, w in (("front-door checkbox", body._tor_box),
+        for name, w in (("front-door checkbox", body._greeter_box),
                         ("front-door table", body.front_door_table),
                         ("state line", body.tor_note)):
             assert w.isVisible(), name
@@ -816,7 +816,7 @@ def test_the_readability_check_sees_a_label_cut_at_the_right_edge(host, qapp):
     unreadable) the check names the state line; with one label given a fixed width
     past the viewport it names that label; and put back, the page passes again."""
     body, _window = host
-    body._tor_box.setChecked(True)
+    body.brand_tabs.tor_changed.emit(True)         # Tor is chosen on the Ways tab (#1662)
     _settle(qapp)
     _prose_is_readable(body, qapp, "as built")
     body.tor_note.setWordWrap(False)
@@ -863,9 +863,9 @@ def test_the_front_door_is_laid_out_above_the_services_on_both_faces(host):
     banner = at(lambda ln: ln == tui_step.ENFORCEMENT_NOTE)
     lane = at(lambda ln: ln == "LANE")
     services = at(lambda ln: ln.split()[:2] == ["#", "selection"])
-    # title, blank, then the table's header, rule and three rows (the Tor front door, the
-    # public greeter and the menu position), then the state line
-    assert front_door == 2 and state == front_door + 5
+    # title, blank, then the table's header, rule and two rows (the public greeter and the menu
+    # position; Tor is a way to reach the domain, not a row, #1662), then the state line
+    assert front_door == 2 and state == front_door + 4
     assert front_door < state < banner < lane < services
     assert lines[services - 2].startswith("The services THIS domain provides")
 
@@ -895,7 +895,7 @@ def test_the_tables_grow_with_a_bigger_checkbox_and_shrink_with_a_folded_group(
     window.setStyleSheet("QCheckBox::indicator { width: 34px; height: 34px; }")
     _settle(qapp)
     for t, was in before.items():
-        assert _indicator_width(body._tor_box) >= 34      # the style really changed
+        assert _indicator_width(body._greeter_box) >= 34      # the style really changed
         assert t.height() > was, type(t).__name__
         assert t.height() == mod.table_content_height(t)
     group = body.table.topLevelItem(0)

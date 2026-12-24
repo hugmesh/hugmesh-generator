@@ -164,6 +164,7 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
+| `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
 | `edge-ai-tts` (Piper TTS) | per-app SA | `s0:c72` | — | (non-Java: no JKS) |
 | meshbridge (Meshtastic ↔ Matrix bridge — optional, default-off) | `sa-meshbridge` | `s0:c76` | (Casdoor machine client — manual, see meshbridge ESO) | (non-Java: no JKS) |
@@ -175,6 +176,9 @@ columns are the design target; see the status note under the table.
 | `character-forge-bff-db` (character-forge — optional, default-off) | per-app SA | `s0:c82` | (DB) | (non-Java: PEM, no JKS) |
 | `character-forge-bff-api` (character-forge — optional, default-off) | per-app SA | `s0:c83` | `svc-character-forge-bff` / `ROLE_CHARACTER_FORGE_API` | `hugmesh-character-forge-bff-api.hugmesh-backend.svc` |
 | `character-forge-ui` (character-forge — optional, default-off) | per-app SA | `s0:c84` | — | — |
+| `home-bff-db` (home — optional, default-off) | (pod default SA, no token) | `s0:c95` | — | — |
+| `home-bff-api` (home — optional, default-off) | per-app SA | `s0:c96` | — | — |
+| `home-ui` (home — optional, default-off) | per-app SA | `s0:c97` | — | — |
 
 The matrix is the contract for `seLinuxOptions.level` per Deployment and a
 `ServiceAccount` per app. Each MCS category (`s0:cNN`) is **unique** — no two

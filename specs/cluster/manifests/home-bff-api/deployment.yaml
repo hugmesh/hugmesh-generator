@@ -1,0 +1,218 @@
+# home-bff — the Backend-For-Frontend for the home remote
+# (home and building management) at /bff/home/**: the rooms of a Home Assistant
+# instance, which rooms a user may use (Casdoor groups home--<building>--<room>), and
+# the buildings and addresses a domain manages. It is the ONLY thing that talks to
+# Home Assistant. Owns the `building` table in its OWN dedicated Postgres
+# (home-bff-db). See docs/HOME-BUILDING.md.
+#
+# It is a ClusterIP-only service in hugmesh-backend: nothing reaches it from
+# outside except via the fe-gateway, which routes same-origin
+# /bff/home/** to it AND enforces the Casdoor role rules
+# (/bff/home/** => ROLE_HOME) from the route DB first.
+# Defence-in-depth: home-bff re-checks the role and, per room, the user's Casdoor
+# groups (home--<building>--<room>); a room outside them is hidden, not 403.
+#
+# Security model: like user-bff/forum-bff, home-bff is an OAuth2
+# RESOURCE SERVER — it VALIDATES the cluster Casdoor JWT itself
+# (CASDOOR_ISSUER_URI, JWKS auto-discovered). Its downstream is Home Assistant
+# (HOME_ASSISTANT_TOKEN, a long-lived token from Vault) plus its own Postgres.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hugmesh-home-bff-api
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-home-bff-api, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  # replicas is deliberately UNSET: the HorizontalPodAutoscaler below owns it.
+  # Pinning it here made ArgoCD and the HPA fight forever — the HPA scaled to
+  # minReplicas, ArgoCD saw drift and wrote it back, round and round. Measured
+  # 2026-08-22 on kind: seven Deployments at generation ~950-964 after 38h,
+  # one rewrite every ~2.4 minutes, and the Applications never left OutOfSync.
+  selector: { matchLabels: { app: hugmesh-home-bff-api } }
+  template:
+    metadata: { labels: { app: hugmesh-home-bff-api } }
+    spec:
+      nodeSelector: { hugmesh.net/backend: "true" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+        seLinuxOptions:
+          type: container_t
+          # Unique MCS level (docs/SECURITY.md §3 matrix): home-bff-api
+          # -> c83 (c80/c81 belong to the mesh-bff slug; c82 = this slug's DB).
+          level: "s0:c96"
+      # ── API-to-API mTLS identity (build-keystore) ───────────────────────────
+      # Mirrors the user-bff-api/gateway build-keystore initContainer: turns the
+      # Vault-PKI-issued, ESO-synced TLS Secret (hugmesh-home-bff-api-mtls:
+      # tls.crt/tls.key/ca.crt) into keystore.p12 (identity) + truststore.p12
+      # (cluster CA) for server.ssl.* to REQUIRE a client cert chaining to the
+      # cluster CA. Store password generated in-pod, kept only in the tmpfs /stores
+      # emptyDir, emitted into application.properties via
+      # SPRING_CONFIG_ADDITIONAL_LOCATION — never in git / a Secret / the pod spec.
+      initContainers:
+        - name: build-keystore
+          image: hugmesh/home-bff-api:dev
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              P="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+              openssl pkcs12 -export -inkey /pki/tls.key -in /pki/tls.crt \
+                -certfile /pki/ca.crt -name hugmesh-home-bff-api \
+                -out /stores/keystore.p12 -passout "pass:${P}"
+              keytool -importcert -noprompt -alias hugmesh-cluster-ca \
+                -file /pki/ca.crt -keystore /stores/truststore.p12 \
+                -storetype PKCS12 -storepass "${P}"
+              # FILENAME IS LOAD-BEARING — do NOT rename this back to
+              # application-tls.properties (or any application-<name>.properties).
+              # SPRING_CONFIG_ADDITIONAL_LOCATION only adds a SEARCH DIRECTORY; Spring
+              # auto-loads a profile-named doc (application-<name>.properties) from it ONLY
+              # when a profile literally named <name> is active. No manifest activates a
+              # `tls` profile, so the old application-tls.properties was silently never
+              # loaded and the store passwords fell back to the packaged application.yml's
+              # ${SSL_KEY_STORE_PASSWORD:} -> "" (empty), which cannot open the PKCS12
+              # keystore. Plain application.properties loads UNCONDITIONALLY from the
+              # additional location, with no profile needed.
+              umask 077
+              cat > /stores/application.properties <<EOF
+              server.ssl.key-store-password=${P}
+              server.ssl.trust-store-password=${P}
+              EOF
+              echo "keystore + truststore + application.properties built"
+          volumeMounts:
+            - { name: pki,    mountPath: /pki, readOnly: true }
+            - { name: stores, mountPath: /stores }
+      containers:
+        - name: hugmesh-home-bff-api
+          image: hugmesh/home-bff-api:dev
+          ports: [{ name: http, containerPort: 8080 }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          env:
+            # ── API-to-API mTLS (server side) ─────────────────────────────────
+            # Require a client cert chaining to the cluster CA. Store passwords come
+            # from /stores/application.properties (in-pod generated, loaded via
+            # SPRING_CONFIG_ADDITIONAL_LOCATION) so they never enter the pod spec.
+            # DEPLOY-ORDER: deploy with the gateway/BFF client-cert wave.
+            - { name: SSL_ENABLED,          value: "true" }
+            - { name: SSL_CLIENT_AUTH,      value: "need" }
+            - { name: SSL_KEY_STORE,        value: "/stores/keystore.p12" }
+            - { name: SSL_KEY_STORE_TYPE,   value: "PKCS12" }
+            - { name: SSL_TRUST_STORE,      value: "/stores/truststore.p12" }
+            - { name: SSL_TRUST_STORE_TYPE, value: "PKCS12" }
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/stores/" }
+            # OAuth2 resource server: validate the cluster Casdoor JWT itself.
+            # APP_TENANCY_ISSUERS: never map CASDOOR_ISSUER_URI below to anything but
+            # "default" here (hugmesh-generator#344). Every domain-scoped row this service
+            # holds is stamped domain='default', and it has no re-stamp migration (only
+            # wiki-bff does: its 007 changelog). Mapping this issuer to a brand makes
+            # domainOf() return that brand, so every `WHERE domain = ?` read stops matching
+            # the existing rows, with no 401 and no error, and a ban or suspension row left
+            # at 'default' silently stops applying. Extra brands may be ADDED beside
+            # "<this issuer>=default". Pinned by tests/scripts/test-tenancy-default-domain.sh.
+            - { name: CASDOOR_ISSUER_URI, value: "https://id.hugmesh.net" }
+            # Key fetch stays IN-CLUSTER: the public issuer host need not resolve
+            # here (on kind it does not: hugmesh-generator#693). The issuer URI above
+            # stays the `iss` claim only. Same value as the gateway chart's
+            # casdoor.jwksUri; pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
+            - { name: CASDOOR_JWKS_URI, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
+            # NO downstream homeserver leg (unlike forum-bff's phpBB extension):
+            # the home datastore below is this BFF's only dependency.
+            # Datastore: the character_forge_character table. The app's
+            # application.yml defaults spring.r2dbc + spring.liquibase to a literal
+            # `hugmesh-pg` host that does NOT exist; OVERRIDE both here to the
+            # dedicated home-bff-db (mirrors how user-bff/admin-bff/federation
+            # override to their dedicated dbs). R2DBC is the runtime handle; the JDBC
+            # handle is used by Liquibase ONCE at startup.
+            # RUNTIME handle: log in as the dedicated NON-OWNER least-privilege role
+            # `homebff_app` (DML only), created by home-bff-db's initdb/10-roles.sh.
+            # Password from its OWN ESO Secret home-bff-db-app-auth (the SAME the DB
+            # pod's CHARFORGEBFF_APP_PASSWORD mounts).
+            # R2DBC POOL SIZE (hugmesh-generator#663: the kind sign-in answered 500).
+            # The app role below is created with CONNECTION LIMIT 20 (initdb/10-roles.sh)
+            # and the database runs with max_connections=60. With NO pool setting the
+            # Spring Boot / r2dbc-pool default of 10 connections per replica applies, so
+            # the autoscaler's maxReplicas of 6 asked for 6 x 10 = 60 against a limit of
+            # 20: the first two pods took the whole budget and every pod that came later
+            # failed every query ("Failed to obtain R2DBC Connection"; Postgres says
+            # FATAL: too many connections for role). Sized so the limit also holds during
+            # a rolling update at the top of the band: (6 replicas + 2 surge pods, the
+            # default maxSurge of 25 %) x 2 = 16 <= 20. initial-size 1: a pod needs one
+            # connection to start and opens the second only under load. initial-size must
+            # not exceed max-size (r2dbc-pool refuses to build the pool).
+            # tests/scripts/test-db-connection-budget.sh pins this for every Deployment
+            # that has a database role.
+            - name: SPRING_R2DBC_POOL_INITIAL_SIZE
+              value: "1"
+            - name: SPRING_R2DBC_POOL_MAX_SIZE
+              value: "2"
+            - name: SPRING_R2DBC_URL
+              value: "r2dbc:postgresql://home-bff-db.hugmesh-backend.svc.cluster.local:5432/homebff"
+            - name: SPRING_R2DBC_USERNAME
+              value: "homebff_app"
+            - name: SPRING_R2DBC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: home-bff-db-app-auth
+                  key: password
+            # JDBC handle used ONLY by Liquibase at startup. DDL needs the OWNER, so
+            # Liquibase keeps the owner role `homebff` + the owner ESO Secret
+            # home-bff-db-auth (the SAME the DB pod's POSTGRES_PASSWORD mounts).
+            - name: SPRING_LIQUIBASE_URL
+              value: "jdbc:postgresql://home-bff-db.hugmesh-backend.svc.cluster.local:5432/homebff"
+            - name: SPRING_LIQUIBASE_USER
+              value: "homebff"
+            - name: SPRING_LIQUIBASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: home-bff-db-auth
+                  key: password
+          # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
+          # so curl PRESENTS this pod's client cert and validates the server cert
+          # against the cluster CA (--resolve maps the SAN to loopback).
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - >-
+                  curl -sf --cert /pki/tls.crt --key /pki/tls.key --cacert /pki/ca.crt
+                  --resolve hugmesh-home-bff-api:8080:127.0.0.1
+                  https://hugmesh-home-bff-api:8080/actuator/health/readiness
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - >-
+                  curl -sf --cert /pki/tls.crt --key /pki/tls.key --cacert /pki/ca.crt
+                  --resolve hugmesh-home-bff-api:8080:127.0.0.1
+                  https://hugmesh-home-bff-api:8080/actuator/health/liveness
+            initialDelaySeconds: 45
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }  # idle JVM ~420Mi: see tests/scripts/test-bff-hpa-sizing.sh
+            limits:   { cpu: "1",  memory: 768Mi }
+          volumeMounts:
+            - { name: tmp,    mountPath: /tmp }
+            - { name: stores, mountPath: /stores, readOnly: true }
+            - { name: pki,    mountPath: /pki,    readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        # Vault-PKI-issued mTLS material, synced by ESO (kubernetes.io/tls).
+        - name: pki
+          secret:
+            secretName: hugmesh-home-bff-api-mtls
+        # tmpfs for the assembled PKCS12 stores + the in-pod SSL properties.
+        - name: stores
+          emptyDir:
+            medium: Memory

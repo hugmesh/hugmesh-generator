@@ -8,6 +8,8 @@
 kde-plasma/plasma-meta -sddm
 www-client/firefox -hardened
 app-office/libreoffice -java
+# the default (-bin) twin carries the same java USE flag; keep it off so no JRE is pulled
+app-office/libreoffice-bin -java
 media-video/vlc dvd
 # qtmultimedia/qtspeech need the QML bindings for the capable set's Qt apps
 # (neochat/krita preview/obs Qt UI). Without +qml the plan can't be satisfied

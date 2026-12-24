@@ -100,7 +100,7 @@ gate_optional_services() {
                    warn "edge-ai-analysis requires edge-ai — dropping it (no model server selected)" ;;
             esac ;;
     esac
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
         _opt_selected "${slug}" && continue
         info "OPTIONAL_SERVICES: '${slug}' NOT selected — pruning it from the baked tree"
         case "${slug}" in
@@ -219,6 +219,25 @@ gate_optional_services() {
                 _opt_drop_route "${apps}/20-gateway-fe.yaml" character-forge-ui hugmesh-character-forge-bff-api
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
                     '/character-forge/**' '/bff/character-forge/**'
+                ;;
+            home)
+                # Home and building management — MULTI-APP slug (DEFAULT-OFF, admin gate):
+                # Home Assistant + the building db + BFF api + UI remote. Owns four bootstrap
+                # Applications, five manifest dirs and its TWO fe-gateway path routes
+                # (home-ui + hugmesh-home-bff-api) with their TWO route-access rows. Its ESO
+                # secrets ride the SHARED secretstore/pki files (inert without their
+                # consumer pods, so NOT pruned here). See docs/HOME-BUILDING.md.
+                rm -f "${apps}/42-home-assistant.yaml" \
+                      "${apps}/38c-home-bff-db.yaml" \
+                      "${apps}/39c-home-bff-api.yaml" \
+                      "${apps}/49e-home-ui.yaml"
+                rm -rf "${tree}/manifests/home" \
+                       "${tree}/manifests/home-bff-api" \
+                       "${tree}/manifests/home-bff-db" \
+                       "${tree}/manifests/home-ui"
+                _opt_drop_route "${apps}/20-gateway-fe.yaml" home-ui hugmesh-home-bff-api
+                _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
+                    '/home/**' '/bff/home/**'
                 ;;
             tube)
                 # LocalTube (YouTube archive) — GPU-gated x86 service (DEFAULT-OFF). Owns
@@ -672,7 +691,7 @@ _opt_render_installed_services() {
     [ -f "${cm}" ] || return 0
     local slug val
     # The base optional services follow plain presence in OPTIONAL_SERVICES.
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge headwind attestation-server workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server workloadConsole edge-ai edge-ai-analysis edge-ai-tts; do
         if _opt_selected "${slug}"; then val="true"; else val="false"; fi
         sed -i -E "s#^([[:space:]]*)${slug}:[[:space:]]*\"(true|false)\"#\\1${slug}: \"${val}\"#" "${cm}"
         # Mirror the same flag into the optional-services ApplicationSet element so the
@@ -721,7 +740,7 @@ _opt_render_optionalservice_cr() {
     local seed="${SYSROOT}/var/lib/hugmesh/cluster/manifests/optional-services-operator/seed-optionalservices.yaml"
     [ -f "${seed}" ] || return 0
     local slug val
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts; do
         if _opt_selected "${slug}"; then val="true"; else val="false"; fi
         _opt_set_cr_enabled "${seed}" "${slug}" "${val}"
     done

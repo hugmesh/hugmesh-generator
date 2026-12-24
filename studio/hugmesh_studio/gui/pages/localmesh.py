@@ -148,8 +148,8 @@ from ...core.local_stack_node import (
 from ...core import mesh_monitor, overlay_key, probe_cancel, start_plan
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
-    describe as local_describe, domain_local_slugs, kind_addon_slugs, local_groups,
-    local_slugs, mesh_plane_slugs)
+    describe as local_describe, domain_local_slugs, kind_addon_slugs, kind_slugs,
+    local_groups, local_slugs, mesh_plane_slugs)
 from ...core.progress_parse import ProgressParser
 from ...core import credentials_truth
 from ...core import kind_seed
@@ -1786,7 +1786,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._svc_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         # The VPN conf backing the egress-vpn checkbox ("" = none picked yet).
         self._egress_vpn_conf = ""
-        _per_domain = set(domain_local_slugs()) | set(OPTIONAL_SERVICES_CHOICES)
+        # A slug can be BOTH domain-chosen (optional-services.yaml) and DevOps-lane
+        # (MECH_KIND, e.g. "home" — build-time domain choice, but its only local
+        # backend is Kubernetes): the kind-lane row still has to render here, so a
+        # kind slug is never excluded as domain-local even if it is also one.
+        _per_domain = (set(domain_local_slugs()) | set(OPTIONAL_SERVICES_CHOICES)) - set(kind_slugs())
         for _title, _all_slugs in local_groups():
             # a slug a DOMAIN chooses is never a row here (it is on the domain's page)
             _slugs = tuple(x for x in _all_slugs if x not in _per_domain)
