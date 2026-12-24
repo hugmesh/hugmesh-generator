@@ -1,0 +1,12 @@
+# Home Assistant's /config: its database, integrations, areas, floors and labels.
+# Losing it loses every paired device, so it is a claim, not an emptyDir.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: home-assistant-config
+  namespace: hugmesh-home
+  labels: { app: home-assistant }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hugmesh-local
+  resources: { requests: { storage: 5Gi } }

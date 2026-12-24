@@ -13,6 +13,7 @@ geometry (radius, spacing) and the blend ratios.
 """
 from __future__ import annotations
 
+from . import choice_icons
 from .qt import Qt, QtCore, QtGui, QtWidgets, Signal
 
 SPACE = {"xs": 4, "s": 8, "m": 12, "l": 18, "xl": 26}
@@ -32,11 +33,20 @@ def accent(pal: QtGui.QPalette) -> QtGui.QColor:
     return pal.color(QtGui.QPalette.ColorRole.Highlight)
 
 
-def muted_color(pal: QtGui.QPalette) -> QtGui.QColor:
-    """Secondary text: the window text pulled toward the window, but never below a 4.5:1-ish
-    contrast against it (the pull stops at 38%)."""
-    return blend(pal.color(QtGui.QPalette.ColorRole.WindowText),
-                 pal.color(QtGui.QPalette.ColorRole.Window), 0.38)
+def muted_color(pal: QtGui.QPalette, fills=()) -> QtGui.QColor:
+    """Secondary text: the window text pulled toward the window by at most 38%, less where that
+    would drop below 4.5:1 (the WCAG floor) on the window or on any of *fills*, the surfaces
+    the text is painted on. The Active colours are used whatever state the widget is in, so a
+    colour derived while it is disabled is still right once it is enabled. A theme whose own
+    text misses the floor gets that text unchanged."""
+    group = QtGui.QPalette.ColorGroup.Active
+    text = pal.color(group, QtGui.QPalette.ColorRole.WindowText)
+    window = pal.color(group, QtGui.QPalette.ColorRole.Window)
+    for percent in range(38, 0, -2):
+        c = blend(text, window, percent / 100)
+        if all(choice_icons._contrast(c, f) >= 4.5 for f in (window, *fills)):  # noqa: SLF001 - shared guard
+            return c
+    return text
 
 
 def link_color(pal: QtGui.QPalette) -> QtGui.QColor:
@@ -64,14 +74,14 @@ def card_colors(pal: QtGui.QPalette, hover: bool = False) -> tuple[QtGui.QColor,
 
 
 class Card(QtWidgets.QFrame):
-    """A rounded raised surface. Put a layout on it like any QFrame."""
+    """A rounded raised surface. Put a layout on it like any QFrame; that layout's margins are
+    the card's padding (contents margins on the frame would be added on top of them)."""
 
     def __init__(self, parent=None, *, hoverable: bool = False):
         super().__init__(parent)
         self._hoverable = hoverable
         self._hover = False
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, hoverable)
-        self.setContentsMargins(SPACE["m"], SPACE["m"], SPACE["m"], SPACE["m"])
 
     def enterEvent(self, e):  # noqa: N802 - Qt override
         if self._hoverable:

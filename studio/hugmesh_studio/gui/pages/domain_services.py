@@ -376,6 +376,7 @@ class DomainServicesBody:
         #: ``_selection``: it is a field of its own, never a service slug.
         self._greeter: dict[str, bool] = {}
         self._greeter_box: QtWidgets.QCheckBox | None = None
+        self._greeter_item: QtWidgets.QTreeWidgetItem | None = None
         #: domain name -> where its web shell puts the main menu (``Domain.menu_placement``:
         #: "" = top, else one of core/menu_placement.PLACEMENTS). Same shape as ``_greeter``.
         self._placement: dict[str, str] = {}
@@ -757,11 +758,16 @@ class DomainServicesBody:
                                   else menu_placement.clean(
                                       getattr(rows.get(name), "menu_placement", "")))
                            for name in self._names if name != self._own_name}
-        # The public pages, the same rule (own domain: none; a surviving name keeps its working
-        # list, a new one starts from a COPY of what the config carries).
+        # The public pages, the _tor rule (a surviving name keeps its working list, a new one
+        # starts from a COPY of what the config carries). Every domain has them, the mesh's OWN
+        # included (#1652): a row carries its own, the implicit own domain reads ``cluster_pages``.
+        own_implicit = bool(self._own_name) and self._own_name not in rows
         self._pages = {name: (self._pages[name] if name in self._pages
-                              else public_pages.clean(getattr(rows.get(name), "pages", None)))
-                       for name in self._names if name != self._own_name}
+                              else public_pages.clean(
+                                  getattr(cfg, "cluster_pages", None)
+                                  if own_implicit and name == self._own_name
+                                  else getattr(rows.get(name), "pages", None)))
+                       for name in self._names}
         # The apps' settings, the same rule (a surviving name keeps its working values, a new
         # one starts from a COPY of what the config carries); the own domain has them too.
         self._app_attrs = {name: (self._app_attrs[name] if name in self._app_attrs
@@ -982,10 +988,14 @@ class DomainServicesBody:
                               describe_carried_over(slug), True)
         # ── the per-domain infra slugs: today exactly one, the Tor front door ──────
         self.front_door_table.clear()
+        # Tor is a WAY TO REACH the domain, not a service: it is chosen on the Ways tab (the same
+        # working value, ``_tor``), so it has no row here (hugmesh-generator#1662). The table keeps
+        # the greeter and menu rows.
+        self._tor_item = None
+        self._tor_box = None
         for slug in PER_DOMAIN_INFRA:
             assert _offerable(slug), \
                 f"{slug} is not domain-scoped and must not be offered per domain"
-            self._front_door_row(name)
         self._greeter_row(name)
         self._placement_row(name)
         self._pages_show(name)
@@ -1033,6 +1043,7 @@ class DomainServicesBody:
         A checkbox for every domain except the mesh's OWN one (its shell is not served by
         Host, so there is nothing for this row to switch; the row says so)."""
         item = QtWidgets.QTreeWidgetItem(self.front_door_table)
+        self._greeter_item = item
         item.setText(_COL_NAME, GREETER_ROW_LABEL)
         item.setText(_COL_SCOPE, GREETER_SCOPE)
         item.setToolTip(_COL_SCOPE, GREETER_SCOPE_TIP)
@@ -1112,8 +1123,6 @@ class DomainServicesBody:
             if name not in self._tor:
                 return
             self._tor[name] = bool(on)
-            if self._tor_box is not None:
-                self._tor_box.setChecked(bool(on))
             view = self.brand_tabs.view
             if view is not None and not view.own:
                 view.set_tor(bool(on))
@@ -1492,6 +1501,9 @@ class DomainServicesBody:
         own = self._own_name
         if own and own in self._selection and own not in {n for _d, n in rows}:
             cfg.cluster_domain_services = list(self._selection[own])
+        # the implicit own domain's pages (#1652); a row's were written with its row above
+        if own and own in self._pages and own not in {n for _d, n in rows}:
+            cfg.cluster_pages = [dict(p) for p in self._pages[own]]
         # REBUILT from the domains that still exist (record_reviewed does the
         # restriction), so a renamed or deleted domain cannot leave a stranded marker
         # that would let the gate pass for a domain nobody configured.

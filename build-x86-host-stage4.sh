@@ -172,7 +172,7 @@ GAMES_DOMAIN="games.hugmesh.net"
 # slugs (matches specs/cluster/optional-services.yaml; excludes the non-user-level
 # infra slugs egress-vpn / tor / workloadConsole / anubis). It is what
 # OPTIONAL_SERVICES=all / --all-services expands to.
-USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge"
+USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio character-forge home"
 # ── The FULL registry mirror, for FAIL-CLOSED slug validation (2026-08-26) ────
 # Until this landed, --optional-services took ANY string. The selection is only
 # ever consumed by `_opt_selected` (a bare string compare inside
@@ -206,9 +206,9 @@ USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio ch
 # Gating on `gate: != none` still accepts coturn/meshbridge, which this script
 # honours nowhere, so SELECTABLE stays strictly narrower than GATED. Each refusal
 # below names the reason and the lever that DOES work.
-KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator"
-GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
-SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
+KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
+GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
+SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts egress-vpn tor workloadConsole headwind attestation-server anubis"
 # DESELECTABLE_OPTIONAL_SERVICES = the subset for which the `-<slug>`/`no-<slug>`
 # EXPLICIT-DESELECT spelling has a real consumer. Exactly one slug does, and the
 # reason is structural rather than historical: the spelling is read ONLY by
@@ -415,6 +415,9 @@ SKIP_SSO=false          # --skip-sso   : drop the Casdoor/OIDC desktop SSO login
                         #   (orthogonal — works on any client role; auto-on for standalone)
 CAPABLE=false           # --capable : pull the "most capable" Plasma desktop set
                         #   (packages-desktop-capable.list); auto-on for standalone-thick
+HEAVY_FROM_SOURCE=false # --compile-heavy-apps : compile firefox/thunderbird/libreoffice from
+                        #   source instead of the default prebuilt -bin twins
+                        #   (specs-x86/portage/heavy-apps-bin.map)
 LOCAL_USER=""           # --local-user NAME : the standalone local login account
 LOCAL_USER_PASS=""      # --local-pass PASS : plaintext; hashed at build, never baked raw
 LOCAL_PASS_FILE=""      # --local-pass-file FILE : the same password read from a file (keeps it off argv)
@@ -1119,6 +1122,11 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
       --capable             Pull the "most capable" Plasma workstation package
                             set (packages-desktop-capable.list). Auto-on for the
                             standalone-thick role.
+      --compile-heavy-apps  Compile firefox, thunderbird and libreoffice from source.
+                            Default: use the prebuilt -bin packages (firefox-bin,
+                            thunderbird-bin, libreoffice-bin), which saves many hours
+                            and ~16 GB of build RAM per image (see
+                            specs-x86/portage/heavy-apps-bin.map).
       --local-user NAME     Standalone local login account (default: ${DEFAULT_USER}).
       --local-pass PASS     Password for the local user. Hashed at build time
                             (yescrypt, \$6\$ fallback); the plaintext is NEVER baked.
@@ -1510,6 +1518,7 @@ while [[ $# -gt 0 ]]; do
         --with-aide)         WANT_AIDE=true; shift ;;
         --no-aide)           WANT_AIDE=false; shift ;;
         --capable) CAPABLE=true; shift ;;
+        --compile-heavy-apps) HEAVY_FROM_SOURCE=true; shift ;;
         --local-user) LOCAL_USER="$2"; shift 2 ;;
         --local-pass|--local-user-password) LOCAL_USER_PASS="$2"; shift 2 ;;
         --local-pass-file)    LOCAL_PASS_FILE="$2"; case "$2" in /*) ;; *) LOCAL_PASS_FILE="${PWD}/$2" ;; esac; shift 2 ;;
@@ -2979,7 +2988,7 @@ if ${PRINT_PLAN}; then
     _plan ENCRYPT_ROOT       "${ENCRYPT_ROOT}"
     _plan LUKS_PASS          "$([ -n "${LUKS_PASS}" ] && echo REDACTED || echo none)"
     _plan LOCAL_PASS         "$([ -n "${LOCAL_PASSHASH}" ] && echo REDACTED || echo none)"
-    _plan FLAGS_EFFECTIVE    "env=${ENV} img=${BUILD_IMG} live_iso=${LIVE_ISO} installer_iso=${INSTALLER_ISO} tar=${BUILD_TAR} img_size=${ROOT_MiB} grow=${GROW_POLICY} compress=${COMPRESS_IMG} compress_level=${COMPRESS_LEVEL} resume=${RESUME} skip_kernel=${SKIP_KERNEL} skip_mesh=${SKIP_MESH} skip_tailscale=${SKIP_TAILSCALE} skip_sso=${SKIP_SSO} standalone=${STANDALONE} desktop=${DESKTOP} capable=${CAPABLE} gpu_driver=${GPU_DRIVER} cuda=${NVIDIA_CUDA} encrypt_root=${ENCRYPT_ROOT} secure_boot=${SECURE_BOOT} media_data=${MEDIA_DATA} installer_ui=${INSTALLER_UI} permit_root_login=${PERMIT_ROOT_LOGIN} enable_wifi=${ENABLE_WIFI} enable_bluetooth=${ENABLE_BLUETOOTH} unaffiliated=${UNAFFILIATED}"
+    _plan FLAGS_EFFECTIVE    "env=${ENV} img=${BUILD_IMG} live_iso=${LIVE_ISO} installer_iso=${INSTALLER_ISO} tar=${BUILD_TAR} img_size=${ROOT_MiB} grow=${GROW_POLICY} compress=${COMPRESS_IMG} compress_level=${COMPRESS_LEVEL} resume=${RESUME} skip_kernel=${SKIP_KERNEL} skip_mesh=${SKIP_MESH} skip_tailscale=${SKIP_TAILSCALE} skip_sso=${SKIP_SSO} standalone=${STANDALONE} desktop=${DESKTOP} capable=${CAPABLE} heavy_from_source=${HEAVY_FROM_SOURCE} gpu_driver=${GPU_DRIVER} cuda=${NVIDIA_CUDA} encrypt_root=${ENCRYPT_ROOT} secure_boot=${SECURE_BOOT} media_data=${MEDIA_DATA} installer_ui=${INSTALLER_UI} permit_root_login=${PERMIT_ROOT_LOGIN} enable_wifi=${ENABLE_WIFI} enable_bluetooth=${ENABLE_BLUETOOTH} unaffiliated=${UNAFFILIATED}"
     _plan PACKAGES_ADD       "${PACKAGES_ADD}"
     _plan PACKAGES_DROP      "${PACKAGES_DROP}"
     while read -r _dck _dcv; do _plan "${_dck}" "${_dcv}"; done < <(dc_plan_lines)
@@ -6629,6 +6638,17 @@ fi
 # ("copy all installed programs"). Appended LAST so it augments the curated set.
 [ -n "${SEED_PACKAGES_FROM}" ] && PKG_LISTS+=("${SEED_PACKAGES_FROM}")
 PKGS=$(grep -hv '^\s*#' "${PKG_LISTS[@]}" | grep -v '^\s*$' | tr '\n' ' ')
+# Heavy userland apps (firefox/thunderbird/libreoffice): use the prebuilt -bin twins unless
+# --compile-heavy-apps. A source firefox build is multi-hour, needs ~16 GB RAM even at -j4,
+# and was killed by the low-memory killer mid-compile (2026-12-23), which dropped the browser
+# from the image (a --keep-going emerge) and then failed the whole 26 h build. The map and the
+# rationale live in specs-x86/portage/heavy-apps-bin.map; the swap is pcs_prefer_binary_apps.
+if ! ${HEAVY_FROM_SOURCE}; then
+    PKGS=$(printf '%s\n' ${PKGS} | pcs_prefer_binary_apps "${SPECS_DIR}/portage/heavy-apps-bin.map" | tr '\n' ' ')
+    info "Heavy apps: using prebuilt -bin packages (firefox/thunderbird/libreoffice); --compile-heavy-apps compiles them"
+else
+    info "Heavy apps: compiling firefox/thunderbird/libreoffice from source (--compile-heavy-apps)"
+fi
 # UNAFFILIATED: strip the k8s node payload from the shared base list (kubelet/
 # kubeadm/kubectl/containerd/cni-plugins/cri-tools — carried "built but never
 # enabled" on branded client images; a plain desktop ships none of it). ~11 GiB

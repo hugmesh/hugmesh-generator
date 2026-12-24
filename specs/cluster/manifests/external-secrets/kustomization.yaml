@@ -157,11 +157,13 @@ replacements:
           - name: character-forge-bff-db-mtls
           - name: federation-db-mtls
           - name: forum-bff-db-mtls
+          - name: home-bff-db-mtls
           - name: harbor-mtls
           - name: hugmesh-admin-bff-api-mtls
           - name: hugmesh-api-mtls
           - name: hugmesh-be-gateway-mtls
           - name: hugmesh-character-forge-bff-api-mtls
+          - name: hugmesh-home-bff-api-mtls
           - name: hugmesh-fe-gateway-mtls
           - name: hugmesh-federation-api-mtls
           - name: hugmesh-forum-bff-api-mtls

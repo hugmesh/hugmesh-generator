@@ -98,6 +98,15 @@ class _OwnDomainView:
     def optional_services(self, value) -> None:
         self._cfg.cluster_domain_services = list(value or [])
 
+    @property
+    def pages(self) -> list[dict[str, str]]:
+        """``cfg.cluster_pages``: the own domain's public pages (hugmesh-generator#1652)."""
+        return list(getattr(self._cfg, "cluster_pages", None) or [])
+
+    @pages.setter
+    def pages(self, value) -> None:
+        self._cfg.cluster_pages = list(value or [])
+
 
 def _named(cfg) -> list:
     """Every domain the walk visits, in the GUI page's order: the implicit own domain
@@ -156,13 +165,10 @@ def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[st
     table, same row, same words. ``own`` = the mesh's own domain, whose front door is
     the primary onion: data, never a toggle (no command)."""
     if own:
-        row = ["", "", TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_OWN_DOMAIN_NOTE]
         greeter = ["", "", GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_OWN_DOMAIN_NOTE]
         place = ["", "", menu_placement.ROW_LABEL, menu_placement.SCOPE,
                  menu_placement.OWN_DOMAIN_NOTE]
     else:
-        row = [TOR_COMMAND, "on" if getattr(domain, "tor", False) else "-",
-               TOR_ROW_LABEL, SCOPE_LABELS[SCOPE_ONION], TOR_ROW_DESC]
         greeter = [GREETER_COMMAND, "on" if getattr(domain, "public_greeter", False) else "-",
                    GREETER_ROW_LABEL, GREETER_SCOPE, GREETER_ROW_DESC]
         # The selection column says on/off like every row; the position itself is in the words.
@@ -171,7 +177,7 @@ def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[st
                  menu_placement.SCOPE,
                  f"{menu_placement.ROW_DESC} Now: {pos or menu_placement.DEFAULT}."]
     return (["cmd", SELECTION_HEADER, "front door", "scope",
-             "what it does for this domain"], [row, greeter, place])
+             "what it does for this domain"], [greeter, place])
 
 
 def _offered(domain) -> list[str]:
@@ -417,10 +423,10 @@ class DomainServicesScreen:
             out.append(f"All {len(doms)} domain"
                        f"{'s' if len(doms) != 1 else ''} configured.")
         out.append("commands: NUMBER=toggle that service · "
-                   + ("" if is_own else f"{TOR_COMMAND}=toggle the Tor front door · "
+                   + ("" if is_own else f"{TOR_COMMAND}=toggle this domain's own Tor address (a way to reach it, not a service) · "
                       f"{GREETER_COMMAND}=toggle the public greeter · "
-                      f"{MENU_COMMAND}=cycle the menu position · "
-                      f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · ")
+                      f"{MENU_COMMAND}=cycle the menu position · ")
+                   + f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · "
                    + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
                       + (f"{golive_ready.KEY_COMMAND}=enter its API key (hidden) · "
@@ -598,13 +604,8 @@ class DomainServicesScreen:
             j.status = f"{d.name}: {TOR_ROW_LABEL} -> {'on' if d.tor else 'off'}"
             return
         if word == PAGES_COMMAND:
-            # the domain's public static pages: Domain.pages, edited through the one command
-            # layer the GUI editor shares. The mesh's own domain is not served by Host.
-            if d.name == _own_name(self.cfg(j)):
-                j.status = (f"{d.name} is this mesh's own domain — its pages are not served "
-                            "by Host")
-                return
-
+            # the domain's public static pages: Domain.pages (the own domain's: cluster_pages,
+            # through its view), edited through the one command layer the GUI editor shares.
             def _read(path: str) -> str:
                 with open(os.path.expanduser(path), encoding="utf-8") as fh:
                     return fh.read(public_pages.HTML_MAX + 1)

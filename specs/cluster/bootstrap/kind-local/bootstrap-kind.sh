@@ -196,6 +196,7 @@ phpbb           30-phpbb.yaml
 gateways        20-gateway-be.yaml 20-gateway-pki.yaml 22-gateway-superadmin.yaml 05a-signup-gate.yaml 29a-egress-proxy.yaml 29b-federation-modules-gate.yaml 00b-cassandra-init.yaml 20-gateway-fe.yaml 00-cassandra.yaml
 mesh-bff        34c-mesh-bff-db.yaml 34d-mesh-bff-api.yaml
 character-forge 38b-character-forge-bff-db.yaml 39b-character-forge-bff-api.yaml 49b-character-studio-ui.yaml 49c-character-forge-ui.yaml
+home            42-home-assistant.yaml 38c-home-bff-db.yaml 39c-home-bff-api.yaml 49e-home-ui.yaml
 games           06-casdoor-games.yaml 50-games.yaml 50a-games-ui.yaml 13c-games-instances.yaml 13a-optional-services.yaml 13-service-catalog.yaml 30-akkoma.yaml
 headscale       07-headscale-svc.yaml
 media           51-media-poisoner.yaml 52-owncast.yaml 53-tube.yaml

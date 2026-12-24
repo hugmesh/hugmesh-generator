@@ -406,7 +406,8 @@ ensure_roles() { # <base-url> <org>
 # (specs/cluster/manifests/casdoor/init-job.yaml): authorization_code + refresh_token +
 # password grants (native login uses the authorization_code grant — user-bff drives the
 # credentials through /api/login type=code, then exchanges the returned code), JWT-Custom /
-# RS256 with the roles + permissions token attributes the gateway RBAC reads from the minted
+# RS256 with the roles + permissions token attributes the gateway RBAC reads, plus groups,
+# the same three the cluster's apps emit, in the minted
 # JWT (an empty tokenFields set strips roles and breaks authz platform-wide). No `cert` field
 # — Casdoor signs with its built-in cert, same as the cluster path. redirectUri / clientId /
 # secret byte-match user-bff's APP_BFF_OIDC_*.
@@ -423,7 +424,8 @@ ensure_app() { # <base-url> <org>
       tokenFields:["Id","Name","Email","IsAdmin","Properties.mfa_satisfied","Properties.mfa_satisfied_at"],
       tokenAttributes:[
         {name:"roles",       category:"Existing Field", value:"Roles",       type:"Array"},
-        {name:"permissions", category:"Existing Field", value:"Permissions", type:"Array"}
+        {name:"permissions", category:"Existing Field", value:"Permissions", type:"Array"},
+        {name:"groups",      category:"Existing Field", value:"Groups",      type:"Array"}
       ]}')"
   if curl -s -b "${CJ}" "${base}/api/get-application?id=admin/${CASDOOR_APP_CLIENT_ID}" | jq -e '.data.name // empty | length > 0' >/dev/null; then
     curl -s -b "${CJ}" "${base}/api/update-application?id=admin/${CASDOOR_APP_CLIENT_ID}" \
@@ -435,6 +437,47 @@ ensure_app() { # <base-url> <org>
       || die "could not create Casdoor application ${CASDOOR_APP_CLIENT_ID} at ${base}"
     log "app ${CASDOOR_APP_CLIENT_ID} created (clientId ${CASDOOR_APP_CLIENT_ID}, redirect ${CASDOOR_APP_REDIRECT_URI})"
   fi
+}
+
+# Google / Discord federation providers, so user-bff's Google/Discord sign-in (#1107) can finish: it exchanges the
+# provider code itself, creates the Casdoor account LINKED to the provider id, then signs the person in through the
+# Casdoor provider of that name. Seeded only when the operator's environment carries BOTH halves of a client
+# (OAUTH_GOOGLE_CLIENT_ID/SECRET, OAUTH_DISCORD_CLIENT_ID/SECRET: the same values user-bff gets as
+# APP_BFF_OAUTH_*); otherwise this is a no-op. Same shapes as the cluster init job
+# (specs/cluster/manifests/casdoor/init-job.yaml). Each provider is read back; the app's provider list is updated and read back.
+ensure_oauth_provider() { # <base-url> <name> <displayName> <provider-json-extra>
+  local base="$1" name="$2" disp="$3" extra="$4" cid="$5" csec="$6" prov
+  prov="$(jq -n --arg n "${name}" --arg d "${disp}" --arg cid "${cid}" --arg sec "${csec}" --argjson x "${extra}" \
+    '{owner:"admin", name:$n, displayName:$d, category:"OAuth", clientId:$cid, clientSecret:$sec, enableSignUp:true} + $x')"
+  if curl -s -b "${CJ}" "${base}/api/get-provider?id=admin/${name}" | jq -e '.data.name // empty | length > 0' >/dev/null; then
+    curl -s -b "${CJ}" "${base}/api/update-provider?id=admin/${name}" -H 'content-type: application/json' -d "${prov}" >/dev/null
+  else
+    curl -s -b "${CJ}" "${base}/api/add-provider" -H 'content-type: application/json' -d "${prov}" >/dev/null
+  fi
+  curl -s -b "${CJ}" "${base}/api/get-provider?id=admin/${name}" | jq -e '.data.name // empty | length > 0' >/dev/null \
+    || die "could not create Casdoor provider ${name} at ${base}"
+  log "provider ${name} seeded"
+}
+ensure_oauth_providers() { # <base-url>
+  local base="$1" names=() app
+  if [ -n "${OAUTH_GOOGLE_CLIENT_ID:-}" ] && [ -n "${OAUTH_GOOGLE_CLIENT_SECRET:-}" ]; then
+    ensure_oauth_provider "${base}" google Google '{"type":"Google","scopes":"profile email"}' "${OAUTH_GOOGLE_CLIENT_ID}" "${OAUTH_GOOGLE_CLIENT_SECRET}"
+    names+=(google)
+  fi
+  if [ -n "${OAUTH_DISCORD_CLIENT_ID:-}" ] && [ -n "${OAUTH_DISCORD_CLIENT_SECRET:-}" ]; then
+    ensure_oauth_provider "${base}" discord Discord '{"type":"Custom","customType":"Discord","customAuthUrl":"https://discord.com/oauth2/authorize","customTokenUrl":"https://discord.com/api/oauth2/token","customUserInfoUrl":"https://discord.com/api/users/@me","scopes":"identify email"}' "${OAUTH_DISCORD_CLIENT_ID}" "${OAUTH_DISCORD_CLIENT_SECRET}"
+    names+=(discord)
+  fi
+  [ "${#names[@]}" -gt 0 ] || { log "no Google/Discord sign-in clients in the environment: providers not seeded"; return 0; }
+  # attach them to the user-bff application (Casdoor only offers a provider an application lists)
+  app="$(curl -s -b "${CJ}" "${base}/api/get-application?id=admin/${CASDOOR_APP_CLIENT_ID}" | jq '.data')"
+  app="$(printf '%s' "${app}" | jq --argjson n "$(printf '%s\n' "${names[@]}" | jq -R . | jq -s .)" \
+    '.providers = ((.providers // []) | map(select(.name as $x | ($n | index($x)) | not))) + ($n | map({name:., canSignUp:true, canSignIn:true, canUnlink:true, prompted:false, alertType:"None"}))')"
+  curl -s -b "${CJ}" "${base}/api/update-application?id=admin/${CASDOOR_APP_CLIENT_ID}" -H 'content-type: application/json' -d "${app}" >/dev/null
+  curl -s -b "${CJ}" "${base}/api/get-application?id=admin/${CASDOOR_APP_CLIENT_ID}" \
+    | jq -e --argjson n "$(printf '%s\n' "${names[@]}" | jq -R . | jq -s .)" '[.data.providers[]?.name] as $have | all($n[]; . as $x | $have | index($x))' >/dev/null \
+    || die "application ${CASDOOR_APP_CLIENT_ID} does not list the providers ${names[*]} after the update"
+  log "application ${CASDOOR_APP_CLIENT_ID} lists: ${names[*]}"
 }
 
 # The MACHINE client the remote-fragment sync sidecar mints its service JWT with
@@ -511,6 +554,9 @@ ensure_org    "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_roles  "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_app    "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_fragment_sync_client "${CASDOOR_URL}" "${CASDOOR_ORG}"
+ensure_oauth_providers "${CASDOOR_URL}"
+# SEED_OAUTH_ONLY=1: just the Google/Discord providers on an already-seeded stack (no persona or credential changes).
+[ "${SEED_OAUTH_ONLY:-0}" = 1 ] && { log "SEED_OAUTH_ONLY: done"; exit 0; }
 
 # The standard persona set = the base seed-accounts.sh matrix (user/mod/admin/
 # domain-locked/…) PLUS the three the UI suites additionally assume. Same

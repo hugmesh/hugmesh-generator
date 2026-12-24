@@ -146,6 +146,15 @@
 # — no double-prefix) and route-row matching strips/uppercases both sides, so
 # the seeded name lines up with the route table end-to-end.
 #
+# ROLE_HOME, ROLE_HOME_MANAGER, ROLE_HOME_CAMERA and ROLE_HOME_KIOSK are the home and
+# building management roles (docs/HOME-BUILDING.md), SIBLINGS of ROLE_TUBE/ROLE_OWNCAST
+# (empty "roles", no inheritance, default-deny wherever no route row names them). They say
+# THAT a person may use the building app. WHICH rooms is a second grant kept as Casdoor
+# groups, one per room (home--<building>--<room>) and one per building (home--<building>);
+# those groups are created by the building BFF as buildings and rooms are added, so none
+# is seeded here. All four seed EMPTY (users []); membership is granted through admin-bff's
+# role grant (its closed list, AdminController.GRANTABLE_ROLE_PATTERN, names all four).
+#
 # ROLE_SERVICE ("Internal service-to-service") is the machine role for internal
 # client-credentials callers that need the INTERNAL/ROLE_SERVICE endpoints (e.g.
 # the signup-gate proxy calling the federation username-availability check). Its
@@ -302,6 +311,10 @@ data:
         { "owner": "hugmesh", "name": "desktop-sudo", "displayName": "Desktop SSO sudo (governed desktop polkit gate)", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_TUBE",    "displayName": "Tube Access",    "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_OWNCAST", "displayName": "Owncast Access", "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_HOME",         "displayName": "Home and Building User",     "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_HOME_MANAGER", "displayName": "Home and Building Manager",  "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_HOME_CAMERA",  "displayName": "Home Camera Viewer",         "users": [], "roles": [], "domains": [], "isEnabled": true },
+        { "owner": "hugmesh", "name": "ROLE_HOME_KIOSK",   "displayName": "Home Wall Terminal (one room)", "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_WIKI",      "displayName": "Wiki Access",     "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_MESH",      "displayName": "Mesh Access",     "users": [], "roles": [], "domains": [], "isEnabled": true },
         { "owner": "hugmesh", "name": "ROLE_FLEET_ADMIN", "displayName": "Fleet Owner (phone console)", "users": [], "roles": [], "domains": [], "isEnabled": true },

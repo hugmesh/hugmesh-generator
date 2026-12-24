@@ -33,6 +33,17 @@
 # its file) and one positive control. In an image without python3 it prints FATAL
 # and exits 2 rather than passing. It is a NEGATIVE guard, hence debian.
 #
+# MEASURED, 2026-12-23: tests/scripts/test-release-rerun-signing.sh (hugmesh-generator#861)
+# was executed with python3 and PyYAML and nothing else (no network, no docker, no
+# cosign) before being added to the debian job's first leg: 17 passed / 0 failed,
+# rc=0, in about 16 s. It runs mesh-node-release.yml and akkoma-release.yml offline
+# with a failed cosign / provenance / SBOM step and a re-run, 18 scenarios each, plus
+# a 7-mutation battery per workflow (14 caught / 0 survived, each mutation verified
+# to change its file). On the workflows from before this change, 14 of mesh-node's
+# 18 scenarios fail (a dispatch created a Release over the unsigned digest). Without
+# PyYAML it prints FATAL and exits 2 rather than passing. A NEGATIVE guard, hence
+# debian (which installs pyyaml).
+#
 # MEASURED, 2026-11-09: tests/scripts/test-compose-no-literal-passwords.sh and
 # tests/stack/test-gen-stack-db-env.sh (hugmesh-generator#857) were executed in
 # python:3.12-slim with this job's apt packages, the checkout mounted READ-ONLY,
@@ -628,6 +639,8 @@ jobs:
             tests/scripts/test-password-reset-front-door.sh
             tests/scripts/test-platform-key-spelling.sh
             tests/scripts/test-portage-config-sync.sh
+            tests/scripts/test-lowmem-package-env.sh
+            tests/scripts/test-heavy-apps-bin.sh
             tests/scripts/test-dial-shell.sh
             tests/scripts/test-provision-manifest-injection.sh
             tests/scripts/test-publish-images.sh
@@ -764,6 +777,7 @@ jobs:
               tests/platform-capability-rbac/test-probe-rbac-namespaces.sh
               tests/phone/test-phone-wizard.sh
               tests/scripts/test-akkoma-image-pin.sh
+              tests/scripts/test-release-rerun-signing.sh
               tests/scripts/test-appstore-effector-flags.sh
               tests/scripts/test-argocd-serverside-diff.sh
               tests/scripts/test-backing-service-endpoints-closure.sh
@@ -1373,19 +1387,19 @@ jobs:
     # need a pin bump: a further commit on the BFF pull request, and any later change
     # to the BFF's compiler or fixtures. Never force-push a pinned BFF branch.
     #
-    # THE PIN NOW: hugmesh-admin-bff-api#161's head (the compiler sources every ssh
-    # rule from tag:superadmin and emits the one :22 accept, like the renderer here).
-    # MEASURED 2026-11-11 in alpine:3 with this job's apk set and CI=true, against
-    # that commit: 24 passed / 0 failed in 9 s (its negative controls include three
-    # runs of test-layer-a-headscale-acl.sh on an absent or partial sibling). Against
-    # the previous pin 1fb23d8f and against hugmesh-admin-bff-api main 93460e29 (both
-    # carry the golden whose per-node ssh src is tag:hugmesh): 1 failed (the golden
-    # DIFFERS).
+    # THE PIN NOW: hugmesh-admin-bff-api main 69247fb (hugmesh-admin-bff-api#286 —
+    # OptionalServiceRegistry gains the "home" entry this branch's optional-services
+    # manifests need; the headscale ACL golden is untouched). MEASURED 2026-12-23
+    # against that commit: test-layer-a-bff-fixture-identity.sh 24 passed / 0 failed;
+    # tests/scripts/test-optional-service-slug-closure.sh full PASS (this branch's
+    # generator-side "home" surfaces now agree with the BFF registry). Against the
+    # previous pin 0163b9eb: [java-registry] FAILS with missing=['home'] (the BFF
+    # registry side of this branch's home rollout did not exist yet).
     timeout-minutes: 10
     container:
       image: alpine:3
     env:
-      LAYERA_BFF_PIN: 0163b9ebef31f2a02b79bd131aa44b36abfdace7
+      LAYERA_BFF_PIN: 69247fb26783f8a1dd4e1b9ede4eaed438418f10
     steps:
       - run: apk add --no-cache bash coreutils diffutils gawk git grep jq openssl py3-yaml python3 sed
       - uses: actions/checkout@v4
