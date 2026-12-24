@@ -102,6 +102,8 @@ APPS=(
   "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|139|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/03b-harbor-provision.yaml|specs/cluster/manifests/harbor|0|yes"
+  # the akkoma-admin-token Job writes <base>/akkoma-admin (hugmesh-generator#1644)
+  "specs/cluster/apps/30-akkoma.yaml|specs/cluster/manifests/akkoma|0|yes"
 )
 
 # THE EXPECTED CENSUS. Recomputed below from the tree, never taken on faith; the
@@ -390,6 +392,11 @@ if grep -aq 'VAULT_KV_BASE' "${REPO}/specs/cluster/manifests/harbor/harbor-provi
   ok "the harbor Job still names VAULT_KV_BASE (the second writer is still wired)"
 else
   bad "the harbor Job no longer has VAULT_KV_BASE -- check (5) above is measuring nothing"
+fi
+if grep -aq 'VAULT_KV_BASE' "${REPO}/specs/cluster/manifests/akkoma/admin-token-job.yaml"; then
+  ok "the akkoma-admin-token Job still names VAULT_KV_BASE (the third writer is still wired)"
+else
+  bad "the akkoma-admin-token Job no longer has VAULT_KV_BASE -- check (5) above is measuring nothing for it"
 fi
 
 echo

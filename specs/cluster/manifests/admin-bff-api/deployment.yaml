@@ -546,6 +546,17 @@ spec:
             # Services as the broker's SYNAPSE_URL/MASTODON_URL below.
             - { name: HOMESERVER_AKKOMA_URL,  value: "http://akkoma.hugmesh-backend.svc.cluster.local:4000" }
             - { name: HOMESERVER_TUWUNEL_URL, value: "http://tuwunel.hugmesh-backend.svc.cluster.local:8008" }
+            # homeserver.admin.akkoma-token — the Akkoma admin bearer the federation
+            # console (federationpolicy/AkkomaFederationAdapter) applies rules with
+            # (hugmesh-generator#1644). Minted by manifests/akkoma/admin-token-job.yaml
+            # into Vault <base>/akkoma-admin, materialized by the akkoma-admin
+            # ExternalSecret. optional: a mesh without akkoma, or before the first
+            # mint, gets an empty value and the console says no credential is set.
+            # Read at start: restart admin-bff once after the first mint. The suspend
+            # seam that also reads it stays off (HOMESERVER_ADMIN_ENABLED unset).
+            - name: HOMESERVER_ADMIN_AKKOMA_TOKEN
+              valueFrom:
+                secretKeyRef: { name: akkoma-admin, key: token, optional: true }
             # external.mastodon.base-url — the console's Mastodon-API read leg. Same
             # akkoma Service, a DIFFERENT property from the broker's MASTODON_URL, so
             # setting one never covered the other.

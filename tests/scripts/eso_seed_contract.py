@@ -137,9 +137,12 @@ OPERATOR_SEEDED_PATHS = {
         "GITLAB_REGISTRY_TOKEN / IMAGE_BUILDER_REGISTRY_TOKEN override supplies. "
         "Guarded end to end by tests/scripts/test-harbor-robots-ownership.sh.",
     "hugmesh/akkoma-admin":
-        "akkoma-externalsecrets.yaml: a PRIVILEGED Akkoma admin bearer token, "
-        "issued BY the running homeserver — 'GATED STUB-SEAM: not presented "
-        "until the exact verb is confirmed'. The generator cannot mint it.",
+        "manifests/akkoma/admin-token-job.yaml: a PRIVILEGED Akkoma admin bearer "
+        "issued BY the running homeserver to a bot account the Job creates "
+        "('registers an OAuth app and takes a token with the password grant ... "
+        "and merges it into the same Vault doc'). The generator cannot mint it, "
+        "and must not write the path: the doc also holds the bot's password, and "
+        "`vault kv put` replaces the whole KV-v2 doc (hugmesh-generator#1644).",
     "hugmesh/tuwunel-admin":
         "tuwunel-externalsecrets.yaml: a privileged MATRIX access token issued "
         "by the running tuwunel homeserver — same gated stub-seam as akkoma.",

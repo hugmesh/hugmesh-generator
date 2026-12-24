@@ -781,6 +781,7 @@ jobs:
               tests/platform-capability-rbac/test-probe-rbac-namespaces.sh
               tests/phone/test-phone-wizard.sh
               tests/scripts/test-akkoma-image-pin.sh
+              tests/scripts/test-akkoma-admin-token.sh
               tests/scripts/test-release-rerun-signing.sh
               tests/scripts/test-appstore-effector-flags.sh
               tests/scripts/test-argocd-serverside-diff.sh

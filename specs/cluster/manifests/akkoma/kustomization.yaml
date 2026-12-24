@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - akkoma.yaml
   - admin-sync-job.yaml   # maps Casdoor ROLE_MOD -> akkoma --moderator, ROLE_ADMIN -> --admin
+  - admin-token-job.yaml  # mints admin-bff's Akkoma admin bearer into Vault (#1644)
   # DOMAIN-LOCK (homeserver.domainlock.enabled) — SHIPS DARK, NOT wired by default.
   # domainlock-sync-job.yaml materializes ROLE_MASTODON_DOMAINLOCKED -> the
   # ForceLocalForUsers MRF force-local set. hugmesh-akkoma (images/akkoma/) compiles
@@ -32,6 +33,25 @@ configMapGenerator:
         config.kubernetes.io/local-config: "true"
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
 replacements:
+  # THE MESH VAULT BASE SEGMENT (issue #285) — the WRITER half for akkoma-admin-token,
+  # which writes <base>/akkoma-admin. Copies the Job's platform.hugmesh.net/vault-base
+  # annotation onto its VAULT_KV_BASE env, so this writer and the akkoma-admin
+  # ExternalSecret move together. apps/30-akkoma.yaml patches the annotation;
+  # rebrand_sysroot() rewrites that patch to <BRAND>. Byte no-op at the default brand.
+  - source:
+      group: batch
+      version: v1
+      kind: Job
+      name: akkoma-admin-token
+      fieldPath: metadata.annotations.[platform.hugmesh.net/vault-base]
+    targets:
+      - select:
+          group: batch
+          version: v1
+          kind: Job
+          name: akkoma-admin-token
+        fieldPaths:
+          - spec.template.spec.containers.[name=mint].env.[name=VAULT_KV_BASE].value
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: akkoma }
