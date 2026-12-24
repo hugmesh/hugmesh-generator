@@ -856,7 +856,7 @@ _opt_render_federation_modules() {
     local got
     local rendered
     rendered=""
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home; do
         mod="$(_opt_federation_module "${reg}" "${slug}")"
         if [ -z "${mod}" ]; then
             warn "federation-modules-gate: '${slug}' declares no federationModule in optional-services.yaml — nothing to gate"
