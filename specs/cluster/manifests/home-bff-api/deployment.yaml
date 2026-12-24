@@ -127,9 +127,9 @@ spec:
             # ── Home Assistant ────────────────────────────────────────────────
             # A long-lived token of a Home Assistant ADMINISTRATOR (its template endpoint, the
             # only way to read rooms, is admin-only). Home Assistant mints it, so nothing can
-            # generate it ahead of time: scripts/home-assistant-connect.sh creates it once and
+            # generate it ahead of time: the job in connect-job.yaml creates it once and
             # writes it to Vault. Until then the value is empty and the BFF answers 503 "not
-            # connected" for rooms. The env is read at start, so the script restarts this
+            # connected" for rooms. The env is read at start, so the job restarts this
             # Deployment. optional: the pod starts before the Secret has synced.
             - name: HOME_ASSISTANT_TOKEN
               valueFrom:

@@ -1,0 +1,88 @@
+# Connects the home BFF to Home Assistant after each sync: connect.py makes the owner account and a
+# token once, puts both in Vault and restarts the BFF. With a working token it changes nothing.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: home-assistant-connect
+  namespace: hugmesh-backend
+---
+# Two named objects and nothing else: ask for a fresh copy of the token, restart the BFF.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: home-assistant-connect
+  namespace: hugmesh-backend
+rules:
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    resourceNames: [home-assistant-token]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [hugmesh-home-bff-api]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: home-assistant-connect
+  namespace: hugmesh-backend
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: home-assistant-connect }
+subjects:
+  - { kind: ServiceAccount, name: home-assistant-connect, namespace: hugmesh-backend }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: home-assistant-connect
+  namespace: hugmesh-backend
+  labels: { app: home-assistant-connect, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      # manifests/home/network-policy.yaml admits this label from this namespace
+      labels: { app: home-assistant-connect }
+    spec:
+      serviceAccountName: home-assistant-connect
+      restartPolicy: OnFailure
+      nodeSelector: { hugmesh.net/backend: "true" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: connect
+          # Home Assistant's own image: it has Python with the WebSocket client this needs.
+          image: ghcr.io/home-assistant/home-assistant
+          command: ["python3", "/script/connect.py"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+            - { name: DEPLOYMENT, value: hugmesh-home-bff-api }
+            - { name: VAULT_KV_BASE, value: "hugmesh" }   # copied from the ExternalSecret's vault-base
+            - name: NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: script, mountPath: /script, readOnly: true }
+            - { name: vault, mountPath: /secrets/vault, readOnly: true }
+            - { name: vault-ca, mountPath: /secrets/vault-ca, readOnly: true }
+      volumes:
+        - name: script
+          configMap: { name: home-assistant-connect }
+        - name: vault
+          secret: { secretName: vault-token, defaultMode: 0440 }
+        - name: vault-ca
+          secret: { secretName: vault-ca, items: [{ key: ca.crt, path: ca.crt }] }

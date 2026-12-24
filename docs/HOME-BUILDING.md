@@ -4,11 +4,11 @@ Status: the service works: Home Assistant, the building BFF, the web app at `/bu
 
 ## Setting it up on a mesh
 
-1. Switch the `home` service on for the mesh. The app answers "not connected" until step 2.
-2. Run `scripts/home-assistant-connect.sh` once. It makes Home Assistant's owner account, puts its login and a token in Vault, and restarts the building BFF.
+1. Switch the `home` service on for the mesh. The mesh then connects itself: a job makes Home Assistant's owner account, puts its login and a token in Vault, and restarts the building BFF. The app answers "not connected" until that is done.
+2. Only if somebody already made Home Assistant's owner account by hand: run `scripts/home-assistant-connect.sh` and paste a token of that account.
 3. Run `scripts/home-assistant-open.sh --show-login` and open the address it prints. Home Assistant has no public address: the mesh lets only the building BFF reach it, so this command forwards its pages to your own computer until you press Ctrl+C.
 4. In Home Assistant, make the floors and the areas (rooms). Give each room one label that starts with `building`, such as `building main house`. The rooms with that label are the building `main-house`.
-5. Give people a home role (`ROLE_HOME`, `ROLE_HOME_MANAGER`, `ROLE_HOME_CAMERA` or `ROLE_HOME_KIOSK`) in Casdoor. The admin console can do it too once `CASDOOR_ADMIN_ENABLED` is on.
+5. Give people a home role (`ROLE_HOME`, `ROLE_HOME_MANAGER`, `ROLE_HOME_CAMERA` or `ROLE_HOME_KIOSK`) in the admin console or in Casdoor.
 6. Open `/building`. An administrator gives a manager a whole building; a manager puts people into its rooms. Taking someone out works at once.
 
 A domain can switch on **Home and building management**. A mesh then runs Home Assistant for the devices, and HugMesh puts its own sign-in, its own web app and its own wall-terminal kiosk in front of it. People sign in once, as they do everywhere else on the mesh.

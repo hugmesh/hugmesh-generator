@@ -214,12 +214,19 @@ spec:
             # (hugmesh-admin-bff-api#157); an image older than that change ignores
             # it and keeps the 1 h literal.
             - { name: BROKER_GATEWAY_REVOCATION_SUBJECT_CUTOFF_TTL_SECONDS, value: "604800" }
-            # casdoor.admin.base-url — the Casdoor ADMIN write API (add-user /
-            # update-role). Ships dark (casdoor.admin.enabled=false) but its default is
-            # the same pre-rebrand casdoor host, and it is ALSO the
-            # fallback for app.local-login.casdoor-base-url — so pin it rather than
-            # leave a dud that only surfaces the day either flag flips.
+            # The Casdoor ADMIN client: role grants, account creation and password resets from the
+            # admin console, and the Casdoor half of a suspension. It signs in as admin-bff's own
+            # application (the pair APP_CASDOOR_PLATFORM_* below also uses). Off, each of those
+            # answers 503; the local stack has run with it on. The refs are optional like the other
+            # credentials here: an unseeded path leaves the pod running and the calls refused.
+            - { name: CASDOOR_ADMIN_ENABLED, value: "true" }
             - { name: CASDOOR_ADMIN_BASE_URL, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000" }
+            - name: CASDOOR_ADMIN_CLIENT_ID
+              valueFrom:
+                secretKeyRef: { name: admin-bff-casdoor-client, key: clientId, optional: true }
+            - name: CASDOOR_ADMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: admin-bff-casdoor-client, key: clientSecret, optional: true }
             # Default-admin Gmail/allowlist seed (local-part 'admin' stays literal).
             - name: ADMIN_EMAILS
               value: "admin@hugmesh.net"

@@ -185,9 +185,9 @@ OPERATOR_SEEDED_PATHS = {
         "per-domain path the provisioning-time seeder wrote would be a secret "
         "for a domain that does not exist.",
     "hugmesh/home-assistant":
-        "manifests/home-bff-api/externalsecret.yaml: 'OPERATOR-SEEDED: only the "
+        "manifests/home-bff-api/externalsecret.yaml: 'SELF-SEEDED: only the "
         "running Home Assistant can mint it, so scripts/gen-cluster-secrets.sh "
-        "does not write this path'. scripts/home-assistant-connect.sh does. The "
+        "does not write this path'. The job in connect-job.yaml does. The "
         "home BFF reads it as an `optional: true` secretKeyRef and answers 503 "
         "'not connected' until then; the object ships with the `home` slug, so no "
         "other mesh waits for it.",
