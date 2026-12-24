@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 199 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 131, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
-// Pattern shapes: literal 36, prefix-glob 161, segment-glob 2
+// Rows: 200 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 132, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 9
+// Pattern shapes: literal 37, prefix-glob 161, segment-glob 2
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -84,6 +84,7 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/index.html', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/favicon.ico', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/apple-touch-icon.png', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/importmap.json', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/remoteEntry.json', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/*.js', role: 'PUBLIC', allow: true },

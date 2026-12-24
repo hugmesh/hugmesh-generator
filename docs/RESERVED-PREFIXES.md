@@ -65,7 +65,8 @@ Later revisions added (names as in the file's header comment): revision 3 `tube`
 the webroot filenames `index.html`, `favicon.ico`, `importmap.json` and
 `remoteEntry.json`; revision 6 `ai` (the `ai.<domain>` edge-AI host); revision 7 `hmdm`;
 revision 8 `attest`; revision 9 `character-forge`, `games-character-forge` and
-`games-shadows-of-the-net`. `hmdm`, `attest` and `character-forge` are real
+`games-shadows-of-the-net`; revision 12 `apple-touch-icon.png` (a domain's own touch icon,
+routed to admin-bff with `/favicon.ico`). `hmdm`, `attest` and `character-forge` are real
 first-segment routes that shipped in the same change as the route, unlike the
 `forum`/`phpbb`/`owncast`/`wiki` forward-reserves.
 

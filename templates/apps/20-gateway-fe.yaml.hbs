@@ -289,6 +289,21 @@ spec:
             path: /be/**
             filters:
               - StripPrefix=1
+          # A domain's own browser icon from admin-bff (#1587; see the primary
+          # table's note). PreserveHostHeader matters most here: this template sets
+          # no trustedProxies, so no X-Forwarded-Host reaches admin-bff.
+          - id: domain-favicon
+            uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /favicon.ico
+            filters:
+              - PreserveHostHeader
+              - SetPath=/bff/public/favicon.ico
+          - id: domain-touch-icon
+            uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /apple-touch-icon.png
+            filters:
+              - PreserveHostHeader
+              - SetPath=/bff/public/apple-touch-icon.png
           # Vanity subdomains: <username>.<cluster domain>. Host-only predicate,
           # AFTER every path route and BEFORE the /** catch-all. `vanity: true`
           # marks the route the chart's vanityDomains list extends.

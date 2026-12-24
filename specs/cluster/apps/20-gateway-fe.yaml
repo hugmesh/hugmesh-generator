@@ -691,6 +691,32 @@ spec:
             path: /be/**
             filters:
               - StripPrefix=1
+          # --- A DOMAIN'S OWN BROWSER ICON (hugmesh-generator#1587) ---
+          # Every UI links the plain /favicon.ico (and host-shell the Apple touch
+          # icon), so these two root files go to admin-bff's public per-domain icon
+          # instead of the host shell's static file. admin-bff picks the icon by the
+          # request's host and answers the platform default (Mochi) for a domain with
+          # none, an unknown host or a disabled domain, all with the same headers.
+          # PreserveHostHeader: Spring Cloud Gateway otherwise sends admin-bff its own
+          # service name as Host, and writes X-Forwarded-Host only where
+          # `trustedProxies` is set (not on the per-brand template), so every domain
+          # would get the default. Declared before vanity-subdomain so a
+          # <name>.<domain> page gets an icon too, not the vanity profile JSON.
+          # Public GET on the gateway's shell floor and the route-access rows below
+          # (manifests/route-access/initdb/20-schema.sql). Pinned by
+          # tests/scripts/test-domain-favicon-route.sh on all three route tables.
+          - id: domain-favicon
+            uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /favicon.ico
+            filters:
+              - PreserveHostHeader
+              - SetPath=/bff/public/favicon.ico
+          - id: domain-touch-icon
+            uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /apple-touch-icon.png
+            filters:
+              - PreserveHostHeader
+              - SetPath=/bff/public/apple-touch-icon.png
           # --- VANITY SUBDOMAINS: <username>.hugmesh.net ---
           # A Host=*.hugmesh.net predicate. Spring Cloud Gateway matches
           # routes FIRST-IN-DECLARED-ORDER, so PRECEDENCE is everything here:
