@@ -207,6 +207,7 @@ data:
                  home-bff-db:home-bff-db.hugmesh-backend \
                  akkoma-proxy:akkoma-proxy.hugmesh-backend \
                  tuwunel-proxy:tuwunel-proxy.hugmesh-backend \
+                 tuwunel-instance-block:tuwunel-instance-block.hugmesh-backend \
                  media-poisoner:hugmesh-media-poisoner.hugmesh-backend; do
       role="${entry%%:*}"          # Vault role name  (pki_int/issue/<role>)
       svc_ns="${entry#*:}"         # <service>.<namespace>

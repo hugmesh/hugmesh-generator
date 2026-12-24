@@ -421,7 +421,7 @@ CASDOOR_GAMES_GITHUB_CLIENT_SECRET="REPLACE_WITH_GITHUB_OAUTH_CLIENT_SECRET"
 # the apps/users/roles structure; these secrets are injected by casdoor-init).
 # The init Job needs the admin PLAINTEXT to call the Casdoor API, so we keep it
 # alongside the -6 hash. Secrets live only in Vault / the USB bundle, never git.
-CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate test-ingest mod-delegate role-sync harbor headscale"
+CASDOOR_APPS="pki-gateway be-gateway fe-gateway api admin-bff user-bff matrix mastodon fragment-sync signup-gate instance-block test-ingest mod-delegate role-sync harbor headscale"
 CASDOOR_APP_KV_ARGS=()
 CASDOOR_APP_JSON_ENV=()
 for _app in ${CASDOOR_APPS}; do
@@ -1143,6 +1143,13 @@ data = {
         "mod-delegate-casdoor": {
             "clientId": "app-mod-delegate",
             "clientSecret": app_secrets["mod-delegate"],
+        },
+        # The tuwunel instance-block apply CronJob's Casdoor client-credentials machine
+        # account (app-instance-block -> ROLE_SERVICE; hugmesh-generator#564). Carved out
+        # of casdoor-apps like signup-gate-casdoor, in the namespace the CronJob runs in.
+        "tuwunel-instance-block-casdoor": {
+            "clientId": "app-instance-block",
+            "clientSecret": app_secrets["instance-block"],
         },
         # SSO back-channel secrets. Three independent Vault paths so each
         # ExternalSecret materializes a focused single-key k8s Secret.

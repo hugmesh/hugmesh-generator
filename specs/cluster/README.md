@@ -329,6 +329,7 @@ ClusterSecretStore **`hugmesh-vault`** (provider `vault`, token auth from the
 | `casdoor-apps` (`fragment-sync`) | `fragment-sync-casdoor` (`clientId`=`app-fragment-sync`/`clientSecret`) | `hugmesh-frontend` |
 | `casdoor-apps` (`test-ingest`) | `test-ingest-casdoor` (`clientId`=`app-test-ingest`/`clientSecret`) | `hugmesh-backend` |
 | `casdoor-apps` (`mod-delegate`) | `mod-delegate-casdoor` (`clientId`=`app-mod-delegate`/`clientSecret`) | `hugmesh-backend` |
+| `casdoor-apps` (`instance-block`) | `tuwunel-instance-block-casdoor` (`clientId`=`app-instance-block`/`clientSecret`) | `hugmesh-backend` |
 
 The table shows the first set only: `manifests/external-secrets/` holds many more
 (108 `ExternalSecret` objects on origin/main, 2026-10-07).
