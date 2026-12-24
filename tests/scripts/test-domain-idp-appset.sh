@@ -19,12 +19,19 @@
 #      with no `elements: []` to fill;
 #   F. the git copy still ships `elements: []`, and the four builders that bake a
 #      cluster tree call the writer after apply_idp_external;
-#   G. the Studio emits --domain-idp for own-Casdoor rows of mesh node images only.
+#   G. the Studio emits --domain-idp for own-Casdoor rows of mesh node images only;
+#   H. the same rows reach the admin-bff's first-start import (decision 2026-12-23, 1A):
+#      one op in the baked apps/31-admin-bff-api.yaml fills the git-empty
+#      admin-bff-domain-registry-import ConfigMap with the importer's contract
+#      (DomainRegistryFirstStartImporter) and the same SELinux pairs as 05b, the
+#      Deployment reads the path from that ConfigMap and mounts its domains.json, and
+#      the render refuses a baked tree with no 31 or no patches list to extend.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LIB="${REPO}/scripts/_domain-idp-lib.sh"
 APPSET_REL="apps/05b-casdoor-domains.yaml"
+ADMIN_REL="apps/31-admin-bff-api.yaml"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 P=0
@@ -53,16 +60,19 @@ d = yaml.safe_load(open(sys.argv[1]))
 print(json.dumps(d["spec"]["generators"][0]["list"]["elements"]))
 PY
 }
-unchanged() { cmp -s "${REPO}/specs/cluster/${APPSET_REL}" "${WORK}/$1/${APPSET_REL}"; }
+unchanged() {  # both files the render writes are byte-identical to git
+    cmp -s "${REPO}/specs/cluster/${APPSET_REL}" "${WORK}/$1/${APPSET_REL}" \
+        && cmp -s "${REPO}/specs/cluster/${ADMIN_REL}" "${WORK}/$1/${ADMIN_REL}"
+}
 
 echo "== domain_idp_render_appset (#266) =="
 
 # ── A ─────────────────────────────────────────────────────────────────────────────
 render a0 hugmesh; rc=$?
-{ [ "${rc}" -eq 0 ] && unchanged a0; } && ok "A no flag: the baked 05b is byte-identical" \
+{ [ "${rc}" -eq 0 ] && unchanged a0; } && ok "A no flag: the baked 05b and 31 are byte-identical" \
     || bad "A no flag changed the file or failed (rc=${rc})"
 render a1 hugmesh acme.example=superdomain; rc=$?
-{ [ "${rc}" -eq 0 ] && unchanged a1; } && ok "A only =superdomain: the baked 05b is byte-identical" \
+{ [ "${rc}" -eq 0 ] && unchanged a1; } && ok "A only =superdomain: the baked 05b and 31 are byte-identical" \
     || bad "A =superdomain changed the file or failed (rc=${rc})"
 ( err() { echo "ERR $*" >&2; }; . "${LIB}"; domain_idp_add acme.example=own
   domain_idp_render_appset "${WORK}/no-such-tree" hugmesh ) >/dev/null 2>&1; rc=$?
@@ -203,6 +213,84 @@ PY
 then ok "G the Studio emits --domain-idp for own-Casdoor rows of mesh node images only, in table order"
 else bad "G the Studio's --domain-idp emission is wrong (see the traceback above)"
 fi
+
+# ── H ─────────────────────────────────────────────────────────────────────────────
+if [ -f "${WORK}/b/${ADMIN_REL}" ]; then
+    python3 - "${WORK}/b/${ADMIN_REL}" "$(elements b)" <<'PY' && ok "H the baked 31 fills the import ConfigMap: importer contract, the 05b rows and pairs, the mounted path" || bad "H the admin-bff import op is wrong (see above)"
+import json, re, sys, yaml
+app = yaml.safe_load(open(sys.argv[1]))
+els = json.loads(sys.argv[2])
+patches = app["spec"]["source"]["kustomize"]["patches"]
+mine = [p for p in patches if p["target"].get("name") == "admin-bff-domain-registry-import"]
+assert len(mine) == 1, mine
+assert mine[0]["target"] == {"version": "v1", "kind": "ConfigMap", "name": "admin-bff-domain-registry-import"}, mine[0]["target"]
+ops = {o["path"]: o for o in yaml.safe_load(mine[0]["patch"])}
+assert set(ops) == {"/data/import-path", "/data/domains.json"}, ops
+assert all(o["op"] == "replace" for o in ops.values()), ops
+assert ops["/data/import-path"]["value"] == "/etc/hugmesh/domain-registry/domains.json", ops
+rows = json.loads(ops["/data/domains.json"]["value"])
+assert len(rows) == len(els), (rows, els)
+dns = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+for r, e in zip(rows, els):
+    for k in ("clusterDomain", "nsPrefix", "casdoorOrg", "idp", "selinuxLevel", "selinuxLevelPg"):
+        assert r[k] == e[k], (k, r, e)
+    assert dns.match(r["clusterDomain"]) and len(r["clusterDomain"]) <= 253, r
+    assert re.match(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", r["nsPrefix"]) and len(r["nsPrefix"]) <= 59, r
+    lo = int(r["selinuxLevel"].split(":c")[1]); hi = int(r["selinuxLevelPg"].split(":c")[1])
+    assert lo % 2 == 0 and 256 <= lo <= 1022 and hi == lo + 1, r
+# the idp-trust ops rewrite_idp_sysroot anchors on are still there, untouched
+assert any(p["target"].get("name") == "idp-trust" for p in patches)
+PY
+    if diff <(cat "${REPO}/specs/cluster/${ADMIN_REL}") \
+            <(awk '/^        # Written by the builder from --domain-idp \(#266\): the own-Casdoor domains, for$/ {skip=6} skip>0 {skip--; next} {print}' "${WORK}/b/${ADMIN_REL}") >/dev/null; then
+        ok "H only the inserted patch changed; the rest of 31 is byte-identical"
+    else
+        bad "H the render changed more of 31 than its one inserted patch"
+    fi
+else
+    bad "H the render left no baked 31"
+fi
+python3 - "${REPO}/specs/cluster/manifests/admin-bff-api" "${LIB}" <<'PY' && ok "H git: the import ConfigMap ships empty, is a resource, and the Deployment reads its path and mounts its file" || bad "H the git side of the admin-bff import is wrong (see above)"
+import os, re, sys, yaml
+d = sys.argv[1]
+cm = yaml.safe_load(open(os.path.join(d, "domain-registry-import.yaml")))
+assert cm["kind"] == "ConfigMap" and cm["metadata"]["name"] == "admin-bff-domain-registry-import", cm
+assert cm["data"] == {"import-path": "", "domains.json": "[]"}, cm["data"]
+k = yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))
+assert "domain-registry-import.yaml" in k["resources"], k["resources"]
+dep = yaml.safe_load(open(os.path.join(d, "deployment.yaml")))
+spec = dep["spec"]["template"]["spec"]
+c = [x for x in spec["containers"] if x["name"] == "hugmesh-admin-bff-api"][0]
+env = [e for e in c["env"] if e["name"] == "APP_DOMAIN_REGISTRY_IMPORT_PATH"]
+assert len(env) == 1, env
+ref = env[0]["valueFrom"]["configMapKeyRef"]
+assert ref == {"name": "admin-bff-domain-registry-import", "key": "import-path", "optional": True}, ref
+vol = [v for v in spec["volumes"] if v["name"] == "domain-registry-import"][0]
+assert vol["configMap"] == {"name": "admin-bff-domain-registry-import", "optional": True,
+                            "items": [{"key": "domains.json", "path": "domains.json"}]}, vol
+mnt = [m for m in c["volumeMounts"] if m["name"] == "domain-registry-import"][0]
+assert mnt.get("readOnly") is True, mnt
+want = re.search(r'^DOMAIN_IDP_IMPORT_FILE="([^"]+)"$', open(sys.argv[2]).read(), re.M).group(1)
+assert os.path.join(mnt["mountPath"], "domains.json") == want, (mnt, want)
+PY
+render no-admin hugmesh
+rm -f "${WORK}/no-admin/${ADMIN_REL}"
+cp "${WORK}/no-admin/${APPSET_REL}" "${WORK}/no-admin.before"
+( err() { echo "ERR $*" >&2; }; . "${LIB}"; domain_idp_add acme.example=own
+  domain_idp_render_appset "${WORK}/no-admin" hugmesh ) > "${WORK}/no-admin.out" 2>&1; rc=$?
+{ [ "${rc}" -ne 0 ] && grep -qF "has no apps/31-admin-bff-api.yaml" "${WORK}/no-admin.out" \
+  && cmp -s "${WORK}/no-admin.before" "${WORK}/no-admin/${APPSET_REL}"; } \
+    && ok "H refused, 05b untouched: own domains but the baked tree has no 31" \
+    || bad "H a missing 31 was not refused cleanly (rc=${rc})"
+render no-patches hugmesh
+sed -i 's/^      patches:$/      patchez:/' "${WORK}/no-patches/${ADMIN_REL}"
+cp "${WORK}/no-patches/${APPSET_REL}" "${WORK}/no-patches.before"
+( err() { echo "ERR $*" >&2; }; . "${LIB}"; domain_idp_add acme.example=own
+  domain_idp_render_appset "${WORK}/no-patches" hugmesh ) > "${WORK}/no-patches.out" 2>&1; rc=$?
+{ [ "${rc}" -ne 0 ] && grep -qF "exactly one '      patches:'" "${WORK}/no-patches.out" \
+  && cmp -s "${WORK}/no-patches.before" "${WORK}/no-patches/${APPSET_REL}"; } \
+    && ok "H refused, 05b untouched: a 31 with no patches list to extend" \
+    || bad "H a 31 without its patches list was not refused cleanly (rc=${rc})"
 
 printf '\n== domain-idp appset: %d passed, %d failed ==\n' "${P}" "${F}"
 [ "${F}" -eq 0 ]

@@ -12,6 +12,8 @@ resources:
   - backups-effector-sa.yaml
   # The Argo CD tab: read/sync Applications and edit workload resources (argocd-admin-rbac.yaml).
   - argocd-admin-rbac.yaml
+  # The build's own-Casdoor domains for the first-start import (#266); empty in git.
+  - domain-registry-import.yaml
   - hpa.yaml
   - pdb.yaml
 # First-party images now pull from the in-cluster Harbor container registry
