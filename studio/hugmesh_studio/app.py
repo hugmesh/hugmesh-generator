@@ -272,6 +272,7 @@ rest of the line to their own command and return its status.
 _MODIFIER_PARENTS = (
     ("e2e_boot", "--e2e-boot", (("e2e_plan", "--e2e-plan"),)),
     ("e2e_evidence_live", "--e2e-evidence-live", (("e2e_evidence", "--e2e-evidence"),)),
+    ("software_source", "--software-source", (("software_search", "--software-search"),)),
     ("apply_portage_fixes", "--apply-portage-fixes", (("desktop_pretend", "--desktop-pretend"),)),
     ("image", "--image", (("print_commands", "--print-commands"),
                           ("print_specs", "--print-specs"),
@@ -401,6 +402,12 @@ def main(argv=None) -> int:
                     help="headless: print the Desktop step's catalog — environments, window "
                          "managers/compositors, video cards, apps (native/Flatpak), Python "
                          "targets — and its rules; --json for automation")
+    ap.add_argument("--software-search", metavar="QUERY", default=None,
+                    help="headless: search the software catalog (the whole Gentoo tree and "
+                         "Flathub, merged) the Desktop step's 'Browse all software' dialog "
+                         "shows; --software-source all|native|flatpak, --json for automation")
+    ap.add_argument("--software-source", choices=("all", "native", "flatpak"), default=None,
+                    help="with --software-search: which catalog to search")
     ap.add_argument("--desktop-pretend", metavar="CONFIG", default=None,
                     help="headless: run the Desktop step's emerge --pretend check for CONFIG "
                          "(x86 desktop images; the builder in its container, one at a time "
@@ -637,6 +644,11 @@ def main(argv=None) -> int:
     if args.desktop_options:
         from .core import desktop_cli
         return desktop_cli.options(as_json=args.json)
+
+    if args.software_search is not None:
+        from .core import desktop_cli
+        return desktop_cli.software(args.software_search, source=args.software_source or "all",
+                                    as_json=args.json)
 
     if args.desktop_pretend:
         from .core import desktop_cli

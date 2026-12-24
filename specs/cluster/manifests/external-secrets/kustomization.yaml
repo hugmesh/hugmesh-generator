@@ -180,6 +180,7 @@ replacements:
           - name: node-report-clients
           - name: phpbb-secrets
           - name: route-access-db-mtls
+          - name: tuwunel-instance-block-mtls
           - name: tuwunel-proxy-mtls
           - name: user-bff-db-mtls
           - name: wiki-bff-db-mtls

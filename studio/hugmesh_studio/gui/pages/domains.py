@@ -1348,14 +1348,14 @@ class DomainsPage(QtWidgets.QWizardPage, DomainsTableBody):
 #: What the internal domain's entry says it IS, in the words the table's own cells use
 #: for the facts that do not apply to it. Kept as module text so the entry, its tooltip
 #: and the tests read one source.
-INTERNAL_ENTRY_TITLE = "Internal domain"
-INTERNAL_ENTRY_ROLE = ("The {plain} every node of this mesh joins under on its own "
-                       "network. It starts first and is never public.")
+INTERNAL_ENTRY_TITLE = "Internal address"
+INTERNAL_ENTRY_ROLE = ("A way to reach this mesh, not another domain: the {plain} every node joins "
+                       "under on the mesh's own network. It starts first and is never public.")
 INTERNAL_ENTRY_SERVICES = ("Services: the mesh's own infrastructure (Tor, the egress "
                            "VPN, Anubis, the AI services, the wiki) — chosen once for the "
                            "whole mesh on the Services step. It has no service page of "
                            "its own.")
-INTERNAL_ENTRY_SIGNIN = ("Sign-in: none. It is not a domain you serve, so it has no "
+INTERNAL_ENTRY_SIGNIN = ("Sign-in: none. It is an address, not a domain you serve, so it has no "
                          "sign-in, no certificate authority choice and no export "
                          "organisation. The table below lists the domains you do serve.")
 
@@ -1412,7 +1412,7 @@ class InternalDomainEntry(QtWidgets.QFrame):
         return self._shown
 
 
-_INTERNAL_TIP = ("This mesh's INTERNAL domain: the root name every node joins under on "
+_INTERNAL_TIP = ("This mesh's INTERNAL address (not a separate domain): the root name every node joins under on "
                  "its own network. It is not listed in the table below, which holds the "
                  "domains the mesh serves — its own (public) domain first, then the "
                  "ones you add.")
