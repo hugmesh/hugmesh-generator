@@ -127,12 +127,10 @@ APPS=(
 # so the census below does not see it; the render (lib/eso_brand_render.py) does.
 # 157/155/133: main's count (incl. mod-delegate-casdoor, hugmesh-admin-bff-api#110) +2 for this lane:
 # tube google_state_hmac_key and the matrix-sso client secret / signing key.
-# 160/158/136: +1 served for tuwunel-instance-block-casdoor (hugmesh/casdoor-apps, property
+# 160/158/136: main's count (159/157/135) +1 served for appstore-certs-externalsecrets.yaml
+# (hugmesh/appstore-certs-token, the admin-BFF certificate leg's Vault token, service-catalog-ui#3).
+# 161/159/137: +1 served for tuwunel-instance-block-casdoor (hugmesh/casdoor-apps, property
 # instance-block: the tuwunel instance-block apply CronJob's Casdoor machine account, #564).
-# 161/159/137: main's count (159/157/135) +1 served for appstore-certs-externalsecrets.yaml
-# (hugmesh/appstore-certs-token, the admin-BFF certificate leg's Vault token, service-catalog-ui#3)
-# ALSO bumped from the same 159/157/135 base as the line above; both land here, so the final
-# count is base+2, not base+1 twice.
 EXP_TOTAL=161      # every "key: hugmesh/" literal under specs/cluster
 EXP_LIVE=159       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
 EXP_SERVED=137     # ... carried by apps/04 (files listed in its kustomization resources)
