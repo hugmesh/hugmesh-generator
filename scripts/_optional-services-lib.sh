@@ -89,15 +89,15 @@ gate_optional_services() {
     local tree="${SYSROOT}/var/lib/hugmesh/cluster"
     local apps="${tree}/apps"
     [ -d "${apps}" ] || return 0
-    local slug
+    local slug dep
     # edge-ai-analysis and assistant dependOn edge-ai: drop them if the model server is not selected
     # (their prune cases then run) — never ship either with no upstream.
     if ! _opt_selected edge-ai; then
-        for slug in edge-ai-analysis assistant; do
-            _opt_selected "${slug}" || continue
+        for dep in edge-ai-analysis assistant; do
+            _opt_selected "${dep}" || continue
             OPTIONAL_SERVICES=" ${OPTIONAL_SERVICES} "
-            OPTIONAL_SERVICES="${OPTIONAL_SERVICES// ${slug} / }"
-            warn "${slug} requires edge-ai — dropping it (no model server selected)"
+            OPTIONAL_SERVICES="${OPTIONAL_SERVICES// ${dep} / }"
+            warn "${dep} requires edge-ai — dropping it (no model server selected)"
         done
     fi
     for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts assistant; do

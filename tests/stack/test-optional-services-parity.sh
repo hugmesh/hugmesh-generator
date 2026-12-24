@@ -144,7 +144,7 @@ run_builder() {  # $1=builder $2=OPTIONAL_SERVICES $3=EXCLUDE_SERVICES $4=ENV $5
         ROLE_CLIENT=false
         ENABLE_GAMES=false
         WANT_CHARACTER_STUDIO=false; WANT_CHARACTER_FORGE=false
-        WANT_EDGE_AI=false; WANT_EDGE_AI_ANALYSIS=false; WANT_EDGE_AI_TTS=false
+        WANT_EDGE_AI=false; WANT_EDGE_AI_ANALYSIS=false; WANT_ASSISTANT=false; WANT_EDGE_AI_TTS=false
         WANT_TOR=false; EDGE_AI=false; EDGE_AI_WANT=false
         # THE THREE --edge-ai-* KNOBS ARE **NOT** INVENTED HERE. This harness used to
         # pre-seed EDGE_AI_RUNTIME/EDGE_AI_MODELS/EDGE_AI_MODEL_DEFAULT="" for BOTH
