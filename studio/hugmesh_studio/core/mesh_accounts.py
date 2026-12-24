@@ -482,7 +482,7 @@ def list_accounts(target: Target, generator_dir: str, *, env=None,
 
 def create_account(target: Target, generator_dir: str, username: str, password: str,
                    roles, *, email: str = "", env=None, opener=None,
-                   on_line=None) -> Outcome:
+                   on_line=None, properties: dict | None = None) -> Outcome:
     """Create ``username`` with ``roles`` (ROLE_USER always) in ``target``'s Casdoor.
     An empty ``password`` generates one, returned once in ``Outcome.password``."""
     username = (username or "").strip()
@@ -516,6 +516,7 @@ def create_account(target: Target, generator_dir: str, username: str, password: 
                                   "Nothing was changed (an existing person is never "
                                   "re-passworded from here).")
         props = {DOMAIN_PROPERTY: target.domain} if target.central and target.domain else {}
+        props.update({str(k): str(v) for k, v in (properties or {}).items() if v})
         note(f"[people] creating {username} in {target.url}")
         cd.add_user(username, password, email=(email or "").strip(), properties=props)
         cd.set_password(username, password)
