@@ -268,6 +268,9 @@ source "${SCRIPT_DIR}/scripts/_optional-services-lib.sh"
 source "${SCRIPT_DIR}/scripts/_prod-gate-lib.sh"
 # shellcheck source=scripts/_node-role-lib.sh
 source "${SCRIPT_DIR}/scripts/_node-role-lib.sh"
+# The Tor onion node service's agent files (hugmesh-generator#579).
+# shellcheck source=scripts/_tor-node-bake-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-node-bake-lib.sh"
 
 WORK_DIR=""
 BUILD_SUBDIR="${BUILD_SUBDIR:-snap-build-orangepi4-lts}"   # per-arch isolation (never shares another sysroot)
@@ -851,6 +854,26 @@ elif [ "${_nr_rc}" -eq 1 ]; then
     exit 1
 fi
 unset _nr _nr_rc
+
+# ── Tor NODE service (hugmesh-generator#579) ─────────────────────────────────
+# The SAME contract as build-rpi5-stage4.sh: net-vpn/tor + the DISTRO tor service and
+# hugmesh-tor-reconcile, baked on a cluster NODE role when the `tor` slug is selected.
+# _tor_node_selected is the single predicate every tor gate below (package set,
+# runlevel, PLAN_TOR_ONION) calls. TOR_NODE_PACKAGES / TOR_NODE_SERVICES must equal the
+# tor entry's nodePackages / nodeServices in specs/cluster/optional-services.yaml
+# (pinned by tests/scripts/test-tor-node-contract.sh). The agent files come from
+# scripts/_tor-node-bake-lib.sh. A desktop never carries it.
+TOR_NODE_PACKAGES=(net-vpn/tor)
+TOR_NODE_SERVICES=(tor hugmesh-tor-reconcile)
+_tor_node_selected() { ! ${ROLE_CLIENT} && _opt_selected tor; }
+# (The desktop path loads no service settings, so OPTIONAL_SERVICES may be unset there.)
+if ${ROLE_CLIENT} && [ -n "${OPTIONAL_SERVICES:-}" ] && _opt_selected tor; then
+    warn "tor selected on CLIENT role '${ROLE}' — dropped: the Tor onion service is a k8s NODE service (no cluster to front on a desktop); nothing Tor-related is baked."
+    _tor_kept=""
+    for _tor_s in ${OPTIONAL_SERVICES}; do [ "${_tor_s}" = tor ] || _tor_kept="${_tor_kept} ${_tor_s}"; done
+    OPTIONAL_SERVICES="${_tor_kept# }"
+    unset _tor_kept _tor_s
+fi
 if ${NODE_ROLE}; then
     if ${STANDALONE}; then
         err "--standalone only composes onto the desktop (got --role ${ROLE}): a cluster node joins the mesh and the cluster."
@@ -875,7 +898,7 @@ if ${NODE_ROLE}; then
     node_role_load_pi_functions || exit 1
     # The mesh's cluster choices (release state, IdP, Vault, optional services),
     # validated and resolved exactly as the Pi does; a host-daemon slug this board
-    # does not carry (tor, egress-vpn, domain-registry-bridge) is refused.
+    # does not carry (egress-vpn, domain-registry-bridge) is refused.
     node_role_resolve_cluster_choices orangepi4-lts || exit 1
     # ENV=prod pins the baked tree's first-party :dev image tags to RELEASE_TAG
     # (--release-tag, required: no default); refuse a missing, floating or
@@ -1418,6 +1441,7 @@ if ${PRINT_PLAN}; then
         # Node-only keys: a desktop plan is byte-identical to before the node axis.
         _plan K8S                "$(node_role_k8s_topology "${ROLE}")"
         _plan OPTIONAL_SERVICES  "${OPTIONAL_SERVICES:-none}"
+        _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
         _plan RELEASE_STATE      "${RELEASE_STATE}"
         _plan GAMES_DOMAIN       "${GAMES_DOMAIN:-none}"
         _plan IDP                "${IDP}"
@@ -1496,6 +1520,13 @@ resolve_stage4_packages() {
         _rsp_info "Cluster node role ${ROLE} — appending ${NODE_ROLE_HOST_PACKAGES_LIST} (the node host packages)"
         mapfile -t -O "${#STAGE4_PACKAGES[@]}" STAGE4_PACKAGES < <(
             grep -v '^\s*#' "${SCRIPT_DIR}/${NODE_ROLE_HOST_PACKAGES_LIST}" | grep -v '^\s*$')
+        # Tor v3 onion (hidden) service (DEFAULT-OFF optional service, #579): net-vpn/tor
+        # is ADDED only when tor is selected, as on the Pi. It inherits USE=selinux from
+        # the node make.conf, which pulls sec-policy/selinux-tor for hugmesh_tor.te.
+        if _tor_node_selected; then
+            STAGE4_PACKAGES+=("${TOR_NODE_PACKAGES[@]}")
+            _rsp_info "OPTIONAL_SERVICES: tor selected — added ${TOR_NODE_PACKAGES[*]} to the node packages (v3 onion daemon; keypair off-git, minted first-boot)"
+        fi
     else
     _rsp_info "Appending packages-desktop.list (the lean LXDE desktop set)"
     mapfile -t -O "${#STAGE4_PACKAGES[@]}" STAGE4_PACKAGES < <(
@@ -2203,6 +2234,9 @@ if ${NODE_ROLE}; then
     node_role_bake_k8s_payload "${SYSROOT}" "${SHARED_SPECS}"
     node_role_bake_backup_engine "${SYSROOT}" "${SHARED_SPECS}"
     node_role_bake_cluster_tree "${SYSROOT}" "${SHARED_SPECS}"
+    # The Tor onion agents, INERT until the tor runlevel block links them (#579).
+    bake_tor_node_agent "${SYSROOT}" "${SHARED_SPECS}" \
+        || { err "Tor onion agent bake failed (see above)"; exit 1; }
     info "Installed cluster GitOps payload (role=${ROLE})"
     if [ "${ROLE}" = "omnibus" ]; then
         node_role_bake_min_ram "${SYSROOT}" "${ROLE}"
@@ -2293,6 +2327,16 @@ fi
 # lightdm + its greeter + a modern X session need a running system bus (dbus)
 # and a seat/login manager (elogind), plus the display-manager OpenRC service.
 # Without dbus+elogind the greeter/session bring-up is unreliable.
+# Tor v3 onion (hidden) service (#579): when _tor_node_selected (tor selected on a
+# cluster-node role; net-vpn/tor is added to the package set then), link BOTH
+# TOR_NODE_SERVICES (the DISTRO tor service + hugmesh-tor-reconcile) and place the
+# staged cron, exactly as build-rpi5-stage4.sh does. Unselected => neither linked,
+# no cron, no net-vpn/tor.
+if _tor_node_selected; then
+    DEFAULT_SVCS+=("${TOR_NODE_SERVICES[@]}")
+    tor_node_place_cron "${SYSROOT}"
+    info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
+fi
 if ${NODE_ROLE}; then
     # Cluster NODE role: auditd + the Pi node services (firewall reconcile,
     # coturn firewall, go-live reconcile, containerd, kubelet) and, on the

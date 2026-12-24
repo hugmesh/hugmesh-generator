@@ -84,11 +84,13 @@ WORKLIST_INFRA_SERVICES = ("tor", "egress-vpn")
 # DROP here — the mesh-wide field simply rides the base, and no dead --managed-service is
 # ever emitted for a platform that cannot express it.
 
-# The ONLY platform whose builder takes the Tor onion as the dedicated --with-tor
-# flag (tor_onion_service is an x86-only field). On rpi5, tor is a --optional-services
-# node slug instead; every other platform expresses neither, so the selection is
-# dropped there rather than emitted as a flag the builder would ignore.
-_TOR_WITH_FLAG_PLATFORMS = ("x86",)
+# The platforms whose ImageConfig carries the Tor onion as the tor_onion_service FIELD:
+# x86 (the builder's dedicated --with-tor) and, since #579, Jetson (its _jetson_args
+# turns the field into the builder's --optional-services list). On rpi5 and the Orange
+# Pi node boards, tor is a --optional-services node slug instead; every other platform
+# expresses neither, so the selection is dropped there rather than emitted as a flag the
+# builder would ignore.
+_TOR_WITH_FLAG_PLATFORMS = ("x86", "jetson")
 
 
 def resolve_encrypt_root(entry: "WorklistEntry", base_encrypt_root: bool) -> bool:
@@ -630,7 +632,7 @@ class WorklistConfig:
             if svc not in WORKLIST_INFRA_SERVICES:
                 continue                                   # not a per-node infra slug
             if svc == "tor" and entry.platform in _TOR_WITH_FLAG_PLATFORMS:
-                cfg.tor_onion_service = True               # x86: the dedicated --with-tor
+                cfg.tor_onion_service = True               # x86 --with-tor; jetson's list
             elif svc in INFRA_SERVICES_CHOICES and svc in plat_optional:
                 # rpi5 (and x86 egress-vpn): a real --optional-services node service.
                 cfg.optional_services = with_service_slug(cfg.optional_services, svc)

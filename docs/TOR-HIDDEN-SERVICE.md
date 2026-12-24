@@ -63,8 +63,10 @@ restarted. The candidate torrc is verified with `tor --verify-config -f <candida
 re-read it as `tor:tor` on SIGHUP) only when it differs. A config that fails verification
 never touches the running one, and no candidate file is left in `/etc/tor`.
 
-**Where the agent is baked.** Every rpi5 image, and every x86 image **except
-`--unaffiliated`** (the x86 bake sits inside the `if ! ${UNAFFILIATED}` platform block).
+**Where the agent is baked.** Every rpi5 image, every x86 image **except
+`--unaffiliated`** (the x86 bake sits inside the `if ! ${UNAFFILIATED}` platform block),
+and, since hugmesh-generator#579, every Jetson, Orange Pi 5 and Orange Pi 4 LTS cluster
+NODE image (`scripts/_tor-node-bake-lib.sh`, the same files at the same paths).
 It is inert unless the gates above link it.
 
 ## Onion-key custody (OFF-GIT — the whole point)
@@ -288,7 +290,7 @@ inert either way.
 The node half of hugmesh/hugmesh-admin-bff-api#108 (hugmesh-generator#629).
 [`specs/usr/sbin/hugmesh-tor-export-sync`](../specs/usr/sbin/hugmesh-tor-export-sync) is a
 sibling of the reconcile, baked next to it (every rpi5 image; every x86 image except
-`--unaffiliated`) and run **every minute** by the same cron drop-in,
+`--unaffiliated`; every Jetson / Orange Pi 5 / Orange Pi 4 LTS node image) and run **every minute** by the same cron drop-in,
 `/etc/cron.d/hugmesh-tor-reconcile`, so it exists exactly when `tor` is selected. It is the
 runtime writer of `/etc/hugmesh/tor/upstream` and `/etc/hugmesh/tor/domains`, and the
 sender of the onion report the operator console shows. No new transport: both calls use
@@ -406,8 +408,17 @@ reload the service). Like the other node modules it is authored-but-not-yet-comp
 
 ## Enable / disable
 
-- **x86 builder / Studio / build-menu:** `--with-tor` (or the "Tor v3 onion" toggle).
-- **rpi5 builder / any node:** add `tor` to `OPTIONAL_SERVICES` (or `brand.conf`).
+- **x86 builder / Studio / build-menu:** `--with-tor` (or the "Tor v3 onion" toggle). In
+  the Studio the same toggle reaches every node board: the `tor` slug on rpi5 and the
+  Orange Pi node boards, and on Jetson (whose builder has no `--with-tor`) the builder's
+  default service list plus `tor` (#579).
+- **rpi5, Jetson, Orange Pi 5 and Orange Pi 4 LTS builders (node roles):** add `tor` to
+  `OPTIONAL_SERVICES` (or `brand.conf`), or `--optional-services "<services> tor"`. Before
+  hugmesh-generator#579 the two Orange Pi node builders refused the slug and the Jetson
+  builder kept only its cluster half (the NetworkPolicy Application, no daemon behind
+  it). `WITH_TOR=1 ./scripts/build-all-roles.sh` reaches all of them. The Orange Pi node
+  paths are EXPERIMENTAL (no Orange Pi has booted an image from this repo yet), and no
+  Jetson or Orange Pi has booted a tor-selected image.
 - **Disable (default):** omit it; `--exclude-services tor` force-removes it.
 - **Node-scoped:** no effect on CLIENT/standalone/unaffiliated desktop roles. Both builders
   drop the selection with a warning once the role is known (`--with-tor`,
@@ -419,8 +430,10 @@ reload the service). Like the other node modules it is authored-but-not-yet-comp
 ## What is verified, and what is not
 
 - **Offline (runs pre-merge):** `tests/scripts/test-tor-node-contract.sh` — the reconcile
-  agent's convergence against stubbed `rc-service` / pidfile states, both builders'
-  `PLAN_TOR_ONION` across node and client roles, the real rpi5 package resolver and the
+  agent's convergence against stubbed `rc-service` / pidfile states, every Tor-carrying
+  builder's `PLAN_TOR_ONION` across node and client roles (x86, rpi5, and section F's
+  Jetson / Orange Pi 5 / Orange Pi 4 LTS, with their package resolvers and a baked
+  sysroot graded by the contract), the real rpi5 package resolver and the
   real x86 gate lines executed in a sandbox, the registry ↔ builder ↔ agent agreement,
   the Go-Live card's :443/https text, and the `tests/qemu/assertions.sh` tor block against
   fixture root filesystems.

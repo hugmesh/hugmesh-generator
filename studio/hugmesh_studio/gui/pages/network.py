@@ -1921,6 +1921,30 @@ class NetworkPage(QtWidgets.QWizardPage):
                     _w.setEnabled(False)
                     _w.setToolTip("Only a cluster node role bakes this; the Orange Pi "
                                   "desktop has no cluster tree.")
+        # Jetson (#579): the Studio sends this builder no service catalogue, so the
+        # platform gate above greys the whole box. But a Jetson NODE bakes the Tor onion
+        # now, reached through tor_onion_service (ImageConfig._jetson_tor_args), and
+        # _service_channel already HIDES every row this builder cannot take. So a Jetson
+        # node row gets the box back with the Tor row as its one live row; the whole-set
+        # "Selection" dropdown stays greyed (no list to pick from on Jetson), and the
+        # desktop role keeps the box greyed (no cluster to front).
+        jetson_node = ((c.platform or "x86") == "jetson"
+                       and _config.image_class(c.mode, c.role) == "node")
+        # The note says the list REPLACES the builder default: true where a list is sent,
+        # and not on Jetson, where only the Tor row emits (as the default plus tor).
+        self.services_override_note.setVisible(not jetson_node)
+        # Reset first: the page is re-initialized for every flow, and a Jetson visit must
+        # not leave the dropdown greyed (or its note) on the next board's page. The field
+        # help is re-applied below to a control left with no tooltip.
+        self.services_preset_row.setEnabled(True)
+        self.services_preset_row.setToolTip("")
+        if jetson_node:
+            self.services_box.setEnabled(True)
+            self.services_box.setToolTip("")
+            self.services_preset_row.setEnabled(False)
+            self.services_preset_row.setToolTip(
+                "Not available for the jetson builder: the Studio sends it no service "
+                "list. Only the Tor onion row applies on a Jetson node.")
         # Managed backing services (I8/M2): a cluster concern — shown for cloud/mesh
         # builds (a standalone desktop bakes no cluster tree), platform-gated to x86/rpi5
         # by gate_widgets above. Populate each tier-1/2 row from cfg.managed_services;

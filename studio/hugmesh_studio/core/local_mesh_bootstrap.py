@@ -2433,7 +2433,9 @@ def saved_mesh_choice_text(rec) -> str:
 def tor_carrier_platforms(platforms) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split ``platforms`` into (can carry the Tor onion, cannot) — by what the
     builders actually express: x86's dedicated ``--with-tor`` or a platform whose
-    ``--optional-services`` catalogue lists ``tor`` (rpi5). Every other builder bakes
+    ``--optional-services`` catalogue lists ``tor`` (rpi5, orangepi5, orangepi4-lts),
+    or Jetson, whose ``tor_onion_service`` field becomes its service list (#579).
+    Every other builder bakes
     no net-vpn/tor, so a node there is built WITHOUT the onion whatever the mesh ran
     (worklist._apply_infra_services drops it rather than emit a dead flag)."""
     from .config import OPTIONAL_SERVICES_BY_PLATFORM, PLATFORM_FIELD_SUPPORT
@@ -2452,7 +2454,8 @@ def localcloud_tor_note(platforms) -> str:
             "Tor v3 onion service too (net-vpn/tor + hugmesh-tor-reconcile) — the "
             "mesh-wide Tor row on the Network step starts ticked; untick it there to "
             "build without. Carried on " + (", ".join(can) or "no platform")
-            + " node images (x86 via --with-tor, rpi5 as the tor node service); a "
+            + " node images (x86 via --with-tor, rpi5, the Orange Pi boards and Jetson as the "
+            "tor node service); a "
             "laptop/desktop image never carries it.")
     if cannot:
         text += (" This platform cannot carry Tor: " + ", ".join(cannot)

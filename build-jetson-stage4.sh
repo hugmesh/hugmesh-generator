@@ -171,6 +171,9 @@ source "${SCRIPT_DIR}/scripts/_node-storage-bake-lib.sh"
 # selected (tests/scripts/test-selected-services-only.sh A4).
 # shellcheck source=scripts/_optional-services-lib.sh
 source "${SCRIPT_DIR}/scripts/_optional-services-lib.sh"
+# The Tor onion node service's agent files (hugmesh-generator#579).
+# shellcheck source=scripts/_tor-node-bake-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-node-bake-lib.sh"
 
 WORK_DIR=""
 BUILD_SUBDIR="${BUILD_SUBDIR:-snap-build-jetson}"  # per-arch isolation (never shares the Pi/Frite/x86 sysroot)
@@ -758,6 +761,26 @@ if [ -n "${EXCLUDE_SERVICES//[[:space:],]/}" ]; then
     unset _excl_x _x _s _kept
 fi
 
+# ── Tor NODE service (hugmesh-generator#579) ─────────────────────────────────
+# The SAME contract as build-rpi5-stage4.sh: net-vpn/tor + the DISTRO tor service and
+# hugmesh-tor-reconcile, baked on a k8s role when the `tor` slug is selected. Before
+# #579 this builder kept a tor selection in the baked cluster tree (the tor
+# NetworkPolicy Application) and baked no daemon behind it. _tor_node_selected is the
+# single predicate every tor gate below (package set, runlevel, PLAN_TOR_ONION) calls.
+# TOR_NODE_PACKAGES / TOR_NODE_SERVICES must equal the tor entry's nodePackages /
+# nodeServices in specs/cluster/optional-services.yaml (pinned by
+# tests/scripts/test-tor-node-contract.sh). The desktop role never carries it.
+TOR_NODE_PACKAGES=(net-vpn/tor)
+TOR_NODE_SERVICES=(tor hugmesh-tor-reconcile)
+_tor_node_selected() { ! ${ROLE_CLIENT} && _opt_selected tor; }
+if ${ROLE_CLIENT} && _opt_selected tor; then
+    warn "tor selected on CLIENT role '${ROLE}' — dropped: the Tor onion service is a k8s NODE service (no cluster to front on a desktop); nothing Tor-related is baked."
+    _tor_kept=""
+    for _tor_s in ${OPTIONAL_SERVICES}; do [ "${_tor_s}" = tor ] || _tor_kept="${_tor_kept} ${_tor_s}"; done
+    OPTIONAL_SERVICES="${_tor_kept# }"
+    unset _tor_kept _tor_s
+fi
+
 # ── STANDALONE posture (composable onto --role desktop only — a k8s cluster
 # role can't be a standalone appliance) ─────────────────────────────────────
 # --sso-issuer names the IdP, so it means SSO ON (also on a standalone desktop,
@@ -1047,6 +1070,7 @@ if ${PRINT_PLAN}; then
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     _plan HOSTNAME           "${HOSTNAME}"
     _plan OPTIONAL_SERVICES  "$(${ROLE_CLIENT} && echo "n/a (role=desktop; no cluster GitOps tree baked)" || echo "${OPTIONAL_SERVICES:-none}")"
+    _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan STANDALONE         "${STANDALONE}"
     _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
@@ -1359,6 +1383,13 @@ resolve_stage4_packages() {
         _rsp_info "Edge-AI role — appending packages-edge-ai.list (inference-node extras)"
         mapfile -t -O "${#STAGE4_PACKAGES[@]}" STAGE4_PACKAGES < <(
             grep -v '^\s*#' "${SPECS_DIR}/portage/packages-edge-ai.list" | grep -v '^\s*$')
+    fi
+    # Tor v3 onion (hidden) service (DEFAULT-OFF optional service, #579): net-vpn/tor is
+    # ADDED only when tor is selected on a k8s role, as on the Pi. It inherits
+    # USE=selinux from make.conf, which pulls sec-policy/selinux-tor for hugmesh_tor.te.
+    if _tor_node_selected; then
+        STAGE4_PACKAGES+=("${TOR_NODE_PACKAGES[@]}")
+        _rsp_info "OPTIONAL_SERVICES: tor selected — added ${TOR_NODE_PACKAGES[*]} to the node packages (v3 onion daemon; keypair off-git, minted first-boot)"
     fi
     if [ "${DESKTOP}" = "light" ]; then
         _rsp_info "Desktop role — appending packages-desktop.list (lean LXDE client set)"
@@ -2006,6 +2037,15 @@ cp "${SHARED_SPECS}/etc/init.d/hugmesh-vpn-reconcile" "${SYSROOT}/etc/init.d/hug
 chmod +x "${SYSROOT}/etc/init.d/hugmesh-vpn-reconcile"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-vpn-reconcile" "${SYSROOT}/etc/hugmesh/registry/cron-vpn-reconcile"
 
+# ── Tor v3 onion (hidden) service agents (#579) — baked-but-INERT on a k8s role ──
+# scripts/_tor-node-bake-lib.sh: the reconcile agent, its ingress and signed-export
+# halves, the OpenRC oneshot and the STAGED cron. The tor runlevel block below links
+# them only when tor is selected; a desktop image carries none of them.
+if [ "${ROLE_K8S}" != "none" ]; then
+    bake_tor_node_agent "${SYSROOT}" "${SHARED_SPECS}" \
+        || { err "Tor onion agent bake failed (see above)"; exit 1; }
+fi
+
 # ── Opt-in host-binary auto-update (baked plumbing; poller DEFAULT-OFF) ──
 mkdir -p "${SYSROOT}/usr/local/sbin"
 cp "${SHARED_SPECS}/usr/local/sbin/hugmesh-update"     "${SYSROOT}/usr/local/sbin/hugmesh-update"
@@ -2134,6 +2174,15 @@ DEFAULT_SVCS=(sshd NetworkManager cronie haveged growroot keys-provision local c
 DEFAULT_SVCS+=(hugmesh-update)
 if [ "${ROLE_K8S}" != "none" ]; then
     DEFAULT_SVCS+=(containerd kubelet)
+fi
+# Tor v3 onion (hidden) service (#579): when _tor_node_selected (tor selected on a k8s
+# role; net-vpn/tor is added to the package set then), link BOTH TOR_NODE_SERVICES (the
+# DISTRO tor service + hugmesh-tor-reconcile) and place the staged cron, exactly as
+# build-rpi5-stage4.sh does. Unselected => neither linked, no cron, no net-vpn/tor.
+if _tor_node_selected; then
+    DEFAULT_SVCS+=("${TOR_NODE_SERVICES[@]}")
+    tor_node_place_cron "${SYSROOT}"
+    info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
 fi
 # headscale control plane runs ONLY on the 'omnibus' single-node role; every other
 # role is a mesh CLIENT (tailscaled only).
