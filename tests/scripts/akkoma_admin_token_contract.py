@@ -166,6 +166,11 @@ def static(root):
 
 
 # ── behave: fakes ────────────────────────────────────────────────────────────
+def kinds(w):
+    """The event log without values: argv carries the (fake) password."""
+    return [e[0] if e[0] != "ctl" else "ctl " + " ".join(e[1][:2]) for e in w.events]
+
+
 class World:
     def __init__(self):
         self.lock = threading.Lock()
@@ -329,11 +334,11 @@ def behave(root, script_path=None):
                 srv.shutdown()
                 srv.server_close()
             out = p.stdout + p.stderr
-            secrets = [w.vault_token] + list(w.tokens) + [u["password"] for u in w.users.values()]
-            secrets += [v for k, v in (w.vault or {}).items() if k in ("token", "bot_password")]
-            leaked = [s for s in secrets if s and s in out]
-            check("no-leak", not leaked, "%s: no secret in the output" % name,
-                  "%s: a secret reached the output (%d value(s))" % (name, len(leaked)))
+            hidden = [w.vault_token] + list(w.tokens) + [u["password"] for u in w.users.values()]
+            hidden += [v for k, v in (w.vault or {}).items() if k in ("token", "bot_password")]
+            clean = not any(h and h in out for h in hidden)
+            check("no-leak", clean, "%s: no secret in the output" % name,
+                  "%s: a secret reached the script's output (not shown here)" % name)
             return p.returncode, out
 
         def ctl_calls(w, verb):
@@ -350,7 +355,7 @@ def behave(root, script_path=None):
         news = [i for i, e in enumerate(w.events) if e[0] == "ctl" and e[1][:2] == ["user", "new"]]
         check("order", writes and news and writes[0] < news[0],
               "first mint: the bot's password is in Vault BEFORE the account is created",
-              "first mint: the account was created before its password was stored (events %s)" % w.events)
+              "first mint: the account was created before its password was stored (events %s)" % kinds(w))
         check("restart-note", "restart admin-bff" in out,
               "first mint: the last line tells the operator to restart admin-bff",
               "first mint: nothing says admin-bff must be restarted")
@@ -362,7 +367,7 @@ def behave(root, script_path=None):
         check("idempotent", rc == 0 and w.apps == apps and (w.vault or {}).get("token") == tok
               and not ctl_calls(w, "new") and not any(e[0] == "vault-write" for e in w.events),
               "re-run: a valid token is kept, no account, app or Vault write",
-              "re-run: rc=%s apps %d->%d events=%s" % (rc, apps, w.apps, w.events))
+              "re-run: rc=%s apps %d->%d events=%s" % (rc, apps, w.apps, kinds(w)))
 
         # 3. revoked token: re-mint with the stored password, same account
         w.tokens.clear()
@@ -371,7 +376,7 @@ def behave(root, script_path=None):
         new = (w.vault or {}).get("token")
         check("revoked", rc == 0 and new and new != tok and new in w.tokens and not ctl_calls(w, "new"),
               "revoked token: a new token from the stored password, no new account",
-              "revoked token: rc=%s events=%s\n%s" % (rc, w.events, out[-600:]))
+              "revoked token: rc=%s events=%s\n%s" % (rc, kinds(w), out[-600:]))
 
         # 4. a person already owns the name, Vault has nothing: hands off
         w = World()
@@ -380,7 +385,7 @@ def behave(root, script_path=None):
         check("taken", rc == 2 and not ctl_calls(w, "set") and not w.users["fedpolicybot"]["admin"]
               and w.apps == 0 and not (w.vault or {}).get("token"),
               "name taken, no password in Vault: stops, grants nothing, mints nothing",
-              "name taken: rc=%s admin=%s events=%s" % (rc, w.users["fedpolicybot"]["admin"], w.events))
+              "name taken: rc=%s admin=%s events=%s" % (rc, w.users["fedpolicybot"]["admin"], kinds(w)))
         check("taken-msg", "does not take over" in out,
               "name taken: the stop line says why", "name taken: no reason given\n" + out[-400:])
 
@@ -392,7 +397,7 @@ def behave(root, script_path=None):
         check("mismatch", rc == 2 and not ctl_calls(w, "set") and not w.users["fedpolicybot"]["admin"]
               and not (w.vault or {}).get("token"),
               "stored password does not sign in: stops without granting admin",
-              "password mismatch: rc=%s events=%s" % (rc, w.events))
+              "password mismatch: rc=%s events=%s" % (rc, kinds(w)))
 
         # 6. the bot lost its admin flag: restored, because the token proves ownership
         w = World()
@@ -403,7 +408,7 @@ def behave(root, script_path=None):
         check("re-admin", rc == 0 and w.users["fedpolicybot"]["admin"] and len(ctl_calls(w, "set")) == 1
               and w.apps == 1,
               "lost admin flag: restored once with the existing token, no re-mint",
-              "lost admin flag: rc=%s admin=%s events=%s" % (rc, w.users["fedpolicybot"]["admin"], w.events))
+              "lost admin flag: rc=%s admin=%s events=%s" % (rc, w.users["fedpolicybot"]["admin"], kinds(w)))
 
         # 7. a token close to expiry is replaced
         w = World()
