@@ -206,3 +206,12 @@ def test_sessions_cli_never_imports_qt(tmp_path, capsys):
     after = {m for m in sys.modules if m.split(".")[0] in ("PySide6", "PyQt6")}
     assert after == before
     capsys.readouterr()
+
+
+def test_software_search_prints_catalog_entries(monkeypatch, capsys):
+    from hugmesh_studio.core import software_catalog as sc
+    ent = sc.Entry(key="fp:org.x.App", name="XApp", summary="s", flatpak={"app_id": "org.x.App"})
+    monkeypatch.setattr(sc, "browse", lambda *a, **k: [ent])
+    assert app.main(["--software-search", "xapp", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["results"][0]["flatpak"] == "org.x.App"

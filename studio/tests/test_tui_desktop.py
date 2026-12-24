@@ -171,3 +171,21 @@ def test_an_unchecked_native_pick_is_a_note_on_the_screen_and_enter_still_advanc
     assert "Not checked against the portage tree" not in "\n".join(j.lines())
     j.feed("")
     assert j.slug == "build"
+
+
+def test_find_get_drop_use_the_software_catalog(monkeypatch):
+    from hugmesh_studio.core import software_catalog as sc
+    ent = sc.Entry(key="fp:org.x.App", name="XApp", flatpak={"app_id": "org.x.App", "arches": ["x86_64"], "ref": "stable"})
+    monkeypatch.setattr(sc, "browse", lambda *a, **k: [ent])
+    j = _to_desktop()
+    s = journey.screen_for(j) if hasattr(journey, "screen_for") else None
+    scr = DesktopScreen()
+    scr.feed(j, "find xapp")
+    assert "1) XApp" in j.status
+    scr.feed(j, "get 1 flatpak")
+    assert "added" in j.status
+    assert "org.x.App" in str(ds.spec_of(scr.view(j)).apps)
+    scr.feed(j, "get 1 native")
+    assert "not offered" in j.status
+    scr.feed(j, "drop 1 flatpak")
+    assert "org.x.App" not in str(ds.spec_of(scr.view(j)).apps)
