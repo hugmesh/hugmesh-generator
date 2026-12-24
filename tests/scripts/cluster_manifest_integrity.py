@@ -14,6 +14,7 @@ Deliberately dependency-light: PyYAML + bash only, so it runs in the
 """
 import base64
 import binascii
+import glob
 import copy
 import json
 import os
@@ -91,6 +92,11 @@ PKI_ROLES_KNOWN_UNPROVISIONED = {
     # manifests/cassandra-hardening ships DARK behind a manual-sync Application
     # (apps/00a-cassandra-hardening.yaml: hugmesh.net/ships: dark).
     "cassandra",
+    # manifests/appstore-service-cert is a TEMPLATE: the admin-BFF patches its issue path
+    # to the service's own runtime role (pki_int/issue/appstore-<domain>-<service>) at
+    # provision time, so the unpatched placeholder names a role that must never exist.
+    # [appstore-cert-template] pins that.
+    "appstore-template-unpatched",
 }
 
 # Postgres workloads NOT covered by ADR-32's per-pod db-ingress isolation.
@@ -4591,6 +4597,137 @@ def check_image_pins(root):
               len(IMAGE_DIGEST_KNOWN_GAPS), len(RAW_DIGEST_KNOWN_GAPS), render_note))
 
 
+# ── App-Store certificate template (service-catalog-ui#3) ────────────────────
+# manifests/appstore-service-cert is not applied by anything here: the admin-BFF adds it
+# as the second source of each App-Store service's Application and patches it
+# (ApplicationOverlay.certPatches in hugmesh-admin-bff-api). These are the JSON pointers
+# it replaces, per object; a template that loses one would make ArgoCD fail the patch.
+APPSTORE_CERT_TEMPLATE_NAME = "appstore-service-cert"
+APPSTORE_CERT_PLACEHOLDER_ROLE = "appstore-template-unpatched"
+APPSTORE_CERT_PATCHED = {
+    "VaultDynamicSecret": ["/metadata/name", "/spec/path", "/spec/parameters/common_name",
+                           "/spec/parameters/alt_names", "/spec/parameters/ttl"],
+    "ExternalSecret": ["/metadata/name", "/spec/target/name",
+                       "/spec/dataFrom/0/sourceRef/generatorRef/name"],
+}
+# The flags the appstore-cert-roles policy must pin, and to what (its allowed_parameters).
+APPSTORE_CERT_POLICY_PINS = {
+    "allow_bare_domains": "true", "allow_subdomains": "false", "allow_glob_domains": "false",
+    "allow_any_name": "false", "allow_localhost": "false", "allow_ip_sans": "false",
+    "allow_wildcard_certificates": "false", "enforce_hostnames": "true",
+}
+
+
+def _pointer(doc, ptr):
+    cur = doc
+    for part in ptr.lstrip("/").split("/"):
+        if isinstance(cur, list):
+            if not part.isdigit() or int(part) >= len(cur):
+                return False
+            cur = cur[int(part)]
+        elif isinstance(cur, dict):
+            if part not in cur:
+                return False
+            cur = cur[part]
+        else:
+            return False
+    return True
+
+
+def check_appstore_cert_template(root):
+    check = "[appstore-cert-template]"
+    d = os.path.join(root, "manifests", "appstore-service-cert")
+    kz = os.path.join(d, "kustomization.yaml")
+    if not os.path.exists(kz):
+        fail(check, "missing manifests/appstore-service-cert/kustomization.yaml (the template "
+                    "the admin-BFF adds to App-Store Applications)")
+        return
+    try:
+        resources = (yaml.safe_load(open(kz, encoding="utf-8")) or {}).get("resources") or []
+        docs = []
+        for r in resources:
+            docs += [x for x in yaml.safe_load_all(open(os.path.join(d, r), encoding="utf-8"))
+                     if isinstance(x, dict)]
+    except Exception as exc:
+        fail(check, "could not read the template: %s" % exc)
+        return
+    by_kind = {}
+    for doc in docs:
+        by_kind.setdefault(doc.get("kind"), []).append(doc)
+    problems = []
+    for kind, ptrs in APPSTORE_CERT_PATCHED.items():
+        objs = by_kind.get(kind) or []
+        if len(objs) != 1:
+            problems.append("%d %s object(s), want exactly 1" % (len(objs), kind))
+            continue
+        obj = objs[0]
+        meta = obj.get("metadata") or {}
+        if meta.get("name") != APPSTORE_CERT_TEMPLATE_NAME:
+            problems.append("%s is named %r; the admin-BFF's patches target %r"
+                            % (kind, meta.get("name"), APPSTORE_CERT_TEMPLATE_NAME))
+        if "namespace" in meta:
+            problems.append("%s sets a namespace; the service's Application destination "
+                            "must decide it" % kind)
+        for ptr in ptrs:
+            if not _pointer(obj, ptr):
+                problems.append("%s has no %s, which the admin-BFF replaces" % (kind, ptr))
+    vds = (by_kind.get("VaultDynamicSecret") or [{}])[0]
+    spec = vds.get("spec") or {}
+    if spec.get("path") != "pki_int/issue/" + APPSTORE_CERT_PLACEHOLDER_ROLE:
+        problems.append("the unpatched issue path is %r, not the placeholder "
+                        "pki_int/issue/%s that no role answers"
+                        % (spec.get("path"), APPSTORE_CERT_PLACEHOLDER_ROLE))
+    params = spec.get("parameters") or {}
+    for key in ("common_name", "alt_names"):
+        if not str(params.get(key, "")).endswith(".invalid"):
+            problems.append("the unpatched %s %r is not under .invalid" % (key, params.get(key)))
+    es = (by_kind.get("ExternalSecret") or [{}])[0]
+    gref = (((es.get("spec") or {}).get("dataFrom") or [{}])[0].get("sourceRef") or {}).get("generatorRef") or {}
+    if gref.get("name") != APPSTORE_CERT_TEMPLATE_NAME or gref.get("kind") != "VaultDynamicSecret":
+        problems.append("the ExternalSecret does not read the template's VaultDynamicSecret")
+
+    # the placeholder must never be a real role, and the template must never be applied as-is.
+    cm = os.path.join(root, "manifests", "vault-pki", "pki-init-configmap.yaml")
+    try:
+        script = yaml.safe_load(open(cm, encoding="utf-8"))["data"]["init-pki.sh"]
+    except Exception as exc:
+        fail(check, "could not read init-pki.sh: %s" % exc)
+        return
+    if "roles/" + APPSTORE_CERT_PLACEHOLDER_ROLE in script:
+        problems.append("vault-pki-init creates the placeholder role %s, so an unpatched "
+                        "template would mint" % APPSTORE_CERT_PLACEHOLDER_ROLE)
+    for app in sorted(glob.glob(os.path.join(root, "apps", "*.yaml"))):
+        if "manifests/appstore-service-cert" in open(app, encoding="utf-8").read():
+            problems.append("%s applies the template directly; it is only ever a patched "
+                            "second source" % os.path.relpath(app, root))
+
+    # the policy the admin-BFF's token carries: appstore-* roles only, wideners pinned.
+    m = re.search(r'vault policy write appstore-cert-roles - <<POLICY\n(.*?)\n\s*POLICY\n', script, re.S)
+    if not m:
+        problems.append("init-pki.sh writes no appstore-cert-roles policy")
+    else:
+        body = m.group(1)
+        paths = re.findall(r'path\s+"([^"]+)"', body)
+        if paths != ["${PKI}/roles/appstore-*"]:
+            problems.append("appstore-cert-roles grants %r; it must grant exactly "
+                            "${PKI}/roles/appstore-*" % paths)
+        if "allowed_parameters" not in body:
+            problems.append("appstore-cert-roles has no allowed_parameters")
+        for flag, want in APPSTORE_CERT_POLICY_PINS.items():
+            fm = re.search(r'"%s"\s*=\s*\[\s*([a-z]+)\s*\]' % re.escape(flag), body)
+            if not fm or fm.group(1) != want:
+                problems.append("appstore-cert-roles does not pin %s to [%s]" % (flag, want))
+    if problems:
+        for p_ in problems:
+            fail(check, p_)
+        return
+    ok(check, "the App-Store certificate template carries every field the admin-BFF patches "
+              "(%d), mints nothing unpatched, is applied by no Application, and the "
+              "appstore-cert-roles policy grants only ${PKI}/roles/appstore-* with %d widening "
+              "flags pinned" % (sum(len(v) for v in APPSTORE_CERT_PATCHED.values()),
+                                len(APPSTORE_CERT_POLICY_PINS)))
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -4623,6 +4760,7 @@ def main():
     check_gateway_netpol(root)
     check_workload_service_accounts(root)
     check_image_pins(root)
+    check_appstore_cert_template(root)
     for check, msg in notes:
         print("  PASS %-24s %s" % (check, msg))
     for check, msg in failures:

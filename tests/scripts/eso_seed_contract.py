@@ -161,6 +161,12 @@ OPERATOR_SEEDED_PATHS = {
         "Casdoor for a superadmin; scripts/gen-cluster-secrets.sh cannot mint "
         "either'. The admin-bff reads both as `optional: true` secretKeyRefs, so "
         "an unseeded path leaves the effector legs with an empty Bearer, as before.",
+    "hugmesh/appstore-certs-token":
+        "appstore-certs-externalsecrets.yaml: 'OPERATOR-SEEDED ... issue a token "
+        "with ONLY the appstore-cert-roles policy'; a Vault-issued token that "
+        "scripts/gen-cluster-secrets.sh cannot mint. Read as an `optional: true` "
+        "secretKeyRef and the certificate leg ships off, so an unseeded path "
+        "changes nothing.",
     "hugmesh/cloudflared":
         "manifests/cloudflared/externalsecret.yaml: 'keys-provision populates "
         "[it] from the keys USB at provision time (KEYS/cloudflared/"

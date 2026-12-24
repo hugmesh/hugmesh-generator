@@ -86,6 +86,7 @@ import yaml
 PKI_ROLES_KNOWN_UNPROVISIONED = {
     "meshbridge-client",   # manifests/external-secrets/meshbridge-externalsecrets.yaml
     "cassandra",           # manifests/cassandra-hardening (ships dark, Stage 2)
+    "appstore-template-unpatched",  # manifests/appstore-service-cert (a template, patched per service)
 }
 
 # Names a role may legitimately issue that are NOT its own workload identity.
