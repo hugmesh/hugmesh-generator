@@ -196,10 +196,7 @@ def _active_documents(text: str) -> list:
 
 
 # ── what the cluster actually has ────────────────────────────────────────────
-# `svc.ns.svc` is the same address as `svc.ns.svc.cluster.local` (the pod's DNS
-# search list adds the rest), but `x.svc.example.com` is an ordinary public host.
-_IN_CLUSTER_FQDN = re.compile(
-    r"\b([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)\.svc(?:\.cluster\.local\b|(?!\.?[A-Za-z0-9_-]))")
+_IN_CLUSTER_FQDN = re.compile(r"\b([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)\.svc\.cluster\.local\b")
 _URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([A-Za-z0-9._-]+)")
 _BARE_HOST = re.compile(r"^([A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9])(?::\d+)?$")
 _PLACEHOLDER_LEFT = re.compile(r"\$\{|\{\{")
@@ -334,7 +331,7 @@ def classify(names: list[str], default: str, prop: str, facts: ClusterFacts) -> 
         [m.group(1) for m in _BARE_HOST.finditer(default)] if "://" not in default else []
     ):
         host = host.rstrip(".")
-        if host.endswith((".local", ".svc")) or "." not in host or _is_ip(host):
+        if host.endswith(".local") or "." not in host or _is_ip(host):
             continue  # in-cluster (R1's business), a bare Service name, or a literal IP
         if not re.fullmatch(r"[a-z]{2,}", host.rsplit(".", 1)[-1]):
             continue  # not a DNS name at all — a version string, a decimal, a path fragment

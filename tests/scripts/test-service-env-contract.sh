@@ -320,22 +320,6 @@ expect_catch "emitted value names a hugmesh-SHAPED namespace that does not exist
     '[e.update(value=\"http://hugmesh-admin-bff-api.hugmesh-services.svc.cluster.local:8080\") for e in env if e[\"name\"]==\"ADMIN_BFF_INTERNAL_BASE_URL\"]'
 "
 
-# (12b) The SHORT in-cluster form (`svc.ns.svc`) is the same address, so it gets the
-#      same namespace check. The positive run covers the other half: the tube
-#      Deployments emit https://kubernetes.default.svc, which must pass.
-expect_catch "the short .svc form names a namespace that does not exist" \
-  "[stale-ref] hugmesh-user-bff-api/hugmesh-user-bff-api: ADMIN_BFF_INTERNAL_BASE_URL" "
-  python3 -c '${PY_ENV}' \"\$T/manifests/user-bff-api/deployment.yaml\" hugmesh-user-bff-api \
-    '[e.update(value=\"http://hugmesh-admin-bff-api.hugmesh-services.svc:8080\") for e in env if e[\"name\"]==\"ADMIN_BFF_INTERNAL_BASE_URL\"]'
-"
-
-# (12c) ...and a public host that merely contains `.svc.` is still a foreign domain.
-expect_catch "a public host with an svc label is not mistaken for an in-cluster address" \
-  "sits under 'example.com'" "
-  python3 -c '${PY_ENV}' \"\$T/manifests/user-bff-api/deployment.yaml\" hugmesh-user-bff-api \
-    '[e.update(value=\"http://kubernetes.default.svc.example.com:8080\") for e in env if e[\"name\"]==\"ADMIN_BFF_INTERNAL_BASE_URL\"]'
-"
-
 # (13) THE CONTROL THAT DECIDES WHETHER THIS GATE IS A LIST OR A RULE. A service repo
 #      grows a BRAND-NEW placeholder with a stale default — a key name that appears
 #      nowhere in this repo, in a namespace with no pre-rebrand string in it, in a

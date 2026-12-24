@@ -237,13 +237,6 @@ externalIntegrations:
       evaluation); GITHUB_API_BASE_URL is only an override for GitHub Enterprise or a test
       double. api.github.com is correct, not a leftover.
 
-  - repo: hugmesh-admin-bff-api
-    property: app.appstore.certs.template-repo-url
-    default: "https://github.com/hugmesh/hugmesh-generator.git"
-    reason: >-
-      ArgoCD fetches this repository's own certificate template from its public home, the same
-      repoURL the Applications under specs/cluster/apps use. The leg ships dark.
-
   # ── Java defaults (finding 26): third-party URLs held as String fields in src/main/java. The
   # `property` of a Java entry is `<File>.java#<field>`; the same rules apply (one exact default,
   # foreign-domain only, a reason, and the gate fails once it matches nothing).
@@ -259,10 +252,6 @@ externalIntegrations:
     reason: >-
       Microsoft's real OAuth authority for the same Intune leg (app.phone-lock.azure-intune.auth-base-url
       overrides it for a sovereign cloud). Correct, not a leftover.
-  - repo: hugmesh-admin-bff-api
-    property: "ServiceCertProperties.java#templateRepoUrl"
-    default: "https://github.com/hugmesh/hugmesh-generator.git"
-    reason: "The Java half of app.appstore.certs.template-repo-url above: the same template, the same reason."
   - repo: hugmesh-tube-bff-api
     property: "DefaultGoogleApiClient.java#TOKEN_URI"
     default: "https://oauth2.googleapis.com/token"
