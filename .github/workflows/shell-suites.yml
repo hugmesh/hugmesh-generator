@@ -1391,14 +1391,12 @@ jobs:
     # need a pin bump: a further commit on the BFF pull request, and any later change
     # to the BFF's compiler or fixtures. Never force-push a pinned BFF branch.
     #
-    # THE PIN NOW: hugmesh-admin-bff-api main 69247fb (hugmesh-admin-bff-api#286 —
-    # OptionalServiceRegistry gains the "home" entry this branch's optional-services
-    # manifests need; the headscale ACL golden is untouched). MEASURED 2026-12-23
-    # against that commit: test-layer-a-bff-fixture-identity.sh 24 passed / 0 failed;
-    # tests/scripts/test-optional-service-slug-closure.sh full PASS (this branch's
-    # generator-side "home" surfaces now agree with the BFF registry). Against the
-    # previous pin 0163b9eb: [java-registry] FAILS with missing=['home'] (the BFF
-    # registry side of this branch's home rollout did not exist yet).
+    # THE PIN NOW: hugmesh-admin-bff-api main 728aa9e (hugmesh-admin-bff-api#295 —
+    # OptionalServiceRegistry gains the "assistant" entry this branch's optional-services
+    # manifests need; it is 2 commits ahead of, and a strict descendant of, 35ac10fe
+    # (hugmesh-admin-bff-api#293, "home"), so it also carries that entry — main's own pin
+    # bump for "home" is a strict subset of this one and needs no separate merge here.
+    # The headscale ACL golden is untouched by either.
     timeout-minutes: 10
     container:
       image: alpine:3

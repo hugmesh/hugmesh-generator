@@ -320,6 +320,9 @@ class DesktopPage(QtWidgets.QWizardPage):
         self.pretend_status = QtWidgets.QLabel("Not checked yet.")
         self.pretend_status.setWordWrap(True)
         pol.addWidget(self.pretend_status)
+        # AI help badge (core/ai_help.py): the same text the TUI and CLI show
+        self.ai_badge = _note()
+        pol.addWidget(self.ai_badge)
         self.pretend_needs = QtWidgets.QLabel("")
         self.pretend_needs.setWordWrap(True)
         self.pretend_needs.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -384,7 +387,17 @@ class DesktopPage(QtWidgets.QWizardPage):
         return ds.step_applies(cfg, getattr(self.wiz, "worklist", None))
 
     # ── wizard contract ──────────────────────────────────────────────────────────
+    def _fill_ai_badge(self) -> None:
+        from ...core import ai_help
+        try:
+            text = ai_help.badge("pretend")
+        except Exception:  # a status read must never break the page
+            text = ""
+        self.ai_badge.setText(text)
+        self.ai_badge.setVisible(bool(text))
+
     def initializePage(self):
+        self._fill_ai_badge()
         self._loading = True
         try:
             entries = self._entries()
