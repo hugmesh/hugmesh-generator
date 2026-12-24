@@ -349,8 +349,12 @@ admin_token_check() {
     "200 "*) ok "step 9: the token switches the MRF SimplePolicy on (admin-bff's enforcement call)" ;;
     *) bad "step 9: switching SimplePolicy on answered: $(printf '%s' "$res" | head -c 300)" ;;
   esac
+  # Each :mrf_simple entry must be a {host, reason} tuple: a bare host string makes
+  # SimplePolicy.describe/0 raise FunctionClauseError, and from then on API calls
+  # that describe the instance (verify_credentials among them) answer 500. Seen on
+  # this step's second CI run, with the bare-string shape admin-bff's adapter writes.
   res="$(admin_api POST /api/v1/pleroma/admin/config \
-    '{"configs":[{"group":":pleroma","key":":mrf_simple","value":[{"tuple":[":reject",["blocked.smoke.invalid"]]}]}]}')"
+    '{"configs":[{"group":":pleroma","key":":mrf_simple","value":[{"tuple":[":reject",[{"tuple":["blocked.smoke.invalid","smoke test"]}]]}]}]}')"
   case "$res" in
     "200 "*) ok "step 9: the token adds an :mrf_simple reject rule (admin-bff's rule call)" ;;
     *) bad "step 9: adding a reject rule answered: $(printf '%s' "$res" | head -c 300)" ;;
