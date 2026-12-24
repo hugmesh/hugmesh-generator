@@ -224,10 +224,12 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
         # nothing to enable"), which stopped being true when the phpbb profile
         # landed in tests/stack/compose.alt-social.yaml.
         default_on=False,
-        local_note="phpBB 3.3 + its own Postgres, built from the official release "
-                   "(pinned by sha256) and installed unattended on first run. Serves "
-                   "on :8081 and at /social/phpbb/ behind the gateway. Needs a stack "
-                   "restart to change — it starts/stops containers."),
+        local_note="The forum board. The first-party forum (always deployed) keeps its "
+                   "categories, topics and posts here: WITHOUT this, nobody can create a "
+                   "forum category or post. phpBB 3.3 with the hugmesh forum-api extension "
+                   "and its own Postgres, installed unattended on first run (the first "
+                   "start builds the image). Serves on :8081. Needs a stack restart to "
+                   "change — it starts/stops containers."),
     LocalService(
         slug="akkoma", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_AKKOMA,
         # Same deviation from the registry's `default: on`. Previously listed as
