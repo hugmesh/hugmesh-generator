@@ -28,6 +28,7 @@ import traceback
 
 from ..qt import QtCore, QtWidgets, Signal
 from ...core import mesh_accounts, mesh_sso, saved_meshes, vaults
+from ._oauth_clients_box import OAuthClientsBox
 from ._sso_box import SignInOptionsBox
 
 __all__ = ["PeopleTab"]
@@ -265,6 +266,10 @@ class PeopleTab(QtWidgets.QWidget):
         lay.addWidget(self.sso_note)
         self.sso_box = SignInOptionsBox(self._target, self._generator_dir, self._run)
         lay.addWidget(self.sso_box)
+        # The app id and secret user-bff needs at START live in Vault (core/oauth_clients), so this
+        # box works with the mesh stopped.
+        self.oauth_box = OAuthClientsBox(self._run, self.busy)
+        lay.addWidget(self.oauth_box)
         lay.addStretch(1)
         self.set_view(None)
 
