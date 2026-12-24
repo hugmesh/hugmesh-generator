@@ -8,7 +8,7 @@ set -euo pipefail
 
 if [ "${SHARDING_CITUS:-off}" != "on" ]; then
   echo "[mod-bff initdb] SHARDING_CITUS!=on — single-node (no Citus). Default path."
-  exit 0
+  return 0 2>/dev/null || exit 0  # this file is sourced, so exit would stop the container
 fi
 
 echo "[mod-bff initdb] SHARDING_CITUS=on — enabling Citus extension (distribution is a POST-migration step)"

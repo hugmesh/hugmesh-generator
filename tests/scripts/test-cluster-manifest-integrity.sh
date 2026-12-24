@@ -366,6 +366,10 @@ expect_catch "a remote routed on the host shell's public /home" "[shell-public-p
 expect_catch "a role floor on the host shell's public /home" "[shell-public-page]" '
   sed -i "s|'"'"'/building/\*\*'"'"'|'"'"'/home/**'"'"'|" "$T/manifests/route-access/initdb/20-schema.sql"
 '
+# (3c5) an initdb script that exits: the image sources it, so the database container stops.
+expect_catch "an initdb script that ends the postgres entrypoint" "[initdb-exit]" '
+  sed -i "s/  return 0 .*/  exit 0/" "$T/manifests/home-bff-db/initdb/90-citus.sh"
+'
 # (3c4) /building and hugmesh-home-ui share no name; register-home.descriptor.yaml pairs them. A
 # route that leaves the pair is still caught.
 expect_catch "the building route pointed at another remote" "[remote-route-target]" '

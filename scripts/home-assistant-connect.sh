@@ -153,3 +153,4 @@ done
 "${K[@]}" -n "${BACKEND_NS}" rollout status "deploy/${BFF}" --timeout=300s >/dev/null \
   || fail "${BFF} did not come back; see its log"
 echo "==> connected: the home app can read rooms now"
+echo "    add rooms and building labels in Home Assistant itself: scripts/home-assistant-open.sh"

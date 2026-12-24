@@ -4770,6 +4770,26 @@ def check_app_source_owner(root):
            "%d manifests directories are each deployed by one Application" % len(owners))
 
 
+def check_initdb_exit(root):
+    """An initdb script may not end with a plain `exit 0`.
+
+    The postgres image SOURCES a script that is not executable, and a ConfigMap mounts it
+    without the bit. `exit 0` in 90-citus.sh therefore ended the entrypoint itself: ten
+    databases stopped in the middle of their first start and only ran after a restart.
+    """
+    scripts = sorted(glob.glob(os.path.join(root, "manifests", "*", "initdb", "*.sh")))
+    bad = [os.path.relpath(p, root) for p in scripts
+           if re.search(r"^(?!\s*#)(?!.*\breturn 0\b).*\bexit 0\b", text_of(p), re.M)]
+    for path in bad:
+        fail("[initdb-exit]",
+             "%s runs `exit 0`, which stops the database container during its first start. "
+             "Write `return 0 2>/dev/null || exit 0`." % path)
+    if len(scripts) < 10:
+        fail("[initdb-exit]", "only %d initdb scripts found; the scan is not reading them" % len(scripts))
+    elif not bad:
+        ok("[initdb-exit]", "%d initdb scripts leave the postgres entrypoint running" % len(scripts))
+
+
 # Pages the host shell serves itself, signed in or not. The gateway sends a person it
 # refuses to /home?denied=<path>.
 SHELL_PUBLIC_PAGES = ("/home", "/about")
@@ -4850,6 +4870,7 @@ def main():
     check_appstore_cert_template(root)
     check_app_source_owner(root)
     check_shell_public_pages(root)
+    check_initdb_exit(root)
     for check, msg in notes:
         print("  PASS %-24s %s" % (check, msg))
     for check, msg in failures:
