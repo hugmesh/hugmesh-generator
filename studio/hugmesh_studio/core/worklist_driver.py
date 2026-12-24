@@ -407,6 +407,9 @@ class WorklistDriver:
                if getattr(base, "cluster_public_greeter", False) else {}),
             **({"cluster_menu_placement": base.cluster_menu_placement}
                if getattr(base, "cluster_menu_placement", "") else {}),
+            # the own domain's tab icon (#1587): OMIT-WHEN-EMPTY
+            **({"cluster_favicon": base.cluster_favicon}
+               if getattr(base, "cluster_favicon", "") else {}),
         }
 
     def manifest_users(self) -> list[User]:
