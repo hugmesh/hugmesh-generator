@@ -205,3 +205,29 @@ def pretend(path: str, *, generator_dir: str, image: int | None = None, as_json:
         print(f"  log: {res.log_path}", file=out)
         print("  " + dp.HONESTY_NOTE, file=out)
     return {"clean": 0, "needs": 3}.get(res.status, 1)
+
+
+def software(query: str, *, source: str = "all", arch: str = "amd64", limit: int = 40,
+             as_json: bool = False, out=None) -> int:
+    """``--software-search QUERY``: the Discover-style catalog on the command line.
+
+    Same merged entries the GUI dialog and the TUI ``find`` command list
+    (core/software_catalog.py). Exit 0 with results, 1 when nothing matched or a catalog
+    is not fetched yet (the message says which)."""
+    from . import software_catalog as sc
+    out = out or sys.stdout
+    rows = sc.browse(query, source=source, arch=arch, limit=limit)
+    st = sc.status()
+    if as_json:
+        json.dump({"status": st, "results": [
+            {"key": e.key, "name": e.name, "summary": e.summary, "sources": e.sources,
+             "native": (e.native or {}).get("cp", ""), "flatpak": (e.flatpak or {}).get("app_id", "")}
+            for e in rows]}, out, indent=2)
+        out.write("\n")
+    else:
+        for e in rows:
+            out.write(f"{e.name}  [{' · '.join(e.sources)}]  {e.summary}\n")
+        if not rows:
+            missing = [k for k, v in st.items() if not v.get("present")]
+            out.write("no match" + (f" (not fetched yet: {', '.join(missing)})" if missing else "") + "\n")
+    return 0 if rows else 1

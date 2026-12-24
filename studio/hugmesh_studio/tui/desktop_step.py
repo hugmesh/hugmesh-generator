@@ -28,6 +28,8 @@ COMMANDS = (
     ("user rm NAME", "remove an extra account"),
     ("app ID native|flatpak|off", "a catalog app and how it is delivered"),
     ("app add ATOM | REMOTE:APP.ID", "another app (native atom or Flatpak)"),
+    ("find WORDS [native|flatpak]", "search the whole Gentoo tree and Flathub (the GUI's Browse all software)"),
+    ("get N native|flatpak | drop N native|flatpak", "add / remove result N of the last find"),
     ("remote NAME=URL | remote rm NAME", "an extra Flatpak remote"),
     ("py +python3_13 -python3_14", "extra Python targets"),
     ("py single TARGET|-", "PYTHON_SINGLE_TARGET"),
@@ -64,6 +66,7 @@ class DesktopScreen:
         self.row = 0
         self.last_result: dp.PretendResult | None = None
         self.last_applied: list[ds.OverlayChange] = []
+        self.found: list = []          # the last ``find``'s catalog entries
 
     # ── which config ─────────────────────────────────────────────────────────
     def _entries(self, j) -> list:
@@ -236,6 +239,35 @@ class DesktopScreen:
                 spec.extra_users = [u for u in spec.extra_users if u.name != args[1]]
             else:
                 return "user add|rm"
+        elif cmd == "find":
+            from ..core import software_catalog as sc
+            source = args[-1] if args and args[-1] in ("native", "flatpak") else "all"
+            words = [a for a in args if a not in ("native", "flatpak")]
+            self.found = sc.browse(" ".join(words), source=source, arch=ds.image_arch(c), limit=15)
+            if not self.found:
+                st = sc.status()
+                miss = [k for k, v in st.items() if not v.get("present")]
+                return "no match" + (f" (not fetched yet: {', '.join(miss)})" if miss else "")
+            return "; ".join(f"{i + 1}) {e.name} [{'/'.join(e.sources)}]"
+                             + (" ✓" if sc.spec_installed(spec, e) else "")
+                             for i, e in enumerate(self.found))
+        elif cmd in ("get", "drop"):
+            from ..core import software_catalog as sc
+            n, how = int(args[0]) - 1, args[1]
+            if not 0 <= n < len(self.found):
+                return "no such result (run find first)"
+            e = self.found[n]
+            if how not in e.sources:
+                return f"{e.name} is not offered as {how}"
+            if cmd == "get":
+                opt = next((o for o in sc.options(e, c) if o["delivery"] == how), None)
+                if opt and not opt["ok"]:
+                    return opt["why"]
+                sc.spec_add(spec, e, how)
+            else:
+                sc.spec_remove(spec, e, how)
+            self._store(j, spec)
+            return f"{e.name}: {how} {'added' if cmd == 'get' else 'removed'}"
         elif cmd == "app":
             if args[0] == "add":
                 text = args[1]
