@@ -292,7 +292,7 @@ admin_api() {
     echo " $(cat /tmp/smoke-out)"; rm -f /tmp/smoke-auth.h /tmp/smoke-out' sh "$m" "$path" "$data"
 }
 admin_token_check() {
-  local script out rc doc tok2 res sec leaked
+  local script out rc doc tok2 res sec leaked tries
   if ! script="$(extract_config "$admin_token_job" akkoma-admin-token-script mint.py 2>&1)"; then
     bad "step 9: cannot read mint.py from $admin_token_job: $script"; return
   fi
@@ -361,12 +361,22 @@ admin_token_check() {
       ok "step 9: both read back from /api/v1/pleroma/admin/config" ;;
     *) bad "step 9: the policy and the rule did not read back: $(printf '%s' "$res" | head -c 400)" ;;
   esac
-  out="$(mint_run)" && rc=0 || rc=$?
+  # A config write makes Akkoma reload the changed settings, and for a moment after
+  # it the API can answer 500 (seen on the first CI run of this step). The Job
+  # treats any answer but 401/403 as a retry (exit 1, its backoffLimit), so this
+  # step retries the same way, a bounded number of times, and says how often.
+  tries=0
+  while :; do
+    tries=$((tries + 1))
+    out="$(mint_run)" && rc=0 || rc=$?
+    [ "$rc" = 1 ] && [ "$tries" -lt 6 ] || break
+    sleep 5
+  done
   tok2="$(vault_doc | field token)"
   if [ "$rc" = 0 ] && [ "$tok2" = "$minted" ] && printf '%s' "$out" | grep -aq 'nothing to do'; then
-    ok "step 9: a second run keeps the stored token"
+    ok "step 9: a second run keeps the stored token (run $tries of at most 6 after the config writes)"
   else
-    bad "step 9: the second run did not keep the token (rc $rc): $(printf '%s' "$out" | tail -n 3)"
+    bad "step 9: the second run did not keep the token after $tries run(s) (rc $rc): $(printf '%s' "$out" | tail -n 3); akkoma log: $(docker logs --tail 15 "$app" 2>&1 | grep -v '^\s*$' | tail -n 15)"
   fi
   minted=""; pw=""
   docker rm -f "$vault" >/dev/null 2>&1 || true
