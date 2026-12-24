@@ -7,8 +7,8 @@ exits 1 if any check failed, 2 if the tree could not be read at all.
 
 Why it exists. Upstream Akkoma publishes no container image and git.akkoma.dev does
 not resolve, so every Akkoma ref in specs/cluster pointed at an image nobody could
-pull. hugmesh-akkoma (images/akkoma/) is built from upstream source and published by
-.github/workflows/akkoma-release.yml. Until its first release the refs carry a
+pull. hugmesh-akkoma (images/akkoma/ here, and its own repository since 2026-11-19) is
+built from upstream source and published by that repository's release.yml. Until its first release the refs carry a
 placeholder digest, and Akkoma must stay out of every DEFAULT selection, or a default
 mesh deploys a pod that cannot pull. These checks hold that line:
 
@@ -40,13 +40,13 @@ mesh deploys a pod that cannot pull. These checks hold that line:
                cookie and runs as a non-root user.
   [version]    images/akkoma/VERSION is MAJOR.MINOR.PATCH[-beta.N] and shares X.Y with
                clients/docker-mesh-node/VERSION (one release/X.Y per repository).
-  [release-wf] akkoma-release.yml has no pull_request trigger, publishes only
-               akkoma-v* tags with TAG_PREFIX=akkoma-v, builds and pushes
-               linux/amd64 + linux/arm64 on GitHub-hosted runners only, boot-tests
-               before it decides the tags (a step that runs whenever the push runs),
-               decides them in the step right before the push, and every
-               security-relevant step body equals mesh-node-release.yml's after the
-               artifact's names are swapped in.
+  [release-wf] the image is published from the hugmesh-akkoma repository only. No
+               workflow in this repository may log in to a registry, push, sign or
+               attest while it names hugmesh-akkoma (akkoma-release.yml, which pushed
+               the same image name, was retired: it ran with an older images/akkoma and
+               the package does not grant this repository Write), and
+               scripts/release/repos.tsv keeps the hugmesh-akkoma row on that
+               repository's release.yml.
   [pr-wf]      akkoma-image-ci.yml runs on pull_request only, with a read-only token,
                no registry login and no push, boot-tests a native arm64 build with a
                step nothing can switch off, and runs when either Akkoma manifest
@@ -448,29 +448,6 @@ def steps(text):
     return out
 
 
-SWAP = [
-    ("clients/docker-mesh-node/VERSION", "images/akkoma/VERSION"),
-    ("mesh-node-release.yml", "akkoma-release.yml"),
-    ("hugmesh-mesh-node", "hugmesh-akkoma"),
-    ("mesh-node-v", "akkoma-v"),
-]
-PARITY_STEPS = [
-    "Refuse to overwrite a published version",
-    "Compute tags and labels",
-    "Resolve the pushed image name and digest",
-    "Install cosign",
-    "Sign the image digest (cosign keyless, GitHub OIDC)",
-    "Attest build provenance (pushed to the registry)",
-    "Generate an SPDX SBOM of the pushed digest",
-    "Attest the SBOM (pushed to the registry)",
-    "Check every pushed tag resolves to the signed digest",
-    "Write the verify commands to the job summary",
-    "Self-test the release channel rules",
-    "Read and check the version",
-    "Log in to GHCR",
-]
-
-
 def jobs(text):
     """{job id: block text} for every job under the top-level `jobs:` key."""
     lines = text.split("\n")
@@ -541,70 +518,57 @@ def on_block(text):
     return "\n".join(l for l in lines[start:end] if not l.lstrip().startswith("#"))
 
 
+PUBLISH_MARKS = [
+    ("docker/login-action", "logs in to a registry"),
+    ("push: true", "pushes an image"),
+    ("--push", "pushes an image"),
+    ("docker push", "pushes an image"),
+    ("packages: write", "asks for packages: write"),
+    ("cosign sign", "signs with cosign"),
+    ("actions/attest", "writes attestations"),
+]
+
+
 def check_release_workflow():
-    rel, tpl = ".github/workflows/akkoma-release.yml", ".github/workflows/mesh-node-release.yml"
-    if not exists(rel) or not exists(tpl):
-        fail("release-wf", "%s or %s is missing" % (rel, tpl))
-        return
-    text, ttext = read(rel), read(tpl)
+    """hugmesh-akkoma is published from its own repository. A workflow here that pushes
+    the same name races that release with an older images/akkoma (run 51456802312
+    was refused at the push: `denied: permission_denied: write_package`)."""
     problems = []
-    on = on_block(text)
-    if "pull_request" in on:
-        problems.append("it has a pull_request trigger (a publishing workflow must never run on one)")
-    if "tags: ['akkoma-v*']" not in on:
-        problems.append("its tag trigger is not tags: ['akkoma-v*']")
-    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
-    if "mesh-node-v" in code or "hugmesh-mesh-node" in code:
-        problems.append("it still names the mesh-node image or tag prefix outside comments")
-    if code.count("TAG_PREFIX=akkoma-v") < 3:
-        problems.append("fewer than 3 channel-script calls pass TAG_PREFIX=akkoma-v")
-    if "hugmesh-release-channels: beta+stable" not in text:
-        problems.append("the channel marker scripts/release.sh requires is missing")
-    s, ts = steps(text), steps(ttext)
-    order = list(s)
-    need = ["Build the image (no push)", "Boot-test the image before pushing it",
-            "Compute tags and labels", "Build and push image"]
-    missing = [n for n in need if n not in s]
-    if missing:
-        problems.append("missing step(s): %s" % ", ".join(missing))
-    else:
-        pos = [order.index(n) for n in need]
-        if pos != sorted(pos):
-            problems.append("steps out of order: build -> boot-test -> compute tags -> push is required")
-        if pos[3] != pos[2] + 1:
-            problems.append("the tags are not decided in the step right before the push")
-        if "push: false" not in s["Build the image (no push)"]:
-            problems.append("the first build is not push: false")
-        if "smoke-test.sh" not in s["Boot-test the image before pushing it"]:
-            problems.append("the boot test does not run images/akkoma/smoke-test.sh")
-        # The boot test must run whenever the push does: the same condition, and
-        # nothing that lets a failure through.
-        m = re.search(r"^\s+if:\s*(.+?)\s*$", s["Build and push image"], re.M)
-        why = step_switched_off(s["Boot-test the image before pushing it"], m.group(1) if m else None)
-        if why:
-            problems.append("the boot test can be skipped or ignored while the push runs: %s" % why)
-        for n in ("Build the image (no push)", "Build and push image"):
-            if "platforms: linux/amd64,linux/arm64" not in s[n]:
-                problems.append("step %r does not build linux/amd64,linux/arm64 (akkoma is "
-                                "selectable on rpi5 and x86 meshes)" % n)
-    if "Check the upstream tag still names the pinned commit" not in s:
-        problems.append("the version job does not check the upstream tag against the pinned commit")
-    problems += runner_problems(text, "akkoma-release.yml")
-    for name in PARITY_STEPS:
-        if name not in ts:
-            problems.append("template step %r vanished from mesh-node-release.yml" % name)
+    wf_dir = os.path.join(ROOT, ".github", "workflows")
+    if not os.path.isdir(wf_dir):
+        fail("release-wf", ".github/workflows is missing")
+        return
+    names = sorted(n for n in os.listdir(wf_dir) if n.endswith((".yml", ".yaml")))
+    if not names:
+        fail("release-wf", ".github/workflows holds no workflow: nothing was checked")
+        return
+    if "akkoma-release.yml" in names:
+        problems.append("akkoma-release.yml is back")
+    for name in names:
+        text = read(os.path.join(".github", "workflows", name))
+        code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
+        if "hugmesh-akkoma" not in code:
             continue
-        want = ts[name]
-        for a, b in SWAP:
-            want = want.replace(a, b)
-        if s.get(name) != want:
-            problems.append("step %r differs from mesh-node-release.yml's (after the name swap)" % name)
+        hits = sorted({why for mark, why in PUBLISH_MARKS if mark in code})
+        if hits:
+            problems.append("%s names hugmesh-akkoma and %s" % (name, ", ".join(hits)))
+    tsv = "scripts/release/repos.tsv"
+    if not exists(tsv):
+        problems.append("%s is missing" % tsv)
+    else:
+        rows = [l.split("|") for l in read(tsv).split("\n") if l.strip() and not l.lstrip().startswith("#")]
+        ak = [r for r in rows if len(r) >= 7 and "hugmesh-akkoma" in r[6].split(",")]
+        if not ak:
+            problems.append("%s has no row publishing the hugmesh-akkoma package" % tsv)
+        for r in ak:
+            if r[1] != "hugmesh-akkoma" or r[5] != "release.yml":
+                problems.append("%s publishes hugmesh-akkoma from %s %s, not hugmesh-akkoma release.yml"
+                                % (tsv, r[1], r[5]))
     if problems:
         fail("release-wf", "; ".join(problems))
     else:
-        ok("release-wf", "no PR trigger, akkoma-v* only, GitHub-hosted runners, boot-test before tags "
-           "and under the push's own condition, tags right before push, "
-           "%d security steps equal to mesh-node-release.yml's" % len(PARITY_STEPS))
+        ok("release-wf", "no workflow here publishes hugmesh-akkoma (%d checked); repos.tsv publishes it "
+           "from the hugmesh-akkoma repository's release.yml" % len(names))
 
 
 def check_pr_workflow():
