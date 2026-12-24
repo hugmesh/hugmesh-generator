@@ -16,8 +16,9 @@ mesh deploys a pod that cannot pull. These checks hold that line:
                unofficial image) anywhere under specs/cluster or images/akkoma.
   [refs]       every image ref under specs/cluster whose repository name contains
                "akkoma" is ghcr.io/hugmesh/hugmesh-akkoma[:tag]@sha256:<64 hex>.
-  [sites]      the six known refs exist (akkoma.yaml x2, admin-sync-job.yaml,
-               domainlock-sync-job.yaml, test-runner/akkoma-peer.yaml x2): a guard that
+  [sites]      the seven known refs exist (akkoma.yaml x2, admin-sync-job.yaml,
+               admin-token-job.yaml, domainlock-sync-job.yaml,
+               test-runner/akkoma-peer.yaml x2): a guard that
                finds no refs must not pass.
   [lockstep]   every ref carries the same digest.
   [placeholder] a repeated-character digest is the placeholder. It must be marked on
@@ -50,7 +51,8 @@ mesh deploys a pod that cannot pull. These checks hold that line:
   [pr-wf]      akkoma-image-ci.yml runs on pull_request only, with a read-only token,
                no registry login and no push, boot-tests a native arm64 build with a
                step nothing can switch off, and runs when either Akkoma manifest
-               changes (step 8 of the smoke test boots their ConfigMaps).
+               changes (step 8 of the smoke test boots their ConfigMaps), and when
+               akkoma/admin-token-job.yaml changes (step 9 runs its script).
 """
 import os
 import re
@@ -85,6 +87,7 @@ MARKER = "PLACEHOLDER digest"
 SITES = {
     "specs/cluster/manifests/akkoma/akkoma.yaml": 2,
     "specs/cluster/manifests/akkoma/admin-sync-job.yaml": 1,
+    "specs/cluster/manifests/akkoma/admin-token-job.yaml": 1,
     "specs/cluster/manifests/akkoma/domainlock-sync-job.yaml": 1,
     "specs/cluster/manifests/test-runner/akkoma-peer.yaml": 2,
 }
@@ -294,6 +297,7 @@ CONFIGS = [
     ("specs/cluster/manifests/akkoma/akkoma.yaml", "akkoma-config"),
     ("specs/cluster/manifests/test-runner/akkoma-peer.yaml", "akkoma-peer-config"),
 ]
+ADMIN_TOKEN_JOB = "specs/cluster/manifests/akkoma/admin-token-job.yaml"
 BASE_URL = re.compile(r'^\s*config\s+:pleroma,\s*Pleroma\.Upload,(?:.*\n)*?.*\bbase_url:\s*"https?://[^"\s]+"', re.M)
 
 
@@ -601,6 +605,9 @@ def check_pr_workflow():
     for path, _name in CONFIGS:
         if not re.search(r"^\s+- '%s'\s*$" % re.escape(path), on, re.M):
             problems.append("it does not run when %s changes (the smoke test boots its ConfigMap)" % path)
+    # smoke-test.sh step 9 runs the akkoma-admin-token Job's script (#1644).
+    if not re.search(r"^\s+- '%s'\s*$" % re.escape(ADMIN_TOKEN_JOB), on, re.M):
+        problems.append("it does not run when %s changes (step 9 of the smoke test runs its script)" % ADMIN_TOKEN_JOB)
     problems += runner_problems(text, "akkoma-image-ci.yml")
     if "runner: ubuntu-24.04-arm" not in code or "platform: linux/arm64" not in code:
         problems.append("it has no native linux/arm64 leg (the release builds arm64 under QEMU; "
