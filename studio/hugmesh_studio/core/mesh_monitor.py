@@ -374,7 +374,7 @@ class MonitorSnapshot:
 def unsafe_door_reason(url: str, kind_https_ports=(KIND_HTTPS_PORT_DEFAULT,)) -> str:
     """"" when ``url`` may be handed to a browser button; otherwise why it may not.
 
-    The rule, in full: only loopback hosts; nothing but http(s); and never HTTPS on a
+    The rule, in full: only loopback hosts; nothing but http(s); and never HTTPS on the
     kind port under a pinnable hostname — ``localhost`` CAN be HSTS-pinned (it is a
     name), ``127.0.0.1`` cannot."""
     if not url:
@@ -662,28 +662,6 @@ KIND_STOP_REFUSAL = (
     "replaces this domain's pods.")
 
 
-#: Why the Replicas control is refused on a kind row. Measured live 2026-12-22 on a
-#: live kind lane: ``kubectl scale deploy/hugmesh-federation-api --replicas=2`` was
-#: accepted ("scaled") and the spec was back at 1 within five seconds, because the
-#: Application runs ``selfHeal`` (and the HPA'd rows are owned by their autoscaler).
-#: Offering a control that reports success and is undone is worse than not offering it.
-KIND_SCALE_REFUSAL = (
-    "on the kind lane ArgoCD self-heal puts every workload's replica count back to "
-    "what Git says within seconds (measured: a scale to 2 was reverted in under 5 s), "
-    "so a scale from here would report success and then be undone. Change `replicas` "
-    "in the app's manifest, or use `Halt DevOps lane` to freeze the lane.")
-
-
-def _kind_scale_target(pod: dict, ns: str) -> ScaleTarget:
-    """A kind row's Replicas control: the controller is still NAMED (the row says what
-    it belongs to) but a Deployment/StatefulSet is refused with :data:`KIND_SCALE_REFUSAL`
-    — every other refusal (DaemonSet, Job, bare pod…) keeps its own, more specific reason."""
-    t = _pod_scale_target(pod, ns)
-    if t.scalable:
-        return ScaleTarget(refused=KIND_SCALE_REFUSAL)
-    return t
-
-
 def _pod_control(pod: dict, ns: str, name: str) -> UnitControl:
     """Restart = delete the pod and let its controller make a new one (no spec edit
     for ArgoCD to revert); Logs = ``kubectl logs``. A pod nothing would re-create is
@@ -927,7 +905,7 @@ def _join(objects: dict, host_ports: dict[int, tuple[str, int]], catalog, live: 
             lane="kind", namespace=ns, name=name, owner=owner, phase=phase_text,
             ready=ready, reason=reason, state=state, cluster_path=cluster_path,
             external="; ".join(external_bits), door=door,
-            detail="\n".join(detail_bits), scale=_kind_scale_target(pod, ns),
+            detail="\n".join(detail_bits), scale=_pod_scale_target(pod, ns),
             domain=domain, domain_why=domain_why,
             control=_pod_control(pod, ns, name)))
     units.extend(_ingress_door_units(ingresses, classes))

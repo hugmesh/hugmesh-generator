@@ -1494,23 +1494,8 @@ def test_join_puts_the_target_on_the_unit():
            "spec": {}, "status": {"phase": "Running", "containerStatuses": []}}
     units, _notes = mm._join({"items": [pod]}, {}, [], {}, "hugmesh-local")
     assert len(units) == 1
-    # A kind Deployment is NOT scalable from here: ArgoCD self-heal reverts a manual
-    # scale within seconds (measured on the live lane), so the row says so instead of
-    # offering a control that reports success and is undone.
-    assert not units[0].scale.scalable
-    assert units[0].scale.refused == mm.KIND_SCALE_REFUSAL
-    assert "self-heal" in units[0].scale.refused
-
-
-def test_a_kind_row_keeps_the_more_specific_refusals():
-    """The kind refusal replaces ONLY the would-have-been-scalable case: a DaemonSet or a
-    bare pod still says what it is."""
-    ds = {"kind": "Pod", "metadata": {"namespace": "kube-system", "name": "kindnet-x",
-          "ownerReferences": [{"kind": "DaemonSet", "name": "kindnet"}]},
-          "spec": {}, "status": {"phase": "Running", "containerStatuses": []}}
-    units, _ = mm._join({"items": [ds]}, {}, [], {}, "hugmesh-local")
-    assert "one pod per node" in units[0].scale.refused
-    assert units[0].scale.refused != mm.KIND_SCALE_REFUSAL
+    assert units[0].scale.scalable, units[0].scale.refused
+    assert (units[0].scale.kind, units[0].scale.name) == ("deployment", "casdoor")
 
 
 def test_the_pages_own_monitor_mounts_the_replicas_column_and_wires_it(qapp, page,
