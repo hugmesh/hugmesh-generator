@@ -334,6 +334,11 @@ def test_gui_group_picks_refuses_and_removes_for_both_domains(wiz, qapp, tmp_pat
     page.favicon_path.editingFinished.emit()
     assert page.favicon() == ICON and "A PNG, 32x32" in page.favicon_note.text()
     assert not page.favicon_preview.pixmap().isNull() and page.favicon_remove.isEnabled()
+    # Browse writes the picked path into the box (the shared _file_picker), which reads it
+    page.favicon_remove.click()
+    assert page.favicon() == ""
+    page.favicon_path.setText(str(good))
+    assert page.favicon() == ICON
     # a refused file keeps what was there and says both
     assert page.set_favicon_file(str(svg)) is False
     assert "SVG" in page.favicon_note.text() and "Kept: A PNG, 32x32" in page.favicon_note.text()
