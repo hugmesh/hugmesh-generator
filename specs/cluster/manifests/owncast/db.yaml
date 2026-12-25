@@ -1,0 +1,94 @@
+# hugmesh-owncast-db — the Postgres of owncast-bff-api, in the app's own namespace so it comes and goes with
+# the optional service. owncast-bff-api owns its tables (Liquibase, at startup); this database only
+# has to exist. Two logins, as for every BFF database (docs/POSTGRES-HARDENING.md): the owner
+# owncast_bff changes tables, the app runs as owncast_bff_app (initdb/10-roles.sh).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hugmesh-owncast-db
+  namespace: hugmesh-owncast
+  labels: { app: hugmesh-owncast-db }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hugmesh-local
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hugmesh-owncast-db
+  namespace: hugmesh-owncast
+  labels: { app: hugmesh-owncast-db, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # single writer over a RWO PVC
+  selector: { matchLabels: { app: hugmesh-owncast-db } }
+  template:
+    metadata: { labels: { app: hugmesh-owncast-db } }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: { hugmesh.net/backend: "true" }
+      securityContext:
+        seLinuxOptions: { type: container_t, level: "s0:c103" }   # docs/SECURITY.md matrix
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          args: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "max_connections=60", "-c", "log_min_duration_statement=2000"]
+          ports: [{ name: postgres, containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_DB, value: "owncast_bff" }
+            - { name: POSTGRES_USER, value: "owncast_bff" }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: owncast-db-auth, key: password } } }
+            - { name: APP_ROLE_PASSWORD, valueFrom: { secretKeyRef: { name: owncast-db-auth, key: app_password } } }
+            - { name: POSTGRES_INITDB_ARGS, value: "--auth-host=scram-sha-256 --auth-local=scram-sha-256" }
+            - { name: PGDATA, value: "/var/lib/postgresql/data/pgdata" }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "owncast_bff", "-d", "owncast_bff"] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "owncast_bff", "-d", "owncast_bff"] }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits:   { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: hugmesh-owncast-db }
+        - name: initdb
+          configMap: { name: hugmesh-owncast-db-initdb }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hugmesh-owncast-db
+  namespace: hugmesh-owncast
+  labels: { app: hugmesh-owncast-db }
+spec:
+  type: ClusterIP
+  selector: { app: hugmesh-owncast-db }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+# Only the app's own pod may connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-ingress-hugmesh-owncast-db
+  namespace: hugmesh-owncast
+  labels: { app: hugmesh-owncast-db, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector:
+    matchLabels: { app: hugmesh-owncast-db }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: hugmesh-owncast }
+      ports:
+        - { protocol: TCP, port: 5432 }

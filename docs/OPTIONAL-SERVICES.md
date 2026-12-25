@@ -253,7 +253,7 @@ drifted). It prunes, **for each unselected slug**:
   tube → `53-tube.yaml`**);
 - its `manifests/<dir>` (games also drops `manifests/casdoor-games` +
   `manifests/games-instances`; **owncast → `manifests/owncast`; tube →
-  `manifests/tube` + its standalone `tube-externalsecrets.yaml`**);
+  `manifests/tube`, each with its own database and keys inside**);
 - its **per-service ESO file** (`akkoma-externalsecrets.yaml` /
   `tuwunel-externalsecrets.yaml`) **and** that line in the external-secrets
   `kustomization.yaml`;

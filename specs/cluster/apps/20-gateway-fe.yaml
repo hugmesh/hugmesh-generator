@@ -314,6 +314,25 @@ spec:
             path: /character-forge/**
             filters:
               - StripPrefix=1
+          # Live streaming (OPTIONAL slug `owncast`): the stream itself, and nothing else of the
+          # streaming server (no admin page, no chat), BEFORE the page's own route. Both under the
+          # /owncast/** ROLE_OWNCAST row. gate_optional_services REMOVES these with the slug.
+          - id: owncast-hls
+            uri: http://hugmesh-owncast.hugmesh-owncast.svc.cluster.local:8080
+            path: /owncast/hls/**
+            filters:
+              - StripPrefix=1
+          - id: owncast-ui
+            uri: http://hugmesh-owncast-ui.hugmesh-owncast.svc.cluster.local:8080
+            path: /owncast/**
+            filters:
+              - StripPrefix=1
+          # My Tube (OPTIONAL slug `tube`), under the /tube/** ROLE_TUBE row; removed with the slug.
+          - id: tube-ui
+            uri: http://hugmesh-tube-ui.hugmesh-tube.svc.cluster.local:8080
+            path: /tube/**
+            filters:
+              - StripPrefix=1
           # Home and building remote (/building/** -> hugmesh-home-ui on :8080, non-root
           # nginx). Role floor ROLE_HOME (route-DB). OPTIONAL slug `home`:
           # gate_optional_services REMOVES this route and /bff/home/** below.
@@ -429,6 +448,16 @@ spec:
           - id: hugmesh-character-forge-bff-api
             uri: https://hugmesh-character-forge-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/character-forge/**
+          # Live streaming BFF (OPTIONAL slug `owncast`, removed with it). Plain http: it checks the member's
+          # token itself and has no client-certificate listener.
+          - id: hugmesh-owncast-bff-api
+            uri: http://hugmesh-owncast-bff-api.hugmesh-owncast.svc.cluster.local:8080
+            path: /bff/owncast/**
+          # My Tube BFF (OPTIONAL slug `tube`, removed with it). Plain http: it checks the member's
+          # token itself and has no client-certificate listener.
+          - id: hugmesh-tube-bff-api
+            uri: http://hugmesh-tube-bff-api.hugmesh-tube.svc.cluster.local:8080
+            path: /bff/tube/**
           # Home BFF (/bff/home/** -> hugmesh-home-bff-api). Sibling of the routes above,
           # declared BEFORE the /bff/** admin-bff catch-all. https:// (client-auth=need).
           # OPTIONAL slug `home`: gate_optional_services REMOVES this route.

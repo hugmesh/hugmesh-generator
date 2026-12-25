@@ -1582,7 +1582,7 @@ services:
       OWNCAST_STREAM_KEY: ${OWNCAST_STREAM_KEY:-}
     entrypoint: ["/bin/sh", "/owncast-ingest.sh"]
     volumes:
-      - ./owncast-ingest.sh:/owncast-ingest.sh:ro
+      - ../../specs/cluster/manifests/owncast/owncast-ingest.sh:/owncast-ingest.sh:ro
     depends_on:
       owncast: { condition: service_healthy }
 
