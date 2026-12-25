@@ -66,6 +66,8 @@ FULL_ROW = dict(
     menu_placement="left",
     pages=[{"slug": "about-us", "title": "About us", "html": "<p>Hello</p>"}],
     app_attributes={"akkoma": {"instance_name": "Ours"}},
+    # a 16x16 PNG (core/favicon.py's rules: the admin service's)
+    favicon="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGM4YRP1nxLMMGrAqAGjBgwXAwDShF0f2aVPZAAAAABJRU5ErkJggg==",
     # per-domain identity-provider settings (2026-10-21)
     idp_settings={"provider": "oidc", "issuer": "https://id.shop.example",
                   "client_id": "shop-app", "jwks": "https://id.shop.example/keys"},

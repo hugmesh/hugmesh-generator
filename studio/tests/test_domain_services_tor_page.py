@@ -79,7 +79,7 @@ def test_tui_tor_command_toggles_domain_tor_not_the_services(_isolated_state_dir
     d = j.cfg.domains[0]
     headers, rows = domain_services_step.front_door_table(d)
     # Tor is a way to reach the domain (the Ways tab), not a front-door row (#1662)
-    assert len(rows) == 2 and rows[0][0] == "g" and rows[1][0] == "m"
+    assert len(rows) == 3 and rows[0][0] == "g" and rows[1][0] == "m" and rows[2][0] == "fi"
     assert all(r[2] != ds.TOR_ROW_LABEL for r in rows)
     before = list(d.optional_services)
     j.feed("t")
@@ -119,13 +119,15 @@ def test_tui_own_domain_front_door_row_is_rendered_as_data():
     d = Domain(name="mesh.example")
     headers, rows = domain_services_step.front_door_table(d, own=True)
     assert headers == domain_services_step.front_door_table(d)[0]
-    assert rows == [["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE],
-                    ["", "", "Menu position", "web shell", mp_own_note()]]
+    assert rows[:2] == [["", "", ds.GREETER_ROW_LABEL, ds.GREETER_SCOPE, ds.GREETER_OWN_DOMAIN_NOTE],
+                        ["", "", "Menu position", "web shell", mp_own_note()]]
+    # the tab icon (#1587) is the own domain's too (cfg.cluster_favicon): a command, not data
+    assert rows[2][:4] == ["fi", "-", "Tab icon", "web pages"] and len(rows) == 3
     assert all(domain_services_step.TOR_COMMAND not in r for r in rows)
     assert domain_services_step.GREETER_COMMAND not in rows[0]   # data, never a toggle
     # and an added domain's rows carry no Tor row at all, whatever its tor flag (#1662)
     d.tor = True
-    assert [r[0] for r in domain_services_step.front_door_table(d)[1]] == ["g", "m"]
+    assert [r[0] for r in domain_services_step.front_door_table(d)[1]] == ["g", "m", "fi"]
     assert domain_services_step.front_door_table(d, own=True)[1][0][:2] == ["", ""]
 
 

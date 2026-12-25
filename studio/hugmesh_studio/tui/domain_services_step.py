@@ -66,7 +66,7 @@ from ..core.domain_services import (
     implicit_own_domain, normalise_slugs, other_scope_rows, record_reviewed,
     reviewed_names, tor_row_state,
 )
-from ..core import app_attributes, menu_placement, plain_words, public_pages
+from ..core import app_attributes, favicon, menu_placement, plain_words, public_pages
 from ..core import golive_ready, golive_tokens
 from . import brand_step, model
 
@@ -124,6 +124,15 @@ class _OwnDomainView:
     def menu_placement(self, value) -> None:
         self._cfg.cluster_menu_placement = menu_placement.clean(value)
 
+    @property
+    def favicon(self) -> str:
+        """``cfg.cluster_favicon``: the own domain's tab icon (hugmesh-generator#1587)."""
+        return favicon.clean(getattr(self._cfg, "cluster_favicon", ""))
+
+    @favicon.setter
+    def favicon(self, value) -> None:
+        self._cfg.cluster_favicon = favicon.clean(value)
+
 
 def _named(cfg) -> list:
     """Every domain the walk visits, in the GUI page's order: the implicit own domain
@@ -169,6 +178,8 @@ TOR_COMMAND = "t"
 GREETER_COMMAND = "g"
 #: ``m``: cycle the domain's menu position (top, left, right, bottom).
 MENU_COMMAND = "m"
+#: ``fi PATH|off``: the domain's browser tab icon (core/favicon.py owns the rules)
+FAVICON_COMMAND = favicon.COMMAND
 #: ``pg ...``: the domain's public static pages (core/public_pages.py owns the commands)
 PAGES_COMMAND = "pg"
 #: ``as list|set|reset ...``: the apps' editable settings (core/app_attributes.py owns them)
@@ -193,8 +204,12 @@ def front_door_table(domain, own: bool = False) -> tuple[list[str], list[list[st
         place = [MENU_COMMAND, "on" if pos else "-", menu_placement.ROW_LABEL,
                  menu_placement.SCOPE,
                  f"{menu_placement.ROW_DESC} Now: {pos or menu_placement.DEFAULT}."]
+    # The tab icon (#1587): every domain has one, the mesh's own included.
+    icon = favicon.clean(getattr(domain, "favicon", ""))
+    tab_icon = [FAVICON_COMMAND, "on" if icon else "-", favicon.ROW_LABEL, favicon.SCOPE,
+                f"{favicon.ROW_DESC} Now: {favicon.summary(icon)}."]
     return (["cmd", SELECTION_HEADER, "front door", "scope",
-             "what it does for this domain"], [greeter, place])
+             "what it does for this domain"], [greeter, place, tab_icon])
 
 
 def _offered(domain) -> list[str]:
@@ -446,6 +461,7 @@ class DomainServicesScreen:
                    + ("" if is_own else f"{TOR_COMMAND}=toggle this domain's own Tor address (a way to reach it, not a service) · "
                       f"{GREETER_COMMAND}=toggle the public greeter · "
                       f"{MENU_COMMAND}=cycle the menu position · ")
+                   + f"{FAVICON_COMMAND} PATH|off=the tab icon · "
                    + f"{PAGES_COMMAND} list|add|title|text|html|rm|up|down=public pages · "
                    + f"{SETTINGS_COMMAND} list|set|reset=app settings · "
                    + (f"{golive_ready.GO_COMMAND} PROVIDER|off=go live when ready · "
@@ -633,6 +649,13 @@ class DomainServicesScreen:
             # the ORIGINAL line, not the lowercased verb: titles and bodies keep their case
             d.pages, j.status = public_pages.apply_command(
                 list(getattr(d, "pages", None) or []), line.partition(" ")[2], read_file=_read)
+            return
+        if word == FAVICON_COMMAND:
+            # the tab icon: Domain.favicon (the own domain's: cluster_favicon, through its
+            # view). The ORIGINAL line, so a path keeps its case.
+            d.favicon, status = favicon.apply_command(
+                favicon.clean(getattr(d, "favicon", "")), line.partition(" ")[2])
+            j.status = f"{d.name}: {status}"
             return
         if word == SETTINGS_COMMAND:
             # the apps' editable settings: Domain.app_attributes, through the one command layer the

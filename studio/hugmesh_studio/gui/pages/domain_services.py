@@ -134,13 +134,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from ..qt import Qt, QtCore, QtWidgets
+from ..qt import Qt, QtCore, QtGui, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
 from ._scroll import scrollable
 from ._widgets import NoWheelComboBox
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
-from ...core import app_attributes, menu_placement, plain_words, public_pages
+from ...core import app_attributes, favicon, menu_placement, plain_words, public_pages
 from ...core import golive_ready, golive_tokens
 from ...tui.brand_step import brand_view
 from ...core.domain_services import (
@@ -381,6 +381,10 @@ class DomainServicesBody:
         #: "" = top, else one of core/menu_placement.PLACEMENTS). Same shape as ``_greeter``.
         self._placement: dict[str, str] = {}
         self._placement_combo: QtWidgets.QComboBox | None = None
+        #: domain name -> its browser tab icon (``Domain.favicon``: a data: URI, "" = the
+        #: platform's Mochi; core/favicon.py owns the rules). Every domain has one, the mesh's
+        #: OWN included (``cfg.cluster_favicon`` for the implicit own domain).
+        self._favicon: dict[str, str] = {}
         #: domain name -> its PUBLIC STATIC PAGES (``Domain.pages``: dicts of slug/title/html),
         #: kept apart from ``_selection`` like ``_tor`` (core/public_pages.py owns the rules).
         self._pages: dict[str, list[dict[str, str]]] = {}
@@ -482,6 +486,50 @@ class DomainServicesBody:
         front_door_block.addWidget(self.front_door_table)
         front_door_block.addWidget(self.tor_note)
         lay.addLayout(front_door_block)
+
+        # ── the domain's BROWSER TAB ICON (#1587): a group of its own under the front door,
+        # not a row of that table: the table and its state line must stay above the fold
+        # (#647), and a path box with two buttons is taller than a checkbox row. The rules
+        # are core/favicon.py's (the admin service's), which the TUI's `fi` command shares.
+        self.favicon_box = QtWidgets.QGroupBox(favicon.ROW_LABEL)
+        self.favicon_box.setObjectName("favicon_box")
+        self.favicon_box.setAccessibleName(f"{favicon.ROW_LABEL} for this domain")
+        fv = QtWidgets.QVBoxLayout(self.favicon_box)
+        self.favicon_intro = QtWidgets.QLabel(favicon.ROW_DESC)
+        self.favicon_intro.setWordWrap(True)
+        self.favicon_intro.setStyleSheet(muted())
+        fv.addWidget(self.favicon_intro)
+        fh = QtWidgets.QHBoxLayout()
+        self.favicon_preview = QtWidgets.QLabel()
+        self.favicon_preview.setObjectName("favicon_preview")
+        self.favicon_preview.setFixedSize(32, 32)
+        self.favicon_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.favicon_path = QtWidgets.QLineEdit()
+        self.favicon_path.setObjectName("favicon_path")
+        self.favicon_path.setPlaceholderText("path of a PNG, ICO, GIF or WebP file")
+        self.favicon_path.setAccessibleName(f"{favicon.ROW_LABEL} file")
+        self.favicon_path.editingFinished.connect(
+            lambda: self.set_favicon_file(self.favicon_path.text()))
+        self.favicon_browse = QtWidgets.QPushButton("Browse…")
+        self.favicon_browse.setObjectName("favicon_browse")
+        self.favicon_browse.setAccessibleName(f"Choose the {favicon.ROW_LABEL.lower()} file")
+        self.favicon_browse.clicked.connect(self._on_favicon_browse)
+        self.favicon_remove = QtWidgets.QPushButton("Remove")
+        self.favicon_remove.setObjectName("favicon_remove")
+        self.favicon_remove.setAccessibleName(f"Remove the {favicon.ROW_LABEL.lower()}")
+        self.favicon_remove.clicked.connect(self._on_favicon_remove)
+        fh.addWidget(self.favicon_preview)
+        fh.addWidget(self.favicon_path, 1)
+        fh.addWidget(self.favicon_browse)
+        fh.addWidget(self.favicon_remove)
+        fv.addLayout(fh)
+        # what is set, or why a picked file was refused: inline, never a modal
+        self.favicon_note = QtWidgets.QLabel("")
+        self.favicon_note.setObjectName("favicon_note")
+        self.favicon_note.setWordWrap(True)
+        self.favicon_note.setStyleSheet(muted())
+        fv.addWidget(self.favicon_note)
+        lay.addWidget(self.favicon_box)
 
         # ── the domain's PUBLIC STATIC PAGES: menu entries with a page, shown to everyone ──
         # Written to the domain's host-shell copy by Host (look_serving). The rules (slug,
@@ -714,6 +762,7 @@ class DomainServicesBody:
             self._tor = {}
             self._greeter = {}
             self._placement = {}
+            self._favicon = {}
             self._pages = {}
             self._app_attrs = {}
             self._glr = {}
@@ -763,6 +812,13 @@ class DomainServicesBody:
                                       if own_implicit and name == self._own_name
                                       else getattr(rows.get(name), "menu_placement", "")))
                            for name in self._names}
+        # The tab icon, the same rule; the mesh's OWN domain has one too (cluster_favicon).
+        self._favicon = {name: (self._favicon[name] if name in self._favicon
+                                else favicon.clean(
+                                    getattr(cfg, "cluster_favicon", "")
+                                    if own_implicit and name == self._own_name
+                                    else getattr(rows.get(name), "favicon", "")))
+                         for name in self._names}
         # The public pages, the _tor rule (a surviving name keeps its working list, a new one
         # starts from a COPY of what the config carries). Every domain has them, the mesh's OWN
         # included (#1652): a row carries its own, the implicit own domain reads ``cluster_pages``.
@@ -821,6 +877,7 @@ class DomainServicesBody:
             self.front_door_table.clear()
             self._tor_item = self._tor_box = None
             self._greeter_box = self._placement_combo = None
+            self.favicon_box.setVisible(False)
             self.pages_box.setVisible(False)
             self.tor_note.setText("")
             self.other_table.clear()
@@ -1003,6 +1060,7 @@ class DomainServicesBody:
                 f"{slug} is not domain-scoped and must not be offered per domain"
         self._greeter_row(name)
         self._placement_row(name)
+        self._favicon_show(name)
         self._pages_show(name)
         self._show_app_settings(name)
         self._paint_tor_note()
@@ -1087,6 +1145,71 @@ class DomainServicesBody:
         combo.currentIndexChanged.connect(self._on_placement_changed)
         self.front_door_table.setItemWidget(item, _COL_DESC, combo)
         self._placement_combo = combo
+
+    def _favicon_show(self, name: str) -> None:
+        """Point the tab icon group at ``name``: every domain has one, the mesh's own
+        included. The path box starts empty (the icon is kept, not the file it came from)."""
+        self.favicon_box.setVisible(name in self._favicon)
+        self.favicon_path.clear()
+        self.favicon_path.setAccessibleName(f"{favicon.ROW_LABEL} file for {name}")
+        self._paint_favicon(name)
+
+    def _paint_favicon(self, name: str, refusal: str = "") -> None:
+        """Show the recorded icon and say what it is, or why a file was not taken (the
+        recorded icon is then kept, and the line says that too)."""
+        value = self._favicon.get(name, "")
+        pix = QtGui.QPixmap()
+        if value:
+            data, _mime = favicon.decode(value)
+            if pix.loadFromData(data):
+                pix = pix.scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        self.favicon_preview.setPixmap(pix)
+        self.favicon_remove.setEnabled(bool(value))
+        if refusal:
+            self.favicon_note.setText(f"{refusal} Kept: {favicon.summary(value)}.")
+            self.favicon_note.setStyleSheet(f"color: {WARN};")
+        else:
+            self.favicon_note.setText(f"Now: {favicon.summary(value)}.")
+            self.favicon_note.setStyleSheet(muted())
+
+    def set_favicon_file(self, path: str) -> bool:
+        """Read the file at ``path`` as the current domain's tab icon. A refusal is the
+        line under the table and the recorded icon stays; returns whether it was taken.
+        What the Browse button and the path box both call (and the API tests)."""
+        try:
+            name = self.current_domain()
+            if name not in self._favicon or not (path or "").strip():
+                return False
+            value, sentence = favicon.load_file(path)
+            if not value:
+                self._paint_favicon(name, sentence)
+                return False
+            self._favicon[name] = value
+            self._paint_favicon(name)
+            return True
+        except Exception:                      # noqa: BLE001 — a Qt slot must not raise
+            return False
+
+    def _on_favicon_browse(self) -> None:
+        try:
+            p, _sel = QtWidgets.QFileDialog.getOpenFileName(
+                self.front_door_table, f"{favicon.ROW_LABEL} file", "", favicon.FILE_FILTER)
+            if p:
+                self.favicon_path.setText(p)
+                self.set_favicon_file(p)
+        except Exception:                      # noqa: BLE001
+            pass
+
+    def _on_favicon_remove(self) -> None:
+        try:
+            name = self.current_domain()
+            if name in self._favicon:
+                self._favicon[name] = ""
+                self.favicon_path.clear()
+                self._paint_favicon(name)
+        except Exception:                      # noqa: BLE001
+            pass
 
     def _on_placement_changed(self, _index: int = 0) -> None:
         """Keep the working value in step with the box (guarded like the greeter's slot)."""
@@ -1448,6 +1571,13 @@ class DomainServicesBody:
             name = self.current_domain()
         return self._placement.get(name, "")
 
+    def favicon(self, name: str | None = None) -> str:
+        """The tab icon recorded for ``name`` (current domain by default): a data: URI, or
+        "" for the platform's Mochi. The API tests read the row through."""
+        if name is None:
+            name = self.current_domain()
+        return self._favicon.get(name, "")
+
     def public_greeter(self, name: str | None = None) -> bool:
         """Whether ``name`` (the current domain by default) has the public greeter on in
         this walk — the API tests read the row through."""
@@ -1492,6 +1622,8 @@ class DomainServicesBody:
                 d.public_greeter = bool(self._greeter[name])
             if name in self._placement:
                 d.menu_placement = menu_placement.clean(self._placement[name])
+            if name in self._favicon:
+                d.favicon = favicon.clean(self._favicon[name])
             if name in self._pages:
                 d.pages = [dict(p) for p in self._pages[name]]
             if name in self._app_attrs:
@@ -1511,6 +1643,9 @@ class DomainServicesBody:
             cfg.cluster_pages = [dict(p) for p in self._pages[own]]
             cfg.cluster_public_greeter = bool(self._greeter.get(own, False))
             cfg.cluster_menu_placement = menu_placement.clean(self._placement.get(own, ""))
+        # the implicit own domain's tab icon (#1587): its own field, like its pages
+        if own and own in self._favicon and own not in {n for _d, n in rows}:
+            cfg.cluster_favicon = favicon.clean(self._favicon[own])
         # REBUILT from the domains that still exist (record_reviewed does the
         # restriction), so a renamed or deleted domain cannot leave a stranded marker
         # that would let the gate pass for a domain nobody configured.

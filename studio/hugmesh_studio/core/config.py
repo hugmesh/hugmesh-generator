@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import app_attributes, json_files, menu_placement, public_pages, roles
+from . import app_attributes, favicon, json_files, menu_placement, public_pages, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -3318,6 +3318,12 @@ class Domain:
     # ``{app: {key: value}}``, ONLY values that differ from the app's default, secrets by
     # reference (a secret's NAME, never its value). OMIT-WHEN-EMPTY.
     app_attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The domain's browser tab icon (hugmesh-generator#1587, phase 4): a ``data:`` URI of a
+    # PNG, ICO, GIF or WebP the admin service would accept (core/favicon.py owns the rules,
+    # which are admin-bff's FaviconSniffer's). "" = none of its own: the platform's Mochi.
+    # It rides the mesh manifest's domains[] so the admin service can start with it.
+    # OMIT-WHEN-EMPTY, so a config, record and manifest that never pick one keep their bytes.
+    favicon: str = ""
 
 
 #: Every field a brand row carries, in declaration order — THE key list every copy
@@ -3330,7 +3336,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
                                            "signin_methods", "go_live", "public_greeter", "menu_placement", "pages",
-                                           "app_attributes")
+                                           "app_attributes", "favicon")
 
 
 # ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
@@ -3700,6 +3706,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
             kw[k] = v is True
         elif k == "menu_placement":
             kw[k] = menu_placement.clean(v)
+        elif k == "favicon":
+            kw[k] = favicon.clean(v)
         elif k == "pages":
             kw[k] = public_pages.clean(v)
         elif k == "app_attributes":
@@ -4075,6 +4083,10 @@ class ImageConfig:
     # (False / "") in to_dict and both manifests, so nothing that never met them changes a byte.
     cluster_public_greeter: bool = False
     cluster_menu_placement: str = ""
+    # The tab icon of the MESH'S OWN domain (``Domain.favicon`` for the implicit own domain,
+    # hugmesh-generator#1587 — the cluster_pages precedent). The same rules (core/favicon.py).
+    # OMIT-WHEN-EMPTY in to_dict and both manifests.
+    cluster_favicon: str = ""
     # ── hardware ──
     gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
@@ -4363,6 +4375,8 @@ class ImageConfig:
             d.pop("cluster_public_greeter", None)
         if not d.get("cluster_menu_placement"):
             d.pop("cluster_menu_placement", None)
+        if not d.get("cluster_favicon"):
+            d.pop("cluster_favicon", None)
         # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
         # secret twin never appears unless a caller asked for secrets AND one was typed
         if not d.get("desktop_spec"):
@@ -4432,6 +4446,12 @@ class ImageConfig:
         if why:
             raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
         kw["menu_placement"] = menu_placement.clean(kw.get("menu_placement"))
+        # The tab icon (#1587): unset, or an icon the admin service would accept; junk fails
+        # loudly at load with the reason in words, never silently dropped.
+        why = favicon.problem(kw.get("favicon"))
+        if why:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
+        kw["favicon"] = kw.get("favicon") or ""
         # The public pages: a list of {slug, title, html}; junk fails loudly at load, with the
         # reason in words (public_pages.pages_problems), never silently dropped.
         pgs = public_pages.clean(kw.get("pages"))
@@ -4644,6 +4664,12 @@ class ImageConfig:
             if why:
                 raise ValueError(f"cluster_menu_placement: {why}")
             d["cluster_menu_placement"] = menu_placement.clean(d["cluster_menu_placement"])
+        # The own domain's tab icon (#1587): the per-domain rule — absent/null is none, junk fails loudly.
+        if "cluster_favicon" in d:
+            why = favicon.problem(d["cluster_favicon"])
+            if why:
+                raise ValueError(f"cluster_{why}")
+            d["cluster_favicon"] = d["cluster_favicon"] or ""
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -6441,6 +6467,8 @@ class ImageConfig:
             **({"cluster_public_greeter": True} if self.cluster_public_greeter else {}),
             **({"cluster_menu_placement": menu_placement.clean(self.cluster_menu_placement)}
                if menu_placement.clean(self.cluster_menu_placement) else {}),
+            # the own domain's tab icon (#1587) — OMIT-WHEN-EMPTY
+            **({"cluster_favicon": self.cluster_favicon} if self.cluster_favicon else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:
