@@ -6,7 +6,8 @@ resources:
   - service.yaml
   - hpa.yaml
   - pdb.yaml
-  - externalsecret.yaml   # home-assistant-token, operator-seeded by scripts/home-assistant-connect.sh
+  - externalsecret.yaml   # home-assistant-token
+  - connect-job.yaml      # makes that token once (connect.py)
 # First-party images pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project
 # path = <group>/<repo>). The CI in each repo pushes :<branch> + :<sha>; we track
@@ -14,6 +15,8 @@ resources:
 # (ESO-materialized, see manifests/external-secrets).
 images:
   - { name: hugmesh/home-bff-api, newName: registry.hugmesh.net/hugmesh/hugmesh-home-bff-api, newTag: main }
+  # The setup job runs Home Assistant's own image: the pin of manifests/home, moved together.
+  - { name: ghcr.io/home-assistant/home-assistant, newName: ghcr.io/home-assistant/home-assistant, newTag: "2026.12.0", digest: sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6 }
 patches:
   - target: { kind: Deployment }
     patch: |
@@ -33,6 +36,8 @@ patches:
 # and `replacements` copies it onto the env below. At the casdoor defaults this
 # block is a byte no-op. Pinned by tests/scripts/test-eso-remoteref-brand.sh (7).
 configMapGenerator:
+  - name: home-assistant-connect
+    files: [connect.py]
   - name: idp-trust
     options:
       disableNameSuffixHash: true
@@ -46,6 +51,9 @@ replacements:
       - select: { group: external-secrets.io, kind: ExternalSecret, name: home-assistant-token }
         fieldPaths: [spec.data.*.remoteRef.key]
         options: { delimiter: "/", index: 0 }
+      - select: { group: batch, kind: Job, name: home-assistant-connect }
+        fieldPaths:
+          - spec.template.spec.containers.[name=connect].env.[name=VAULT_KV_BASE].value
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-home-bff-api }

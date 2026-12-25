@@ -680,6 +680,7 @@ lint:eso-seed-contract:
     # the real seeder, which mints every value with `openssl rand`, and no static
     # read of the script could tell what its arrays and conditionals expand to.
     - bash tests/scripts/test-eso-seed-contract.sh
+    - bash tests/scripts/test-first-run-jobs.sh
 
 # HARBOR-ROBOTS OWNERSHIP gate. The job above proves every ExternalSecret
 # reference is SEEDED; it says nothing about who may OVERWRITE a seeded value,

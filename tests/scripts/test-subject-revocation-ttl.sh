@@ -27,12 +27,8 @@
 #           is counted rather than assumed away. refreshExpireInHours is NOT counted: a
 #           refresh mints a NEW token from Casdoor's CURRENT state, and the key refuses
 #           that new token anyway while it lives. That reasoning holds only when admin-bff
-#           actually changed Casdoor (role removed, user disabled). In the cluster today
-#           the Casdoor admin client ships dark (CASDOOR_ADMIN_ENABLED is not set), so the
-#           role endpoints answer 503 and an uninvite removes the allowlist row without
-#           disabling the Casdoor user — there, once any key lapses, a fresh login or
-#           refresh works again whatever this TTL is. That residual is the Casdoor admin
-#           client's flip, not this guard's.
+#           actually changed Casdoor (role removed, user disabled). The cluster
+#           runs the Casdoor admin client (CASDOOR_ADMIN_ENABLED=true), so a role revoke does.
 #   (Names are compared the way Spring Boot's relaxed binding does: uppercase, "_" and "-" removed, so
 #   BROKER_GATEWAYREVOCATION_ENABLED is BROKER_GATEWAY_REVOCATION_ENABLED. hugmesh-generator#1035.)
 #   RULE 2  the admin-bff Deployment sets BROKER_GATEWAY_REVOCATION_SUBJECT_CUTOFF_TTL_SECONDS
