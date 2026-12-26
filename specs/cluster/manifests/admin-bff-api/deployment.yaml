@@ -1070,6 +1070,12 @@ spec:
                   name: admin-bff-contentedit-token
                   key: token
                   optional: true
+            # THE BUILD'S SEED (hugmesh-generator#1609): the same three settings from the Studio,
+            # through the git-empty ConfigMap `admin-bff-contentedit-seed` (contentedit-seed.yaml
+            # says how the builder fills it), mounted below and read as a Spring config tree.
+            # Environment variables rank above a config tree, so the optional ConfigMap above,
+            # when an operator made one, always wins. With no seed keys nothing changes.
+            - { name: SPRING_CONFIG_IMPORT, value: "optional:configtree:/etc/hugmesh/contentedit-seed/" }
           # Probes are HTTPS now that server.ssl is enabled. Because client-auth=need
           # rejects the TLS handshake of any caller WITHOUT a client cert, a plain
           # kubelet httpGet (which presents none) would fail — so the probe is an
@@ -1117,6 +1123,8 @@ spec:
             - { name: domain-registry-import, mountPath: /etc/hugmesh/domain-registry, readOnly: true }
             # The build's tab icons, one file per domain (volume `domain-favicon-seed` below).
             - { name: domain-favicon-seed, mountPath: /etc/hugmesh/domain-favicons, readOnly: true }
+            # The build's page editor settings, one file per setting (volume `contentedit-seed` below).
+            - { name: contentedit-seed, mountPath: /etc/hugmesh/contentedit-seed, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
@@ -1133,6 +1141,12 @@ spec:
         - name: domain-favicon-seed
           configMap:
             name: admin-bff-domain-favicon-seed
+            optional: true
+        # The page editors' repositories from the build (#1609): no keys in git. Each key is a
+        # file named after the setting it holds (a Spring config tree). optional: true, as above.
+        - name: contentedit-seed
+          configMap:
+            name: admin-bff-contentedit-seed
             optional: true
         # Vault-PKI-issued mTLS material, synced by ESO (kubernetes.io/tls).
         - name: pki

@@ -1,0 +1,26 @@
+# admin-bff-contentedit-seed — the page editors' GitHub repositories from the build
+# (hugmesh-generator#1609, phase 1: "setup seeds the editors"). The Studio asks once for the
+# GitHub organisation and the pages and settings repositories; the builder passes them on
+# here as three keys named after the admin service's own settings:
+#
+#   app.contentedit.mode             pull-request
+#   app.contentedit.pages.repo       <org>/<pages repo>   ({domain} = each domain, dots as dashes)
+#   app.contentedit.attributes.repo  <org>/<settings repo> (optional)
+#
+# The Deployment mounts this ConfigMap as a Spring config tree (SPRING_CONFIG_IMPORT in
+# deployment.yaml), so each key is read as the setting it names. The operator's own
+# admin-bff-contentedit ConfigMap (the hand-made way) reaches the same settings as environment
+# variables, which Spring ranks above a config tree, so a hand-made choice always wins.
+#
+# NO TOKEN here: the token stays in the admin-bff-contentedit-token secret (key `token`),
+# which the operator fills. Without it the editors are on and say that no token is set.
+#
+# THE GIT COPY IS EMPTY and stays empty: no keys, the editors ship dark exactly as before.
+# The builder's page_editors_render (scripts/_page-editors-lib.sh) writes ONE JSON-6902
+# patch into the BAKED apps/31-admin-bff-api.yaml that adds `data`. Pinned by
+# tests/scripts/test-page-editors.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-bff-contentedit-seed
+  labels: { app.kubernetes.io/name: hugmesh-admin-bff-api, app.kubernetes.io/part-of: hugmesh.net }
