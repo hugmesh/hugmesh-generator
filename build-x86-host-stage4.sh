@@ -30,6 +30,8 @@ source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_domain-favicon-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
 source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
@@ -825,6 +827,10 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             becomes a casdoor-domains ApplicationSet element (its own
                             Casdoor in <id>-pki); own:<id> sets the id, default = the
                             name with '.' as '-'. See docs/DOMAIN-IDP.md.
+  --domain-favicon D=data:image/png;base64,...  (repeatable) Tab icon for domain D
+                            (PNG, ICO, GIF or WebP, at most 64 KiB). Node roles: the
+                            admin service puts it on D once, when D is first
+                            registered (#1587). A client image ignores it.
   --domain-go-live D=PROVIDER  (repeatable) Go live when ready (#1201): D goes public on
                             its own once the mesh's pods are ready (public-edge node
                             only) via PROVIDER (cloudflare-tunnel | byo-domain | duckdns
@@ -1343,6 +1349,7 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; CLUSTER_DOMAIN_SET=true; shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand) BRAND="$2"; shift 2 ;;
@@ -2979,6 +2986,7 @@ if ${PRINT_PLAN}; then
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME:-$(hugmesh_role_hostname x86 "${ROLE}" "${BRAND}")}"
@@ -6164,6 +6172,9 @@ else
     # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
     # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
     domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
+    # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
+    # rebrand_sysroot: nothing may rewrite the encoded bytes).
+    domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).

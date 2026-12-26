@@ -97,6 +97,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_domain-favicon-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
 # /etc/pam.d/lightdm stack and helper every desktop image bakes. See
 # scripts/_desktop-sso-lib.sh and docs/DESKTOP-LOGIN-SSO.md.
@@ -459,6 +461,9 @@ OPTIONS
         a lowercase DNS name and not --cluster-domain. On a node role each own
         domain also becomes a casdoor-domains ApplicationSet element (its own
         Casdoor in <id>-pki); own:<id> sets the id. See docs/DOMAIN-IDP.md.
+    --domain-favicon DOMAIN=data:image/png;base64,...   (repeatable) DOMAIN's tab
+        icon (PNG, ICO, GIF or WebP, at most 64 KiB). On a node role the admin
+        service puts it on DOMAIN once, when DOMAIN is first registered (#1587).
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -631,6 +636,7 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2";   shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -1354,6 +1360,7 @@ if ${PRINT_PLAN}; then
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
     _plan HOSTNAME           "${HOSTNAME}"
     if ${NODE_ROLE}; then
         # Node-only keys: a desktop plan is byte-identical to before the node axis.
@@ -2180,6 +2187,9 @@ if ${NODE_ROLE}; then
     # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
     # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
     domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
+    # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
+    # rebrand_sysroot: nothing may rewrite the encoded bytes).
+    domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).

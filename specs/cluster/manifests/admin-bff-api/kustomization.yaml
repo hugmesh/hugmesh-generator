@@ -14,6 +14,8 @@ resources:
   - argocd-admin-rbac.yaml
   # The build's own-Casdoor domains for the first-start import (#266); empty in git.
   - domain-registry-import.yaml
+  # Each domain's tab icon from the build, applied once per domain (#1587); empty in git.
+  - domain-favicon-seed.yaml
   - hpa.yaml
   - pdb.yaml
 # First-party images now pull from the in-cluster Harbor container registry
