@@ -57,6 +57,8 @@ source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
 # shellcheck source=scripts/_domain-favicon-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
 source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
@@ -1107,6 +1109,13 @@ OPTIONS
         puts it on DOMAIN once, when DOMAIN is first registered. Without a
         cluster tree it does nothing.
 
+  Page editors (issue #1609)
+    --page-editors ORG/PAGES[,ORG/SETTINGS]
+        The GitHub repositories the admin console's page and app settings
+        editors open pull requests on. {domain} in PAGES is each domain, dots
+        as dashes. No token rides it: put one in the admin-bff-contentedit-token
+        secret. Without a cluster tree it does nothing.
+
   Go live when ready (issue #1201)
     --domain-go-live DOMAIN=PROVIDER
         Repeatable. DOMAIN goes public on its own once the node has booted and
@@ -1285,6 +1294,7 @@ while [[ $# -gt 0 ]]; do
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand)              BRAND="$2";              shift 2 ;;
@@ -3205,6 +3215,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME}"
@@ -4493,6 +4504,9 @@ domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
 # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
 # rebrand_sysroot: nothing may rewrite the encoded bytes).
 domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+# #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+# rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
 # ENV=prod: pin every served first-party image to the release tag in the baked
 # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
 # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).

@@ -32,6 +32,8 @@ source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
 # shellcheck source=scripts/_domain-favicon-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
 source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
@@ -831,6 +833,12 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             (PNG, ICO, GIF or WebP, at most 64 KiB). Node roles: the
                             admin service puts it on D once, when D is first
                             registered (#1587). A client image ignores it.
+  --page-editors O/PAGES[,O/SETTINGS]  The page editors' GitHub repositories (#1609):
+                            node roles hand them to the admin service, so the admin
+                            console's editors open pull requests there. {domain} in
+                            PAGES is each domain, dots as dashes. No token rides it:
+                            put one in the admin-bff-contentedit-token secret. A
+                            client image ignores it.
   --domain-go-live D=PROVIDER  (repeatable) Go live when ready (#1201): D goes public on
                             its own once the mesh's pods are ready (public-edge node
                             only) via PROVIDER (cloudflare-tunnel | byo-domain | duckdns
@@ -1350,6 +1358,7 @@ while [[ $# -gt 0 ]]; do
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand) BRAND="$2"; shift 2 ;;
@@ -2987,6 +2996,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME:-$(hugmesh_role_hostname x86 "${ROLE}" "${BRAND}")}"
@@ -6175,6 +6185,9 @@ else
     # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
     # rebrand_sysroot: nothing may rewrite the encoded bytes).
     domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+    # #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+    # rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+    page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).

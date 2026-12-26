@@ -63,6 +63,7 @@ from .local_services import (
 )
 from .egress_conf import validate_egress_conf
 from . import docker_people
+from . import page_editors
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -453,6 +454,13 @@ class LocalMeshBootstrapConfig:
     # TEST mesh ignores all of it: a Tor tick there starts the address with the mesh
     # as it always did (open question 2 = A).
     tor_release: bool = False
+    # ── the page editors' GitHub connection (hugmesh-generator#1609, core/page_editors.py):
+    # the org, the pages and settings repository names and the path of the operator's own
+    # token file. At bring-up it becomes tests/stack/.compose.page-editors.yaml, which turns
+    # the admin console's editors on (pull requests to those repositories) and mounts the token
+    # file by reference; the Studio never reads or keeps the token. EMPTY (the default, every
+    # older record): no overlay, the editors stay dark, the env and argv are byte-identical.
+    page_editors: dict = field(default_factory=dict)
 
     def is_prod(self) -> bool:
         return self.env == "prod"
@@ -644,7 +652,7 @@ class LocalMeshBootstrapConfig:
     _DICT_TUPLE_FIELDS = ("domains",)
     _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale")
     #: plain JSON objects (the superbrand block, #654).
-    _DICT_FIELDS = ("superbrand", "login_look")
+    _DICT_FIELDS = ("superbrand", "login_look", "page_editors")
 
     def to_dict(self) -> dict:
         """Every field, JSON-shaped. A pure serialiser: it drops NOTHING — the
@@ -710,6 +718,9 @@ class LocalMeshBootstrapConfig:
         # refusing the record would strand an operator's saved mesh over bookkeeping.
         # services=None (CLI-made, "no picker was used") keeps the booleans as the
         # authority, untouched.
+        if "page_editors" in vals:
+            # only the known keys, as text (a saved mesh is lenient; validate() says what is wrong)
+            vals["page_editors"] = page_editors.clean(vals["page_editors"])
         cfg = cls(**vals)
         cfg._migrate_domain_services()
         if cfg.services is not None:
@@ -967,6 +978,7 @@ class LocalMeshBootstrap:
                               own_greeter=self.own_row().get("public_greeter") is True,
                               own_menu=menu_placement.clean(self.own_row().get("menu_placement")),
                               look_brands=self.look_brands(),
+                              page_editors_setting=self.cfg.page_editors,
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
@@ -1229,6 +1241,9 @@ class LocalMeshBootstrap:
             problems.append(f"ENV must be 'test' or 'prod' (got '{self.cfg.env}').")
         if not self.cfg.superadmin_username.strip():
             problems.append("Superadmin username must not be empty.")
+        # the page editors' repositories (#1609): a setting the overlay could not use
+        for why in page_editors.problems(self.cfg.page_editors):
+            problems.append("Page editors: " + why + ".")
         # BRAND — a Vault path segment + a dot-sourced profile selector. BLOCK only the
         # shapes the tool itself hard-errors on (#387): empty (BASE=${BRAND:-hugmesh}
         # would silently mean something other than the UI shows) and non-DNS-label
@@ -1390,6 +1405,10 @@ class LocalMeshBootstrap:
         and exit 0 on): a brand with no profile file, and an existing tree missing some
         of the build contexts compose will eventually ask for."""
         out: list[str] = []
+        # the page editors' token file (#1609): missing is allowed (the editors then say so)
+        why = page_editors.token_file_problem(self.cfg.page_editors)
+        if why:
+            out.append(why[0].upper() + why[1:] + ".")
         brand = self.cfg.brand.strip()
         if brand and _BRAND_DNS_LABEL.fullmatch(brand) and not self.brand_has_conf():
             if brand != DEFAULT_BRAND:
@@ -1468,6 +1487,8 @@ class LocalMeshBootstrap:
                          + ("" if c.is_prod()
                             else "  (brand default; not a public issuer in test)"))
             lines.append(f"Issuer:     {c.issuer()}")
+        if c.page_editors:
+            lines.append(page_editors.summary(c.page_editors))
         # I6.6: disclose the chosen IdP — and the honest external-mode limit
         # (the Makefile consumes all three vars, so token VALIDATION really
         # re-points at the external issuer/JWKS; the coupled login/MFA/role legs
