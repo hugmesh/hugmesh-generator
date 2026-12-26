@@ -177,7 +177,19 @@ def test_platform_rows_are_exactly_the_builds_own_context_list():
                            [Domain(name="hugmesh.local", optional_services=every)])
     plat = {a.name for a in m.domains[0].apps
             if a.kind == cf.KIND_REPO and cf.REASON_PLATFORM in a.reasons}
-    assert plat == set(expected_build_contexts(GENERATOR_DIR))
+    # A compose service that runs only under a profile no Studio switch selects
+    # can never become a row. Exactly one does today: the Discord bridge (profile
+    # "discord", started by hand with its own tokens, #1669). Naming it keeps the
+    # equality strict for everything else: a new profile-only build context fails
+    # here until it gets a switch or is named too.
+    switch_profiles = {s.profile for s in local_services.LOCAL_SERVICES if s.profile}
+    unswitched = {svc.context.rstrip("/").rsplit("/", 1)[-1]
+                  for svc in cf.stack_services(GENERATOR_DIR)
+                  if svc.profiles and svc.context
+                  and not set(svc.profiles) & switch_profiles
+                  and "hugmesh-" in svc.context}
+    assert unswitched == {"hugmesh-discord-bridge"}
+    assert plat == set(expected_build_contexts(GENERATOR_DIR)) - unswitched
     assert len(plat) >= 20
     # a domain that chose nothing has every platform repo EXCEPT the ones that
     # belong to a per-domain service (operator ask 2026-10-21)
