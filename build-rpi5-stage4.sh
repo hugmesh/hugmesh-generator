@@ -4361,6 +4361,9 @@ cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-ingress-admit" "${SYSROOT}/usr/sbin/hug
 # reports the exported onions back. Run every minute by the same cron drop-in, so it is
 # inert unless tor is selected; a node without node.env does nothing.
 cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-export-sync" "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"; chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"
+# Its person-facing half (#1642 step b): `hugmesh-tor-rotate <slug>` gives ONE Tor domain
+# a new random onion address now (two confirmations; the reconcile does the key work).
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-rotate"      "${SYSROOT}/usr/sbin/hugmesh-tor-rotate";      chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-rotate"
 cp "${SHARED_SPECS}/usr/lib/hugmesh/tor-verify.sh"    "${SYSROOT}/usr/lib/hugmesh/tor-verify.sh"
 cp "${SHARED_SPECS}/etc/init.d/hugmesh-tor-reconcile" "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"; chmod +x "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-tor-reconcile"  "${SYSROOT}/etc/hugmesh/registry/cron-tor-reconcile"

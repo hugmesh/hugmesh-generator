@@ -285,6 +285,42 @@ already carries `tor-onion-marked` from the old auto-synced path loses it at the
 08-networkpolicy prune, and gets it back only when 08b is synced by hand. The policy is
 inert either way.
 
+### A new address for one domain on a node: `hugmesh-tor-rotate` (hugmesh-generator#1642)
+
+On a node, as root:
+
+```
+hugmesh-tor-rotate --list            # this node's Tor domains and their addresses
+hugmesh-tor-rotate shop-example      # a new random address for that domain
+```
+
+The argument is the domain's key directory name (its line in `/etc/hugmesh/tor/domains`).
+The command shows the current address, says that it stops working at once, and asks two
+questions: type the name, then say yes. `--yes` skips them (for a script, or for the
+Studio and the admin console once they call it; they ask their own questions first).
+With no terminal and no `--yes` it refuses.
+
+The work is done by `hugmesh-tor-reconcile --rotate <slug>`, the agent that owns the torrc
+and the keys: the whole reconcile runs, then only that domain's exported name is withdrawn,
+its key folder is moved aside (kept 7 days under `/var/lib/tor/hugmesh-onion.d/.retired/`),
+tor is reloaded once, and the new name is exported. If tor mints no new name, the old key is
+put back and served again. Then the command runs `hugmesh-tor-ingress-admit` and
+`hugmesh-tor-export-sync` at once, so the new onion is admitted at the Ingress (from a
+control-plane node) and reported to the admin console without waiting for the cron.
+
+It prints `ROTATED <slug> <old> -> <new>` and exits `0` rotated, `1` usage, `2` refused
+(not root, not one of the node's Tor domains, no confirmation), `3` busy, `4` nothing to
+rotate yet, `5` not rotated (tor not running, or no new name). These are the codes and the
+line of the local docker mesh's `hugmesh-tor-rotate` (hugmesh-generator#652), so one parser
+reads both. The mesh's own (primary) onion is not a Tor domain and is never rotated here.
+A rotation asked for on the node records no request count, so a later rotation request in
+the signed export (`/etc/hugmesh/tor/rotations`) still applies. Baked wherever the Tor node
+agent is (x86 and rpi5 inline, `scripts/_tor-node-bake-lib.sh` for Jetson and the Orange Pi
+node boards), labelled `bin_t`. Pinned by `tests/scripts/test-tor-node-rotate-command.sh`.
+
+Still open on #1642: the Studio and admin console buttons that call it on a node, a new
+address for the mesh's own onion, and per-device and per-node or per-namespace onions.
+
 ## The signed export: `hugmesh-tor-export-sync`
 
 The node half of hugmesh/hugmesh-admin-bff-api#108 (hugmesh-generator#629).

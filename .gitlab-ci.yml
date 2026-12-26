@@ -2138,6 +2138,27 @@ lint:domain-favicon:
         - studio/hugmesh_studio/core/config.py
         - studio/hugmesh_studio/core/favicon.py
 
+# A new address for one Tor domain on a node (#1642 step b): hugmesh-tor-rotate asks
+# twice (or takes --yes), hugmesh-tor-reconcile --rotate moves only that domain's key
+# aside and exports the new name, refusals change nothing, the publish helpers run, and
+# the command is baked and labelled wherever the agent is. No root, no network.
+lint:tor-node-rotate-command:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  script:
+    - bash tests/scripts/test-tor-node-rotate-command.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - specs/usr/sbin/hugmesh-tor-rotate
+        - specs/usr/sbin/hugmesh-tor-reconcile
+        - specs/selinux/hugmesh_tor.fc
+        - scripts/_tor-node-bake-lib.sh
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - tests/scripts/test-tor-node-rotate-command.sh
+
 # "Go live when ready" (#1201): --domain-go-live is accepted and threaded into
 # PLAN_DOMAIN_GO_LIVE on rpi5 + x86, every malformed value and a client role are
 # refused, the agent is baked and linked, the provider list matches the registry and

@@ -1,0 +1,191 @@
+#!/bin/bash
+# hugmesh-tor-rotate — give ONE Tor domain of this node a new random onion address
+# (hugmesh-generator#1642 step b).
+#
+#   hugmesh-tor-rotate --list          this node's Tor domains and their addresses
+#   hugmesh-tor-rotate SLUG            a new address for SLUG, after two confirmations
+#   hugmesh-tor-rotate --yes SLUG      the same with no questions (for a script or the
+#                                      Studio and admin console, which ask first)
+#
+# SLUG is the domain's onion key directory name, one line of /etc/hugmesh/tor/domains
+# (`shop.example` -> `shop-example`); `--list` shows them. The mesh's own (primary)
+# onion is not a Tor domain and is never rotated here.
+#
+# WHAT HAPPENS. hugmesh-tor-reconcile --rotate SLUG does the work, in the agent that
+# owns the torrc and the onion keys: it withdraws the exported name, moves ONLY that
+# domain's key folder aside (kept 7 days under /var/lib/tor/hugmesh-onion.d/.retired,
+# never deleted at once), reloads tor once, waits for the new name and exports it. The
+# old address stops working as soon as tor reloads. Then this command publishes the new
+# name at once instead of at the next cron run: hugmesh-tor-ingress-admit (the onion as
+# an fe-gateway Ingress host, from a control-plane node) and hugmesh-tor-export-sync
+# (the node's onion report to the admin console). Both are fail-soft and log to their
+# usual files. Key material is never printed; only the two .onion names are.
+#
+# A rotation asked for here records no request count, so a later rotation request in
+# admin-bff's signed export (/etc/hugmesh/tor/rotations, hugmesh-generator#652) still
+# applies on top of it.
+#
+# Exit: 0 rotated | 1 usage | 2 refused (not root, not a Tor domain of this node, or no
+# confirmation) | 3 busy | 4 nothing to rotate yet | 5 not rotated (tor is not running,
+# or minted no new name; the old address is served again). It prints
+# `ROTATED <slug> <old> -> <new>`, the line the local docker mesh's command prints.
+#
+# TEST SEAMS: HUGMESH_TOR_ROOT prefixes the files read here (as in the reconcile);
+# HUGMESH_TOR_RECONCILE names the agent; HUGMESH_TOR_ROTATE_TTY=1 lets the two answers
+# come from a pipe. Empty on a node.
+set -uo pipefail
+
+R="${HUGMESH_TOR_ROOT:-}"
+RECONCILE="${HUGMESH_TOR_RECONCILE:-/usr/sbin/hugmesh-tor-reconcile}"
+DOMAINS_FILE="/etc/hugmesh/tor/domains"
+EXPORT_DIR="/var/lib/hugmesh/tor"
+RETAIN_DAYS="${HUGMESH_TOR_ROTATE_RETAIN_DAYS:-7}"
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: hugmesh-tor-rotate [--yes] SLUG
+       hugmesh-tor-rotate --list
+Gives one Tor domain of this node a new random onion address. SLUG is the domain's
+key directory name (its name with the dots as dashes); --list shows them.
+EOF
+    exit 1
+}
+
+_trim() {
+    local _v
+    _v="$1"
+    _v="${_v#"${_v%%[![:space:]]*}"}"
+    _v="${_v%"${_v##*[![:space:]]}"}"
+    printf '%s' "${_v}"
+}
+
+# This node's Tor domains, as the reconcile reads them (trimmed, valid, de-duplicated).
+_slugs() {
+    local _line _s _seen=" "
+    [ -r "${R}${DOMAINS_FILE}" ] || return 0
+    while IFS= read -r _line || [ -n "${_line}" ]; do
+        _s="$(_trim "${_line}")"
+        case "${_s}" in ''|'#'*) continue ;; esac
+        [[ "${_s}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || continue
+        case "${_seen}" in *" ${_s} "*) continue ;; esac
+        _seen="${_seen}${_s} "
+        printf '%s\n' "${_s}"
+    done < "${R}${DOMAINS_FILE}"
+}
+
+_address() {  # SLUG -> the exported address, or nothing
+    local _a
+    _a="$(tr -d '[:space:]' < "${R}${EXPORT_DIR}/$1.hostname" 2>/dev/null)"
+    [[ "${_a}" =~ ^[a-z2-7]{56}\.onion$ ]] && printf '%s' "${_a}"
+    return 0
+}
+
+YES=false
+LIST=false
+SLUG=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --yes|-y) YES=true ;;
+        --list|-l) LIST=true ;;
+        -h|--help) usage ;;
+        --) shift; [ $# -eq 1 ] || usage; SLUG="$1" ;;
+        -*) echo "hugmesh-tor-rotate: unknown option '$1'" >&2; usage ;;
+        *) [ -z "${SLUG}" ] || usage; SLUG="$1" ;;
+    esac
+    shift
+done
+
+if ${LIST}; then
+    [ -z "${SLUG}" ] || usage
+    _n=0
+    while IFS= read -r _s; do
+        [ -n "${_s}" ] || continue
+        _n=$((_n + 1))
+        _a="$(_address "${_s}")"
+        printf '%-24s %s\n' "${_s}" "${_a:-(no address yet: tor has not minted it)}"
+    done < <(_slugs)
+    [ "${_n}" -gt 0 ] || echo "This node has no Tor domains (${DOMAINS_FILE} lists none)."
+    exit 0
+fi
+
+[ -n "${SLUG}" ] || usage
+
+if [ -z "${R}" ] && [ "$(id -u 2>/dev/null)" != 0 ]; then
+    echo "REFUSED: run hugmesh-tor-rotate as root (it changes the node's onion keys)" >&2
+    exit 2
+fi
+if ! [[ "${SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+    echo "REFUSED: '${SLUG}' is not a Tor domain key directory name (try --list)" >&2
+    exit 2
+fi
+_listed=false
+while IFS= read -r _s; do [ "${_s}" = "${SLUG}" ] && _listed=true; done < <(_slugs)
+if ! ${_listed}; then
+    echo "REFUSED: '${SLUG}' is not one of this node's Tor domains (try --list)" >&2
+    exit 2
+fi
+OLD="$(_address "${SLUG}")"
+if [ -z "${OLD}" ]; then
+    echo "NOT ROTATED: '${SLUG}' has no address yet (tor has not minted it); nothing to rotate" >&2
+    exit 4
+fi
+
+# Two confirmations, like the local mesh's screens: name the domain, then say yes.
+if ! ${YES}; then
+    if [ -z "${HUGMESH_TOR_ROTATE_TTY:-}" ] && [ ! -t 0 ]; then
+        echo "REFUSED: no terminal to confirm on; pass --yes to rotate '${SLUG}' without asking" >&2
+        exit 2
+    fi
+    cat <<EOF
+This gives the Tor domain '${SLUG}' a new random onion address.
+  Current address: ${OLD}
+The current address stops working at once, for everyone who has it, and cannot be
+brought back with this command. The old key is kept aside for ${RETAIN_DAYS} days.
+EOF
+    printf "Type the domain's key directory name (%s) to go on: " "${SLUG}"
+    IFS= read -r _typed || _typed=""
+    if [ "$(_trim "${_typed}")" != "${SLUG}" ]; then
+        echo "Not rotated: the name did not match. Nothing was changed."
+        exit 2
+    fi
+    printf 'Give %s a new address now? [y/N] ' "${SLUG}"
+    IFS= read -r _yes || _yes=""
+    case "$(_trim "${_yes}")" in
+        y|Y|yes|YES|Yes) ;;
+        *) echo "Not rotated. Nothing was changed."; exit 2 ;;
+    esac
+fi
+
+OUT="$(env -u RC_SVCNAME "${RECONCILE}" --rotate "${SLUG}")"
+RC=$?
+if [ "${RC}" -ne 0 ]; then
+    [ -z "${OUT}" ] || printf '%s\n' "${OUT}"
+    exit "${RC}"
+fi
+LINE=""
+while IFS= read -r _l; do
+    case "${_l}" in "ROTATED ${SLUG} "*) LINE="${_l}"; break ;; esac
+done <<< "${OUT}"
+if [ -z "${LINE}" ]; then
+    [ -z "${OUT}" ] || printf '%s\n' "${OUT}"
+    echo "NOT SURE: the agent reported success but printed no ROTATED line; check /var/log/hugmesh-tor-reconcile.log" >&2
+    exit 5
+fi
+printf '%s\n' "${LINE}"
+NEW="${LINE##* }"
+echo "'${SLUG}' now answers at ${NEW}. The old address ${OLD} no longer works."
+
+# Publish now instead of at the next cron run (fail-soft; each logs to its own file,
+# and each says in that log when it had nothing to do, e.g. no admin.conf on a worker).
+for _agent in hugmesh-tor-ingress-admit hugmesh-tor-export-sync; do
+    if command -v "${_agent}" >/dev/null 2>&1; then
+        if "${_agent}" >> "${R}/var/log/${_agent}.log" 2>&1; then
+            echo "Ran ${_agent} (see /var/log/${_agent}.log)."
+        else
+            echo "Note: ${_agent} did not finish; its cron run retries (see /var/log/${_agent}.log)." >&2
+        fi
+    else
+        echo "Note: ${_agent} is not on this node; nothing else announces the new address." >&2
+    fi
+done
+exit 0
