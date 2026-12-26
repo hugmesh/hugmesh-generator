@@ -16,6 +16,8 @@ resources:
   - domain-registry-import.yaml
   # Each domain's tab icon from the build, applied once per domain (#1587); empty in git.
   - domain-favicon-seed.yaml
+  # The page editors' GitHub repositories from the build (#1609); empty in git.
+  - contentedit-seed.yaml
   - hpa.yaml
   - pdb.yaml
 # First-party images now pull from the in-cluster Harbor container registry

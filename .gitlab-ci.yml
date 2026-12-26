@@ -2164,6 +2164,33 @@ lint:domain-favicon:
         - studio/hugmesh_studio/core/config.py
         - studio/hugmesh_studio/core/favicon.py
 
+# The page editors' repositories (#1609): --page-editors is checked and threaded into
+# PLAN_PAGE_EDITORS on the four builders that bake a cluster tree, the render fills the
+# admin-bff's git-empty editor seed with the three settings and nothing else, refusals write
+# nothing, the Deployment imports the seed as a config tree under the operator's own
+# settings, and the Studio emits the flag for mesh node images only. No root, no network.
+lint:page-editors:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-page-editors.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - build-orangepi5-stage4.sh
+        - build-orangepi4-lts-stage4.sh
+        - scripts/_page-editors-lib.sh
+        - specs/cluster/apps/31-admin-bff-api.yaml
+        - specs/cluster/manifests/admin-bff-api/**/*
+        - tests/scripts/test-page-editors.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/page_editors.py
+
 # "Go live when ready" (#1201): --domain-go-live is accepted and threaded into
 # PLAN_DOMAIN_GO_LIVE on rpi5 + x86, every malformed value and a client role are
 # refused, the agent is baked and linked, the provider list matches the registry and

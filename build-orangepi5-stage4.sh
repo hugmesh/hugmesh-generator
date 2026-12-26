@@ -101,6 +101,8 @@ source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
 source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
 # shellcheck source=scripts/_domain-favicon-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
 # /etc/pam.d/lightdm stack and helper every desktop image bakes. See
 # scripts/_desktop-sso-lib.sh and docs/DESKTOP-LOGIN-SSO.md.
@@ -470,6 +472,10 @@ OPTIONS
         (#582), e.g. shop-example. With tor on a node role it is baked into
         /etc/hugmesh/tor/domains and the node mints that domain's onion at first
         boot. Dropped with a warning otherwise.
+    --page-editors ORG/PAGES[,ORG/SETTINGS]   The GitHub repositories the admin
+        console's page and app settings editors open pull requests on (#1609).
+        {domain} in PAGES is each domain. No token rides it (the
+        admin-bff-contentedit-token secret holds it). Node roles only.
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -644,6 +650,7 @@ while [[ $# -gt 0 ]]; do
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -1368,6 +1375,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     _plan HOSTNAME           "${HOSTNAME}"
     if ${NODE_ROLE}; then
         # Node-only keys: a desktop plan is byte-identical to before the node axis.
@@ -2198,6 +2206,9 @@ if ${NODE_ROLE}; then
     # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
     # rebrand_sysroot: nothing may rewrite the encoded bytes).
     domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+    # #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+    # rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+    page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).

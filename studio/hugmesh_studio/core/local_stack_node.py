@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from . import devops_tools, e2e_catalogue, own_casdoor, platform_info, proc_group, proc_text
 from . import probe_cancel
-from . import brand_look, look_serving, resource_limits, stack_limits
+from . import brand_look, look_serving, page_editors, resource_limits, stack_limits
 from .domain_services import TOR_SLUG_RE as _TOR_SLUG_RE_SHARED
 from .local_services import (KIND_ADDONS_ENV, KIND_ADDONS_NONE, federation_env,
                              kind_addon_default_selection, kind_addon_env,
@@ -374,6 +374,7 @@ class LocalStackNode:
                  own_greeter=False,
                  own_menu="",
                  look_brands=None,
+                 page_editors_setting=None,
                  project: str = _COMPOSE_PROJECT,
                  host_ports: dict | None = None,
                  headscale: bool = False):
@@ -562,6 +563,11 @@ class LocalStackNode:
         self.own_greeter = own_greeter is True
         self.own_menu = str(own_menu or "")
         self.look_brands = None if look_brands is None else tuple(look_brands)
+        # The page editors' GitHub connection (#1609, core/page_editors.py). At bring-up it
+        # becomes tests/stack/.compose.page-editors.yaml, or removes it when off. None (the
+        # default: the stack tray, the pod views and every caller that knows nothing about
+        # it) leaves the overlay exactly as the last Studio start wrote it.
+        self.page_editors = None if page_editors_setting is None else dict(page_editors_setting)
         # The mesh's OWN tailnet control server (HEADSCALE=1, docs/LOCAL-MESH-HEADSCALE.md):
         # a production mesh that runs its own headscale instead of joining another
         # tailnet with a pasted key (the operator, 2026-12-20).
@@ -1225,6 +1231,15 @@ class LocalStackNode:
                 services = stack_limits.compose_services(
                     os.path.join(self.generator_dir, _COMPOSE_FILE))
                 stack_limits.write_overlay(self.generator_dir, limits, services)
+        except OSError:
+            pass
+        # THE PAGE EDITORS (#1609): the same generated, gitignored overlay mechanism, picked
+        # up by the Makefile's $(wildcard) (STACK_PAGE_EDITORS_FLAGS), so a terminal
+        # `make stack-up` honours it too. Best-effort: an unwritable overlay leaves the
+        # editors as they were, which is never worse than before the setting existed.
+        try:
+            if write_overlays and self.page_editors is not None:
+                page_editors.write_overlay(self.generator_dir, self.page_editors)
         except OSError:
             pass
 
