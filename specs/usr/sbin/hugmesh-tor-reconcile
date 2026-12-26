@@ -100,6 +100,19 @@
 # FAIL-SOFT: any error preserves the existing keypairs + torrc and exits 0, so a
 # failed reconcile never faults the boot or tears down a working onion service.
 #
+# ONE DOMAIN, A NEW ADDRESS, NOW (`hugmesh-tor-reconcile --rotate <slug>`;
+# hugmesh-generator#1642 step b). The person-facing command /usr/sbin/hugmesh-tor-rotate
+# (its confirmation, its words) calls this: the whole reconcile above runs as a cron run
+# would, then ONLY that listed domain gets a new random onion (step 4b's rotation, with
+# no request count recorded, so a later signed-export request still applies). It is the
+# one mode that is not fail-soft: it prints `ROTATED <slug> <old> -> <new>` and exits
+#   0 rotated | 2 refused (not a key directory name, or not one of this node's Tor
+#   domains) | 3 busy (another rotation is running) | 4 nothing to rotate yet (tor has
+#   not minted the domain's address) | 5 not rotated (tor is not running, the agent
+#   stopped early, or tor minted no new name: the old address is served again).
+# The same codes and ROTATED line as the local docker mesh's hugmesh-tor-rotate
+# (tests/stack/tor/entrypoint.sh), so one parser reads both.
+#
 # TEST SEAM: HUGMESH_TOR_ROOT prefixes every FILESYSTEM path this agent touches (never
 # the paths it writes INTO the torrc, which are the node's). Empty on a node; the
 # hermetic suite tests/scripts/test-tor-node-contract.sh points it at a sandbox and
@@ -127,6 +140,25 @@ LOG="${R}/var/log/hugmesh-tor-reconcile.log"
 WAIT_TRIES="${HUGMESH_TOR_WAIT_TRIES:-10}"
 
 log() { echo "[$(date -Is 2>/dev/null || date)] $*" >>"${LOG}" 2>/dev/null || true; }
+
+# --rotate SLUG (see ONE DOMAIN, A NEW ADDRESS, NOW above).
+ROTATE_MODE=false
+ROTATE_SLUG=""
+ROTATE_RC=0
+ROTATE_LOCK=""
+if [ "${1:-}" = "--rotate" ]; then
+    ROTATE_MODE=true
+    ROTATE_SLUG="${2:-}"
+fi
+# _soft_exit WHY — the fail-soft early exit: 0 on a normal run (the reason is logged);
+# under --rotate nothing was rotated, so say why and exit 5.
+_soft_exit() {
+    if ${ROTATE_MODE}; then
+        echo "NOT ROTATED: $1; nothing was changed" >&2
+        exit 5
+    fi
+    exit 0
+}
 # _trim — strip LEADING/TRAILING whitespace only (bash builtins). Whitespace INSIDE a
 # value is kept, so the validators below refuse it ("my domain" is not silently
 # folded to slug "mydomain", nor "10.0.0.7 :443" to an upstream).
@@ -219,6 +251,40 @@ if [ -n "${MC_ROLE}" ] && [ -e "${R}${MC_ONLY_FILE}" ]; then
     DOMAIN_SLUGS=()
 fi
 
+# --rotate: refuse before anything is touched — a name that is not a key directory
+# name, or not one of this node's Tor domains (the primary onion is never rotated
+# here) — and take the one rotation lock.
+if ${ROTATE_MODE}; then
+    ROTATE_SLUG="$(_trim "${ROTATE_SLUG}")"
+    if ! [[ "${ROTATE_SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+        echo "REFUSED: '${ROTATE_SLUG}' is not a Tor domain key directory name" >&2
+        exit 2
+    fi
+    _listed=false
+    for _s in "${DOMAIN_SLUGS[@]+"${DOMAIN_SLUGS[@]}"}"; do [ "${_s}" = "${ROTATE_SLUG}" ] && _listed=true; done
+    if ! ${_listed}; then
+        echo "REFUSED: '${ROTATE_SLUG}' is not one of this node's Tor domains (${DOMAINS_FILE})" >&2
+        exit 2
+    fi
+    # The lock lives in the agent's own export dir (the one place its SELinux domain
+    # may create a directory); nothing there reads anything but *.hostname. A lock
+    # left by a run that was killed is taken over once it is 10 minutes old.
+    _lock="${R}${EXPORT_DIR}/.rotate.lock"
+    mkdir -p "${R}${EXPORT_DIR}" 2>/dev/null || true
+    find "${_lock}" -maxdepth 0 -type d -mmin +10 -exec rmdir {} \; 2>/dev/null || true
+    if ! mkdir "${_lock}" 2>/dev/null; then
+        if [ -d "${_lock}" ]; then
+            echo "BUSY: another rotation is running (${EXPORT_DIR}/.rotate.lock)" >&2
+            exit 3
+        fi
+        echo "NOT ROTATED: could not take the rotation lock in ${EXPORT_DIR}; nothing was changed" >&2
+        exit 5
+    fi
+    ROTATE_LOCK="${_lock}"
+    trap 'rmdir "${ROTATE_LOCK}" 2>/dev/null || true' EXIT
+    log "rotation for '${ROTATE_SLUG}' asked for on this node (hugmesh-tor-rotate)"
+fi
+
 _all_minted() {
     if ! ${MC_ONLY}; then
         [ -s "${R}${HS_DIR}/hostname" ] || return 1
@@ -308,7 +374,7 @@ _spawn_export_waiter() {
 # 1) State dirs, owned by the distro tor user (Tor refuses a world-readable HS dir).
 if ! id "${TOR_USER}" >/dev/null 2>&1; then
     log "tor user missing — net-vpn/tor not installed? leaving onion service inert"
-    exit 0
+    _soft_exit "the tor user is missing (net-vpn/tor not installed?)"
 fi
 mkdir -p "${R}${DATA_DIR}" "${R}${EXPORT_DIR}" "${R}$(dirname "${TORRC}")" \
          "${R}$(dirname "${UPSTREAM_FILE}")" 2>/dev/null || true
@@ -344,9 +410,9 @@ chmod 0750 "${R}$(dirname "${DATA_DIR}")" 2>/dev/null || true
 # 2) Render the managed torrc to a CANDIDATE, verify it, install only if it differs.
 _cand="$(mktemp "${R}${TORRC}.hugmesh.XXXXXX" 2>/dev/null)" || {
     log "cannot create a candidate torrc next to ${TORRC} — leaving service as-is (fail-soft)"
-    exit 0
+    _soft_exit "could not write a candidate torrc"
 }
-trap 'rm -f "${_cand}"' EXIT
+trap 'rm -f "${_cand}"; [ -z "${ROTATE_LOCK}" ] || rmdir "${ROTATE_LOCK}" 2>/dev/null || true' EXIT
 {
     cat <<EOT
 # Managed by hugmesh-tor-reconcile — DO NOT EDIT BY HAND.
@@ -397,7 +463,7 @@ EOT
 if command -v tor >/dev/null 2>&1; then
     if ! tor --verify-config -f "${_cand}" --hush >/dev/null 2>&1; then
         log "candidate torrc FAILED tor --verify-config — ${TORRC} left untouched (fail-soft)"
-        exit 0
+        _soft_exit "the candidate torrc failed tor --verify-config"
     fi
 fi
 TORRC_CHANGED=false
@@ -408,7 +474,7 @@ if ! cmp -s "${_cand}" "${R}${TORRC}"; then
         log "wrote ${TORRC} (primary + ${#DOMAIN_SLUGS[@]} domain onion(s); 443 -> ${UPSTREAM})"
     else
         log "could not install ${TORRC} — leaving service as-is (fail-soft)"
-        exit 0
+        _soft_exit "could not install the torrc"
     fi
 else
     log "${TORRC} already current (443 -> ${UPSTREAM})"
@@ -503,24 +569,24 @@ done
 # once (it mints a key only where key files are missing), wait for the new name, export
 # it and record the count. If no new name appears the old key is put back and exported
 # again, and the count is NOT recorded, so the next run tries again.
-_rotate_domain() {  # SLUG COUNT
+_rotate_domain() {  # SLUG COUNT — COUNT "" (hugmesh-tor-rotate) records nothing
     local _slug _count _dir _old _new _aside _retired _i
     _slug="$1"; _count="$2"
     _dir="${R}${HS_DOMAIN_ROOT}/${_slug}"
     _old="$(tr -d '[:space:]' < "${_dir}/hostname" 2>/dev/null)"
-    [[ "${_old}" =~ ^[a-z2-7]{56}\.onion$ ]] || { log "rotation for '${_slug}': no minted address yet — later"; return 1; }
+    [[ "${_old}" =~ ^[a-z2-7]{56}\.onion$ ]] || { log "rotation for '${_slug}': no minted address yet — later"; return 4; }
     _retired="${R}${HS_DOMAIN_ROOT}/.retired"
     mkdir -p "${_retired}" && chmod 0700 "${_retired}" 2>/dev/null || true
     _aside="${_retired}/${_slug}-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || date +%s)"
     rm -f "${R}${EXPORT_DIR}/${_slug}.hostname"
     if ! mv "${_dir}" "${_aside}"; then
         _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-        log "rotation for '${_slug}': could not move the key folder aside — nothing changed"; return 1
+        log "rotation for '${_slug}': could not move the key folder aside — nothing changed"; return 5
     fi
     if ! mkdir -p "${_dir}"; then
         mv "${_aside}" "${_dir}" 2>/dev/null || true
         _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-        log "rotation for '${_slug}': could not create a fresh key folder — the old key is back"; return 1
+        log "rotation for '${_slug}': could not create a fresh key folder — the old key is back"; return 5
     fi
     chmod 0700 "${_dir}" 2>/dev/null || true
     chown "${TOR_USER}:${TOR_USER}" "${_dir}" 2>/dev/null || true
@@ -536,13 +602,16 @@ _rotate_domain() {  # SLUG COUNT
         _hup || true
         _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
         log "rotation for '${_slug}': tor minted no new address — the old one is served again (retried next run)"
-        return 1
+        return 5
     fi
     _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-    mkdir -p "${R}${ROTATION_STATE}" && chmod 0700 "${R}${ROTATION_STATE}" 2>/dev/null || true
-    printf '%s\n' "${_count}" > "${R}${ROTATION_STATE}/${_slug}"
+    if [ -n "${_count}" ]; then
+        mkdir -p "${R}${ROTATION_STATE}" && chmod 0700 "${R}${ROTATION_STATE}" 2>/dev/null || true
+        printf '%s\n' "${_count}" > "${R}${ROTATION_STATE}/${_slug}"
+    fi
     find "${_retired}" -mindepth 1 -maxdepth 1 -type d -mtime +"${ROTATION_RETAIN_DAYS}" -exec rm -rf {} + 2>/dev/null || true
-    log "rotation for '${_slug}' (request ${_count}): ${_old} -> ${_new}; the old key is kept ${ROTATION_RETAIN_DAYS} days"
+    log "rotation for '${_slug}' (${_count:+request ${_count}}${_count:-asked for on this node}): ${_old} -> ${_new}; the old key is kept ${ROTATION_RETAIN_DAYS} days"
+    ROTATED_LINE="ROTATED ${_slug} ${_old} -> ${_new}"
     return 0
 }
 if ${TOR_UP} && ! ${BOOT_ONESHOT} && [ -r "${R}${ROTATIONS_FILE}" ]; then
@@ -561,6 +630,23 @@ if ${TOR_UP} && ! ${BOOT_ONESHOT} && [ -r "${R}${ROTATIONS_FILE}" ]; then
         [ "${_rc}" -gt "${_applied}" ] && _rotate_domain "${_rs}" "${_rc}"
     done < "${R}${ROTATIONS_FILE}"
 fi
+# 4c) --rotate: the one domain asked for on this node, now (it needs a live tor, and
+# the boot oneshot never runs it).
+if ${ROTATE_MODE}; then
+    if ! ${TOR_UP} || ${BOOT_ONESHOT}; then
+        echo "NOT ROTATED: tor is not running on this node; nothing was changed" >&2
+        ROTATE_RC=5
+    else
+        ROTATED_LINE=""
+        _rotate_domain "${ROTATE_SLUG}" ""
+        ROTATE_RC=$?
+        case "${ROTATE_RC}" in
+            0) echo "${ROTATED_LINE}" ;;
+            4) echo "NOT ROTATED: tor has not minted an address for '${ROTATE_SLUG}' yet; nothing to rotate" >&2 ;;
+            *) echo "NOT ROTATED: tor minted no new address for '${ROTATE_SLUG}'; the old address is served again" >&2 ;;
+        esac
+    fi
+fi
 
 # 5) The boot oneshot on a first boot: tor has not minted the keypair(s) yet (it
 # starts after this returns), so leave the detached export waiter behind.
@@ -569,4 +655,4 @@ if ${BOOT_ONESHOT} && ! _all_minted; then
 fi
 
 log "reconcile complete (upstream=${UPSTREAM}, domains=${#DOMAIN_SLUGS[@]}, mesh-control=${MC_ROLE:-off}${MC_ONLY:+ only=${MC_ONLY}})"
-exit 0
+exit "${ROTATE_RC}"
