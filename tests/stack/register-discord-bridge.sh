@@ -29,9 +29,9 @@ docker stop "$SERVER" >/dev/null
 docker run -d --name tuwunel-register --env-file "$ENVF" -v "$VOLUME:/var/lib/tuwunel" "$IMAGE" \
   --execute "$(printf 'appservices register\n```\n%s\n```' "$REG")" >/dev/null
 for _ in $(seq 1 60); do
-  docker logs tuwunel-register 2>&1 | grep -q 'Appservice registered' && { echo "registered"; break; }
+  docker logs tuwunel-register 2>&1 | grep 'Appservice registered' >/dev/null && { echo "registered"; break; }
   sleep 1
 done
-docker logs tuwunel-register 2>&1 | grep -q 'Appservice registered' || { echo "registration was not confirmed" >&2; docker start "$SERVER" >/dev/null; exit 1; }
+docker logs tuwunel-register 2>&1 | grep 'Appservice registered' >/dev/null || { echo "registration was not confirmed" >&2; docker start "$SERVER" >/dev/null; exit 1; }
 docker rm -f tuwunel-register >/dev/null
 docker start "$SERVER" >/dev/null
