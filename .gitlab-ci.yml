@@ -2164,6 +2164,26 @@ lint:domain-favicon:
         - studio/hugmesh_studio/core/config.py
         - studio/hugmesh_studio/core/favicon.py
 
+# A new address for one Tor domain on a node (#1642 step b): hugmesh-tor-rotate asks
+# twice (or takes --yes), hugmesh-tor-reconcile --rotate moves only that domain's key
+# aside and exports the new name, refusals change nothing, the publish helpers run, and
+# the command is baked and labelled wherever the agent is. No root, no network.
+lint:tor-node-rotate-command:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  script:
+    - bash tests/scripts/test-tor-node-rotate-command.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - specs/usr/sbin/hugmesh-tor-rotate
+        - specs/usr/sbin/hugmesh-tor-reconcile
+        - specs/selinux/hugmesh_tor.fc
+        - scripts/_tor-node-bake-lib.sh
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - tests/scripts/test-tor-node-rotate-command.sh
 # The page editors' repositories (#1609): --page-editors is checked and threaded into
 # PLAN_PAGE_EDITORS on the four builders that bake a cluster tree, the render fills the
 # admin-bff's git-empty editor seed with the three settings and nothing else, refusals write
