@@ -132,13 +132,14 @@ header block beside ``self.head``, which is already per-domain state.
 """
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 from ..qt import Qt, QtCore, QtGui, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
 from ._scroll import scrollable
-from ._widgets import NoWheelComboBox
+from ._widgets import NoWheelComboBox, _file_picker
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
 from ...core import app_attributes, favicon, menu_placement, plain_words, public_pages
 from ...core import golive_ready, golive_tokens
@@ -508,12 +509,16 @@ class DomainServicesBody:
         self.favicon_path.setObjectName("favicon_path")
         self.favicon_path.setPlaceholderText("path of a PNG, ICO, GIF or WebP file")
         self.favicon_path.setAccessibleName(f"{favicon.ROW_LABEL} file")
+        # A typed path is read when the box is left; a picked one as soon as the shared
+        # Browse button (the look editor's, _widgets._file_picker) writes it into the box.
+        # This page opens no dialog of its own (the lane's no-modal rule).
         self.favicon_path.editingFinished.connect(
             lambda: self.set_favicon_file(self.favicon_path.text()))
-        self.favicon_browse = QtWidgets.QPushButton("Browse…")
+        self.favicon_path.textChanged.connect(self._on_favicon_text)
+        self.favicon_browse = _file_picker(self.favicon_box, self.favicon_path,
+                                           f"{favicon.ROW_LABEL} file", favicon.FILE_FILTER)
         self.favicon_browse.setObjectName("favicon_browse")
         self.favicon_browse.setAccessibleName(f"Choose the {favicon.ROW_LABEL.lower()} file")
-        self.favicon_browse.clicked.connect(self._on_favicon_browse)
         self.favicon_remove = QtWidgets.QPushButton("Remove")
         self.favicon_remove.setObjectName("favicon_remove")
         self.favicon_remove.setAccessibleName(f"Remove the {favicon.ROW_LABEL.lower()}")
@@ -1191,14 +1196,13 @@ class DomainServicesBody:
         except Exception:                      # noqa: BLE001 — a Qt slot must not raise
             return False
 
-    def _on_favicon_browse(self) -> None:
+    def _on_favicon_text(self, text: str) -> None:
+        """The path box changed: read it once it names a file (what Browse writes).
+        A partial path being typed is left for the box's editingFinished."""
         try:
-            p, _sel = QtWidgets.QFileDialog.getOpenFileName(
-                self.front_door_table, f"{favicon.ROW_LABEL} file", "", favicon.FILE_FILTER)
-            if p:
-                self.favicon_path.setText(p)
-                self.set_favicon_file(p)
-        except Exception:                      # noqa: BLE001
+            if text and os.path.isfile(os.path.expanduser(text.strip())):
+                self.set_favicon_file(text)
+        except Exception:                      # noqa: BLE001 — a Qt slot must not raise
             pass
 
     def _on_favicon_remove(self) -> None:
