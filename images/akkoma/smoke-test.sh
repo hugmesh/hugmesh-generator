@@ -28,6 +28,14 @@
 #      their own; this step is what catches a manifest the image cannot boot (it
 #      did: neither ConfigMap set the Pleroma.Upload base_url `pleroma start`
 #      requires, and steps 2-7 passed).
+#   9. the akkoma-admin-token Job's own script (specs/cluster/manifests/akkoma/
+#      admin-token-job.yaml, hugmesh-generator#1644), run in a separate container the
+#      way the Job runs it, against the instance step 8 booted from akkoma-config and
+#      a stand-in Vault: it creates the bot with pleroma_ctl, mints a token with the
+#      password grant and stores it; the token then reads and writes
+#      /api/v1/pleroma/admin/config exactly as admin-bff's federation console does
+#      (switch the MRF SimplePolicy on, add a reject rule, read both back); a second
+#      run keeps the token; no secret reaches the output.
 # Needs docker, python3 (stdlib, to read the manifests) and network access for
 # postgres:16-alpine. Exit 0 only if all pass.
 #
@@ -49,8 +57,8 @@ ok()  { echo "  PASS $*"; pass=$((pass + 1)); }
 bad() { echo "  FAIL $*"; fail=$((fail + 1)); }
 
 cleanup() {
-  docker rm -f "$app" "$db" >/dev/null 2>&1 || true
-  docker volume rm -f "$cfg" "$pgdata" >/dev/null 2>&1 || true
+  docker rm -f "$app" "$db" "$p-vault" >/dev/null 2>&1 || true
+  docker volume rm -f "$cfg" "$pgdata" "$p-mint" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -209,9 +217,9 @@ fi
 # A block-scalar reader, stdlib only (no PyYAML on every runner); it fails closed:
 # no such ConfigMap, no config.exs key or an empty body is exit 1.
 extract_config() {
-  python3 -I - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" "${3:-config.exs}" <<'PY'
 import re, sys
-path, want = sys.argv[1], sys.argv[2]
+path, want, key_name = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(path, encoding="utf-8").read()
 for doc in re.split(r"(?m)^---[ \t]*$", text):
     if not re.search(r"(?m)^kind:\s*ConfigMap\s*$", doc):
@@ -220,7 +228,7 @@ for doc in re.split(r"(?m)^---[ \t]*$", text):
         continue
     lines = doc.split("\n")
     for i, l in enumerate(lines):
-        m = re.match(r"^(\s+)config\.exs:\s*\|[-+]?\s*$", l)
+        m = re.match(r"^(\s+)%s:\s*\|[-+]?\s*$" % re.escape(key_name), l)
         if not m:
             continue
         key = len(m.group(1))
@@ -236,8 +244,147 @@ for doc in re.split(r"(?m)^---[ \t]*$", text):
         if out:
             print(out)
             sys.exit(0)
-sys.exit("no non-empty config.exs in ConfigMap %s of %s" % (want, path))
+sys.exit("no non-empty %s in ConfigMap %s of %s" % (key_name, want, path))
 PY
+}
+
+# 9. admin_token_check: the akkoma-admin-token Job's script against the running
+# akkoma-config instance ($app). A stand-in Vault (KV v2, one doc, in memory) runs
+# from the image under test, so no extra image is pulled.
+admin_token_job="${SMOKE_ADMIN_TOKEN_JOB:-$repo/specs/cluster/manifests/akkoma/admin-token-job.yaml}"
+vault="$p-vault"; mintvol="$p-mint"
+vault_py="$(cat <<'EOF'
+import http.server, json
+DOC = {}
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _out(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def _ok(self):
+        return (self.headers.get("X-Vault-Token") == "smoke-vault-token"
+                and self.path == "/v1/secret/data/hugmesh/akkoma-admin")
+    def do_GET(self):
+        if not self._ok(): return self._out(403, {"errors": ["denied"]})
+        if not DOC: return self._out(404, {"errors": []})
+        self._out(200, {"data": {"data": DOC}})
+    def do_POST(self):
+        if not self._ok(): return self._out(403, {"errors": ["denied"]})
+        n = int(self.headers.get("Content-Length") or 0)
+        DOC.clear(); DOC.update(json.loads(self.rfile.read(n))["data"])
+        self._out(200, {"data": {"version": 1}})
+http.server.HTTPServer(("0.0.0.0", 8200), H).serve_forever()
+EOF
+)"
+# admin_api METHOD PATH [JSON]: an admin API call from inside $app with the minted
+# token; prints "<http code> <body>". The token goes in a header file, not argv.
+admin_api() {
+  local m="$1" path="$2" data="${3:-}"
+  printf 'Authorization: Bearer %s\n' "$minted" | docker exec -i "$app" sh -c '
+    cat > /tmp/smoke-auth.h
+    if [ -n "$3" ]; then
+      curl -sS -o /tmp/smoke-out -w "%{http_code}" -X "$1" -H @/tmp/smoke-auth.h \
+        -H "Content-Type: application/json" --data "$3" "http://127.0.0.1:4000$2"
+    else
+      curl -sS -o /tmp/smoke-out -w "%{http_code}" -X "$1" -H @/tmp/smoke-auth.h "http://127.0.0.1:4000$2"
+    fi
+    echo " $(cat /tmp/smoke-out)"; rm -f /tmp/smoke-auth.h /tmp/smoke-out' sh "$m" "$path" "$data"
+}
+admin_token_check() {
+  local script out rc doc tok2 res sec leaked tries
+  if ! script="$(extract_config "$admin_token_job" akkoma-admin-token-script mint.py 2>&1)"; then
+    bad "step 9: cannot read mint.py from $admin_token_job: $script"; return
+  fi
+  docker volume create "$mintvol" >/dev/null
+  { printf '%s\n' "$script"; } | docker run --rm -i --network none --user 0:0 -v "$mintvol:/m" \
+    --entrypoint sh "$image" -c 'cat > /m/mint.py && printf "smoke-vault-token\n" > /m/vault-token && chmod 0444 /m/mint.py /m/vault-token'
+  printf '%s\n' "$vault_py" | docker run --rm -i --network none --user 0:0 -v "$mintvol:/m" \
+    --entrypoint sh "$image" -c 'cat > /m/vault.py && chmod 0444 /m/vault.py'
+  docker run -d --name "$vault" --network "$net" --read-only -v "$mintvol:/m:ro" \
+    --entrypoint python3 "$image" /m/vault.py >/dev/null
+  mint_run() {
+    docker run --rm "${app_flags[@]}" -e PLEROMA_CTL_RPC_DISABLED=true \
+      -e AKKOMA_URL="http://$app:4000" -e VAULT_ADDR="http://$vault:8200" \
+      -e VAULT_TOKEN_FILE=/m/vault-token -v "$mintvol:/m:ro" \
+      --entrypoint python3 "$image" /m/mint.py 2>&1
+  }
+  vault_doc() {
+    docker exec "$app" curl -sS -H 'X-Vault-Token: smoke-vault-token' \
+      "http://$vault:8200/v1/secret/data/hugmesh/akkoma-admin" 2>/dev/null
+  }
+  field() { python3 -I -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("data",{}).get("data",{}).get(sys.argv[1],""))' "$1"; }
+  out="$(mint_run)" && rc=0 || rc=$?
+  doc="$(vault_doc)"
+  minted="$(printf '%s' "$doc" | field token)"
+  if [ "$rc" = 0 ] && [ -n "$minted" ]; then
+    ok "step 9: the admin-token Job's script creates the bot and stores a token (pleroma_ctl in a separate container + password grant)"
+    printf '%s\n' "$out" | grep -a 'valid until' | sed 's/^/    /' || echo "    (Akkoma gave the token no expiry)"
+  else
+    bad "step 9: the admin-token script failed (rc $rc): $(printf '%s' "$out" | tail -n 6)"
+    docker rm -f "$vault" >/dev/null 2>&1 || true; docker volume rm -f "$mintvol" >/dev/null 2>&1 || true
+    return
+  fi
+  pw="$(printf '%s' "$doc" | field bot_password)"
+  leaked=0
+  for sec in "$minted" "$pw" smoke-vault-token; do
+    [ -n "$sec" ] || continue
+    case "$out" in *"$sec"*) leaked=1 ;; esac
+  done
+  if [ -z "$pw" ]; then
+    bad "step 9: the bot's password is not in the stand-in Vault"
+  elif [ "$leaked" = 0 ]; then
+    ok "step 9: no secret in the script's output"
+  else
+    bad "step 9: a secret reached the script's output"
+  fi
+  res="$(admin_api GET /api/v1/pleroma/admin/config)"
+  case "$res" in
+    "200 "*'"configs"'*) ok "step 9: the token reads /api/v1/pleroma/admin/config (admin scope, configurable_from_database on)" ;;
+    *) bad "step 9: GET /api/v1/pleroma/admin/config with the token answered: $(printf '%s' "$res" | head -c 300)" ;;
+  esac
+  res="$(admin_api POST /api/v1/pleroma/admin/config \
+    '{"configs":[{"group":":pleroma","key":":mrf","value":[{"tuple":[":policies",["Pleroma.Web.ActivityPub.MRF.SimplePolicy"]]}]}]}')"
+  case "$res" in
+    "200 "*) ok "step 9: the token switches the MRF SimplePolicy on (admin-bff's enforcement call)" ;;
+    *) bad "step 9: switching SimplePolicy on answered: $(printf '%s' "$res" | head -c 300)" ;;
+  esac
+  # Each :mrf_simple entry must be a {host, reason} tuple: a bare host string makes
+  # SimplePolicy.describe/0 raise FunctionClauseError, and from then on API calls
+  # that describe the instance (verify_credentials among them) answer 500. Seen on
+  # this step's second CI run, with the bare-string shape admin-bff's adapter writes.
+  res="$(admin_api POST /api/v1/pleroma/admin/config \
+    '{"configs":[{"group":":pleroma","key":":mrf_simple","value":[{"tuple":[":reject",[{"tuple":["blocked.smoke.invalid","smoke test"]}]]}]}]}')"
+  case "$res" in
+    "200 "*) ok "step 9: the token adds an :mrf_simple reject rule (admin-bff's rule call)" ;;
+    *) bad "step 9: adding a reject rule answered: $(printf '%s' "$res" | head -c 300)" ;;
+  esac
+  res="$(admin_api GET /api/v1/pleroma/admin/config)"
+  case "$res" in
+    "200 "*SimplePolicy*blocked.smoke.invalid*|"200 "*blocked.smoke.invalid*SimplePolicy*)
+      ok "step 9: both read back from /api/v1/pleroma/admin/config" ;;
+    *) bad "step 9: the policy and the rule did not read back: $(printf '%s' "$res" | head -c 400)" ;;
+  esac
+  # A config write makes Akkoma reload the changed settings, and for a moment after
+  # it the API can answer 500 (seen on the first CI run of this step). The Job
+  # treats any answer but 401/403 as a retry (exit 1, its backoffLimit), so this
+  # step retries the same way, a bounded number of times, and says how often.
+  tries=0
+  while :; do
+    tries=$((tries + 1))
+    out="$(mint_run)" && rc=0 || rc=$?
+    [ "$rc" = 1 ] && [ "$tries" -lt 6 ] || break
+    sleep 5
+  done
+  tok2="$(vault_doc | field token)"
+  if [ "$rc" = 0 ] && [ "$tok2" = "$minted" ] && printf '%s' "$out" | grep -aq 'nothing to do'; then
+    ok "step 9: a second run keeps the stored token (run $tries of at most 6 after the config writes)"
+  else
+    bad "step 9: the second run did not keep the token after $tries run(s) (rc $rc): $(printf '%s' "$out" | tail -n 3); akkoma log: $(docker logs --tail 15 "$app" 2>&1 | grep -v '^\s*$' | tail -n 15)"
+  fi
+  minted=""; pw=""
+  docker rm -f "$vault" >/dev/null 2>&1 || true
+  docker volume rm -f "$mintvol" >/dev/null 2>&1 || true
 }
 
 docker rm -f "$app" >/dev/null 2>&1 || true
@@ -279,6 +426,10 @@ for spec in "akkoma-config|$akkoma_manifest" "akkoma-peer-config|$peer_manifest"
     ok "$cm (as shipped in $(basename "$manifest")): migrate + start serve /api/v1/instance as $uri"
   else
     bad "$cm (as shipped in $(basename "$manifest")): did not serve /api/v1/instance as '${host:-<no host in config>}' (got '${uri}'); last log lines: $(docker logs --tail 12 "$app" 2>&1 | grep -v '^\s*$' | tail -n 12)"
+  fi
+  # step 9 runs against the cluster's own config, the one $akkoma_manifest carries
+  if [ "$manifest" = "$akkoma_manifest" ]; then
+    if [ -n "$body" ]; then admin_token_check; else bad "step 9 (admin token) not run: $cm did not boot"; fi
   fi
   docker rm -f "$app" >/dev/null 2>&1 || true
 done

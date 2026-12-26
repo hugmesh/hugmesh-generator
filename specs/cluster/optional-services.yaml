@@ -377,10 +377,10 @@ spec:
         - apps/53-tube.yaml
       sharedApps: []
       manifestPath: manifests/tube
-      esoFile: manifests/external-secrets/tube-externalsecrets.yaml
-      esoKeys: [tube-media-key, tube-token-dek, google-oauth]
+      esoFile: null   # its ExternalSecrets ship in manifestPath
+      esoKeys: []
       gatewayHost: null
-      gatewayRouteIds: [hugmesh-tube-bff-api, tube-content]
+      gatewayRouteIds: [tube-ui, hugmesh-tube-bff-api, tube-content]
       routeAccessRows:
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/tube/** }
         - { gateway: hugmesh-be-gateway, urlPattern: /tube/content/** }
@@ -404,7 +404,7 @@ spec:
       esoFile: null
       esoKeys: []
       gatewayHost: null
-      gatewayRouteIds: [hugmesh-owncast-bff-api]
+      gatewayRouteIds: [owncast-hls, owncast-ui, hugmesh-owncast-bff-api]
       routeAccessRows:
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/owncast/admin/** }
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/owncast/** }

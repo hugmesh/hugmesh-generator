@@ -83,7 +83,7 @@ Each gateway is pointed at the store via `ROUTE_ACCESS_R2DBC_URL` (set in
   with no `PUT`. It persists to Postgres with a best-effort Cassandra mirror. Ordinary
   Casdoor JWT traffic goes through the hugmesh-pki gateway (`PKI_GATEWAY_BASE`). The
   Casdoor admin write API (add-user, update-role) is a direct call to
-  `CASDOOR_ADMIN_BASE_URL`, and it ships dark (`casdoor.admin.enabled=false`).
+  `CASDOOR_ADMIN_BASE_URL`, signed in as `app-admin-bff`.
 - **admin-ui** (`hugmesh-admin-ui`, ROLE_ADMIN only): a "Gateway access" view (nav
   label "Route access"; `route-access.component`) to list, add and remove
   `(gateway, url_pattern, role/user, allow)` rules.

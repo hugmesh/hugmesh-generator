@@ -44,6 +44,9 @@ PAGES = {
   "domain_services",
   "domains"
  ],
+ "cluster_favicon": [
+  "domain_services"
+ ],
  "cluster_menu_placement": [
   "domain_services"
  ],

@@ -41,6 +41,9 @@ case "${1:-}" in
   --read)
     case " ${KEYS} " in *" ${2:-} "*) read_key "$2"; exit 0 ;; esac
     echo "gen-media-keys-env.sh: --read takes one of: ${KEYS}" >&2; exit 2 ;;
+  --google-app)   # the app members sign in with, or My Tube's own, as written in .env
+    case "${2:-}" in ID|SECRET) ;; *) echo "gen-media-keys-env.sh: --google-app takes ID or SECRET" >&2; exit 2 ;; esac
+    v="$(read_key "TUBE_GOOGLE_CLIENT_$2")"; printf '%s' "${v:-$(read_key "OAUTH_GOOGLE_CLIENT_$2")}"; exit 0 ;;
   "") ;;
   *) echo "gen-media-keys-env.sh: unknown argument: $1" >&2; exit 2 ;;
 esac

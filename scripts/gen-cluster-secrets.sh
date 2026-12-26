@@ -229,10 +229,9 @@ CASDOOR_DISCORD_CLIENT_ID="${CASDOOR_DISCORD_CLIENT_ID:-REPLACE_WITH_DISCORD_OAU
 # LocalTube (DEFAULT-OFF optional slug). The path is seeded UNCONDITIONALLY —
 # same contract as every other secret here: materializing only SOURCES values,
 # it does not enable the slug. media_key/token_dek are minted; the Google
-# OAuth2 client is issued by Google, so placeholders the operator replaces
-# (the tube slug's YouTube sync simply fails auth until they are real).
-# NOTHING seeded this path before, so even the DECLARED tube ExternalSecrets
-# (tube-media-key / tube-token-dek) could never materialize on slug enable.
+# OAuth2 client is issued by Google, so it is a placeholder until the operator gives one: env
+# TUBE_GOOGLE_CLIENT_ID/_SECRET or tube.google_client_id/_secret in the keys file. The app members
+# sign in with works too, with https://<host>/bff/tube/google-connect/callback registered for it.
 TUBE_MEDIA_KEY="$(openssl rand -base64 32)"
 TUBE_TOKEN_DEK="$(openssl rand -base64 32)"
 # HMAC key for the Google OAuth `state` parameter (tube-bff-api requires it at startup,
@@ -474,6 +473,8 @@ WIKI_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 HOME_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
+OWNCAST_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
+TUBE_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 # Non-owner least-privilege RUNTIME role passwords (one per single-consumer DB).
 FEDERATION_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 ADMIN_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
@@ -486,6 +487,11 @@ WIKI_BFF_DB_SNAPSHOT_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 HOME_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+OWNCAST_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+TUBE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+# The live-streaming server's stream key and admin password (its built-in ones are public).
+OWNCAST_STREAM_KEY="$(openssl rand -hex 24)"
+OWNCAST_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 
 # admin-bff MFA TOTP-secret encryption key (app.mfa.factor-key / env
 # APP_MFA_FACTOR_KEY). The admin-bff's MfaSecretCipher AES-256-GCM-encrypts each
@@ -677,6 +683,15 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/home-bff-db" \
             password="${HOME_BFF_DB_PASSWORD}" \
             app_password="${HOME_BFF_DB_APP_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/owncast-bff-db" \
+            password="${OWNCAST_BFF_DB_PASSWORD}" \
+            app_password="${OWNCAST_BFF_DB_APP_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/owncast" \
+            stream_key="${OWNCAST_STREAM_KEY}" \
+            admin_password="${OWNCAST_ADMIN_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/tube-bff-db" \
+            password="${TUBE_BFF_DB_PASSWORD}" \
+            app_password="${TUBE_BFF_DB_APP_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/tube" \
             media_key="${TUBE_MEDIA_KEY}" \
             token_dek="${TUBE_TOKEN_DEK}" \
@@ -913,6 +928,12 @@ CHARACTER_FORGE_BFF_DB_PASSWORD="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
 HOME_BFF_DB_PASSWORD="${HOME_BFF_DB_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}" \
 HOME_BFF_DB_APP_PASSWORD="${HOME_BFF_DB_APP_PASSWORD}" \
+OWNCAST_BFF_DB_PASSWORD="${OWNCAST_BFF_DB_PASSWORD}" \
+OWNCAST_BFF_DB_APP_PASSWORD="${OWNCAST_BFF_DB_APP_PASSWORD}" \
+OWNCAST_STREAM_KEY="${OWNCAST_STREAM_KEY}" \
+OWNCAST_ADMIN_PASSWORD="${OWNCAST_ADMIN_PASSWORD}" \
+TUBE_BFF_DB_PASSWORD="${TUBE_BFF_DB_PASSWORD}" \
+TUBE_BFF_DB_APP_PASSWORD="${TUBE_BFF_DB_APP_PASSWORD}" \
 TUBE_MEDIA_KEY="${TUBE_MEDIA_KEY}" \
 TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
 TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
@@ -1349,11 +1370,15 @@ data = {
             "clientSecret": app_secrets["role-sync"],
         },
     },
-    # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the three
-    # tube ExternalSecret shapes (tube-externalsecrets.yaml): mediaKey / dek /
+    # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the
+    # ExternalSecret shapes of manifests/tube/externalsecret.yaml: mediaKey / dek /
     # clientId+clientSecret. Emitted unconditionally like every other secret —
     # the bundle sources values, slug enablement is a separate operator act.
     f"{brand}-tube": {
+        "tube-db-auth": {
+            "password": os.environ["TUBE_BFF_DB_PASSWORD"],
+            "app_password": os.environ["TUBE_BFF_DB_APP_PASSWORD"],
+        },
         "tube-media-key": {
             "mediaKey": os.environ["TUBE_MEDIA_KEY"],
         },
@@ -1364,6 +1389,17 @@ data = {
             "clientId": os.environ["TUBE_GOOGLE_CLIENT_ID"],
             "clientSecret": os.environ["TUBE_GOOGLE_CLIENT_SECRET"],
             "stateHmacKey": os.environ["TUBE_GOOGLE_STATE_HMAC_KEY"],
+        },
+    },
+    # Live streaming (DEFAULT-OFF optional slug), as manifests/owncast/externalsecret.yaml.
+    f"{brand}-owncast": {
+        "owncast-db-auth": {
+            "password": os.environ["OWNCAST_BFF_DB_PASSWORD"],
+            "app_password": os.environ["OWNCAST_BFF_DB_APP_PASSWORD"],
+        },
+        "owncast-keys": {
+            "streamKey": os.environ["OWNCAST_STREAM_KEY"],
+            "adminPassword": os.environ["OWNCAST_ADMIN_PASSWORD"],
         },
     },
     "observability": {

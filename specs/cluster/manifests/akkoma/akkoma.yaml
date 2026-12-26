@@ -47,6 +47,13 @@ data:
     # ("Invalid CAPTCHA (Missing parameter: captcha_solution)") can only ever refuse
     # the broker. The protection against abuse is the proxy gate, not a CAPTCHA.
     config :pleroma, Pleroma.Captcha, enabled: false
+    # Settings editable through the admin API (hugmesh-generator#1644). admin-bff's
+    # federation console writes the MRF block lists (:mrf_simple) and switches the
+    # policy engine on (:mrf policies) through /api/v1/pleroma/admin/config, which
+    # refuses every call while this is off. Only an admin token reaches that API
+    # (admin-bff's bot from admin-token-job.yaml, and ROLE_ADMIN through AdminFE).
+    # A setting saved there overrides the same key in this file.
+    config :pleroma, configurable_from_database: true
     # Uploads base_url. REQUIRED: without it `pleroma start` raises "No base_url
     # set for uploads" (Pleroma.Config.DeprecationWarnings.check_uploader_base_url_set)
     # and exits, so the pod crash-loops. images/akkoma/smoke-test.sh boots THIS

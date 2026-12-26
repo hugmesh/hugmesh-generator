@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kind-matrix-name.sh — what the kind lane's Matrix homeserver is CALLED (the part after the colon in
-# @magus:<name> and #general:<name>). Default hugmesh.net; for a look-domain lane you want your own.
+# @you:<name> and #general:<name>). Default hugmesh.net; for a look-domain lane you want your own.
 #
 #   scripts/kind-matrix-name.sh status
 #   scripts/kind-matrix-name.sh sync --wipe                     rename to what the domain's settings say

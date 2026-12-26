@@ -77,6 +77,10 @@ spec:
         # akkoma admin-sync Job — the ROLE_MOD/ROLE_ADMIN (+ ban-absence) backstop.
         - podSelector:
             matchLabels: { app: akkoma-admin-sync }
+        # akkoma-admin-token Job — mints admin-bff's admin bearer (OAuth app +
+        # password grant on :4000; hugmesh-generator#1644).
+        - podSelector:
+            matchLabels: { app: akkoma-admin-token }
       ports:
         - { protocol: TCP, port: 4443 }   # mTLS proxy sidecar (cluster-CA client certs)
         - { protocol: TCP, port: 4000 }   # akkoma http (in-pod localhost; sync job exec/REST)
@@ -98,6 +102,9 @@ spec:
             matchLabels: { app.kubernetes.io/name: akkoma }
         - podSelector:
             matchLabels: { app: akkoma-admin-sync }
+        # akkoma-admin-token Job — pleroma_ctl user new/list/set on the shared DB.
+        - podSelector:
+            matchLabels: { app: akkoma-admin-token }
       ports:
         - { protocol: TCP, port: 5432 }
 ---

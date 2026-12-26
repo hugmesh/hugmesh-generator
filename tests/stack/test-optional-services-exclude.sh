@@ -395,7 +395,7 @@ seed_tree() {
   cp "${SRC}/apps/20-gateway-be.yaml" "${tree}/apps/" 2>/dev/null || :
   cp "${SRC}/apps/20-gateway-fe.yaml" "${tree}/apps/" 2>/dev/null || :
   # owned ESO halves
-  for e in akkoma-externalsecrets tuwunel-externalsecrets tube-externalsecrets; do
+  for e in akkoma-externalsecrets tuwunel-externalsecrets; do
     [ -f "${SRC}/manifests/external-secrets/${e}.yaml" ] && \
       cp "${SRC}/manifests/external-secrets/${e}.yaml" "${tree}/manifests/external-secrets/"
   done
@@ -509,7 +509,8 @@ gate_optional_services
 grep -q "'/bff/owncast/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "owncast row survived" || ok "owncast: /bff/owncast route-access row removed"
 grep -q "'/bff/tube/\*\*'"   "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube row survived"    || ok "tube: /bff/tube route-access row removed"
 grep -q "'/tube/content/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube media row survived" || ok "tube: /tube/content route-access row removed"
-[ ! -f "${TREE}/manifests/external-secrets/tube-externalsecrets.yaml" ] && ok "tube: per-service ESO file pruned" || bad "tube ESO survived exclusion"
+[ ! -d "${TREE}/manifests/tube" ] && [ ! -d "${TREE}/manifests/owncast" ] && ok "owncast + tube: manifests (database and keys included) removed" || bad "owncast or tube manifests survived exclusion"
+grep -qE 'hugmesh-(owncast|tube)\.svc' "${TREE}/apps/20-gateway-fe.yaml" && bad "an owncast or tube gateway route survived" || ok "owncast + tube: every fe-gateway route removed"
 # character-studio excluded (default-off): its ONE fe-gateway route + route-access row removed.
 grep -q 'id: character-studio-ui' "${TREE}/apps/20-gateway-fe.yaml" && bad "character-studio gateway route survived" || ok "character-studio: fe-gateway character-studio-ui route removed"
 grep -q "'/character-studio/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "character-studio row survived" || ok "character-studio: /character-studio route-access row removed"
@@ -1992,14 +1993,19 @@ analysis|akkoma tuwunel games edge-ai edge-ai-analysis|kept
 AICASES
 fi
 
-# ── home: Home Assistant is reachable from the building BFF only, and holds no API token ──
+# ── home: Home Assistant is reachable from the building BFF and its connect job only, and
+# holds no API token ──
 # With an empty /config it serves its first-run setup without a login, so any other pod that
-# can open :8123 could create the owner account.
-if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" 2>&1 <<'PY'
+# can open :8123 could create the owner account. Since #1727 the job home-assistant-connect
+# (manifests/home-bff-api/connect-job.yaml) makes that account itself, so the rule admits it
+# too; the second half checks that the label it is admitted by is worn by that Job's pods alone.
+if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" "${REPO}/specs/cluster/manifests/home-bff-api" 2>&1 <<'PY'
 import os, sys, yaml
+def load(d):
+    return [x for f in yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))["resources"]
+            for x in yaml.safe_load_all(open(os.path.join(d, f))) if x]
 d = sys.argv[1]
-docs = [x for f in yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))["resources"]
-        for x in yaml.safe_load_all(open(os.path.join(d, f))) if x]
+docs = load(d)
 pod = next(x for x in docs if x["kind"] == "Deployment")["spec"]["template"]
 if pod["spec"].get("automountServiceAccountToken") is not False:
     sys.exit("the pod mounts a service account token")
@@ -2007,14 +2013,22 @@ labels = pod["metadata"]["labels"].items()
 rules = [r for x in docs if x["kind"] == "NetworkPolicy" and "Ingress" in x["spec"].get("policyTypes", [])
          and x["spec"]["podSelector"].get("matchLabels", {}).items() <= labels
          for r in x["spec"].get("ingress") or [None]]
-want = {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
-                  "podSelector": {"matchLabels": {"app": "hugmesh-home-bff-api"}}}],
+peer = lambda app: {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
+                    "podSelector": {"matchLabels": {"app": app}}}
+want = {"from": [peer("hugmesh-home-bff-api"), peer("home-assistant-connect")],
         "ports": [{"protocol": "TCP", "port": 8123}]}
 if rules != [want]:
-    sys.exit("ingress rules selecting the pod are %r, expected only the BFF on 8123" % rules)
+    sys.exit("ingress rules selecting the pod are %r, expected only the BFF and the connect job on 8123"
+             % rules)
+# the connect job's label is worn by one Job's pods in hugmesh-backend, and by nothing else there
+wearers = [(x["kind"], x["metadata"]["name"]) for x in load(sys.argv[2])
+           if x.get("spec", {}).get("template", {}).get("metadata", {}).get("labels", {}).get("app")
+           == "home-assistant-connect"]
+if wearers != [("Job", "home-assistant-connect")]:
+    sys.exit("the pods admitted as home-assistant-connect are %r, expected only the Job" % wearers)
 PY
 )"; then
-  ok "home: only the building BFF may reach Home Assistant, and its pod mounts no API token"
+  ok "home: only the building BFF and its connect job may reach Home Assistant, and its pod mounts no API token"
 else
   bad "home: ${_home}"
 fi

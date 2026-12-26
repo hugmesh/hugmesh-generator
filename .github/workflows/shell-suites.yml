@@ -781,6 +781,7 @@ jobs:
               tests/platform-capability-rbac/test-probe-rbac-namespaces.sh
               tests/phone/test-phone-wizard.sh
               tests/scripts/test-akkoma-image-pin.sh
+              tests/scripts/test-akkoma-admin-token.sh
               tests/scripts/test-release-rerun-signing.sh
               tests/scripts/test-appstore-effector-flags.sh
               tests/scripts/test-argocd-serverside-diff.sh
@@ -805,6 +806,7 @@ jobs:
               tests/scripts/test-e2e-spec-symbol-resolution.sh
               tests/scripts/test-eso-provider-refs.sh
               tests/scripts/test-eso-seed-contract.sh
+              tests/scripts/test-first-run-jobs.sh
               tests/scripts/test-fe-bff-route-lane-parity.sh
               tests/scripts/test-first-run-lib.sh
               tests/scripts/test-fragment-route-target.sh
