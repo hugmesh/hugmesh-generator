@@ -5326,6 +5326,46 @@ class ImageConfig:
             a += ["--domain-favicon", f"{name}={icon}"]
         return a
 
+    def _tor_domain_args(self) -> list[str]:
+        """``--tor-domain <slug>`` per domain with its own Tor front door (#582, the
+        node-image half; decision 68 = A), in Domains-table order: the key directory
+        name ``core/domain_services.tor_domain_entries`` gives it (the same one the local
+        docker mesh mints under), never the mesh's own domain (its front door is the
+        primary onion), never a name with no valid slug or a second name with the same
+        slug. The builder bakes the list into the node's /etc/hugmesh/tor/domains, which
+        hugmesh-tor-reconcile turns into one onion per domain at first boot.
+
+        Only for an image that RUNS Tor on a cluster node: mesh mode, a node role of one
+        of the five builders that bake the Tor node agent (x86, rpi5, jetson, orangepi5,
+        orangepi4-lts), and tor on for this image (mesh-wide, or folded in from a
+        worklist row). Anywhere else the file would do nothing, so nothing is emitted
+        and every existing command line keeps its bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        elif plat == "jetson":
+            if roles.builder_role(self.role, "jetson") == "desktop":
+                return []
+        else:
+            return []
+        # Lazy: domain_services imports this module.
+        from .domain_services import image_service_state, tor_domain_entries
+        if not image_service_state(self, "tor").startswith("on"):
+            return []
+        # A worklist row on an ARM board has ``domains`` blanked (an x86-only field);
+        # materialize keeps its rows as ``_mesh_domains`` for exactly this (#582).
+        rows = self.domains or getattr(self, "_mesh_domains", None) or []
+        a: list[str] = []
+        for _name, slug, _tenant in tor_domain_entries(rows, own_name=self.cluster_domain or ""):
+            a += ["--tor-domain", slug]
+        return a
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -5754,6 +5794,7 @@ class ImageConfig:
         a += self._domain_go_live_args()      # #1201, node roles only
         a += self._domain_idp_args()          # #266, node roles only
         a += self._domain_favicon_args()      # #1587, the same images
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
         # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
         # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
         if self.release_tag:
@@ -5929,6 +5970,7 @@ class ImageConfig:
         a += self._vault_args()
         a += self._domain_idp_args()          # #266, own-Casdoor domains of the mesh
         a += self._domain_favicon_args()      # #1587, the same images
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
         return a
 
     def _orangepi4lts_args(self) -> list[str]:
@@ -6035,6 +6077,7 @@ class ImageConfig:
         if self.image_only:
             a += ["--image-only"]
         a += self._jetson_tor_args()
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
         return a
 
     def _jetson_tor_args(self) -> list[str]:
@@ -6332,6 +6375,7 @@ class ImageConfig:
             a += ["--with-tor"]
         elif tor == "off":
             a += ["--no-tor"]
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
 
         # Character Studio (VN) frontend remote — OPTIONAL, DEFAULT-OFF (admin gate).
         # Folds 'character-studio' into OPTIONAL_SERVICES. Meaningful only for a

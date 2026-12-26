@@ -97,6 +97,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_tor-domains-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
 # shellcheck source=scripts/_domain-favicon-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
@@ -464,6 +466,10 @@ OPTIONS
     --domain-favicon DOMAIN=data:image/png;base64,...   (repeatable) DOMAIN's tab
         icon (PNG, ICO, GIF or WebP, at most 64 KiB). On a node role the admin
         service puts it on DOMAIN once, when DOMAIN is first registered (#1587).
+    --tor-domain SLUG   (repeatable) A Tor domain's onion key directory name
+        (#582), e.g. shop-example. With tor on a node role it is baked into
+        /etc/hugmesh/tor/domains and the node mints that domain's onion at first
+        boot. Dropped with a warning otherwise.
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -636,6 +642,7 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2";   shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
@@ -1367,6 +1374,7 @@ if ${PRINT_PLAN}; then
         _plan K8S                "$(node_role_k8s_topology "${ROLE}")"
         _plan OPTIONAL_SERVICES  "${OPTIONAL_SERVICES:-none}"
         _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
+        tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>; nothing without --tor-domain (#582)
         _plan RELEASE_STATE      "${RELEASE_STATE}"
         _plan GAMES_DOMAIN       "${GAMES_DOMAIN:-none}"
         _plan IDP                "${IDP}"
@@ -2277,6 +2285,11 @@ if _tor_node_selected; then
     tor_node_place_cron "${SYSROOT}"
     info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
 fi
+# #582: the Tor domains of --tor-domain become this node's /etc/hugmesh/tor/domains
+# (one onion key directory name per line; hugmesh-tor-reconcile mints each domain's
+# onion at first boot). Nothing without the flag; dropped with a warning when tor
+# is not selected on a node role.
+tor_domains_render "${SYSROOT}" "$(_tor_node_selected && echo on || echo off)"
 if ${NODE_ROLE}; then
     # Cluster NODE role: auditd + the Pi node services (firewall reconcile,
     # coturn firewall, go-live reconcile, containerd, kubelet) and, on the

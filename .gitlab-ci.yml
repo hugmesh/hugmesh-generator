@@ -2112,6 +2112,32 @@ lint:domain-idp-flag:
         - tests/scripts/test-domain-idp-flag.sh
         - studio/hugmesh_studio/core/config.py
 
+# A Tor domain's onion on a built node (#582): --tor-domain is checked and threaded into
+# PLAN_TOR_DOMAINS on the five builders that bake the Tor node agent, the render writes
+# /etc/hugmesh/tor/domains only when tor runs on a node role, hugmesh-tor-reconcile turns
+# the baked file into one HiddenService per domain, and the Studio emits the flag for Tor
+# node images only. No root, no network.
+lint:tor-domains-bake:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  script:
+    - bash tests/scripts/test-tor-domains-bake.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - build-jetson-stage4.sh
+        - build-orangepi5-stage4.sh
+        - build-orangepi4-lts-stage4.sh
+        - scripts/_tor-domains-lib.sh
+        - specs/usr/sbin/hugmesh-tor-reconcile
+        - tests/scripts/test-tor-domains-bake.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/domain_services.py
+        - studio/hugmesh_studio/core/worklist.py
+
 # Each domain's Studio tab icon (#1587): --domain-favicon is checked and threaded into
 # PLAN_DOMAIN_FAVICON on the four builders that bake a cluster tree, the render fills the
 # admin-bff's git-empty icon seed with the exact bytes and nothing else, refusals write

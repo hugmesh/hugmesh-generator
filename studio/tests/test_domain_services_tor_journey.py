@@ -122,7 +122,7 @@ def test_tui_image_journey_puts_the_front_door_into_the_mesh_manifest():
     assert j.screen().current(j).name == DOMAIN
     j.feed("t")
     text = "\n".join(j.lines())
-    # this route only RECORDS the tick, and says so before the operator relies on it
+    # the line says what this route does with the tick before the operator relies on it
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in text
     doms = j.cfg.mesh_manifest()["domains"]
     assert [d["name"] for d in doms] == [DOMAIN] and doms[0]["tor"] is True
@@ -239,7 +239,7 @@ def test_gui_image_journey_puts_the_front_door_into_the_mesh_manifest(wiz):
     page._step(1)
     assert page.current_domain() == DOMAIN
     _tick_tor(page, True)
-    # this route only RECORDS the tick, and the page says so before Next is pressed
+    # the page says what this route does with the tick before Next is pressed
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in page.tor_note.text()
     assert page.validatePage()
     doms = wiz.cfg.mesh_manifest()["domains"]
