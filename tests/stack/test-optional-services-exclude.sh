@@ -1993,9 +1993,10 @@ analysis|akkoma tuwunel games edge-ai edge-ai-analysis|kept
 AICASES
 fi
 
-# ── home: Home Assistant is reachable from the building BFF only, and holds no API token ──
+# ── home: Home Assistant is reachable from the building BFF and its setup job only, and holds no API token ──
 # With an empty /config it serves its first-run setup without a login, so any other pod that
-# can open :8123 could create the owner account.
+# can open :8123 could create the owner account. The setup job (home-bff-api/connect-job.yaml,
+# #1727) makes that account and the BFF's token, so it is the one other allowed caller.
 if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" 2>&1 <<'PY'
 import os, sys, yaml
 d = sys.argv[1]
@@ -2008,14 +2009,27 @@ labels = pod["metadata"]["labels"].items()
 rules = [r for x in docs if x["kind"] == "NetworkPolicy" and "Ingress" in x["spec"].get("policyTypes", [])
          and x["spec"]["podSelector"].get("matchLabels", {}).items() <= labels
          for r in x["spec"].get("ingress") or [None]]
-want = {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
-                  "podSelector": {"matchLabels": {"app": "hugmesh-home-bff-api"}}}],
+def peer(app):
+    return {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
+            "podSelector": {"matchLabels": {"app": app}}}
+want = {"from": [peer("hugmesh-home-bff-api"), peer("home-assistant-connect")],
         "ports": [{"protocol": "TCP", "port": 8123}]}
 if rules != [want]:
-    sys.exit("ingress rules selecting the pod are %r, expected only the BFF on 8123" % rules)
+    sys.exit("ingress rules selecting the pod are %r, expected only the BFF and its setup job on 8123" % rules)
+# the second peer must be the setup Job and nothing else: no Deployment may wear its label
+b = os.path.join(os.path.dirname(d), "home-bff-api")
+bdocs = [x for f in yaml.safe_load(open(os.path.join(b, "kustomization.yaml")))["resources"]
+         if f.endswith((".yaml", ".yml"))
+         for x in yaml.safe_load_all(open(os.path.join(b, f))) if x]
+wearers = [(x["kind"], x["metadata"].get("namespace")) for x in bdocs
+           if x["kind"] in ("Job", "Deployment", "StatefulSet", "DaemonSet", "CronJob")
+           and ((x["spec"].get("jobTemplate", {}).get("spec", x["spec"]).get("template", {})
+                 .get("metadata", {}).get("labels") or {}).get("app") == "home-assistant-connect")]
+if wearers != [("Job", "hugmesh-backend")]:
+    sys.exit("pods labelled app=home-assistant-connect come from %r, expected only the setup Job in hugmesh-backend" % wearers)
 PY
 )"; then
-  ok "home: only the building BFF may reach Home Assistant, and its pod mounts no API token"
+  ok "home: only the building BFF and its setup job may reach Home Assistant, and its pod mounts no API token"
 else
   bad "home: ${_home}"
 fi
