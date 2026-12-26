@@ -108,7 +108,8 @@ def static(root):
             for d in (es or {}).get("spec", {}).get("data", [])]
     check("vault-path", refs == [("token", written, "token")] and '"token": token' in src,
           "the Job writes %s property token, exactly what the akkoma-admin ExternalSecret reads" % written,
-          "the Job writes %s, the ExternalSecret reads %r" % (written, refs))
+          "the Job's Vault doc or property differs from what the akkoma-admin ExternalSecret "
+          "reads (values not printed: they name Secret keys)")
     check("vault-base", (job["metadata"].get("annotations") or {}).get("platform.hugmesh.net/vault-base")
           == env.get("VAULT_KV_BASE"),
           "the Job's vault-base annotation and VAULT_KV_BASE agree (the brand carrier)",
@@ -140,7 +141,8 @@ def static(root):
     ref = ((hits[0].get("valueFrom") or {}).get("secretKeyRef") or {}) if len(hits) == 1 else {}
     check("bff-env", ref.get("name") == "akkoma-admin" and ref.get("key") == "token" and ref.get("optional") is True,
           "admin-bff maps Secret akkoma-admin/token onto %s, optional" % want,
-          "admin-bff's %s is %r (want one optional secretKeyRef akkoma-admin/token)" % (want, hits))
+          "admin-bff has %d %s entr(ies), not one optional secretKeyRef to akkoma-admin/token"
+          % (len(hits), want))
     check("bff-seam", not armed,
           "the account-suspension seam stays off (HOMESERVER_ADMIN_ENABLED not true)",
           "HOMESERVER_ADMIN_ENABLED is true in %s: this change must not arm the suspend seam" % armed)
@@ -350,7 +352,7 @@ def behave(root, script_path=None):
         tok = (w.vault or {}).get("token")
         check("first", rc == 0 and tok in w.tokens and w.users.get("fedpolicybot", {}).get("admin"),
               "first mint: creates the admin bot, mints a token, stores it in Vault",
-              "first mint: rc=%s vault keys=%s users=%s\n%s" % (rc, sorted(w.vault or {}), sorted(w.users), out[-600:]))
+              "first mint: rc=%s vault doc has %d key(s), %d account(s)\n%s" % (rc, len(w.vault or {}), len(w.users), out[-600:]))
         writes = [i for i, e in enumerate(w.events) if e[0] == "vault-write" and "bot_password" in e[1]]
         news = [i for i, e in enumerate(w.events) if e[0] == "ctl" and e[1][:2] == ["user", "new"]]
         check("order", writes and news and writes[0] < news[0],
@@ -418,14 +420,14 @@ def behave(root, script_path=None):
         rc, out = run(w, "near expiry")
         check("expiry", rc == 0 and w.vault["token"] != old and int(w.vault.get("expires_at") or 0) > time.time(),
               "a token within the renewal window is re-minted and its expiry recorded",
-              "near expiry: rc=%s vault=%s" % (rc, sorted(w.vault)))
+              "near expiry: rc=%s, the stored token did not change" % rc)
 
         # 8. no Vault token: mints nothing it could not store
         w = World()
         rc, out = run(w, "no vault token", VAULT_TOKEN_FILE=os.path.join(tmp, "absent"))
         check("no-vault-token", rc == 2 and w.apps == 0 and not w.users,
               "no Vault token: stops before creating anything",
-              "no Vault token: rc=%s apps=%d users=%s" % (rc, w.apps, sorted(w.users)))
+              "no Vault token: rc=%s apps=%d accounts=%d" % (rc, w.apps, len(w.users)))
 
         # 9. https Vault and no CA: refuses, never unverified TLS
         w = World()
@@ -440,7 +442,7 @@ def behave(root, script_path=None):
         rc, out = run(w, "vault down")
         check("vault-down", rc == 1 and w.apps == 0 and not w.users,
               "Vault answering 500: exit 1 (the Job retries), nothing created",
-              "vault down: rc=%s apps=%d users=%s" % (rc, w.apps, sorted(w.users)))
+              "vault down: rc=%s apps=%d accounts=%d" % (rc, w.apps, len(w.users)))
 
         # 11. pleroma_ctl user new fails: its output (which names the password) is
         #     reported scrubbed, and the Job retries
