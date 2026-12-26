@@ -1134,18 +1134,21 @@ services:
   # Needs, in the environment before `up`: DISCORD_BOT_TOKEN (the bot), DISCORD_BRIDGE_AS_TOKEN and
   # DISCORD_BRIDGE_HS_TOKEN (the appservice pair), DISCORD_BRIDGE_ADMIN_TOKEN (24+ characters). The
   # homeserver must also be told about the appservice once: tests/stack/register-discord-bridge.sh.
+  # They default to blank, not `:?`: compose interpolates every service, profiles included, so a
+  # required variable here broke `docker compose config` and every stack bring-up for anyone
+  # without a bridge. The bridge itself stops at start-up naming any one that is blank.
   hugmesh-discord-bridge:
     profiles: ["discord"]
     restart: unless-stopped
     build:
       context: ${STACK_SRC:-../../.stack-src}/hugmesh-discord-bridge
     environment:
-      BRIDGE_DISCORD_TOKEN: ${DISCORD_BOT_TOKEN:?set DISCORD_BOT_TOKEN to run the Discord bridge}
+      BRIDGE_DISCORD_TOKEN: ${DISCORD_BOT_TOKEN:-}
       BRIDGE_MATRIX_HOMESERVER: http://tuwunel:8008
-      BRIDGE_MATRIX_AS_TOKEN: ${DISCORD_BRIDGE_AS_TOKEN:?set DISCORD_BRIDGE_AS_TOKEN}
-      BRIDGE_MATRIX_HS_TOKEN: ${DISCORD_BRIDGE_HS_TOKEN:?set DISCORD_BRIDGE_HS_TOKEN}
+      BRIDGE_MATRIX_AS_TOKEN: ${DISCORD_BRIDGE_AS_TOKEN:-}
+      BRIDGE_MATRIX_HS_TOKEN: ${DISCORD_BRIDGE_HS_TOKEN:-}
       BRIDGE_MATRIX_BOT_USER: "@discordbridge:${MATRIX_SERVER_NAME:-localhost}"
-      BRIDGE_ADMIN_TOKEN: ${DISCORD_BRIDGE_ADMIN_TOKEN:?set DISCORD_BRIDGE_ADMIN_TOKEN}
+      BRIDGE_ADMIN_TOKEN: ${DISCORD_BRIDGE_ADMIN_TOKEN:-}
       BRIDGE_STATE_FILE: /data/links.json
     volumes:
       - discord-bridge:/data
