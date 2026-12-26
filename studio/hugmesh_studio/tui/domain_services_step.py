@@ -26,8 +26,8 @@ long catalogue so a short viewport cannot push it off screen), every domain but 
 mesh's own has a ‘Tor front door’ row (command ``t``) — scope "onion (per domain)",
 writing ``Domain.tor`` (never ``optional_services``) — and a one-line state saying which
 login its onion serves, whether Tor runs on this mesh at all, and what THIS route does
-with the choice (``core.domain_services.TOR_REACH`` — only the local docker mesh acts on
-it today). Same row, same words and same field as the GUI page's front-door table.
+with the choice (``core.domain_services.TOR_REACH`` — the local docker mesh and node
+images act on it; a client image and a fleet only record it). Same row, same words and same field as the GUI page's front-door table.
 
 THE SELECTION COLUMN IS CALLED WHAT THE GUI CALLS IT (#647): both tables head their
 on/off column ``selection``, the GUI header's word (the operator's, PR #646) in this

@@ -59,9 +59,9 @@ onion Host." So every domain but the mesh's own gets a ‘Tor front door’ row 
 still has to RUN Tor, which stays node-scoped and read-only below (the ``tor`` row);
 the inline ``tor_note`` says when it is off, which login the onion will serve (a
 domain on the superdomain's sign-in serves the default brand over its onion), and WHAT
-THIS ROUTE DOES WITH THE TICK — only the local docker mesh acts on it today; node
-images record it in the mesh manifest and no builder reads it yet
-(``core.domain_services.TOR_REACH``). The assert admits ``PER_DOMAIN_INFRA`` and
+THIS ROUTE DOES WITH THE TICK — the local docker mesh and node images act on it (a
+node image bakes the domain into its /etc/hugmesh/tor/domains, #582); a client image
+and a fleet only record it (``core.domain_services.TOR_REACH``). The assert admits ``PER_DOMAIN_INFRA`` and
 nothing else; egress-vpn, workloadConsole and anubis are unchanged.
 
 THE SELECTION COLUMN HAS ITS OWN WIDTH RULE (#647). The operator could not see where to

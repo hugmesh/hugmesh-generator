@@ -929,11 +929,15 @@ TOR_ROUTE_FLEET = "fleet"          # the fleet build
 #: * compose — ``LocalStackNode`` passes the Tor domains to ``make stack-up`` as
 #:   ``TOR_ONION_DOMAINS`` (tests/stack/tor/entrypoint.sh mints one onion each and
 #:   writes the gateway's host map). It needs Tor on for the mesh.
-#: * image — both mesh manifests carry ``domains[].tor``. NO builder or provisioning
-#:   script reads a manifest's ``domains`` at all, so nothing writes
-#:   ``/etc/hugmesh/tor/domains`` on a node from it (hugmesh-tor-reconcile reads that
-#:   file; docs/TOR-HIDDEN-SERVICE.md). studio/tests/test_domain_services_tor.py pins
-#:   that no builder does, so this sentence fails the day one starts to.
+#: * image — ``ImageConfig._tor_domain_args`` passes each Tor domain's key directory
+#:   name to the builder as ``--tor-domain`` on a mesh node image that runs Tor
+#:   (x86, rpi5, jetson, orangepi5, orangepi4-lts), and the builder bakes the list into
+#:   the node's ``/etc/hugmesh/tor/domains`` (scripts/_tor-domains-lib.sh), which
+#:   hugmesh-tor-reconcile turns into one onion per domain at first boot (#582).
+#:   studio/tests/test_domain_services_tor.py pins that the builders do. What a node
+#:   does NOT do yet is tell the gateway which brand an onion opens (no node writes
+#:   its host map), so on a built node every Tor domain's onion opens the DEFAULT
+#:   brand's sign-in; ``tor_row_state`` says so for a domain with its own sign-in.
 #: * client — a desktop client image serves no domain; cloud mode writes no manifest.
 #: * fleet — ``core/fleet.FLEET_LANE_NOTE``: the rows are recorded with the fleet's
 #:   session and reach no builder (build-all-roles.sh writes no mesh manifest).
@@ -943,10 +947,9 @@ TOR_REACH = {
         "the mesh mints this domain's onion and tells the gateway which sign-in it "
         "opens."),
     TOR_ROUTE_IMAGE: (
-        "RECORDED, NOT YET BUILT INTO A NODE: the mesh manifest carries the choice "
-        "(domains[].tor), but no image builder reads it, so a node built from this "
-        "mints no onion for the domain until its /etc/hugmesh/tor/domains names the "
-        "key directory (issue #582)."),
+        "On a node image the choice takes effect where Tor runs on the node: the "
+        "image lists this domain's key directory in /etc/hugmesh/tor/domains, and "
+        "the node mints the domain's onion when it first boots."),
     TOR_ROUTE_CLIENT: (
         "RECORDED ONLY: a Mesh desktop client image serves no domain and mints no "
         "onion, so the choice is kept with this configuration and nothing else."),
@@ -954,6 +957,18 @@ TOR_REACH = {
         "RECORDED ONLY: a fleet build keeps the choice with the fleet's session and "
         "no builder reads it."),
 }
+
+
+#: The routes where a tick really mints an onion (the row may say "on — its own onion").
+_TOR_ACTING_ROUTES = (TOR_ROUTE_COMPOSE, TOR_ROUTE_IMAGE)
+
+#: A built node mints a sign-in-own domain's onion, but no node tells the gateway which
+#: brand an onion opens yet (the compose stack's host map has no node writer), so the
+#: gateway serves an onion it was not told about as the default brand.
+TOR_NODE_OWN_LOGIN_NOTE = (
+    "its onion is meant to open this domain's own login, but a built node does not yet "
+    "tell the gateway which brand an onion opens, so on a node it opens the DEFAULT "
+    "brand's login for now (issue #582)")
 
 
 def tor_route(walked) -> str:
@@ -994,13 +1009,15 @@ def tor_row_state(domain, cfg=None, entries=(), own_name: str = "",
         return "on, but " + problem + ". " + reach
     # Only a route that ACTS on the tick may say the domain has an onion.
     bits = [f"on — its own onion, key directory ‘{onion_slug(name, _row_id(domain))}’"
-            if route == TOR_ROUTE_COMPOSE else
+            if route in _TOR_ACTING_ROUTES else
             "ticked — it would be this domain's own onion, key directory "
             f"‘{onion_slug(name, _row_id(domain))}’"]
     if onion_tenant(domain) == TOR_DEFAULT_TENANT:
         bits.append("it signs in through the mesh's Casdoor, so its onion serves the "
                     "DEFAULT brand's login; choose sign-in ‘own’ on the Domains table "
                     "for a login of its own")
+    elif route == TOR_ROUTE_IMAGE:
+        bits.append(TOR_NODE_OWN_LOGIN_NOTE)
     else:
         bits.append("its onion serves this domain's own login")
     if route == TOR_ROUTE_COMPOSE and cfg is None:
@@ -1022,8 +1039,10 @@ def tor_row_warns(domain, cfg=None, entries=(), own_name: str = "",
     if (own_name and name == own_name) or not getattr(domain, "tor", False):
         return False
     route = tor_route(cfg if walked is None else walked)
-    if route != TOR_ROUTE_COMPOSE or tor_row_problem(domain, domains, own_name):
+    if route not in _TOR_ACTING_ROUTES or tor_row_problem(domain, domains, own_name):
         return True
+    if route == TOR_ROUTE_IMAGE and onion_tenant(domain) != TOR_DEFAULT_TENANT:
+        return True        # TOR_NODE_OWN_LOGIN_NOTE: not the login it is meant to open
     return cfg is not None and not mesh_tor_on(cfg, entries)
 
 
@@ -1041,5 +1060,5 @@ __all__ += [
     "tor_slug_clash", "tor_row_problem", "tor_row_state", "tor_row_warns",
     "mesh_tor_on",
     "TOR_ROUTE_COMPOSE", "TOR_ROUTE_IMAGE", "TOR_ROUTE_CLIENT", "TOR_ROUTE_FLEET",
-    "TOR_REACH", "tor_route",
+    "TOR_REACH", "tor_route", "TOR_NODE_OWN_LOGIN_NOTE",
 ]

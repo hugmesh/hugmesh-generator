@@ -240,9 +240,11 @@ def test_row_state_names_the_login_and_the_missing_daemon():
 
 
 def test_each_route_says_what_a_tick_does_there():
-    # The row must never let the operator believe a node image will mint the onion:
-    # only the local docker mesh acts on the tick today (TOR_REACH).
+    # The row must never let the operator believe a route mints the onion when it
+    # does not: the local docker mesh and node images act on the tick (#582), a client
+    # image and a fleet only record it (TOR_REACH).
     own = Domain(name="shop.example", idp=DOMAIN_IDP_OWN, tor=True)
+    sup = Domain(name="shop.example", tor=True)
     image = ImageConfig(mode="mesh", optional_services=["tor"])
     client = ImageConfig(mode="cloud", role="desktop")
     fleet = FleetDomains(domains=[Domain(name="mesh.example"), own],
@@ -250,36 +252,55 @@ def test_each_route_says_what_a_tick_does_there():
     assert [ds.tor_route(x) for x in (_mesh(own), image, client, fleet)] == \
         [ds.TOR_ROUTE_COMPOSE, ds.TOR_ROUTE_IMAGE, ds.TOR_ROUTE_CLIENT,
          ds.TOR_ROUTE_FLEET]
-    assert ds.tor_route(object()) == ds.TOR_ROUTE_IMAGE    # unknown: claim the least
+    assert ds.tor_route(object()) == ds.TOR_ROUTE_IMAGE
     compose = ds.tor_row_state(own, None, walked=_mesh(own))
     assert compose.startswith("on — its own onion") and "takes effect" in compose
     assert not ds.tor_row_warns(own, None, walked=_mesh(own))
-    for cfg, scope, words in ((image, image, "NOT YET BUILT INTO A NODE"),
-                              (client, client, "RECORDED ONLY"),
-                              (fleet, None, "RECORDED ONLY")):
+    # a node image mints the onion (the builder bakes /etc/hugmesh/tor/domains) ...
+    node = ds.tor_row_state(sup, image, walked=image)
+    assert node.startswith("on — its own onion") and "takes effect" in node, node
+    assert "/etc/hugmesh/tor/domains" in node
+    assert not ds.tor_row_warns(sup, image, walked=image)
+    # ... but a sign-in-own domain's onion opens the DEFAULT brand's login on a node,
+    # and the row says so and stands out
+    node_own = ds.tor_row_state(own, image, walked=image)
+    assert ds.TOR_NODE_OWN_LOGIN_NOTE in node_own and "DEFAULT brand" in node_own
+    assert ds.tor_row_warns(own, image, walked=image)
+    for cfg, scope in ((client, client), (fleet, None)):
         line = ds.tor_row_state(own, scope, walked=cfg)
         # "ticked", never "on — its own onion": this route mints nothing
-        assert line.startswith("ticked — it would be") and words in line, line
+        assert line.startswith("ticked — it would be") and "RECORDED ONLY" in line, line
         assert "on — its own onion" not in line
         assert ds.tor_row_warns(own, scope, walked=cfg)
         # and the operator is told BEFORE ticking, too
-        assert words in ds.tor_row_state(Domain(name="x.example"), scope, walked=cfg)
+        assert "RECORDED ONLY" in ds.tor_row_state(Domain(name="x.example"), scope, walked=cfg)
     assert not ds.tor_row_warns(Domain(name="x.example"), image, walked=image)
 
 
-def test_no_builder_writes_a_nodes_tor_domains_file_yet():
-    # TOR_REACH's image sentence ("no image builder reads it") is a claim about the
-    # builders. This is that claim, measured: nothing under the build scripts writes
-    # /etc/hugmesh/tor/domains or reads a manifest's domains[]. The day a builder
-    # does, this fails — and the sentence on the page has to change with it.
+def test_the_node_image_builders_bake_a_nodes_tor_domains_file():
+    # TOR_REACH's image sentence is a claim about the builders. This is that claim,
+    # measured: each of the five builders that bake the Tor node agent sources the
+    # library that writes /etc/hugmesh/tor/domains, parses --tor-domain and renders the
+    # file; no other builder writes it; and the Studio emits the flag.
+    lib = os.path.join(GENERATOR_DIR, "scripts", "_tor-domains-lib.sh")
+    assert "/etc/hugmesh/tor/domains" in open(lib, encoding="utf-8").read()
+    tor_builders = {"x86-host", "rpi5", "jetson", "orangepi5", "orangepi4-lts"}
     import glob
-    builders = (glob.glob(os.path.join(GENERATOR_DIR, "build-*-stage4.sh"))
-                + glob.glob(os.path.join(GENERATOR_DIR, "scripts", "*.sh")))
-    assert len(builders) > 10
+    builders = glob.glob(os.path.join(GENERATOR_DIR, "build-*-stage4.sh"))
+    assert len(builders) >= 10
     for path in builders:
+        name = os.path.basename(path)[len("build-"):-len("-stage4.sh")]
         text = open(path, encoding="utf-8", errors="replace").read()
-        assert "hugmesh/tor/domains" not in text, path
-    assert "no image builder reads it" in ds.TOR_REACH[ds.TOR_ROUTE_IMAGE]
+        bakes = ('source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"' in text
+                 and '--tor-domain) tor_domain_add' in text
+                 and 'tor_domains_render "${SYSROOT}"' in text)
+        assert bakes is (name in tor_builders), name
+    assert "/etc/hugmesh/tor/domains" in ds.TOR_REACH[ds.TOR_ROUTE_IMAGE]
+    cfg = ImageConfig(mode="mesh", platform="x86", role="backend", tor_onion_service=True,
+                      cluster_domain="mesh.example",
+                      domains=[Domain(name="mesh.example"), Domain(name="shop.example", tor=True)])
+    argv = cfg.to_cli_args()
+    assert argv[argv.index("--tor-domain") + 1] == "shop-example"
 
 
 def test_two_names_with_one_key_directory_name_are_told_apart_on_the_row():

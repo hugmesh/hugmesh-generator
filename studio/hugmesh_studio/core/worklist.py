@@ -519,6 +519,12 @@ class WorklistConfig:
         #    cfg.domains on ARM (WS-CORE ordering concern).
         cfg.domains = [copy.deepcopy(d) for d in self.base.domains
                        if not d.images or entry.id in d.images]
+        # 2a. The same rows, kept OFF the dataclass for the one consumer that needs them
+        #    on every node board (#582): ImageConfig._tor_domain_args turns the Tor
+        #    domains into --tor-domain, which all five Tor-baking builders parse, but
+        #    step 5 blanks ``cfg.domains`` on ARM (the field is x86-only: --domains is
+        #    the x86 client's tie). An instance attribute, so it is never saved.
+        cfg._mesh_domains = list(cfg.domains)
 
         # 3. Users are manifest-only and never per-image filtered — carry them whole,
         #    PLUS the desktop-entry people (operator ask 2026-08-14): every desktop

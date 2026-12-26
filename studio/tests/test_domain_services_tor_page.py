@@ -85,9 +85,9 @@ def test_tui_tor_command_toggles_domain_tor_not_the_services(_isolated_state_dir
     j.feed("t")
     assert d.tor is True and d.optional_services == before
     text = "\n".join(j.lines())
-    # node images only RECORD the tick, and the line says so instead of claiming an
-    # onion (core.domain_services.TOR_REACH)
-    assert f"{ds.TOR_ROW_LABEL}: ticked — it would be" in text
+    # a node image mints the onion (#582), and the line says what the route does
+    # (core.domain_services.TOR_REACH)
+    assert f"{ds.TOR_ROW_LABEL}: on — its own onion" in text
     assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in text
     assert "t=toggle this domain's own Tor address" in text
     j.feed("t")
@@ -345,9 +345,11 @@ def test_gui_inline_state_warns_when_tor_is_off_for_the_mesh(wiz):
     _tick_tor(page, False)
     _tick_tor(page, True)
     assert "Tor is off" not in page.tor_note.text()
-    # still standing out: node images only RECORD the tick, and the line says so
-    assert "NOT YET BUILT INTO A NODE" in page.tor_note.text()
-    assert "ticked — it would be" in page.tor_note.text()
+    # a node image mints the onion (#582), but this sign-in-own domain's onion opens
+    # the default brand's login on a node for now, so the line still stands out
+    assert ds.TOR_REACH[ds.TOR_ROUTE_IMAGE] in page.tor_note.text()
+    assert "on — its own onion" in page.tor_note.text()
+    assert ds.TOR_NODE_OWN_LOGIN_NOTE in page.tor_note.text()
     assert WARN in page.tor_note.styleSheet()
 
 
