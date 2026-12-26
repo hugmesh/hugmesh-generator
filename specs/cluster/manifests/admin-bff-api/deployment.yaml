@@ -853,6 +853,11 @@ spec:
             - name: APP_DOMAIN_REGISTRY_IMPORT_PATH
               valueFrom:
                 configMapKeyRef: { name: admin-bff-domain-registry-import, key: import-path, optional: true }
+            # ── THE BUILD'S TAB ICONS (hugmesh-generator#1587) ─────────────────────
+            # app.domain-favicon.seed-dir: one file per domain (volume
+            # `domain-favicon-seed` below). Empty in git, so nothing is applied; the
+            # builder fills it from --domain-favicon (domain-favicon-seed.yaml says how).
+            - { name: APP_DOMAIN_FAVICON_SEED_DIR, value: "/etc/hugmesh/domain-favicons" }
             # ── A3+A5 Casdoor-MFA step-up leg (app.casdoor.mfa.enabled) — GO-LIVE ──
             # Platform-wide rollout: a FRESH bff_session MFA stamp becomes a co-equal,
             # license-independent step-up satisfier alongside the existing token-based
@@ -1110,6 +1115,8 @@ spec:
             - { name: node-report, mountPath: /var/run/secrets/node-report, readOnly: true }
             # The build's domain rows (volume `domain-registry-import` below).
             - { name: domain-registry-import, mountPath: /etc/hugmesh/domain-registry, readOnly: true }
+            # The build's tab icons, one file per domain (volume `domain-favicon-seed` below).
+            - { name: domain-favicon-seed, mountPath: /etc/hugmesh/domain-favicons, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
@@ -1121,6 +1128,12 @@ spec:
             name: admin-bff-domain-registry-import
             optional: true
             items: [{ key: domains.json, path: domains.json }]
+        # Each domain's tab icon for DomainFaviconSeed (#1587): no keys in git. Every
+        # key is mounted as a file named after its domain. optional: true, as above.
+        - name: domain-favicon-seed
+          configMap:
+            name: admin-bff-domain-favicon-seed
+            optional: true
         # Vault-PKI-issued mTLS material, synced by ESO (kubernetes.io/tls).
         - name: pki
           secret:

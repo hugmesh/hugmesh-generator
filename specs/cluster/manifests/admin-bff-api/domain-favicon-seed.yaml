@@ -1,0 +1,18 @@
+# admin-bff-domain-favicon-seed — each domain's browser tab icon from the build
+# (hugmesh-generator#1587, operator choice 2026-12-26: "every domain, once"). The Studio
+# lets each domain pick a tab icon before the mesh exists; the builder passes them on
+# here, one binaryData key per domain, named after it. The admin-bff mounts this as one
+# file per domain (deployment.yaml, app.domain-favicon.seed-dir) and its
+# DomainFaviconSeed puts each icon on its domain ONCE: the first time that domain is
+# registered and its icon was never set or removed, at start or when a SUPERADMIN adds
+# the domain later. An icon an admin changes afterwards is never overwritten.
+#
+# THE GIT COPY IS EMPTY and stays empty: no file, nothing to apply. The builder's
+# domain_favicon_render (scripts/_domain-favicon-lib.sh) writes ONE JSON-6902 patch into
+# the BAKED apps/31-admin-bff-api.yaml that fills binaryData. Pinned by
+# tests/scripts/test-domain-favicon.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: admin-bff-domain-favicon-seed
+  labels: { app.kubernetes.io/name: hugmesh-admin-bff-api, app.kubernetes.io/part-of: hugmesh.net }

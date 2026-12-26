@@ -5281,6 +5281,51 @@ class ImageConfig:
             a += ["--domain-idp", spec]
         return a
 
+    def favicon_domains(self) -> list[tuple[str, str]]:
+        """``[(domain, data URI), ...]`` for every domain with its own tab icon (#1587):
+        the mesh's own domain first (``cluster_favicon``), then each ``domains`` row with a
+        ``favicon``, in order, each name once. Only values the admin service would accept
+        (``favicon.clean``), so a hand-edited record never reaches the builder."""
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        own = (self.cluster_domain or "").strip()
+        icon = favicon.clean(getattr(self, "cluster_favicon", "") or "")
+        if own and icon:
+            out.append((own, icon))
+            seen.add(own)
+        for d in self.domains or []:
+            name = (getattr(d, "name", "") or "").strip()
+            icon = favicon.clean(getattr(d, "favicon", "") or "")
+            if name and icon and name not in seen:
+                out.append((name, icon))
+                seen.add(name)
+        return out
+
+    def _domain_favicon_args(self) -> list[str]:
+        """``--domain-favicon <domain>=<data URI>`` per domain with a tab icon (#1587,
+        operator choice 2026-12-26: "every domain, once"), for the same images as
+        ``_domain_idp_args``: mesh NODE images of the four builders that bake a cluster
+        tree (scripts/_domain-favicon-lib.sh). The builder hands them to the admin-bff,
+        which puts each on its domain once, when that domain is first registered. The
+        value is the stored shape itself, so no file has to reach the build container.
+        Nothing when no domain has an icon, so every existing command line keeps its
+        bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        else:
+            return []
+        a: list[str] = []
+        for name, icon in self.favicon_domains():
+            a += ["--domain-favicon", f"{name}={icon}"]
+        return a
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -5708,6 +5753,7 @@ class ImageConfig:
             a += ["--release-state", self.release_state]
         a += self._domain_go_live_args()      # #1201, node roles only
         a += self._domain_idp_args()          # #266, node roles only
+        a += self._domain_favicon_args()      # #1587, the same images
         # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
         # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
         if self.release_tag:
@@ -5882,6 +5928,7 @@ class ImageConfig:
         a += self._idp_args()
         a += self._vault_args()
         a += self._domain_idp_args()          # #266, own-Casdoor domains of the mesh
+        a += self._domain_favicon_args()      # #1587, the same images
         return a
 
     def _orangepi4lts_args(self) -> list[str]:
@@ -6145,6 +6192,7 @@ class ImageConfig:
                 a += ["--release-state", self.release_state]
             a += self._domain_go_live_args()  # #1201, node roles only
             a += self._domain_idp_args()      # #266, node roles only
+            a += self._domain_favicon_args()      # #1587, the same images
             if self.role not in X86_NODE_ROLES:
                 domnames = [d.name for d in self.domains if getattr(d, "name", "")]
                 if domnames:
