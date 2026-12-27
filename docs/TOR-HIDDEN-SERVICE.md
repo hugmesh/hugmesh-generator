@@ -215,10 +215,13 @@ around it is trimmed, and a line with whitespace or a dot inside is refused), an
 its **own** `HiddenService` stanza fronting the **same** upstream; the gateway tells the
 domains apart by the onion `Host` header. The primary onion does not depend on the file.
 Removing a slug drops its stanza and its exported hostname but **never** its keypair, so
-re-adding it brings back the same address. Nothing in the image build writes
-`/etc/hugmesh/tor/domains` yet: the Studio records which domains are Tor domains
-(`domains[].tor`, below), and the builder or provisioning step that turns that into this
-file is still open (hugmesh-generator#582). At **runtime** the file has a writer:
+re-adding it brings back the same address. The **image build** writes the file: the
+Studio passes each Tor domain's key directory name to the builder as `--tor-domain
+<slug>` (repeatable), and the five builders that bake the Tor node agent (x86, rpi5,
+Jetson, Orange Pi 5, Orange Pi 4 LTS) bake the list into `/etc/hugmesh/tor/domains`
+when tor is selected on a node role (`scripts/_tor-domains-lib.sh`; `PLAN_TOR_DOMAINS` in
+`--print-plan`; hugmesh-generator#582). Without tor on the node the slugs are dropped
+with a warning. At **runtime** the file has a writer:
 admin-bff's `tor-onion` domain capability, applied on the node by
 [`hugmesh-tor-export-sync`](#the-signed-export-hugmesh-tor-export-sync) once a SUPERADMIN
 has written the `' global'` row (until then the list is unmanaged and a baked list stays).
@@ -240,13 +243,14 @@ it today:
 | Route | What a ticked Tor front door does | Row says |
 |---|---|---|
 | Local docker mesh | With Tor on, `make stack-up` mints one onion for the domain and registers it with the gateway (the compose section below). | *On this local docker mesh the choice takes effect…* |
-| Node images (mesh mode) | The mesh manifest carries `domains[].tor`. **No builder or provisioning script reads a manifest's `domains`**, so nothing writes `/etc/hugmesh/tor/domains` on a node from it. | *RECORDED, NOT YET BUILT INTO A NODE…* |
+| Node images (mesh mode) | With tor on for the node, the builder bakes the domain's key directory name into `/etc/hugmesh/tor/domains` (`--tor-domain`), and the node mints the domain's onion at first boot. No node tells the gateway which brand an onion opens yet, so on a node every Tor domain's onion opens the **default** brand's login (the row says so for a domain with sign-in *own*). | *On a node image the choice takes effect…* |
 | Mesh desktop client image | Nothing: a client serves no domain and cloud mode writes no manifest. | *RECORDED ONLY…* |
 | Fleet build | Kept with the fleet's session; no builder reads it. | *RECORDED ONLY…* |
 
 The sentences are `core/domain_services.TOR_REACH`; the node-image one is pinned against the
-builders (`test_no_builder_writes_a_nodes_tor_domains_file_yet`), so it fails the day a
-builder starts writing the file and the wording has to change with it.
+builders (`test_the_node_image_builders_bake_a_nodes_tor_domains_file`), and
+`tests/scripts/test-tor-domains-bake.sh` runs the builders' plans, the render and the node
+agent over the baked file.
 
 **What the Studio and a node have to agree on** — one spelling everywhere:
 
@@ -254,7 +258,7 @@ builder starts writing the file and the wording has to change with it.
 |---|---|---|
 | **key directory name (slug)** | `core.own_casdoor.slug(name)`: lowercase, every run of non-`[a-z0-9]` becomes `-`, trimmed; e.g. `shop.example` → `shop-example`. A name whose slug exceeds 63 characters gets **no** onion (never truncated, which could put two domains on one key); the row says so. Two names that slug alike (`a-b.example`, `a.b.example`) share one key directory, so only the **first in table order** gets an onion, and the second one's row names the clash. | `core/domain_services.onion_slug`, `tor_slug_clash` |
 | **tenant** | The gateway tenancy key the onion `Host` maps to: the slug when the domain runs its **own** Casdoor (the value its `APP_TENANCY_HOSTS` entry already has), else `default`. A domain on the superdomain's sign-in has no issuer of its own, so a slug tenant would make the gateway refuse every signed-in user on its onion; its onion is a separate **address** serving the default brand, and a separate **login** needs sign-in *own*. | `core/domain_services.onion_tenant` |
-| **node input** | `/etc/hugmesh/tor/domains`: one slug per line, the format above. **Open: nothing writes it from `domains[].tor`.** A builder or the provisioning step has to turn each `domains[]` entry with `tor: true` into one line, using the slug rule in the first row. The **runtime** writer exists: `hugmesh-tor-export-sync` applies admin-bff's signed export (hugmesh/hugmesh-admin-bff-api#112, hugmesh-generator#629) — `domainsManaged=true` replaces the file with exactly the exported slugs (an empty list is an empty file), `false` leaves a baked list in force. | builder / provisioning (open, #582); runtime: `hugmesh-tor-export-sync` |
+| **node input** | `/etc/hugmesh/tor/domains`: one slug per line, the format above. The **image build** writes it from `domains[].tor` (`ImageConfig._tor_domain_args` → `--tor-domain` → `scripts/_tor-domains-lib.sh`), one line per Tor domain by the slug rule in the first row. The **runtime** writer exists: `hugmesh-tor-export-sync` applies admin-bff's signed export (hugmesh/hugmesh-admin-bff-api#112, hugmesh-generator#629) — `domainsManaged=true` replaces the file with exactly the exported slugs (an empty list is an empty file), `false` leaves a baked list in force. | builders (`--tor-domain`, #582); runtime: `hugmesh-tor-export-sync` |
 | **gateway host map** | `APP_TENANCY_HOSTS_FILE`: `<primary onion>=default` first, then one `<onion>=<tenant>` per Tor domain, written temp-then-rename in the same directory (the hugmesh-gateway#39 writer contract). Only v3 onion names are written. | compose: `hugmesh-tor` (below). Hardware node: **open** — no writer yet; it must read the node's own `/var/lib/hugmesh/tor/*.hostname` files, never the admin-bff onion report (that report is unauthenticated telemetry, per the correction on #582). |
 
 **Go-Live.** `tor-onion` still needs no domain. When one is given and it is not the node's
@@ -284,6 +288,42 @@ shows OutOfSync until someone syncs it (the 08a precedent). And a tracking clust
 already carries `tor-onion-marked` from the old auto-synced path loses it at the next
 08-networkpolicy prune, and gets it back only when 08b is synced by hand. The policy is
 inert either way.
+
+### A new address for one domain on a node: `hugmesh-tor-rotate` (hugmesh-generator#1642)
+
+On a node, as root:
+
+```
+hugmesh-tor-rotate --list            # this node's Tor domains and their addresses
+hugmesh-tor-rotate shop-example      # a new random address for that domain
+```
+
+The argument is the domain's key directory name (its line in `/etc/hugmesh/tor/domains`).
+The command shows the current address, says that it stops working at once, and asks two
+questions: type the name, then say yes. `--yes` skips them (for a script, or for the
+Studio and the admin console once they call it; they ask their own questions first).
+With no terminal and no `--yes` it refuses.
+
+The work is done by `hugmesh-tor-reconcile --rotate <slug>`, the agent that owns the torrc
+and the keys: the whole reconcile runs, then only that domain's exported name is withdrawn,
+its key folder is moved aside (kept 7 days under `/var/lib/tor/hugmesh-onion.d/.retired/`),
+tor is reloaded once, and the new name is exported. If tor mints no new name, the old key is
+put back and served again. Then the command runs `hugmesh-tor-ingress-admit` and
+`hugmesh-tor-export-sync` at once, so the new onion is admitted at the Ingress (from a
+control-plane node) and reported to the admin console without waiting for the cron.
+
+It prints `ROTATED <slug> <old> -> <new>` and exits `0` rotated, `1` usage, `2` refused
+(not root, not one of the node's Tor domains, no confirmation), `3` busy, `4` nothing to
+rotate yet, `5` not rotated (tor not running, or no new name). These are the codes and the
+line of the local docker mesh's `hugmesh-tor-rotate` (hugmesh-generator#652), so one parser
+reads both. The mesh's own (primary) onion is not a Tor domain and is never rotated here.
+A rotation asked for on the node records no request count, so a later rotation request in
+the signed export (`/etc/hugmesh/tor/rotations`) still applies. Baked wherever the Tor node
+agent is (x86 and rpi5 inline, `scripts/_tor-node-bake-lib.sh` for Jetson and the Orange Pi
+node boards), labelled `bin_t`. Pinned by `tests/scripts/test-tor-node-rotate-command.sh`.
+
+Still open on #1642: the Studio and admin console buttons that call it on a node, a new
+address for the mesh's own onion, and per-device and per-node or per-namespace onions.
 
 ## The signed export: `hugmesh-tor-export-sync`
 

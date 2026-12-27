@@ -63,6 +63,8 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_tor-domains-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
 # /etc/pam.d/lightdm stack and helper every desktop image bakes. See
 # scripts/_desktop-sso-lib.sh and docs/DESKTOP-LOGIN-SSO.md.
@@ -389,6 +391,10 @@ OPTIONS
         own = a dedicated instance, superdomain = the mesh's (default; bakes
         nothing). Only `own` is baked: /etc/hugmesh/domain-idp. DOMAIN must be
         a lowercase DNS name and not --cluster-domain. See docs/DOMAIN-IDP.md.
+    --tor-domain SLUG   (repeatable) A Tor domain's onion key directory name
+        (#582), e.g. shop-example. With tor on a node role it is baked into
+        /etc/hugmesh/tor/domains and the node mints that domain's onion at first
+        boot. Dropped with a warning otherwise.
     -H hostname / -T timezone / -u user
     -C, --config FILE   drop-in brand.conf profile (sourced; CLI overrides it).
 
@@ -572,6 +578,7 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2";   shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -1071,6 +1078,7 @@ if ${PRINT_PLAN}; then
     _plan HOSTNAME           "${HOSTNAME}"
     _plan OPTIONAL_SERVICES  "$(${ROLE_CLIENT} && echo "n/a (role=desktop; no cluster GitOps tree baked)" || echo "${OPTIONAL_SERVICES:-none}")"
     _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
+    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>; nothing without --tor-domain (#582)
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan STANDALONE         "${STANDALONE}"
     _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
@@ -2184,6 +2192,11 @@ if _tor_node_selected; then
     tor_node_place_cron "${SYSROOT}"
     info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
 fi
+# #582: the Tor domains of --tor-domain become this node's /etc/hugmesh/tor/domains
+# (one onion key directory name per line; hugmesh-tor-reconcile mints each domain's
+# onion at first boot). Nothing without the flag; dropped with a warning when tor
+# is not selected on a node role.
+tor_domains_render "${SYSROOT}" "$(_tor_node_selected && echo on || echo off)"
 # headscale control plane runs ONLY on the 'omnibus' single-node role; every other
 # role is a mesh CLIENT (tailscaled only).
 if ${ROLE_HEADSCALE}; then

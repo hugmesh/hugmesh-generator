@@ -13,7 +13,7 @@
 #
 # WHAT IT BAKES. The reconcile agent (managed /etc/tor/torrc + the off-git v3 keypair),
 # its ingress half (#614), its signed-export half (#629, which sources the baked
-# registry-verify.sh), their OpenRC oneshot, and the cron drop-in STAGED at
+# registry-verify.sh), the person-facing hugmesh-tor-rotate (#1642), their OpenRC oneshot, and the cron drop-in STAGED at
 # /etc/hugmesh/registry/cron-tor-reconcile. INERT by itself: nothing is linked into a
 # runlevel and nothing is placed in /etc/cron.d here. The builder's own
 # `if _tor_node_selected; then … fi` runlevel block links TOR_NODE_SERVICES and places
@@ -28,6 +28,7 @@
 TOR_NODE_BAKE_FILES="usr/sbin/hugmesh-tor-reconcile /usr/sbin/hugmesh-tor-reconcile 0755
 usr/sbin/hugmesh-tor-ingress-admit /usr/sbin/hugmesh-tor-ingress-admit 0755
 usr/sbin/hugmesh-tor-export-sync /usr/sbin/hugmesh-tor-export-sync 0755
+usr/sbin/hugmesh-tor-rotate /usr/sbin/hugmesh-tor-rotate 0755
 usr/lib/hugmesh/tor-verify.sh /usr/lib/hugmesh/tor-verify.sh 0644
 etc/init.d/hugmesh-tor-reconcile /etc/init.d/hugmesh-tor-reconcile 0755
 etc/cron.d/hugmesh-tor-reconcile /etc/hugmesh/registry/cron-tor-reconcile 0644"
