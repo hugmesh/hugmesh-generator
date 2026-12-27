@@ -166,6 +166,7 @@ from ._start_mesh_dialog import StartChoice, StartMeshDialog
 from ...core import docker_golive
 from ...core import mesh_token
 from .domain_services import DomainServicesWidget
+from ._page_editors_box import CHECK_TITLE, PageEditorsCheckBox
 from .domains import DomainsTableWidget, InternalDomainEntry
 from ._mesh_monitor_widget import (MeshDomainWorker, start_unit_action, MeshMonitorProbe,
                                    MeshMonitorWidget, MeshScaleWorker,
@@ -2577,7 +2578,30 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         #: Which row's scale is in flight ("" when none) — what _on_scale_done forgets.
         self._scaling_key = ""
         lay.addWidget(self.monitor_section)
+        # ── the page editors' GitHub connection on the running mesh (#1609 phase 4):
+        # what the Domain services step set, and the admin service's own token check on a
+        # press. It stays on this page (the bottom panel claims the monitor above, not it).
+        self.page_editors_check = PageEditorsCheckBox(
+            setting=self._page_editors_setting, front_door=self._page_editors_door,
+            lane="docker")
+        lay.addWidget(collapsible(CHECK_TITLE, self.page_editors_check, expanded=False))
         return w
+
+    def _page_editors_setting(self) -> dict:
+        """The page editors' setting as the Domain services step holds it now ({} before
+        that step is built)."""
+        ds = self.__dict__.get("domain_services")
+        box = getattr(ds, "page_editors_box", None)
+        return box.value() if box is not None else {}
+
+    def _page_editors_door(self) -> tuple[str, str]:
+        """(TLS front door, its CA file or "") of the Docker mesh on this computer."""
+        try:
+            door = self.boot._stack_node().web_url
+        except Exception:                       # noqa: BLE001 — called from a slot
+            return "", ""
+        ca = os.path.join(self.generator_dir or "", "tests", "stack", ".tls-front", "ca.crt")
+        return door, ca if os.path.isfile(ca) else ""
 
     def _wire_plan_signals(self) -> None:
         """Live-refresh the plan preview from every control that feeds it.
@@ -3119,6 +3143,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # which of those rows were walked — what a saved-mesh Start gates on
             # (never a name that is not recorded, so () on an untouched flow)
             domain_services_reviewed=reviewed_record_names(self.mesh_domains, records),
+            # the page editors' GitHub connection (#1609): the Domain services step's box
+            page_editors=self._page_editors_setting(),
         )
 
     # ── the mesh's own look (row 0's Look tab) ──────────────────────────────────────
@@ -3331,6 +3357,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             (self.hs_own if (cfg.own_headscale or not cfg.is_prod())
              else self.hs_other).setChecked(True)
             self._apply_domains(cfg)
+            box = getattr(self.__dict__.get("domain_services"), "page_editors_box", None)
+            if box is not None:
+                box.set_value(cfg.page_editors or {})
+            chk = self.__dict__.get("page_editors_check")
+            if chk is not None:
+                chk.refresh()
             missing.append("auth_key")          # never stored; left as typed
             if cfg.kind_addons is None:
                 missing.append("kind_addons")
