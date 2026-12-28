@@ -20,6 +20,15 @@ answers, never an empty cell:
 Freshness (the #581 rule, emulation half): an onion is only current while the
 device that published it is running. :func:`stale_note` says so for a report read
 from a device that has stopped since.
+
+A NEW ADDRESS FOR ONE DOMAIN (#1642). :func:`rotate` runs the node's own
+``hugmesh-tor-rotate --yes <slug>`` (specs/usr/sbin/hugmesh-tor-rotate, PR 1738) over
+the same ssh channel, as root through ``sudo -n``. ``--yes`` skips the command's own
+terminal questions because the screens have already asked twice: the button, then
+"Make a new address" under :data:`onion_renew.CONFIRM_SENTENCE` (the words the local
+Docker mesh uses). The mesh's own (primary) onion is refused here before anything
+runs, as the node command refuses it. Key material never crosses the channel; only
+the command's ``ROTATED <slug> <old> -> <new>`` line is read back.
 """
 from __future__ import annotations
 
@@ -31,6 +40,7 @@ from dataclasses import dataclass, field
 
 from . import golive_target, qemu_devices
 from .domain_services import TOR_SLUG_RE
+from .onion_renew import CONFIRM_SENTENCE, RenewOutcome  # noqa: F401 — the screens' words
 
 ONION_DIR = "/var/lib/hugmesh/tor"
 ONION_V3_RE = re.compile(r"^[a-z2-7]{56}\.onion$")
@@ -224,3 +234,101 @@ def describe(rep: OnionReport) -> list[str]:
     if rep.unreadable_files:
         out.append(f"unreadable as {rep.user}: {', '.join(rep.unreadable_files)}")
     return out
+
+
+# ── a new address for one domain (#1642) ─────────────────────────────────────────
+#: The node's command, resolved through sudo's secure_path (/usr/sbin).
+ROTATE_COMMAND = "hugmesh-tor-rotate"
+#: Tor can take a while to publish the new name; the node command waits for it.
+ROTATE_TIMEOUT_S = 240
+_ROTATED_RE = re.compile(r"^ROTATED (\S+) ([a-z2-7]{56}\.onion) -> ([a-z2-7]{56}\.onion)$",
+                         re.M)
+
+
+def rotate_refusal(dev: qemu_devices.Device | None, slug: str) -> str:
+    """Why ``slug`` on ``dev`` cannot get a new address from here; "" when it can."""
+    if not slug:
+        return ("The mesh's own (primary) Tor address is not a domain's address, and "
+                "the node does not give it a new one. Nothing was changed.")
+    if not TOR_SLUG_RE.match(slug):
+        return f"'{slug}' is not a Tor domain key name. Nothing was changed."
+    if dev is None:
+        return "The device is gone, so there is no channel to it."
+    if not dev.is_running:
+        return f"{dev.label} is not running. Start it first."
+    if dev.ssh_host_port <= 0 or not dev.ssh_key or not dev.ssh_user:
+        return f"{dev.label} has no ssh channel, so the node cannot be asked."
+    return ""
+
+
+def rotate_argv(dev: qemu_devices.Device, slug: str) -> list[str]:
+    """``ssh … sudo -n hugmesh-tor-rotate --yes <slug>``. Raises ValueError for a slug
+    or device :func:`rotate_refusal` refuses."""
+    why = rotate_refusal(dev, slug)
+    if why:
+        raise ValueError(why)
+    target = golive_target.target_from_device(dev)
+    return golive_target.remote_argv(target, ["sudo", "-n", ROTATE_COMMAND, "--yes", slug])
+
+
+def rotate(dev: qemu_devices.Device, slug: str, run=None,
+           timeout: float = ROTATE_TIMEOUT_S) -> RenewOutcome:
+    """Give the Tor domain ``slug`` of the running device ``dev`` a new onion address.
+    Blocking (the node waits for tor to publish the new name); never raises."""
+    run = run or subprocess.run
+    why = rotate_refusal(dev, slug)
+    if why:
+        return RenewOutcome(False, why)
+    try:
+        argv = rotate_argv(dev, slug)
+    except ValueError as e:
+        return RenewOutcome(False, str(e))
+    try:
+        r = run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return RenewOutcome(False, f"{dev.label} did not answer within "
+                                   f"{int(timeout // 60)} minutes. The node's "
+                                   "/var/log/hugmesh-tor-reconcile.log says whether the "
+                                   "old address is still served.")
+    except (OSError, subprocess.SubprocessError) as e:
+        return RenewOutcome(False, f"ssh to {dev.label} failed: {e}")
+    out, err = r.stdout or "", (r.stderr or "").strip()
+    last = err.splitlines()[-1] if err else ""
+    if r.returncode == 0:
+        m = _ROTATED_RE.search(out)
+        if not m or m.group(1) != slug:
+            return RenewOutcome(False, f"{dev.label} answered, but not with a new address "
+                                       "this Studio can read; nothing is shown.")
+        return RenewOutcome(True, f"{slug} has a new Tor address on {dev.label}. The old "
+                                  "one no longer works; its key is kept for 7 days on "
+                                  "the node.", old=m.group(2), new=m.group(3))
+    if "password is required" in err or "a terminal is required" in err:
+        return RenewOutcome(False, f"sudo on {dev.label} asked for a password, so the "
+                                   "command was not run. Nothing was changed.")
+    if r.returncode == 127 or "command not found" in err:
+        return RenewOutcome(False, f"{dev.label}'s image is older than this Studio and has "
+                                   f"no {ROTATE_COMMAND}. Build the image again, then try "
+                                   "again.")
+    if r.returncode == 255:
+        return RenewOutcome(False, f"ssh to {dev.label} failed (exit 255)"
+                                   + (f": {last}" if last else "") + ".")
+    words = {
+        2: f"{slug} is not one of {dev.label}'s Tor domains. Nothing was changed.",
+        3: "Another new address is being made right now. Wait for it, then try again.",
+        4: f"{slug}'s Tor address is not published yet, so there is nothing to replace.",
+        5: f"No new address was made for {slug}; its old address is served again.",
+    }
+    return RenewOutcome(False, words.get(r.returncode,
+                                         f"{dev.label} refused (exit {r.returncode})."
+                                         + (f" {last}" if last else "")))
+
+
+def renamed(rep: OnionReport, slug: str, new: str) -> OnionReport:
+    """``rep`` with ``slug``'s address replaced by ``new`` (a successful rotation), so the
+    screens show the new name without a second read."""
+    onions = [Onion(o.slug, new) if (o.slug == slug and slug) else o for o in rep.onions]
+    return OnionReport(label=rep.label, state=rep.state, onions=onions, error=rep.error,
+                       as_root=rep.as_root, unreadable_files=list(rep.unreadable_files),
+                       rejected_files=list(rep.rejected_files), user=rep.user,
+                       read_at=rep.read_at, device_started_at=rep.device_started_at)

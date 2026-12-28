@@ -172,6 +172,10 @@ PAGES = {
   "sessions_widget",
   "users_choice"
  ],
+ "page_editors": [
+  "domain_services",
+  "localmesh"
+ ],
  "pentest": [
   "fleet"
  ],

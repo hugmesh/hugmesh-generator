@@ -138,6 +138,7 @@ from types import SimpleNamespace
 from ..qt import Qt, QtCore, QtGui, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
+from ._page_editors_box import PageEditorsBox
 from ._scroll import scrollable
 from ._widgets import NoWheelComboBox, _file_picker
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
@@ -587,6 +588,14 @@ class DomainServicesBody:
         self.pages_up.clicked.connect(lambda: self._pages_move(-1))
         self.pages_down.clicked.connect(lambda: self._pages_move(1))
         lay.addWidget(self.pages_box)
+        # ── the page editors' GitHub connection (#1609 phase 4): ONE setting for the whole
+        # mesh, under the pages it edits. Its host loads and collects it (the image flow's
+        # ImageConfig.page_editors, the Docker route's LocalMeshBootstrapConfig.page_editors);
+        # a route with neither keeps it hidden (``_page_editors_lane`` gives "").
+        lane = self._page_editors_lane()
+        self.page_editors_box = PageEditorsBox(lane or "docker")
+        self.page_editors_box.setVisible(bool(lane))
+        lay.addWidget(self.page_editors_box)
         # ── the apps' editable settings, for the apps THIS domain provides ─────────────────
         self.app_box = AppSettingsBox()
         self.app_box.changed.connect(self._on_app_settings_changed)
@@ -750,6 +759,12 @@ class DomainServicesBody:
         """Which start path this host is on ("image", "docker" or "fleet"): the look
         editor draws a brand's own look enabled only where something can show it."""
         return "image"
+
+    def _page_editors_lane(self) -> str:
+        """Which page editors box this host shows: "image" (the token goes in the cluster's
+        secret), "docker" (a token file on this computer), or "" for none."""
+        route = self._brand_route()
+        return route if route in ("image", "docker") else ""
 
     # ── flow ──────────────────────────────────────────────────────────────────────
     def _load(self, cfg, names, own_name: str = "") -> None:
@@ -1742,6 +1757,20 @@ class DomainServicesPage(QtWidgets.QWizardPage, DomainServicesBody):
         cfg = self.wiz.cfg
         self._load(cfg, domain_names_for_services(cfg), implicit_own_domain(cfg))
         self._paint_client_services(cfg)
+        self._load_page_editors(cfg)
+
+    def _load_page_editors(self, cfg) -> None:
+        """The page editors' setting is a mesh image's (ImageConfig.page_editors, phase 1):
+        shown on a mesh flow only, since a client image or a standalone node runs no admin
+        service."""
+        mesh = (getattr(cfg, "mode", "") or "") == "mesh"
+        self.page_editors_box.setVisible(mesh)
+        if mesh:
+            self.page_editors_box.set_value(getattr(cfg, "page_editors", None) or {})
+        #: the config the box was filled from: only that one is written back, so a
+        #: ``collect_all()`` re-run before this step was ever shown (or after Load put a
+        #: different config in place) cannot blank a setting the box never held
+        self._page_editors_for = cfg if mesh else None
 
     def _paint_client_services(self, cfg) -> None:
         """A Mesh desktop client (cloud) runs no services for its domains and writes no
@@ -1778,6 +1807,8 @@ class DomainServicesPage(QtWidgets.QWizardPage, DomainServicesBody):
         """Record (see ``DomainServicesBody._record``); always True — the refusal
         belongs at the build/mesh-start screens, where it can be acted on."""
         self._record(self.wiz.cfg)
+        if getattr(self, "_page_editors_for", None) is self.wiz.cfg:
+            self.wiz.cfg.page_editors = self.page_editors_box.value()
         # A client image (cloud) writes no brand record: its tabs write the domain rows
         # in place, and the record file is the MESH's — a client configuration must
         # never overwrite it.
