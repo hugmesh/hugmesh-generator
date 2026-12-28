@@ -71,7 +71,7 @@ def launcher(monkeypatch):
                         if c == "torbrowser-launcher" else None)
 
 
-def _box(qapp, rep, opened=None):
+def _box(qapp, rep, opened=None, rotate_fn=None):
     reads = []
 
     def read(dev):
@@ -79,7 +79,8 @@ def _box(qapp, rep, opened=None):
         return rep if not callable(rep) else rep(dev)
     box = EmulatedOnionsBox(read_fn=read,
                             open_fn=lambda u: (opened.append(u) if opened is not None
-                                               else None) or "")
+                                               else None) or "",
+                            rotate_fn=rotate_fn)
     box.resize(760, 220)
     box.show()
     return box, reads
@@ -197,6 +198,89 @@ def test_a_device_without_an_ssh_channel_cannot_be_read(qapp):
     box, _ = _box(qapp, _ok())
     box.set_devices([_dev(ssh_host_port=0)])
     assert not box.read_btn.isEnabled()
+
+
+# ── a new address for one domain (#1642) ─────────────────────────────────────────
+N = "n" * 56 + ".onion"
+
+
+def _read(qapp, box):
+    box.set_devices([_dev()])
+    box.read_btn.click()
+    _wait(qapp, lambda: box.onion_buttons(C) is not None)
+
+
+def test_only_a_domains_row_has_new_address_and_the_five_cells_fit(qapp, launcher):
+    box, _ = _box(qapp, _ok(), rotate_fn=lambda d, s: None)
+    _read(qapp, box)
+    assert box.renew_button("") is None and box.grid.itemAtPosition(0, 4) is None
+    b = box.renew_button("shop")
+    assert b is not None and b.isEnabled() and b.text() == "New address…"
+    assert box.grid.itemAtPosition(1, 4).widget() is b
+    qapp.processEvents()
+    assert not box.grab().isNull()
+    cells = [box.grid.itemAtPosition(1, c).widget() for c in range(5)]
+    rects = [w.geometry() for w in cells]
+    for a, c in zip(rects, rects[1:]):
+        assert a.right() < c.left(), (a, c)
+        assert abs(a.center().y() - c.center().y()) <= 4
+    assert rects[-1].right() <= box.contentsRect().right()
+    assert all(w.isVisible() and w.width() > 0 for w in cells)
+
+
+def test_the_first_click_only_asks_and_cancel_changes_nothing(qapp, launcher):
+    calls = []
+    box, _ = _box(qapp, _ok(), rotate_fn=lambda d, s: calls.append(s))
+    _read(qapp, box)
+    box.renew_button("shop").click()
+    assert box.confirm.isVisible() and calls == []
+    assert eo.CONFIRM_SENTENCE in box.confirm_text.text()
+    assert box.confirm_text.text().startswith("shop on x86/frontend:")
+    assert not box.renew_button("shop").isEnabled()     # one question at a time
+    box.renew_cancel.click()
+    assert not box.confirm.isVisible() and calls == []
+    assert box.renew_button("shop").isEnabled()
+
+
+def test_make_a_new_address_rotates_once_and_shows_the_new_name(qapp, launcher):
+    calls = []
+
+    def rotate(dev, slug):
+        calls.append((dev.label, slug))
+        return eo.RenewOutcome(True, "shop has a new Tor address on x86/frontend.",
+                               old=C, new=N)
+    box, reads = _box(qapp, _ok(), rotate_fn=rotate)
+    _read(qapp, box)
+    box.renew_button("shop").click()
+    box.renew_go.click()
+    _wait(qapp, lambda: box.onion_buttons(N) is not None)
+    assert calls == [("x86/frontend", "shop")] and reads == ["x86/frontend"]
+    assert box.onion_buttons(C) is None and not box.renewing()
+    assert f"New: https://{N}/" in box.note.text() and f"Retired: {C}" in box.note.text()
+    box.set_devices([_dev()])                              # a poll keeps the answer
+    assert f"New: https://{N}/" in box.note.text()
+    assert box.grid.itemAtPosition(1, 1).widget().full_text() == f"https://{N}/"
+
+
+def test_a_refused_rotation_keeps_the_old_name_and_says_why(qapp, launcher):
+    box, _ = _box(qapp, _ok(), rotate_fn=lambda d, s: eo.RenewOutcome(
+        False, "sudo on x86/frontend asked for a password, so the command was not run."))
+    _read(qapp, box)
+    box.renew_button("shop").click()
+    box.renew_go.click()
+    _wait(qapp, lambda: "Not changed:" in box.note.text())
+    assert "asked for a password" in box.note.text()
+    assert box.onion_buttons(C) is not None and box.renew_button("shop").isEnabled()
+
+
+def test_a_stale_row_cannot_be_given_a_new_address(qapp, launcher):
+    box, _ = _box(qapp, _ok(), rotate_fn=lambda d, s: None)
+    _read(qapp, box)
+    box.renew_button("shop").click()
+    box.set_devices([_dev(state="stopped")])
+    assert not box.confirm.isVisible()
+    assert not box.renew_button("shop").isEnabled()
+    assert "read it again first" in box.renew_button("shop").toolTip()
 
 
 # ── the page feeds it ─────────────────────────────────────────────────────────────

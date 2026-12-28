@@ -322,8 +322,18 @@ the signed export (`/etc/hugmesh/tor/rotations`) still applies. Baked wherever t
 agent is (x86 and rpi5 inline, `scripts/_tor-node-bake-lib.sh` for Jetson and the Orange Pi
 node boards), labelled `bin_t`. Pinned by `tests/scripts/test-tor-node-rotate-command.sh`.
 
-Still open on #1642: the Studio and admin console buttons that call it on a node, a new
-address for the mesh's own onion, and per-device and per-node or per-namespace onions.
+**From the Studio, on an emulated node.** The Mesh emulation page's "Tor onions of a
+running device" box gives each domain's row (never the mesh's own) a **New address…**
+button. The first click shows what happens; **Make a new address** runs
+`sudo -n hugmesh-tor-rotate --yes <slug>` over the device's own ssh login
+(`core.emulated_onions.rotate`), and the row then shows the new address and the note the
+retired one. The text Studio's device detail does the same with `tor new SLUG`, which only
+asks, and `tor new SLUG yes`. A device whose sudo asks for a password, or whose image was
+built before the command existed, is told so and nothing changes.
+
+Still open on #1642: the admin console button, the Studio button for a real (not
+emulated) node, a new address for the mesh's own onion, and per-device and per-node or
+per-namespace onions.
 
 ## The signed export: `hugmesh-tor-export-sync`
 
