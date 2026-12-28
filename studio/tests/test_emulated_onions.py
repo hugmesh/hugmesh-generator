@@ -287,3 +287,29 @@ def test_o_on_a_stopped_device_reads_nothing(gen, monkeypatch):
     assert "tor onions:" not in "\n".join(j.lines())
     j.feed("o")
     assert "is not running" in j.status
+
+
+def test_tor_new_on_the_detail_asks_then_rotates_and_shows_the_new_address(gen,
+                                                                          monkeypatch):
+    """#1642: ``tor new SLUG`` only asks; ``tor new SLUG yes`` runs the node command
+    once and the detail shows the new address in place of the old one."""
+    N = "n" * 56 + ".onion"
+    rep = eo.OnionReport("x86/frontend", state=eo.STATE_OK,
+                         onions=[eo.Onion("", A), eo.Onion("shop", C)],
+                         user="tester", device_started_at=STARTED)
+    monkeypatch.setattr(meshemu.emulated_onions, "read", lambda dev: rep)
+    calls = []
+
+    def rotate(dev, slug, run=None, timeout=0):
+        calls.append(slug)
+        return eo.RenewOutcome(True, "shop has a new Tor address.", old=C, new=N)
+    monkeypatch.setattr(meshemu.emulated_onions, "rotate", rotate)
+    j, gw = _gateway_detail(gen)
+    assert "tor new SLUG = a new Tor address" in "\n".join(j.lines())
+    j.feed("o")
+    j.feed("tor new shop")
+    assert calls == [] and "‘tor new shop yes’" in j.status
+    j.feed("tor new shop yes")
+    assert calls == ["shop"] and f"New: https://{N}/" in j.status
+    lines = j.lines()
+    assert f"  shop: https://{N}/" in lines and f"  shop: https://{C}/" not in lines
