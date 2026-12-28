@@ -11,6 +11,13 @@ Status: the service works: Home Assistant, the building BFF, the web app at `/bu
 5. Give people a home role (`ROLE_HOME`, `ROLE_HOME_MANAGER`, `ROLE_HOME_CAMERA` or `ROLE_HOME_KIOSK`) in the admin console or in Casdoor.
 6. Open `/building`. An administrator gives a manager a whole building; a manager puts people into its rooms. Taking someone out works at once.
 
+**One domain.** A mesh runs one Home Assistant, so the building app belongs to one domain: it answers on that domain's addresses (the domain and every name under it), and elsewhere every `/bff/home/**` call answers 403 "Home and building management is not switched on for this domain."
+
+- In the Studio (GUI or text face), tick **home** on that domain's own services page. That switches the service on for the build and names the domain. Ticking it for two domains is refused at the build, by name.
+- On the command line, `make` or the text menu: `--optional-services "… home" --home-domain shop.example` (x86 and rpi5 node images; make and the menu take it as an extra flag).
+- On a running mesh, a superadmin changes it in the admin console, on **Home and buildings**. The build's choice is stored once, at the home BFF's first start, and a later start never overwrites a change made there.
+- With no domain chosen, the app answers on every domain, as it did before this option.
+
 A domain can switch on **Home and building management**. A mesh then runs Home Assistant for the devices, and HugMesh puts its own sign-in, its own web app and its own wall-terminal kiosk in front of it. People sign in once, as they do everywhere else on the mesh.
 
 ## What the option gives a domain

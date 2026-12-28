@@ -8,6 +8,7 @@ resources:
   - pdb.yaml
   - externalsecret.yaml   # home-assistant-token
   - connect-job.yaml      # makes that token once (connect.py)
+  - host-domain.yaml      # the build's --home-domain; empty in git (#1643)
 # First-party images pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project
 # path = <group>/<repo>). The CI in each repo pushes :<branch> + :<sha>; we track

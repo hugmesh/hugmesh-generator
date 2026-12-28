@@ -56,6 +56,7 @@ __all__ = [
     "implicit_own_domain", "domain_names_for_services", "services_page_applies",
     "services_summary", "domain_summary",
     "restart_gate_reason", "session_boot_gate_reason",
+    "HOME_SLUG", "HOME_ONE_DOMAIN_NOTE", "home_domains", "home_domain", "home_conflict_reason",
     "ACTION_IMAGE_BUILD", "ACTION_MESH_START", "ACTION_BUILD_RESTART",
     "ACTION_EMULATE", "ACTION_REMEDY",
 ]
@@ -316,8 +317,62 @@ def carried_over_slugs(selected) -> list[str]:
 
 
 def describe(slug: str) -> str:
-    """The catalogue description for ``slug``, or "" when nothing describes it."""
-    return SERVICE_DESCRIPTIONS.get(slug, "")
+    """The catalogue description for ``slug``, or "" when nothing describes it. The
+    ``home`` row says FIRST that it belongs to one domain (:data:`HOME_ONE_DOMAIN_NOTE`):
+    the GUI's column shows one line and elides the rest, so a note after the
+    description would be seen only on hover."""
+    base = SERVICE_DESCRIPTIONS.get(slug, "")
+    if slug == HOME_SLUG and base:
+        return HOME_ONE_DOMAIN_NOTE + "  " + base
+    return base
+
+
+# ── home and building management: one domain (hugmesh-generator#1643) ───────────────
+#: The one per-domain slug a mesh runs for ONE domain. A mesh runs one Home Assistant,
+#: so the building app belongs to one domain: ticking it here for a domain is what turns
+#: it on for the build (the image's selection gains ``home``) and names that domain to
+#: the home BFF (``--home-domain``), which answers on that domain's addresses only.
+HOME_SLUG = "home"
+
+#: What the ``home`` row says on a domain's services page, on both faces.
+HOME_ONE_DOMAIN_NOTE = (
+    "One domain only: the mesh runs one Home Assistant, and the building app answers on "
+    "that domain's addresses. Ticking it here switches it on for the build.")
+
+
+def home_domains(cfg) -> list[str]:
+    """Every domain whose services page ticks ``home``, in walk order: the implicit own
+    domain first (its selection is ``cfg.cluster_domain_services``), then the Domains
+    table rows, each name once."""
+    out: list[str] = []
+    own = implicit_own_domain(cfg)
+    if own and HOME_SLUG in normalise_slugs(getattr(cfg, "cluster_domain_services", None) or []):
+        out.append(own)
+    for d in getattr(cfg, "domains", None) or []:
+        name = (getattr(d, "name", "") or "").strip()
+        if (name and name not in out
+                and HOME_SLUG in normalise_slugs(getattr(d, "optional_services", None) or [])):
+            out.append(name)
+    return out
+
+
+def home_domain(cfg) -> str:
+    """The one domain home and building management is for, or "" when no domain ticks it
+    or more than one does (:func:`home_conflict_reason` refuses that case by name)."""
+    names = home_domains(cfg)
+    return names[0] if len(names) == 1 else ""
+
+
+def home_conflict_reason(cfg, action: str = ACTION_IMAGE_BUILD) -> str:
+    """"" unless more than one domain ticks ``home``; then the refusal, naming them."""
+    names = home_domains(cfg)
+    if len(names) < 2:
+        return ""
+    return (
+        f"Cannot {action}: home and building management is ticked for {len(names)} "
+        f"domains — " + ", ".join(names) + ". The mesh runs one Home Assistant, so the "
+        "building app belongs to one domain: keep it ticked on one domain's services "
+        "page and untick it on the others.")
 
 
 #: What a carried-over slug's row says about ITSELF. Appended to whatever description
@@ -436,7 +491,9 @@ def gate_reason(cfg, action: str = ACTION_IMAGE_BUILD, remedy: str | None = None
     missing = unconfigured_domains(
         cfg, include_own=action in OWN_DOMAIN_GATED_ACTIONS)
     if not missing:
-        return ""
+        # #1643: one domain's home and building management, refused by name otherwise.
+        # Only where --home-domain is emitted: an image build.
+        return home_conflict_reason(cfg, action) if action == ACTION_IMAGE_BUILD else ""
     plural = "s" if len(missing) > 1 else ""
     remedy = remedy or ACTION_REMEDY.get(action)
     return (
