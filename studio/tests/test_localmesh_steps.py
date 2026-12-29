@@ -101,15 +101,17 @@ def test_the_tab_widget_is_gone(wiz):
     assert page.findChild(QtWidgets.QTabWidget) is None
 
 
-def test_the_entry_is_exactly_two_cards(wiz):
+def test_the_entry_is_exactly_three_cards(wiz):
     page = _to_choice(wiz)
-    assert [cid for cid, _t, _d in page.choices] == ["join", "generate"]
-    assert len(page.group.buttons()) == 2
+    assert [cid for cid, _t, _d in page.choices] == ["join", "generate", "restart"]
+    assert len(page.group.buttons()) == 3
     for card in page._buttons.values():
         assert isinstance(card, wizard_mod.QtWidgets.QAbstractButton)
-    # the two cards ARE the two tabs this replaced, by their own words
+    # the first two cards ARE the two tabs this replaced, by their own words; the
+    # third is the restart the operator asked for beside them (2026-12-28)
     assert "Join an existing mesh with a key" == page._buttons["join"].text()
     assert "Generate a new mesh" == page._buttons["generate"].text()
+    assert "Restart a mesh made before" == page._buttons["restart"].text()
 
 
 def test_the_default_card_is_join_the_tab_that_used_to_open(wiz):
@@ -241,7 +243,7 @@ def test_every_local_mesh_page_is_skipped_on_an_image_mode(wiz, mode):
     assert mp.validatePage() is True
     assert wiz.localmesh_selected is False
     slugs = [s for s in wiz._page_ids if s == "localmesh" or s.startswith("localmesh_")]
-    assert len(slugs) == 11, slugs
+    assert len(slugs) == 12, slugs
     for slug in slugs:
         assert slug not in MODE_SKIPPED_PAGES[wiz.cfg.mode]     # never was, still is not
         assert wiz.page(wiz._page_ids[slug]).applies_to(wiz.cfg) is False, slug

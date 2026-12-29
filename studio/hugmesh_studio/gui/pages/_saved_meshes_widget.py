@@ -221,6 +221,9 @@ class SavedMeshesWidget(QtWidgets.QWidget):
     #: record = overwrite that one (already confirmed by the second click). The page
     #: does the capture off-thread and calls :meth:`mark_current` when it is written.
     save_requested = Signal(object, str)
+    #: every row's plan was re-derived (a probe answered, a re-scan, the page's
+    #: running/busy facts changed) — the Restart step re-renders its list from it
+    plans_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -759,6 +762,7 @@ class SavedMeshesWidget(QtWidgets.QWidget):
             else:
                 r.plan = sm.RestorePlan()
             self._render_plan_cells(i, r)
+        self.plans_changed.emit()
 
     # ---- rendering --------------------------------------------------------------
     def _render_row(self, i: int, r: _Row) -> None:
