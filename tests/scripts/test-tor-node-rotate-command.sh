@@ -233,7 +233,9 @@ dnode() {  # a node with two Tor domains and a device onion registered to shop, 
     run_agent   # the torrc gains the device stanza; the stub mints on the next reload
     rc_reload_mint
     run_agent   # exports it
-    : > "${STATE_DIR}/rc.log"; rm -f "${STATE_DIR}/reloads" "${STATE_DIR}/published" "${STATE_DIR}/published-device"
+    # The stub names each reload's key by its reload count: keep the count, so the
+    # rotation's reload mints a name the device has not had.
+    : > "${STATE_DIR}/rc.log"; rm -f "${STATE_DIR}/published" "${STATE_DIR}/published-device"
 }
 rc_reload_mint() { HUGMESH_TOR_ROOT="${R}" STATE_DIR="${STATE_DIR}" "${STUB}/rc-service" tor reload; }
 dkey()  { tr -d '[:space:]' < "${R}/var/lib/tor/hugmesh-device/onion/hostname" 2>/dev/null; }
