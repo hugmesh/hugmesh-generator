@@ -2227,6 +2227,78 @@ class LocalMeshBootstrap:
         self._planned_people(ok, _note)
         return ok, log
 
+    def restart_saved(self, rec, on_line=None, cancel=None) -> tuple[bool, list[str]]:
+        """RESTART a mesh made before: one press, whatever it is doing now.
+
+        :meth:`start_saved` and :meth:`restore` both refuse a mesh whose compose
+        project has containers up ("stop it first"), and that is the usual state of
+        an earlier mesh: 43 of the stack's services are ``restart: unless-stopped``,
+        so after a reboot (or a Studio that exited while the mesh ran) Docker brings
+        them back by itself, half of them crash-looping on what is not up yet. The
+        operator then had to find 'Stop mesh', press it, and walk back to a Start
+        that only the Saved meshes step offers. Here the stop is part of the verb:
+
+        1. the live plan (:meth:`_live_plan`) is read; UNKNOWN refuses as always,
+           and so does BLOCKED for any reason other than "it is running";
+        2. running -> ``stack.stop()`` (``make stack-halt``: containers stop, every
+           data volume is KEPT). The tailnet overlay is NOT stopped: neither start
+           path brings it back, so stopping it would turn a restart into a loss;
+        3. :meth:`start_saved` (volumes + images here: reattach, nothing re-minted
+           or re-seeded) or :meth:`restore` (data gone: bring up + seed from the
+           record), each of which re-reads the plan itself after the stop.
+        """
+        from . import saved_meshes
+        log: list[str] = []
+
+        def _note(line: str) -> None:
+            log.append(line)
+            if on_line is not None:
+                on_line(line)
+        if self.lane_refusal:
+            _note(f"[restart] refused — {self.lane_refusal}")
+            return False, log
+        blocker = self.teardown_refusal()
+        if blocker:
+            _note(blocker)
+            return False, log
+        plan = self._live_plan(rec, _note)
+        if plan is None:
+            return False, log
+        if not plan.can_restart():
+            _note(f"[restart] refused — {plan.sentence} Nothing was stopped or started.")
+            return False, log
+        if plan.running:
+            if _cancel_requested(cancel):
+                _note("[restart] cancelled — nothing was stopped.")
+                return False, log
+            stack = self._stack_node()
+            _note(f"[restart] '{rec.label or rec.id}' is running now — stopping it "
+                  "first (make stack-halt: containers stop, every data volume is kept)")
+            ok, msg = stack.stop()
+            _note(f"[restart] stop {'ok' if ok else 'FAILED'}: {_tail(msg)}")
+            if not ok:
+                _note("[restart] the mesh could not be stopped, so nothing was "
+                      "started.")
+                return False, log
+            plan = self._live_plan(rec, _note)
+            if plan is None:
+                return False, log
+            if plan.running:
+                _note("[restart] refused — containers of this mesh are still up after "
+                      "the stop, so starting it again would run two copies. Nothing "
+                      "was started.")
+                return False, log
+        if _cancel_requested(cancel):
+            _note("[restart] cancelled after the stop — the mesh is stopped and its "
+                  "data is kept; Restart again to start it.")
+            return False, log
+        if plan.mode == saved_meshes.MODE_RESEED:
+            ok, more = self.restore(rec, on_line=on_line, cancel=cancel)
+        else:
+            ok, more = self.start_saved(rec, on_line=on_line, cancel=cancel)
+        log.extend(more)       # already streamed when on_line is set; kept for the CLI
+        return ok, log
+
     def _await_onion(self, stack, note, cancel, timeout_s: int = 45) -> str:
         """Poll the stack for the published .onion URL, up to ``timeout_s`` (tor
         needs ~30s to bootstrap + upload the v3 descriptor). Returns the URL, or ""
@@ -2808,9 +2880,10 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
                                         "pointers only (paths, hashes, mtimes)"))
         return 0
 
-    # mesh-restore
+    # mesh-restore / mesh-restart
+    verb = args.subcommand
     if not args.mesh_id:
-        print("mesh-restore needs a record id "
+        print(f"{verb} needs a record id "
               "(`python3 -m hugmesh_studio.core.saved_meshes list`).", file=sys.stderr)
         return 2
     rec = saved_meshes.find(args.mesh_id)
@@ -2833,6 +2906,18 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
     print(f"  {plan.sentence}")
     for w in plan.warnings:
         print(f"  WARNING: {w}")
+    if verb == "mesh-restart":
+        if not plan.can_restart():
+            return 1      # UNKNOWN (docker did not answer) or a missing credential copy
+        if plan.running:
+            print("  running now: it is stopped first (make stack-halt, data kept), "
+                  "then started again")
+        if cfg.is_prod():
+            rc = _confirm_prod("restart")
+            if rc:
+                return rc
+        ok, _log = boot.restart_saved(rec, on_line=print)
+        return 0 if ok else 1
     if plan.mode in (saved_meshes.MODE_BLOCKED, saved_meshes.MODE_UNKNOWN):
         return 1          # UNKNOWN = docker did not answer (#361): no prod prompt either
     if cfg.is_prod():
@@ -2848,7 +2933,8 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Qt-free entrypoint shared by the ncurses menu + the Makefile mesh-bootstrap
-    targets. Verbs: plan | up | down | status | mesh-save | mesh-restore.
+    targets. Verbs: plan | up | down | status | mesh-save | mesh-restore |
+    mesh-restart.
 
     Non-destructive by default: ``plan`` only prints the manifest; ``up`` is the sole
     action that mints creds + starts containers, and a prod ``up`` requires an
@@ -2863,7 +2949,8 @@ def main(argv: list[str] | None = None) -> int:
             "composes the gen scripts + `make stack-up` + the docker-compose.mesh.yml "
             "overlay. Host-local only (refuses to run in a cluster pod)."))
     p.add_argument("subcommand", choices=("plan", "up", "down", "status",
-                                          "mesh-save", "mesh-restore", "show-record"),
+                                          "mesh-save", "mesh-restore", "mesh-restart",
+                                          "show-record"),
                    help="plan = print the confirm-before-run manifest (no side "
                         "effects); up = GENERATE creds + START the stack (explicit "
                         "action; prod TTY-confirms); down = stop both projects; "
@@ -2875,7 +2962,9 @@ def main(argv: list[str] | None = None) -> int:
                         "inventory; never volume contents, never a password); "
                         "mesh-restore <id> = bring a saved mesh back: a warm start "
                         "when its volumes+images are still here, else bring up + "
-                        "re-seed WITHOUT re-minting credentials; show-record = print "
+                        "re-seed WITHOUT re-minting credentials; mesh-restart <id> = "
+                        "the same, but a copy of it that is running now is stopped "
+                        "first (data kept) instead of refused; show-record = print "
                         "the brand record (every brand's effective look with the "
                         "source of each value, and what each way to reach it does on "
                         "each start path) — reads nothing live.")
@@ -2896,7 +2985,7 @@ def main(argv: list[str] | None = None) -> int:
                         "this checkout's does. A test mesh starts them with the mesh "
                         "either way.")
     p.add_argument("mesh_id", nargs="?", default="",
-                   help="mesh-restore: the saved record id "
+                   help="mesh-restore / mesh-restart: the saved record id "
                         "(`python3 -m hugmesh_studio.core.saved_meshes list`).")
     p.add_argument("--label", default="",
                    help="mesh-save: a human label for the record (default: derived).")
@@ -3027,7 +3116,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="the hugmesh-generator checkout (default: this module's repo).")
     args = p.parse_args(argv)
 
-    if args.subcommand in ("mesh-save", "mesh-restore"):
+    if args.subcommand in ("mesh-save", "mesh-restore", "mesh-restart"):
         return _saved_mesh_cli(args)
     if args.subcommand == "show-record":
         return _show_record_cli(args)

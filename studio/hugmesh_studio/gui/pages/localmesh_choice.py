@@ -1,4 +1,4 @@
-"""LocalMeshChoicePage — issue #334, part 1 of #333: "two buttons, not two tabs".
+"""LocalMeshChoicePage — issue #334, part 1 of #333: "two buttons, not two tabs" (now three).
 
 The local-mesh surface was the last pick-one control in the Studio still wearing a
 QTabWidget. Everything else that forks a path — ModePage, IdpPage, DomainsChoicePage,
@@ -7,7 +7,7 @@ UsersChoicePage, LaunchPage, WelcomePage — is a screen of big clickable
 same job: it is small, it reads as a view switch rather than a decision, and it
 carries no room for the sentence that says what each path actually does.
 
-Two cards, and they are the two things the tabs were:
+Three cards: the two things the tabs were, and the restart the operator asked for:
 
 * **Join an existing mesh with a key** — the token-based local node. Raises
   ``wiz.localmesh_join_selected`` and Next lands on ``LocalMeshJoinPage``, which is
@@ -15,6 +15,11 @@ Two cards, and they are the two things the tabs were:
 * **Generate a new mesh** — raises nothing, and Next walks the nine bring-up steps
   (Environment & brand -> Domains -> Domain services -> Repo source -> Services ->
   Identity provider -> Tailnet connection -> Saved meshes & review -> Bring-up & monitor).
+* **Restart a mesh made before** (the operator, 2026-12-28: "there's no quick way to
+  restart a prior created mesh and that should be with the local mesh options of join
+  and generate") — raises ``wiz.localmesh_restart_selected``; Next lands on
+  ``LocalMeshRestartPage`` (the earlier meshes, one Restart button), then Bring-up &
+  monitor. No generate step applies: the mesh already has its configuration.
 
 WHAT THIS SCREEN COMMITS is one wizard-transient flag and nothing else. Like
 ``wiz.localmesh_selected`` (ModePage) it is deliberately NOT an ImageConfig field:
@@ -50,7 +55,7 @@ from ._scroll import scrollable
 # "localmesh" is the local docker mesh this machine would generate. No new icon is
 # added for this screen — a card whose meaning is already drawn should reuse the
 # drawing rather than fork a near-identical one.
-_ICONS = {"join": "mesh", "generate": "localmesh"}
+_ICONS = {"join": "mesh", "generate": "localmesh", "restart": "sessions"}
 
 
 def _log_swallowed(where: str) -> None:
@@ -59,7 +64,7 @@ def _log_swallowed(where: str) -> None:
 
 
 class LocalMeshChoicePage(QtWidgets.QWizardPage):
-    """Local Docker mesh: join one with a key, or generate a new one."""
+    """Local Docker mesh: join one with a key, generate a new one, or restart one."""
 
     def __init__(self, wiz):
         super().__init__()
@@ -67,7 +72,7 @@ class LocalMeshChoicePage(QtWidgets.QWizardPage):
         self.setTitle("Local Docker mesh")
         self.setSubTitle(
             "Run a HugMesh mesh on THIS machine in Docker — no image build, no "
-            "server hardware. Two ways in; pick one.")
+            "server hardware. Three ways in; pick one.")
         lay = scrollable(self)
         self.group = ChoiceCardGroup(self)
         self.choices = [
@@ -80,6 +85,11 @@ class LocalMeshChoicePage(QtWidgets.QWizardPage):
              "here, seeded with a fresh superadmin. A few steps of setup follow — "
              "environment, domains and their services, source, services, identity, "
              "then a plan you read before anything runs."),
+            ("restart", "Restart a mesh made before",
+             "Bring back a mesh this machine ran earlier, with its data: pick it from "
+             "the list and press Restart. One that is still running, or that Docker "
+             "started again by itself, is stopped first and its data kept. Nothing "
+             "is set up again and no credentials are minted."),
         ]
         self._buttons: dict[str, ChoiceCard] = {}
         for i, (cid, title, desc) in enumerate(self.choices):
@@ -118,9 +128,16 @@ class LocalMeshChoicePage(QtWidgets.QWizardPage):
         return bool(self._selected())
 
     def initializePage(self):
-        self._buttons["join" if getattr(self.wiz, "localmesh_join_selected", True)
-                      else "generate"].setChecked(True)
+        if getattr(self.wiz, "localmesh_restart_selected", False):
+            pick = "restart"
+        elif getattr(self.wiz, "localmesh_join_selected", True):
+            pick = "join"
+        else:
+            pick = "generate"
+        self._buttons[pick].setChecked(True)
 
     def validatePage(self):
-        self.wiz.localmesh_join_selected = (self._selected() == "join")
+        chosen = self._selected()
+        self.wiz.localmesh_join_selected = (chosen == "join")
+        self.wiz.localmesh_restart_selected = (chosen == "restart")
         return True

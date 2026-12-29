@@ -207,7 +207,7 @@ def test_dialog_hosts_both_paths_with_no_tab_bar(qapp):
     assert dlg.auth_key is not None and dlg.boot_start_btn is not None
     assert list(dlg.page.sections) == ["join", "env", "domains", "domain_services",
                                        "source", "services", "idp",
-                                       "overlay", "review", "bringup"]
+                                       "overlay", "review", "restart", "bringup"]
     assert dlg.page._stepped_sections() == set()      # no wizard, so nothing is claimed
     # nothing is claimed away here: with no step pages, every section stays on the page
     for key, sec in dlg.page.sections.items():
