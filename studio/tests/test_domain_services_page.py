@@ -166,7 +166,16 @@ def test_every_offered_service_shows_its_description_in_the_open(wiz):
     _mesh_with_domains(wiz, "acme.example")
     page = advance_to(wiz, page_mod.DomainServicesPage)
     for slug, item in page._rows.items():
-        assert item.text(page_mod._COL_DESC) == SERVICE_DESCRIPTIONS[slug]
+        assert item.text(page_mod._COL_DESC) == ds.describe(slug)
+        assert SERVICE_DESCRIPTIONS[slug] in item.text(page_mod._COL_DESC)
+
+
+def test_the_home_row_says_it_is_for_one_domain(wiz):
+    """#1643: the mesh runs one Home Assistant, so the row says so where it is ticked."""
+    _mesh_with_domains(wiz, "acme.example")
+    page = advance_to(wiz, page_mod.DomainServicesPage)
+    text = page._rows["home"].text(page_mod._COL_DESC)
+    assert text.startswith(ds.HOME_ONE_DOMAIN_NOTE), "first, so the one visible line says it"
 
 
 def test_the_rows_are_grouped_by_service_groups(wiz):

@@ -59,6 +59,8 @@ source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
 source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
 # shellcheck source=scripts/_domain-favicon-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_home-domain-lib.sh
+source "${SCRIPT_DIR}/scripts/_home-domain-lib.sh"
 # shellcheck source=scripts/_page-editors-lib.sh
 source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
@@ -1124,6 +1126,13 @@ OPTIONS
         as dashes. No token rides it: put one in the admin-bff-contentedit-token
         secret. Without a cluster tree it does nothing.
 
+  Home and building management for one domain (issue #1643)
+    --home-domain DOMAIN
+        The domain the building app belongs to; needs the home service
+        (--optional-services home). On a node role the home BFF answers on
+        DOMAIN's addresses only, until a superadmin picks another domain in the
+        admin console. A desktop image drops it with a warning.
+
   Go live when ready (issue #1201)
     --domain-go-live DOMAIN=PROVIDER
         Repeatable. DOMAIN goes public on its own once the node has booted and
@@ -1303,6 +1312,7 @@ while [[ $# -gt 0 ]]; do
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --home-domain) home_domain_add "${2:-}"; shift 2 ;;   # the one domain home and building management is for (#1643)
         --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
@@ -1651,6 +1661,9 @@ if ${ROLE_CLIENT} && _opt_selected tor; then
     OPTIONAL_SERVICES="${_tor_kept# }"
     unset _tor_kept _tor_s
 fi
+
+# ── --home-domain (#1643): the role and the selection are final here ──────────────
+home_domain_check
 
 # ── --board rpi3 is DESKTOP-ONLY (Phase 8) ─────────────────────────────────
 # Every other --role (generic/pki/backend/frontend) is a k8s cluster node —
@@ -3224,6 +3237,7 @@ if ${PRINT_PLAN}; then
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
     domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    home_domain_plan_line   # PLAN_HOME_DOMAIN=<domain>; prints nothing without --home-domain (#1643)
     page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
@@ -4517,6 +4531,8 @@ domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
 # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
 # rebrand_sysroot: nothing may rewrite the encoded bytes).
 domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+# #1643: --home-domain becomes the home BFF's host-domain (also AFTER rebrand_sysroot).
+home_domain_render "${SYSROOT}/var/lib/hugmesh/cluster"
 # #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
 # rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
 page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"

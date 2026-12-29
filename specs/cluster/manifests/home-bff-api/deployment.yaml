@@ -124,6 +124,14 @@ spec:
             # stays the `iss` claim only. Same value as the gateway chart's
             # casdoor.jwksUri; pinned by tests/scripts/test-bff-jwks-in-cluster.sh.
             - { name: CASDOOR_JWKS_URI, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks" }
+            # ── THE DOMAIN THE BUILDING APP BELONGS TO (hugmesh-generator#1643) ─────────
+            # A mesh runs one Home Assistant, so the app answers on one domain's addresses.
+            # The builder fills home-bff-host-domain from --home-domain (host-domain.yaml
+            # says how); the BFF stores it once, at its first start, and afterwards a
+            # SUPERADMIN changes it in the admin console. Empty in git: every domain.
+            - name: HOME_HOST_DOMAIN
+              valueFrom:
+                configMapKeyRef: { name: home-bff-host-domain, key: domain, optional: true }
             # ── Home Assistant ────────────────────────────────────────────────
             # A long-lived token of a Home Assistant ADMINISTRATOR (its template endpoint, the
             # only way to read rooms, is admin-only). Home Assistant mints it, so nothing can

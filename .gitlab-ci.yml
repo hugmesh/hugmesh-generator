@@ -2211,6 +2211,30 @@ lint:page-editors:
         - studio/hugmesh_studio/core/config.py
         - studio/hugmesh_studio/core/page_editors.py
 
+# Home and building management for one domain (#1643): --home-domain is checked and
+# threaded into PLAN_HOME_DOMAIN on x86 + rpi5 (refused without the home service, dropped
+# on a client role), the render fills the home BFF's git-empty host-domain ConfigMap and
+# nothing else, refusals write nothing, and the Studio emits it for one ticked domain.
+lint:home-domain:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-home-domain.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - scripts/_home-domain-lib.sh
+        - specs/cluster/apps/39c-home-bff-api.yaml
+        - specs/cluster/manifests/home-bff-api/**/*
+        - tests/scripts/test-home-domain.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/domain_services.py
+
 # "Go live when ready" (#1201): --domain-go-live is accepted and threaded into
 # PLAN_DOMAIN_GO_LIVE on rpi5 + x86, every malformed value and a client role are
 # refused, the agent is baked and linked, the provider list matches the registry and

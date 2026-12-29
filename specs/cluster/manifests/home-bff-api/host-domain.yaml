@@ -1,0 +1,18 @@
+# home-bff-host-domain — the domain the building app belongs to, from the build
+# (hugmesh-generator#1643: "turn home and building management on for one domain"). A
+# mesh runs one Home Assistant, so the app answers on one domain's addresses (that
+# domain and every name under it); anywhere else the home BFF answers 403.
+#
+# The home BFF reads key `domain` as HOME_HOST_DOMAIN (deployment.yaml) and stores it
+# ONCE, at its first start, in its home_setting table. After that a SUPERADMIN changes
+# it in the admin console (Home and buildings), and a later start never overwrites that.
+#
+# THE GIT COPY IS EMPTY and stays empty: no key, so the app answers on every domain, as
+# it did before this option. The builder's home_domain_render
+# (scripts/_home-domain-lib.sh) writes ONE JSON-6902 patch into the BAKED
+# apps/39c-home-bff-api.yaml that adds the key. Pinned by tests/scripts/test-home-domain.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: home-bff-host-domain
+  labels: { app.kubernetes.io/name: hugmesh-home-bff-api, app.kubernetes.io/part-of: hugmesh.net }

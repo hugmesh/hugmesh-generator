@@ -5400,6 +5400,27 @@ class ImageConfig:
             a += ["--tor-domain", slug]
         return a
 
+    def home_domain_for_build(self) -> str:
+        """The one domain home and building management is for (#1643), on the images
+        that take ``--home-domain``: mesh NODE images of x86 and rpi5, the two builders
+        whose build gate offers the ``home`` service. "" everywhere else, and when no
+        domain, or more than one, ticks ``home`` (``domain_services.gate_reason``
+        refuses the second case by name before a build starts)."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh" or plat not in ("x86", "rpi5"):
+            return ""
+        if client_class_role(self.role, plat):
+            return ""
+        # Lazy: domain_services imports this module.
+        from .domain_services import home_domain
+        return home_domain(self)
+
+    def _home_domain_args(self) -> list[str]:
+        """``--home-domain <domain>`` when one domain's services page ticks ``home``
+        (#1643). Nothing otherwise, so every existing command line keeps its bytes."""
+        d = self.home_domain_for_build()
+        return ["--home-domain", d] if d else []
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -5519,6 +5540,10 @@ class ImageConfig:
         a: list[str] = []
         svcs = list(self.optional_services or [])
         excl = list(self.exclude_services or [])
+        # #1643: a domain that ticks ``home`` switches the service on for the build
+        # (--home-domain names that domain). ``all`` already holds it.
+        if self.home_domain_for_build() and SERVICES_ALL not in svcs:
+            svcs = with_service_slug(svcs, "home")
         mode = self._anubis_mode(self.anubis)
         if mode == "on":
             svcs = [s for s in svcs if s not in (ANUBIS_OFF_TOKEN, "no-anubis")]
@@ -5830,6 +5855,7 @@ class ImageConfig:
         a += self._domain_favicon_args()      # #1587, the same images
         a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
         a += self._page_editors_args()        # #1609, the same images
+        a += self._home_domain_args()         # #1643, node roles only
         # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
         # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
         if self.release_tag:
@@ -6273,6 +6299,7 @@ class ImageConfig:
             a += self._domain_idp_args()      # #266, node roles only
             a += self._domain_favicon_args()      # #1587, the same images
             a += self._page_editors_args()        # #1609, the same images
+            a += self._home_domain_args()         # #1643, node roles only
             if self.role not in X86_NODE_ROLES:
                 domnames = [d.name for d in self.domains if getattr(d, "name", "")]
                 if domnames:
