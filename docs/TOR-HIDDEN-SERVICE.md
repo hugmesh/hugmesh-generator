@@ -331,8 +331,47 @@ retired one. The text Studio's device detail does the same with `tor new SLUG`, 
 asks, and `tor new SLUG yes`. A device whose sudo asks for a password, or whose image was
 built before the command existed, is told so and nothing changes.
 
+### This device's own onion (hugmesh-generator#1642 part c)
+
+Every onion above belongs to the mesh or to a domain, and every node that runs Tor mints
+its own key for each. A device can also have one onion of **its own**, registered to one
+domain. Build the image with `--tor-device <domain slug>` (`default` for the mesh's own
+brand) next to tor on a node role, or write the slug as the one line of
+`/etc/hugmesh/tor/device` on the device. `hugmesh-tor-reconcile` then:
+
+- adds a hidden service for it, `/var/lib/tor/hugmesh-device/onion`, fronting the same
+  upstream as the other onions (443 to the gateway);
+- mints its key **on the device, at first boot**. The key is never baked into the image,
+  never kept by the Studio and never sent to a server, so a rebuilt or wiped device gets
+  a new address, and two devices built from the same settings get two addresses;
+- exports the address to `/var/lib/hugmesh/tor/device/hostname`, with the domain beside it
+  in `/var/lib/hugmesh/tor/device/domain` (a directory, so no domain slug can collide
+  with it). `hugmesh-tor-ingress-admit` admits the address at the Ingress like any other
+  onion, and `hugmesh-tor-export-sync` reports it as `"device": {"domain": <slug>,
+  "onion": <address>}` next to `primary` and `domains` (never the key).
+
+Removing the file withdraws the export but keeps the key, so putting the line back gives
+the same address again. A mesh-control-only node publishes no device onion, as it
+publishes no other onion of its own. `--tor-device` given without tor on a node role is
+dropped with a warning, like `--tor-domain`.
+
+**A new address for it**, on the device, as root: `hugmesh-tor-rotate --device` (two
+questions: type `device`, then yes; `--yes` skips them). It moves only that key aside
+(kept 7 days under `/var/lib/tor/hugmesh-device/.retired/`), reloads tor once, exports the
+new name and publishes it as a domain rotation does. It prints
+`ROTATED device <old> -> <new>` and uses the same exit codes. `hugmesh-tor-rotate --list`
+shows it last, as `device (<domain>)`. Pinned by section H of
+`tests/scripts/test-tor-node-rotate-command.sh`.
+
+What this does not cover yet: a desktop, kiosk or other client-role image, which carries
+no Tor at all (see the table at the top); a Studio and text-Studio field for
+`--tor-device`; showing the device onion in the admin console (admin-bff accepts the report
+and does not store the `device` part yet); and a New address button for it in the Studio
+and the admin console.
+
 Still open on #1642: the admin console button, the Studio button for a real (not
-emulated) node, a new address for the mesh's own onion, and per-device and per-node or
+emulated) node, a new address for the mesh's own onion, the device onion's Studio field,
+admin console view and buttons and its client-image support (above), and per-node or
 per-namespace onions.
 
 ## The signed export: `hugmesh-tor-export-sync`

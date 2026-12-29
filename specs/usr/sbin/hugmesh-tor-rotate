@@ -6,10 +6,17 @@
 #   hugmesh-tor-rotate SLUG            a new address for SLUG, after two confirmations
 #   hugmesh-tor-rotate --yes SLUG      the same with no questions (for a script or the
 #                                      Studio and admin console, which ask first)
+#   hugmesh-tor-rotate [--yes] --device  a new address for THIS device's own onion
+#                                      (hugmesh-generator#1642 part c), the same way
 #
 # SLUG is the domain's onion key directory name, one line of /etc/hugmesh/tor/domains
 # (`shop.example` -> `shop-example`); `--list` shows them. The mesh's own (primary)
 # onion is not a Tor domain and is never rotated here.
+#
+# THE DEVICE'S OWN ONION. /etc/hugmesh/tor/device names the domain this device's own
+# onion is registered to; its key stays on the device. `--device` moves that key aside
+# (kept 7 days under /var/lib/tor/hugmesh-device/.retired) and publishes the new name
+# the same way; it prints `ROTATED device <old> -> <new>`. --list shows it last.
 #
 # WHAT HAPPENS. hugmesh-tor-reconcile --rotate SLUG does the work, in the agent that
 # owns the torrc and the onion keys: it withdraws the exported name, moves ONLY that
@@ -38,15 +45,18 @@ set -uo pipefail
 R="${HUGMESH_TOR_ROOT:-}"
 RECONCILE="${HUGMESH_TOR_RECONCILE:-/usr/sbin/hugmesh-tor-reconcile}"
 DOMAINS_FILE="/etc/hugmesh/tor/domains"
+DEVICE_FILE="/etc/hugmesh/tor/device"
 EXPORT_DIR="/var/lib/hugmesh/tor"
 RETAIN_DAYS="${HUGMESH_TOR_ROTATE_RETAIN_DAYS:-7}"
 
 usage() {
     cat >&2 <<'EOF'
 Usage: hugmesh-tor-rotate [--yes] SLUG
+       hugmesh-tor-rotate [--yes] --device
        hugmesh-tor-rotate --list
-Gives one Tor domain of this node a new random onion address. SLUG is the domain's
-key directory name (its name with the dots as dashes); --list shows them.
+Gives one Tor domain of this node, or with --device this device's own onion, a new
+random onion address. SLUG is the domain's key directory name (its name with the dots
+as dashes); --list shows them.
 EOF
     exit 1
 }
@@ -80,13 +90,35 @@ _address() {  # SLUG -> the exported address, or nothing
     return 0
 }
 
+# The domain this device's own onion is registered to (the reconcile's reading of
+# /etc/hugmesh/tor/device: the first non-comment line, a valid slug), or nothing.
+_device_domain() {
+    local _line _s
+    [ -r "${R}${DEVICE_FILE}" ] || return 0
+    while IFS= read -r _line || [ -n "${_line}" ]; do
+        _s="$(_trim "${_line}")"
+        case "${_s}" in ''|'#'*) continue ;; esac
+        [[ "${_s}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] && printf '%s' "${_s}"
+        return 0
+    done < "${R}${DEVICE_FILE}"
+    return 0
+}
+_device_address() {
+    local _a
+    _a="$(tr -d '[:space:]' < "${R}${EXPORT_DIR}/device/hostname" 2>/dev/null)"
+    [[ "${_a}" =~ ^[a-z2-7]{56}\.onion$ ]] && printf '%s' "${_a}"
+    return 0
+}
+
 YES=false
 LIST=false
+DEVICE=false
 SLUG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --yes|-y) YES=true ;;
         --list|-l) LIST=true ;;
+        --device) DEVICE=true ;;
         -h|--help) usage ;;
         --) shift; [ $# -eq 1 ] || usage; SLUG="$1" ;;
         -*) echo "hugmesh-tor-rotate: unknown option '$1'" >&2; usage ;;
@@ -96,7 +128,7 @@ while [ $# -gt 0 ]; do
 done
 
 if ${LIST}; then
-    [ -z "${SLUG}" ] || usage
+    { [ -z "${SLUG}" ] && ! ${DEVICE}; } || usage
     _n=0
     while IFS= read -r _s; do
         [ -n "${_s}" ] || continue
@@ -105,29 +137,58 @@ if ${LIST}; then
         printf '%-24s %s\n' "${_s}" "${_a:-(no address yet: tor has not minted it)}"
     done < <(_slugs)
     [ "${_n}" -gt 0 ] || echo "This node has no Tor domains (${DOMAINS_FILE} lists none)."
+    _dd="$(_device_domain)"
+    if [ -n "${_dd}" ]; then
+        _a="$(_device_address)"
+        printf '%-24s %s\n' "device (${_dd})" "${_a:-(no address yet: tor has not minted it)}"
+    fi
     exit 0
 fi
 
-[ -n "${SLUG}" ] || usage
+if ${DEVICE}; then
+    [ -z "${SLUG}" ] || usage
+else
+    [ -n "${SLUG}" ] || usage
+fi
 
 if [ -z "${R}" ] && [ "$(id -u 2>/dev/null)" != 0 ]; then
     echo "REFUSED: run hugmesh-tor-rotate as root (it changes the node's onion keys)" >&2
     exit 2
 fi
-if ! [[ "${SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
-    echo "REFUSED: '${SLUG}' is not a Tor domain key directory name (try --list)" >&2
-    exit 2
-fi
-_listed=false
-while IFS= read -r _s; do [ "${_s}" = "${SLUG}" ] && _listed=true; done < <(_slugs)
-if ! ${_listed}; then
-    echo "REFUSED: '${SLUG}' is not one of this node's Tor domains (try --list)" >&2
-    exit 2
-fi
-OLD="$(_address "${SLUG}")"
-if [ -z "${OLD}" ]; then
-    echo "NOT ROTATED: '${SLUG}' has no address yet (tor has not minted it); nothing to rotate" >&2
-    exit 4
+if ${DEVICE}; then
+    DD="$(_device_domain)"
+    if [ -z "${DD}" ]; then
+        echo "REFUSED: this device has no onion of its own (${DEVICE_FILE} names no domain)" >&2
+        exit 2
+    fi
+    OLD="$(_device_address)"
+    if [ -z "${OLD}" ]; then
+        echo "NOT ROTATED: this device's own onion has no address yet (tor has not minted it); nothing to rotate" >&2
+        exit 4
+    fi
+    # The name typed at the first question, the token on the ROTATED line, and what the
+    # screens say: "device".
+    SLUG="device"
+    WHAT="this device's own onion (registered to domain '${DD}')"
+    AGENT_ARGS=(--rotate-device)
+else
+    if ! [[ "${SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+        echo "REFUSED: '${SLUG}' is not a Tor domain key directory name (try --list)" >&2
+        exit 2
+    fi
+    _listed=false
+    while IFS= read -r _s; do [ "${_s}" = "${SLUG}" ] && _listed=true; done < <(_slugs)
+    if ! ${_listed}; then
+        echo "REFUSED: '${SLUG}' is not one of this node's Tor domains (try --list)" >&2
+        exit 2
+    fi
+    OLD="$(_address "${SLUG}")"
+    if [ -z "${OLD}" ]; then
+        echo "NOT ROTATED: '${SLUG}' has no address yet (tor has not minted it); nothing to rotate" >&2
+        exit 4
+    fi
+    WHAT="the Tor domain '${SLUG}'"
+    AGENT_ARGS=(--rotate "${SLUG}")
 fi
 
 # Two confirmations, like the local mesh's screens: name the domain, then say yes.
@@ -137,18 +198,23 @@ if ! ${YES}; then
         exit 2
     fi
     cat <<EOF
-This gives the Tor domain '${SLUG}' a new random onion address.
+This gives ${WHAT} a new random onion address.
   Current address: ${OLD}
 The current address stops working at once, for everyone who has it, and cannot be
 brought back with this command. The old key is kept aside for ${RETAIN_DAYS} days.
 EOF
-    printf "Type the domain's key directory name (%s) to go on: " "${SLUG}"
+    if ${DEVICE}; then
+        printf 'Type %s to go on: ' "${SLUG}"
+    else
+        printf "Type the domain's key directory name (%s) to go on: " "${SLUG}"
+    fi
     IFS= read -r _typed || _typed=""
     if [ "$(_trim "${_typed}")" != "${SLUG}" ]; then
         echo "Not rotated: the name did not match. Nothing was changed."
         exit 2
     fi
-    printf 'Give %s a new address now? [y/N] ' "${SLUG}"
+    if ${DEVICE}; then printf 'Give this device a new address now? [y/N] '
+    else printf 'Give %s a new address now? [y/N] ' "${SLUG}"; fi
     IFS= read -r _yes || _yes=""
     case "$(_trim "${_yes}")" in
         y|Y|yes|YES|Yes) ;;
@@ -156,7 +222,7 @@ EOF
     esac
 fi
 
-OUT="$(env -u RC_SVCNAME "${RECONCILE}" --rotate "${SLUG}")"
+OUT="$(env -u RC_SVCNAME "${RECONCILE}" "${AGENT_ARGS[@]}")"
 RC=$?
 if [ "${RC}" -ne 0 ]; then
     [ -z "${OUT}" ] || printf '%s\n' "${OUT}"
@@ -173,7 +239,11 @@ if [ -z "${LINE}" ]; then
 fi
 printf '%s\n' "${LINE}"
 NEW="${LINE##* }"
-echo "'${SLUG}' now answers at ${NEW}. The old address ${OLD} no longer works."
+if ${DEVICE}; then
+    echo "This device now answers at ${NEW}. The old address ${OLD} no longer works."
+else
+    echo "'${SLUG}' now answers at ${NEW}. The old address ${OLD} no longer works."
+fi
 
 # Publish now instead of at the next cron run (fail-soft; each logs to its own file,
 # and each says in that log when it had nothing to do, e.g. no admin.conf on a worker).

@@ -65,7 +65,10 @@
 # THE REPORT STEP — after EVERY export step, including when nothing changed and when the
 # export was refused, so a withdrawn slug drops out of the operator view:
 #     {"machineKeyFp": fp, "primary": <content of /var/lib/hugmesh/tor/hostname, omitted
-#      when absent>, "domains": {"<slug>": <content of /var/lib/hugmesh/tor/<slug>.hostname>}}
+#      when absent>, "domains": {"<slug>": <content of /var/lib/hugmesh/tor/<slug>.hostname>},
+#      "device": {"domain": <slug>, "onion": <onion>} — this device's own onion and the
+#      domain it is registered to (/var/lib/hugmesh/tor/device/{domain,hostname},
+#      hugmesh-generator#1642 part c), omitted when the device has none}
 # Only a v3 onion ([a-z2-7]{56}.onion) under a valid slug is reported (anything else is
 # logged and skipped, so one stray file cannot get the whole report refused); at most 64
 # domains. A 422 (or any non-2xx) is LOGGED with the answer and never aborts the agent.
@@ -375,7 +378,7 @@ export_step() {
 
 # ── the report step: POST this node's exported onions (telemetry, best-effort) ──────
 report_step() {
-    local primary f slug v pairs n dom_json body bodyf resp hdr code tok_file tok url
+    local primary f slug v pairs n dom_json body bodyf resp hdr code tok_file tok url dev_dom dev_onion
     primary=""
     if [ -s "${EXPORT_DIR}/hostname" ]; then
         primary="$(tr -d '[:space:]' < "${EXPORT_DIR}/hostname" 2>/dev/null)"
@@ -394,11 +397,23 @@ report_step() {
         if [ "${n}" -ge "${MAX_DOMAINS}" ]; then warn "more than ${MAX_DOMAINS} domain onions exported — '${slug}' not reported"; continue; fi
         pairs+=("${slug}	${v}"); n=$((n + 1))
     done
+    # This device's own onion (only the address, never its key) and its domain.
+    dev_dom=""; dev_onion=""
+    if [ -s "${EXPORT_DIR}/device/hostname" ]; then
+        dev_onion="$(tr -d '[:space:]' < "${EXPORT_DIR}/device/hostname" 2>/dev/null)"
+        dev_dom="$(tr -d '[:space:]' < "${EXPORT_DIR}/device/domain" 2>/dev/null)"
+        if ! [[ "${dev_onion}" =~ ${_ONION_RE} ]] || ! [[ "${dev_dom}" =~ ${_SLUG_RE} ]]; then
+            warn "this device's own onion ('${dev_onion}', domain '${dev_dom}') is not a v3 onion under a valid slug — not reported"
+            dev_dom=""; dev_onion=""
+        fi
+    fi
     dom_json="$(printf '%s\n' "${pairs[@]+"${pairs[@]}"}" \
         | jq -R -s 'split("\n") | map(select(length > 0) | split("\t")) | map({key: .[0], value: .[1]}) | from_entries' 2>/dev/null)" || dom_json='{}'
     [ -n "${dom_json}" ] || dom_json='{}'
     body="$(jq -nc --arg fp "${FP}" --arg primary "${primary}" --argjson domains "${dom_json}" \
-        '{machineKeyFp: $fp} + (if $primary != "" then {primary: $primary} else {} end) + {domains: $domains}' 2>/dev/null)" \
+        --arg ddom "${dev_dom}" --arg donion "${dev_onion}" \
+        '{machineKeyFp: $fp} + (if $primary != "" then {primary: $primary} else {} end) + {domains: $domains}
+         + (if $donion != "" then {device: {domain: $ddom, onion: $donion}} else {} end)' 2>/dev/null)" \
         || { warn "could not build the onion report body — report skipped"; return 0; }
 
     mkdir -p "${CACHE_DIR}" 2>/dev/null || true
@@ -431,7 +446,7 @@ report_step() {
     fi
     code="$(curl "${args[@]}" "${url}" 2>/dev/null)" || true
     case "${code}" in
-        2[0-9][0-9]) log "reported onions to ${url}: primary=$( [ -n "${primary}" ] && echo yes || echo none ) domains=${n} (HTTP ${code})" ;;
+        2[0-9][0-9]) log "reported onions to ${url}: primary=$( [ -n "${primary}" ] && echo yes || echo none ) domains=${n} device=${dev_dom:-none} (HTTP ${code})" ;;
         422) warn "onion report REFUSED by admin-bff (HTTP 422): $(head -c 400 "${resp}" 2>/dev/null | tr '\n' ' ') — continuing" ;;
         401|403) warn "onion report refused (HTTP ${code}): the /bff/internal service credential (X-Internal-Token) is missing or wrong — continuing" ;;
         ''|000) warn "onion report could not reach ${url} — continuing" ;;

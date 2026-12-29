@@ -173,6 +173,13 @@ printf '  %s  \n' "${ONION_B}" > "${R3}/var/lib/hugmesh/tor/brandb.hostname"
 plan "${R3}"
 [ "$(onions_in "${p}")" = "${ONION_A} ${ONION_B} ${ONION_G}" ] && ok "B primary + two per-domain exports -> three hosts, primary first then slug order (whitespace trimmed)" || bad "B domains: '$(onions_in "${p}")'"
 
+R3D="$(mkroot device)"; printf '%s\n' "${ONION_A}" > "${R3D}/var/lib/hugmesh/tor/hostname"
+printf '%s\n' "${ONION_G}" > "${R3D}/var/lib/hugmesh/tor/games.hostname"
+mkdir -p "${R3D}/var/lib/hugmesh/tor/device"; printf '%s\n' "${ONION_B}" > "${R3D}/var/lib/hugmesh/tor/device/hostname"
+printf 'games\n' > "${R3D}/var/lib/hugmesh/tor/device/domain"
+plan "${R3D}"
+[ "$(onions_in "${p}")" = "${ONION_A} ${ONION_G} ${ONION_B}" ] && ok "B this device's own onion (#1642 part c) is admitted too, after the domain exports" || bad "B device: '$(onions_in "${p}")'"
+
 R4="$(mkroot invalid)"
 printf '%s\n' "$(printf 'a%.0s' $(seq 55)).onion" > "${R4}/var/lib/hugmesh/tor/hostname"           # 55 chars
 printf '%s\n' "$(printf 'A%.0s' $(seq 56)).onion" > "${R4}/var/lib/hugmesh/tor/upper.hostname"      # uppercase

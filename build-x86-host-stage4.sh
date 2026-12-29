@@ -842,6 +842,10 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             tor on a node role the slug is baked into
                             /etc/hugmesh/tor/domains and the node mints that domain's
                             own onion at first boot. Dropped with a warning otherwise.
+  --tor-device SLUG         Give this device an onion of its own, registered to the
+                            domain SLUG (#1642 part c; default for the mesh's brand).
+                            Its key is minted on the device at first boot and never
+                            leaves it. Needs tor on a node role, like --tor-domain.
   --page-editors O/PAGES[,O/SETTINGS]  The page editors' GitHub repositories (#1609):
                             node roles hand them to the admin service, so the admin
                             console's editors open pull requests there. {domain} in
@@ -1371,6 +1375,7 @@ while [[ $# -gt 0 ]]; do
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
         --home-domain) home_domain_add "${2:-}"; shift 2 ;;   # the one domain home and building management is for (#1643)
         --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
@@ -3024,7 +3029,7 @@ if ${PRINT_PLAN}; then
     # will do, from the SAME predicate + arrays they call — `off`, or the packages and
     # runlevel services a tor-selected node image carries.
     _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
-    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>; nothing without --tor-domain (#582)
+    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
     _plan SSO_ISSUER         "$(${SKIP_SSO} && echo none || echo "${SSO_ISSUER:-https://id.${CLUSTER_DOMAIN}}")"

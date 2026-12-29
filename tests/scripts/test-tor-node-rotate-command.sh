@@ -26,7 +26,15 @@
 #   F. the reconcile's normal runs are unchanged: its exit status is 0 and it prints
 #      nothing to stdout; a cron run never rotates;
 #   G. the command is baked wherever the Tor node agent is (x86 and rpi5 inline, the
-#      shared bake list for jetson and the Orange Pi boards) and labelled bin_t.
+#      shared bake list for jetson and the Orange Pi boards) and labelled bin_t;
+#   H. this device's own onion (#1642 part c): /etc/hugmesh/tor/device gives the device
+#      one more onion, in its own key folder, in the torrc and exported with its domain;
+#      `--device --yes` rotates only it (ROTATED device <old> -> <new>, the old key kept
+#      aside, the domain file unchanged, the domain onions untouched, published after);
+#      --list shows it; refusals: no device onion, an invalid slug; tor not running and
+#      nothing minted yet as for a domain; removing the file withdraws the export but
+#      keeps the key, and putting it back restores the same address; a mesh-control-only
+#      node publishes none; the onion report carries it and the Ingress admits it.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -56,7 +64,7 @@ case "$2" in
         [ -f "${STATE_DIR}/no-remint" ] && exit 0
         n=$(( $(cat "${STATE_DIR}/reloads" 2>/dev/null || echo 0) + 1 )); echo "${n}" > "${STATE_DIR}/reloads"
         c="$(printf 'nopqrstuvw' | cut -c"${n}")"
-        for d in "${HUGMESH_TOR_ROOT}/var/lib/tor/hugmesh-onion.d"/*/; do
+        for d in "${HUGMESH_TOR_ROOT}/var/lib/tor/hugmesh-onion.d"/*/ "${HUGMESH_TOR_ROOT}/var/lib/tor/hugmesh-device/onion/"; do
             [ -d "${d}" ] || continue
             [ -s "${d}hostname" ] && continue
             printf '%s.onion\n' "$(printf "%056d" 0 | tr 0 "${c}")" > "${d}hostname"
@@ -73,7 +81,7 @@ printf '#!/bin/bash\nexit 0\n' > "${STUB}/chown"
 printf '#!/bin/bash\nexit 0\n' > "${STUB}/sleep"
 # the two publish helpers: record that they ran and what was exported at that moment
 for h in hugmesh-tor-ingress-admit hugmesh-tor-export-sync; do
-    printf '#!/bin/bash\necho "%s $(cat "${HUGMESH_TOR_ROOT}/var/lib/hugmesh/tor/shop.hostname" 2>/dev/null)" >> "${STATE_DIR}/published"\nexit 0\n' "${h}" > "${STUB}/${h}"
+    printf '#!/bin/bash\necho "%s $(cat "${HUGMESH_TOR_ROOT}/var/lib/hugmesh/tor/shop.hostname" 2>/dev/null)" >> "${STATE_DIR}/published"\necho "%s $(cat "${HUGMESH_TOR_ROOT}/var/lib/hugmesh/tor/device/hostname" 2>/dev/null)" >> "${STATE_DIR}/published-device"\nexit 0\n' "${h}" "${h}" > "${STUB}/${h}"
 done
 # the agent as the node runs it (0755 there; the checkout may carry it without +x)
 printf '#!/bin/bash\nexec /bin/bash "%s" "$@"\n' "${AGENT}" > "${STUB}/reconcile"
@@ -216,6 +224,105 @@ grep -qx 'usr/sbin/hugmesh-tor-rotate /usr/sbin/hugmesh-tor-rotate 0755' "${REPO
 grep -qE '^/usr/sbin/hugmesh-tor-rotate +-- +gen_context\(system_u:object_r:bin_t,s0\)' "${REPO}/specs/selinux/hugmesh_tor.fc" \
     && ok "G labelled bin_t, like the other helpers" || bad "G no .fc label"
 [ -x "${CMD}" ] && bash -n "${CMD}" && ok "G the command is executable and parses" || bad "G not executable or does not parse"
+
+# ── H ─────────────────────────────────────────────────────────────────────────────
+echo "== this device's own onion (#1642 part c)"
+dnode() {  # a node with two Tor domains and a device onion registered to shop, minted
+    node "$1"
+    printf '# a comment first\nshop\n' > "${R}/etc/hugmesh/tor/device"
+    run_agent   # the torrc gains the device stanza; the stub mints on the next reload
+    rc_reload_mint
+    run_agent   # exports it
+    : > "${STATE_DIR}/rc.log"; rm -f "${STATE_DIR}/reloads" "${STATE_DIR}/published" "${STATE_DIR}/published-device"
+}
+rc_reload_mint() { HUGMESH_TOR_ROOT="${R}" STATE_DIR="${STATE_DIR}" "${STUB}/rc-service" tor reload; }
+dkey()  { tr -d '[:space:]' < "${R}/var/lib/tor/hugmesh-device/onion/hostname" 2>/dev/null; }
+dexp()  { tr -d '[:space:]' < "${R}/var/lib/hugmesh/tor/device/hostname" 2>/dev/null; }
+ddom()  { tr -d '[:space:]' < "${R}/var/lib/hugmesh/tor/device/domain" 2>/dev/null; }
+dret()  { ls -1 "${R}/var/lib/tor/hugmesh-device/.retired" 2>/dev/null; }
+
+dnode h1
+D0="$(dkey)"
+{ [[ "${D0}" =~ ^[a-z2-7]{56}\.onion$ ]] && [ "$(dexp)" = "${D0}" ] && [ "$(ddom)" = shop ] \
+  && [ "${D0}" != "${ONION_S}" ] && [ "${D0}" != "${ONION_A}" ]; } \
+    && ok "H1 the device gets an onion of its own, exported with the domain it is registered to" \
+    || bad "H1 key '${D0}', export '$(dexp)', domain '$(ddom)'"
+grep -qxF 'HiddenServiceDir /var/lib/tor/hugmesh-device/onion' "${R}/etc/tor/torrc" \
+  && [ "$(grep -A2 -xF 'HiddenServiceDir /var/lib/tor/hugmesh-device/onion' "${R}/etc/tor/torrc" | tail -1)" = "HiddenServicePort 443 127.0.0.1:443" ] \
+    && ok "H1 the torrc publishes it, 443 to the same upstream" || bad "H1 torrc: $(grep -A2 hugmesh-device "${R}/etc/tor/torrc")"
+[ ! -e "${R}/var/lib/hugmesh/tor/device.hostname" ] && [ "$(exported shop)" = "${ONION_S}" ] \
+    && ok "H1 it is not a domain export, and shop's own onion is unchanged" || bad "H1 export layout"
+run_agent; { [ "${AGENT_RC}" -eq 0 ] && [ -z "${AGENT_OUT}" ] && [ "$(dkey)" = "${D0}" ] && [ -z "$(dret)" ]; } \
+    && ok "H1 a cron run keeps the same address and prints nothing" || bad "H1 cron run changed it: '$(dkey)'"
+
+rot --list
+grep -qE "^device \(shop\) +${D0}$" <<< "${OUT}" && ok "H2 --list shows the device's own onion and its domain" || bad "H2 --list: ${OUT}"
+
+rot --device --yes
+{ [ "${RC}" -eq 0 ] && grep -qE "^ROTATED device ${D0} -> [a-z2-7]{56}\.onion$" <<< "${OUT}" \
+  && grep -qF "This device now answers at" <<< "${OUT}"; } \
+    && ok "H3 --device --yes: ROTATED device <old> -> <new>, exit 0" || bad "H3 exit ${RC}: ${OUT}"
+D1="$(dkey)"
+{ [ "${D1}" != "${D0}" ] && [ "$(dexp)" = "${D1}" ] && [ "$(ddom)" = shop ]; } \
+    && ok "H3 the key and the export are the new address; the domain is still shop" || bad "H3 key '${D1}' export '$(dexp)' domain '$(ddom)'"
+r="$(dret)"
+{ [ "$(printf '%s\n' "${r}" | grep -c '^onion-')" -eq 1 ] \
+  && [ "$(tr -d '[:space:]' < "${R}/var/lib/tor/hugmesh-device/.retired/${r}/hostname")" = "${D0}" ]; } \
+    && ok "H3 the old key is kept aside on the device, not deleted" || bad "H3 retired '${r}'"
+{ [ "$(exported shop)" = "${ONION_S}" ] && [ "$(keyname shop)" = "${ONION_S}" ] && [ -z "$(retired)" ] \
+  && [ "$(exported brandb)" = "${ONION_B}" ]; } \
+    && ok "H3 the Tor domains' onions are untouched" || bad "H3 a domain onion changed"
+[ "$(reloads)" -eq 1 ] && ok "H3 exactly one reload" || bad "H3 reloads: $(reloads)"
+[ "$(cat "${STATE_DIR}/published-device" 2>/dev/null)" = "$(printf 'hugmesh-tor-ingress-admit %s\nhugmesh-tor-export-sync %s' "${D1}" "${D1}")" ] \
+    && ok "H3 the Ingress admission and the onion report ran, after the new name was exported" \
+    || bad "H3 published: $(cat "${STATE_DIR}/published-device" 2>/dev/null)"
+[ ! -e "${R}/var/lib/hugmesh/tor/.rotate.lock" ] && ok "H3 the rotation lock is released" || bad "H3 lock left"
+
+dnode h4; D0="$(dkey)"; TTY=1 ANSWERS=$'device\ny\n' rot --device
+{ [ "${RC}" -eq 0 ] && [ "$(dkey)" != "${D0}" ] && grep -qF "this device's own onion (registered to domain 'shop')" <<< "${OUT}" \
+  && grep -qF "Current address: ${D0}" <<< "${OUT}"; } \
+    && ok "H4 the two questions answered right rotate it, after naming the device and its domain" || bad "H4 exit ${RC}: ${OUT}"
+dnode h5; D0="$(dkey)"; TTY=1 ANSWERS=$'shop\ny\n' rot --device
+{ [ "${RC}" -eq 2 ] && [ "$(dkey)" = "${D0}" ] && [ -z "$(dret)" ]; } \
+    && ok "H5 the wrong name typed: refused, nothing changed" || bad "H5 exit ${RC}: ${OUT}"
+
+node h6; rot --device --yes
+{ [ "${RC}" -eq 2 ] && grep -qF "no onion of its own" <<< "${OUT}" && unchanged; } \
+    && ok "H6 no device onion: refused (exit 2), nothing changed" || bad "H6 exit ${RC}: ${OUT}"
+env -u RC_SVCNAME HUGMESH_TOR_ROOT="${R}" HUGMESH_TOR_WAIT_TRIES=3 STATE_DIR="${STATE_DIR}" \
+    PATH="${STUB}:${TOOLS}" /bin/bash "${AGENT}" --rotate-device >/dev/null 2>&1; rc=$?
+[ "${rc}" -eq 2 ] && unchanged && ok "H6 the agent's own --rotate-device refuses too (exit 2)" || bad "H6 agent: ${rc}"
+rot --device --yes shop; [ "${RC}" -eq 1 ] && ok "H6 --device with a slug: usage, exit 1" || bad "H6 usage: exit ${RC}"
+
+node h7; echo 'Shop.Example' > "${R}/etc/hugmesh/tor/device"; run_agent
+{ ! grep -q hugmesh-device "${R}/etc/tor/torrc" && [ ! -e "${R}/var/lib/hugmesh/tor/device" ] \
+  && grep -qF "ignoring invalid domain slug 'Shop.Example'" "${R}/var/log/hugmesh-tor-reconcile.log"; } \
+    && ok "H7 an invalid slug: no device onion, and the log says why" || bad "H7 torrc/export for an invalid slug"
+
+dnode h8; D0="$(dkey)"; echo 3 > "${STATE_DIR}/status"; rot --device --yes
+{ [ "${RC}" -eq 5 ] && [ "$(dkey)" = "${D0}" ] && [ -z "$(dret)" ]; } \
+    && ok "H8 tor not running: exit 5, nothing changed" || bad "H8 exit ${RC}: ${OUT}"
+dnode h9; rm -f "${R}/var/lib/tor/hugmesh-device/onion/hostname" "${R}/var/lib/hugmesh/tor/device/hostname"; rot --device --yes
+[ "${RC}" -eq 4 ] && [ -z "$(dret)" ] && ok "H9 nothing minted yet: exit 4" || bad "H9 exit ${RC}: ${OUT}"
+
+dnode h10; D0="$(dkey)"; rm -f "${R}/etc/hugmesh/tor/device"; run_agent
+{ [ ! -e "${R}/var/lib/hugmesh/tor/device" ] && [ "$(dkey)" = "${D0}" ] && ! grep -q hugmesh-device "${R}/etc/tor/torrc"; } \
+    && ok "H10 the file removed: the export is withdrawn, the key is kept" || bad "H10 export left or key gone"
+echo shop > "${R}/etc/hugmesh/tor/device"; run_agent
+[ "$(dexp)" = "${D0}" ] && ok "H10 the file back: the same address again" || bad "H10 restored '$(dexp)'"
+
+dnode h11; D0="$(dkey)"; echo client > "${R}/etc/hugmesh/tor/mesh-control"; : > "${R}/etc/hugmesh/tor/mesh-control-only"; run_agent
+{ ! grep -q hugmesh-device "${R}/etc/tor/torrc" && [ ! -e "${R}/var/lib/hugmesh/tor/device" ]; } \
+    && ok "H11 a mesh-control-only node publishes no device onion" || bad "H11 device onion on a mesh-control-only node"
+
+# The report and the Ingress admission read the export (the real agents, sourced
+# functions only where they print their inputs).
+dnode h12; D0="$(dkey)"
+EXPORT_SYNC="${REPO}/specs/usr/sbin/hugmesh-tor-export-sync"
+grep -qF '"${EXPORT_DIR}/device/hostname"' "${EXPORT_SYNC}" && grep -qF '{device: {domain: $ddom, onion: $donion}}' "${EXPORT_SYNC}" \
+    && ok "H12 the onion report carries the device's onion and its domain" || bad "H12 the report does not read the device export"
+grep -qF '"${R}${EXPORT_DIR}/device/hostname"' "${REPO}/specs/usr/sbin/hugmesh-tor-ingress-admit" \
+    && ok "H12 the Ingress admission reads the device's onion" || bad "H12 ingress-admit does not read the device export"
 
 echo "== ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
