@@ -56,7 +56,10 @@ prints it as the TypeScript module admin-ui vendors:
 python3 scripts/tooling/export-theme-catalogue.py > ../hugmesh-admin-ui/src/app/themes/theme-catalogue.ts
 ```
 
-Re-run it and re-vendor the output whenever the presets or the ramps change.
+Re-run it and re-vendor the output whenever the presets or the ramps change, together with the
+preview's copy of the derivation data (`src/app/themes/derive/theme-data.json`, below). Both list the
+same themes in the same order: `studio/tests/test_theme_catalogue_export.py` holds the two exporters
+to that, and admin-ui's `theme-catalogue.spec.ts` fails when one of its two copies was not re-vendored.
 
 ## The derivation, held to the Studio by digest (#1583)
 
