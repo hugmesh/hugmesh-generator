@@ -280,6 +280,17 @@ category-isolated volumes.
 > could not read them. It mounts only its own brand's folder, read-only, has no database
 > login, no Secret and no service account token, drops all capabilities, has a read-only
 > root, and is listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
+>
+> **On a Docker mesh** (`tests/stack/compose.wiki-offline.yaml`, hugmesh-generator#1607, on
+> by default) one `wiki-offline` container runs a kiwix-serve per brand, each opened on only
+> that brand's file, behind an nginx that picks the brand from the request's Host by the
+> gateways' own `APP_TENANCY_HOSTS` map; an unlisted Host reads the mesh's own brand. It mounts
+> the snapshots volume read-only, has a read-only root, no database login, drops all
+> capabilities and publishes no port, so only the fe-gateway's `/wiki/offline/**` route
+> (behind the `/wiki` ROLE_WIKI row, Host kept) reaches it. The job's `wikibff_snapshot`
+> login is the cluster Job's SQL (`tests/stack/wiki-offline/db-role.sql`, kept equal by
+> `tests/stack/test-wiki-offline-stack.sh`); its password is new at every start and lives only
+> in a 0600 pgpass file on a volume the init and the job share.
 
 > **`velero` cloud-backups MCS note.** The opt-in, inert cloud-backups leg
 > (`specs/cluster/apps/55-velero.yaml`, `specs/cluster/manifests/velero/`) runs

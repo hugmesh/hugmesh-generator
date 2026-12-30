@@ -1,0 +1,102 @@
+# compose.wiki-offline.yaml — the offline wiki reader (hugmesh-generator#1607), the Docker
+# twin of the cluster's wiki-snapshot CronJob + per-brand kiwix-serve. ON BY DEFAULT
+# (operator decision on #1607, 2026-12-30): the Makefile adds `--profile wiki-offline` unless
+# `make stack-up WIKI_OFFLINE=0` (the Studio's "Offline wiki reader" box, core/wiki_offline.py).
+#
+#   wiki-snapshot-init  one-shot at every start: waits for the wiki's tables, gives the job
+#                       its read-only login (wiki-offline/db-role.sql = the cluster Job's SQL)
+#                       with a fresh password in a pgpass file, and hands the snapshots
+#                       volume to the job's uid.
+#   wiki-snapshot       the snapshot job's image (hugmesh-wiki-bff-api/snapshot), run every
+#                       ten minutes on the clock like the CronJob: each run asks the wiki
+#                       database which brands are due (nightly, Rebuild now, rollback, after
+#                       N publishes) and writes the result back for the admin console.
+#   wiki-offline        kiwix-serve per brand behind nginx (wiki-offline/serve.sh), reached
+#                       only through the fe-gateway's /wiki/offline/** route, which checks the
+#                       wiki role first. It publishes no port.
+#
+# ⚠ MANAGED POSTGRES: like the cluster job, this reads the in-stack wiki-bff-db. With
+# MANAGED_WIKI_BFF_R2DBC_URL set the job finds no pages and the reader stays empty.
+name: hugmesh-local
+
+services:
+  wiki-snapshot-init:
+    image: postgres:16-alpine
+    profiles: ["wiki-offline"]
+    restart: "no"
+    user: "0:0"
+    depends_on:
+      wiki-bff-db: { condition: service_healthy }
+    environment:
+      PGHOST: wiki-bff-db
+      PGPORT: "5432"
+      PGDATABASE: wikibff
+      PGUSER: wikibff
+      PGPASSWORD: ${WIKI_BFF_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
+    entrypoint: ["/bin/sh", "/init/init.sh"]
+    volumes:
+      - ./wiki-offline:/init:ro
+      - wiki-snapshot-login:/login
+      - wiki-snapshots:/snapshots
+
+  wiki-snapshot:
+    profiles: ["wiki-offline"]
+    restart: unless-stopped
+    build:
+      context: ${STACK_SRC:-../../.stack-src}/hugmesh-wiki-bff-api/snapshot
+    user: "10001:10001"
+    depends_on:
+      wiki-snapshot-init: { condition: service_completed_successfully }
+    environment:
+      PGHOST: wiki-bff-db
+      PGPORT: "5432"
+      PGDATABASE: wikibff
+      PGUSER: wikibff_snapshot
+      PGPASSFILE: /login/pgpass
+      PGSSLMODE: prefer
+      PGCONNECT_TIMEOUT: "15"
+      WIKI_SNAPSHOT_DIR: /snapshots
+      WIKI_SNAPSHOT_WORK_DIR: /tmp
+      WIKI_SNAPSHOT_KEEP: "3"
+      WIKI_SNAPSHOT_FALLBACK_HOUR: "3"
+      HOME: /tmp
+    # Every ten minutes on the clock (:00, :10, ...), like the CronJob's */10: the job's
+    # no-plan fallback counts on a run in its hour's first ten minutes.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        while :; do
+          python3 -I /opt/wiki-snapshot/run_snapshots.py || echo "[wiki-snapshot] run failed; next run in ten minutes" >&2
+          sleep $$((600 - $$(date +%s) % 600))
+        done
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - wiki-snapshot-login:/login:ro
+      - wiki-snapshots:/snapshots
+
+  wiki-offline:
+    profiles: ["wiki-offline"]
+    restart: unless-stopped
+    build:
+      context: ./wiki-offline
+    depends_on:
+      wiki-snapshot-init: { condition: service_completed_successfully }
+    environment:
+      # host=brand pairs, the same map the gateways use (empty = one brand, "default")
+      APP_TENANCY_HOSTS: ${APP_TENANCY_HOSTS:-}
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - wiki-snapshots:/snapshots:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      retries: 10
+
+volumes:
+  wiki-snapshots:
+  wiki-snapshot-login:
