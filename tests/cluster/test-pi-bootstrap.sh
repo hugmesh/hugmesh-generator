@@ -114,6 +114,15 @@ has "and says why" "ARGOCD_REPO_TOKEN not set" out
 boot S_PUBLIC=1 ARGOCD_REPO_TOKEN=dummy; has "a given token is used" "create secret generic hugmesh-generator-repo" calls
 no "without asking the server" "info/refs" calls
 
+echo "== the private network's server keeps one address =="
+{ for f in ipv4_literal resolve_lan_ip resolve_pki_lan_ip resolve_endpoint; do sed -n "/^${f}() {/,/^}/p" "${PROV}"; done; } | sed "s#/etc/hugmesh#${W}/none#g" > "${W}/ep.sh"
+ep() { S_ADDRS="$2" bash -c 'jqm() { [ "$1" = ".mesh.pki_lan_ip // \"\"" ] && echo "'"$1"'"; }; mesh_control_active() { false; }; mesh_control_blocked() { false; }; warn() { :; }
+    ip() { case "$*" in *route*) echo "1.1.1.1 via 192.168.31.2 dev eth0 src 192.168.31.17 uid 0" ;; *) for a in ${S_ADDRS}; do echo "2: eth0 inet ${a}/24 scope global eth0"; done ;; esac; }
+    . "${W}/ep.sh"; resolve_endpoint'; }
+is "the fixed address, not the router's" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.10")" https://10.213.77.10:8080
+is "not one this node does not hold" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.101")" https://192.168.31.17:8080
+is "as before without one" "$(ep "" "192.168.31.17")" https://192.168.31.17:8080
+
 echo "== someone can administer the node =="
 ssh-keygen -q -t ed25519 -N '' -f "${W}/k"
 for r in pki backend frontend host; do NONINTERACTIVE=1 bash "${REPO}/scripts/gen-provision-keys.sh" --random -r "${r}" --test-admin helper:"${W}/k.pub" -o "${W}/st-${r}" > "${W}/st-${r}.log" 2>&1 & done; wait

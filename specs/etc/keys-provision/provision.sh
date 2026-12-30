@@ -267,7 +267,13 @@ resolve_endpoint() {
         [ -r /etc/hugmesh/headscale-url ] && ep="$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"
     fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
-        local lan; lan="$(resolve_lan_ip)"
+        # The address every other node was told (.mesh.pki_lan_ip), when this node holds it:
+        # the one on the default route may be the router's, which can change at any time
+        # and would leave the certificate and every login behind.
+        local lan; lan="$(resolve_pki_lan_ip)"
+        if [ -z "${lan}" ] || ! ip -4 -o addr show 2>/dev/null | grep -F " ${lan}/" >/dev/null; then
+            lan="$(resolve_lan_ip)"
+        fi
         [ -n "${lan}" ] && ep="https://${lan}:8080"
     fi
     [ "${ep}" = "null" ] && ep=""
