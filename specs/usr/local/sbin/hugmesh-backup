@@ -33,14 +33,8 @@ mapfile -t TARGETS < <(j '.targets // ["local"] | .[]')
 for t in "${TARGETS[@]}"; do
     case "${t}" in
         local) d="$(j '.local.path // "/mnt/data/backups"')" ;;
-        nfs|cifs)
-            m="$(j ".${t}.mountpoint // \"/mnt/backup-${t}\"")"
-            # Without its share this is just a folder on the node's own disk: a copy there
-            # would be reported as stored and be lost with the node.
-            if ! mountpoint -q "${m}" && ! { timeout -k 5 60 mount "${m}" 2>/dev/null && mountpoint -q "${m}"; }; then
-                log "FAILED: target ${t}: ${m} is not mounted, nothing is stored there"; continue
-            fi
-            d="${m}/hugmesh" ;;
+        nfs)   d="$(j '.nfs.mountpoint // "/mnt/backup-nfs"')/hugmesh" ;;
+        cifs)  d="$(j '.cifs.mountpoint // "/mnt/backup-cifs"')/hugmesh" ;;
         *)     log "unknown target ${t}"; continue ;;
     esac
     if mkdir -p "${d}" 2>/dev/null; then DESTS+=("${d}"); else log "target ${t} (${d}) unwritable — skipping"; fi

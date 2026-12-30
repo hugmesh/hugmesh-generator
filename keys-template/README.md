@@ -160,9 +160,7 @@ KEYS/                                 (FAT32, volume label "KEYS")
 > `gen-provision-keys.sh --vpn-src DIR [--vpn-domain D]` (copies verbatim; these are
 > **secrets**, never committed). See `keys-template/vpn/README.md`.
 
-> `desktop-governance/` is **OPTIONAL and absent by default**. `gen-provision-keys.sh`
-> leaves it off cluster-node sticks (pki, backend, frontend, additional control planes): with it,
-> sudo comes only from single sign-on and the sudo settings in `users.json` are ignored. It holds the desktop
+> `desktop-governance/` is **OPTIONAL and absent by default**. It holds the desktop
 > app-governance config TEMPLATES for client desktops (laptop / chromebook / desktop).
 > `provision_desktop_governance()` uses them only if the image did not bake them at
 > `/etc/hugmesh/desktop-governance/`. It renders them (substituting the node's domain)

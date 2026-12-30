@@ -1962,9 +1962,6 @@ JETSON_SVCS=(growroot headscale tailscaled keys-provision)
 if [ "${ROLE_K8S}" != "none" ]; then
     JETSON_SVCS+=(containerd kubelet)
 fi
-# Losing the network for a moment must not stop the services that need it (see the file).
-install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
-    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in "${JETSON_SVCS[@]}"; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"
     chmod +x "${SYSROOT}/etc/init.d/${svc}"

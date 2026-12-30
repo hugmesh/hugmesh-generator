@@ -267,13 +267,7 @@ resolve_endpoint() {
         [ -r /etc/hugmesh/headscale-url ] && ep="$(tr -d '[:space:]' < /etc/hugmesh/headscale-url 2>/dev/null)"
     fi
     if [ -z "${ep}" ] || [ "${ep}" = "null" ]; then
-        # The address every other node was told (.mesh.pki_lan_ip), when this node holds it:
-        # the one on the default route may be the router's, which can change at any time
-        # and would leave the certificate and every login behind.
-        local lan; lan="$(resolve_pki_lan_ip)"
-        if [ -z "${lan}" ] || ! ip -4 -o addr show 2>/dev/null | grep -F " ${lan}/" >/dev/null; then
-            lan="$(resolve_lan_ip)"
-        fi
+        local lan; lan="$(resolve_lan_ip)"
         [ -n "${lan}" ] && ep="https://${lan}:8080"
     fi
     [ "${ep}" = "null" ] && ep=""
@@ -2197,17 +2191,6 @@ provision_mesh_control() {
     return 0
 }
 
-# headscale refuses to start when its config names an OIDC client secret file that is not
-# there, and then no node can join the private network at all. Without the secret nobody can
-# sign in anyway, so the oidc block is switched off (joining takes an auth key) and said so.
-headscale_oidc_needs_secret() { # CONFIG
-    local path
-    path="$(sed -n '/^oidc:/,/^[^[:space:]#]/s/^[[:space:]]\{1,\}client_secret_path:[[:space:]]*//p' "$1" 2>/dev/null | head -1 | sed -e 's/[[:space:]]#.*$//' | tr -d "\"' ")"
-    [ -n "${path}" ] && [ ! -s "${path}" ] || return 0
-    sed -i '/^oidc:/,/^[^[:space:]#]/{/^oidc:/s/^/# off, no client secret: /;/^[[:space:]]\{1,\}[^[:space:]#]/s/^/#/}' "$1"
-    warn "headscale: no sign-in secret (${path}) on this stick, so nodes cannot join by signing in, only with an auth key. Run gen-cluster-secrets.sh before gen-provision-keys.sh to include it"
-}
-
 provision_headscale() {
     have headscale || { log "headscale not installed — skipping"; return 0; }
     local enabled
@@ -2249,7 +2232,6 @@ provision_headscale() {
             && chmod 600 /var/lib/headscale/oidc_client_secret \
             && log "Installed headscale OIDC client-secret"
     fi
-    headscale_oidc_needs_secret /etc/headscale/config.yaml
     # ── Layer-A BOOTSTRAP policy (device-license registry) ────────────────────
     # During the bootstrap window — BEFORE the BFF /export exists / is reachable —
     # apply the MINIMAL baked bootstrap policy (tagOwners + autoApprovers + the
@@ -4577,9 +4559,6 @@ provision_backup() {
 
     # Mount any configured network shares (by file → fstab) so the backup
     # script can write to them. NFS and CIFS supported.
-    # A server that does not answer must not hold up first boot (mount.nfs alone retries
-    # for minutes, and the pod network is set up after this).
-    local wait="${BACKUP_MOUNT_WAIT:-20}"
     local nfs_srv nfs_exp nfs_mp cifs_unc cifs_mp cifs_cred
     nfs_srv="$(jqm '.backup.nfs.server // ""')"; nfs_exp="$(jqm '.backup.nfs.export // ""')"
     nfs_mp="$(jqm '.backup.nfs.mountpoint // "/mnt/backup-nfs"')"
@@ -4591,13 +4570,10 @@ provision_backup() {
         if [[ "${nfs_srv}" =~ ^[A-Za-z0-9._:-]+$ ]] && [[ "${nfs_exp}" =~ ^/[A-Za-z0-9._/-]*$ ]] \
            && [[ "${nfs_mp}" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "${nfs_opts}" =~ ^[A-Za-z0-9=,.:_@/+-]+$ ]]; then
             mkdir -p "${nfs_mp}"
-            # noauto: hugmesh-backup mounts the share when it needs it. At boot an absent
-            # server would keep every start, and sshd with it, waiting for minutes.
-            case ",${nfs_opts}," in *,noauto,*) ;; *) nfs_opts+=",noauto" ;; esac
             if ! grep -q "${nfs_mp}" /etc/fstab; then
                 printf '%s:%s  %s  nfs  %s  0 0\n' "${nfs_srv}" "${nfs_exp}" "${nfs_mp}" "${nfs_opts}" >> /etc/fstab
             fi
-            timeout -k 5 "${wait}" mount "${nfs_mp}" 2>/dev/null || warn "NFS mount ${nfs_mp} deferred to boot"
+            mount "${nfs_mp}" 2>/dev/null || warn "NFS mount ${nfs_mp} deferred to boot"
             log "Configured NFS backup share ${nfs_srv}:${nfs_exp} -> ${nfs_mp}"
         else
             warn "NFS backup share has an invalid server/export/mountpoint/options — skipping (not writing fstab)"
@@ -4614,10 +4590,10 @@ provision_backup() {
         if [[ "${cifs_unc}" =~ ^//[A-Za-z0-9._$/-]+$ ]] && [[ "${cifs_mp}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             mkdir -p "${cifs_mp}"
             if ! grep -q "${cifs_mp}" /etc/fstab; then
-                printf '%s  %s  cifs  credentials=%s,_netdev,noauto,uid=0,gid=0,file_mode=0600,dir_mode=0700  0 0\n' \
+                printf '%s  %s  cifs  credentials=%s,_netdev,uid=0,gid=0,file_mode=0600,dir_mode=0700  0 0\n' \
                     "${cifs_unc}" "${cifs_mp}" "${cifs_cred:-/etc/hugmesh/cifs.cred}" >> /etc/fstab
             fi
-            timeout -k 5 "${wait}" mount "${cifs_mp}" 2>/dev/null || warn "CIFS mount ${cifs_mp} deferred to boot"
+            mount "${cifs_mp}" 2>/dev/null || warn "CIFS mount ${cifs_mp} deferred to boot"
             log "Configured CIFS backup share ${cifs_unc} -> ${cifs_mp}"
         else
             warn "CIFS backup share UNC '${cifs_unc}' or mountpoint failed validation — skipping (not writing fstab)"
@@ -5535,23 +5511,13 @@ provision_binhost() {
 
 # ── Calico CNI config from KEYS (control-plane) ───────────────────
 # Renders the Tigera Installation CR from provision.json .calico, so pod CIDR /
-# encapsulation / NAT / block size are controlled by the USB config. Runs BEFORE
-# the GitOps bootstrap: ArgoCD's own pods need the pod network, so ArgoCD cannot
-# be what first installs it. bootstrap/install-cni.sh puts the operator there;
-# ArgoCD (apps/01-calico.yaml) takes it over afterwards.
+# encapsulation / NAT / block size are controlled by the USB config. The
+# operator itself is installed by ArgoCD (apps/01-calico.yaml); this applies the
+# Installation once a kubeconfig + the operator CRD exist.
 provision_calico() {
     [ "$(jqm '.calico.enabled // false')" = "true" ] || { log "Calico config disabled"; return 0; }
     [ -f /etc/kubernetes/admin.conf ] || { log "Calico: no kubeconfig yet (apply after kubeadm init)"; return 0; }
     have kubectl || return 0
-    local cni=/var/lib/hugmesh/cluster/bootstrap/install-cni.sh rc=0
-    if [ -f "${cni}" ]; then
-        KUBECONFIG=/etc/kubernetes/admin.conf bash "${cni}" || rc=$?
-        case "${rc}" in
-            0) ;;
-            3) log "Calico: the cluster already has another pod network, leaving it alone"; return 0 ;;
-            *) warn "Calico operator install failed: nodes stay NotReady until 'bash ${cni}' works and provisioning is run again" ;;
-        esac
-    fi
     local cidr enc nat block
     cidr="$(jqm '.calico.pod_cidr // "10.244.0.0/16"')"
     enc="$(jqm '.calico.encapsulation // "VXLAN"')"
@@ -5681,8 +5647,8 @@ main() {
         provision_kubernetes
         provision_backup
         provision_update     # OPT-IN binpkg auto-update plumbing (default-off; superadmin enables via ConfigMap; absence => off)
-        provision_calico     # the pod network, before anything that runs as a pod
         provision_hugmesh
+        provision_calico
         provision_vault
     fi
     provision_secureboot   # schedule org SB cert MOK enrollment (EFI systems only)
