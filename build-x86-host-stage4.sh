@@ -6927,6 +6927,25 @@ emerge --oneshot --update --newuse dev-util/intltool \
     || echo "[build-x86] WARN: intltool pre-seed failed — lxde-base/lxde-common may die at configure and strand lxde-base/lxsession"'
         ;;
 esac
+# ── glib-utils BUILD-HOST PRE-SEED (xfce-base/xfce4-session) ─────────────────
+# xfce-base/xfce4-session-4.20.4-r1's configure runs gdbus-codegen on the BUILD
+# host, but the ebuild declares dev-util/glib-utils nowhere the host phase sees:
+# it only lands in the target root (286/753 in a measured unaffiliated build), so
+#     configure: error: could not find gdbus-codegen
+# killed xfce4-session (2026-12-30, x86-standalone-unaffiliated) and --keep-going
+# then dropped everything that needs it. Merging glib-utils into the build host
+# here makes gdbus-codegen present before any payload package configures.
+# Gated on the payload carrying an xfce-base atom; non-fatal by design.
+# Heredoc-safe: single-quoted here (no host expansion).
+GLIBUTILS_PRESEED=""
+case " ${PKGS} " in
+    *" xfce-base/"*)
+        GLIBUTILS_PRESEED='
+echo "[build-x86] Pre-seeding dev-util/glib-utils: xfce-base/xfce4-session needs gdbus-codegen on the build host."
+emerge --oneshot --update --newuse dev-util/glib-utils \
+    || echo "[build-x86] WARN: glib-utils pre-seed failed — xfce-base/xfce4-session may die at configure (gdbus-codegen)"'
+        ;;
+esac
 STEAM_OVERLAY_SETUP=""
 if ${STEAM_NATIVE}; then
     STEAM_OVERLAY_SETUP='
@@ -7362,6 +7381,7 @@ emerge --oneshot --update --newuse sys-apps/baselayout || true
 emerge --oneshot --update "<sys-devel/gettext-0.23" \
     || echo "[build-x86] WARN: gettext downgrade to <0.23 unavailable; relying on INSTALL_MASK"
 ${INTLTOOL_PRESEED}
+${GLIBUTILS_PRESEED}
 ${STEAM_OVERLAY_SETUP}
 # ── PAYLOAD PRE-FETCH, BEFORE EVERY PAYLOAD MERGE (issue #322 slice 2) ───────
 # Decision 24 on #347, operator 2026-09-16: "A: fetch everything first" — one
