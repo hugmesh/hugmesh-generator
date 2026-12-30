@@ -797,9 +797,7 @@ jobs:
               tests/scripts/test-domain-favicon-route.sh
               tests/scripts/test-compose-no-literal-passwords.sh
               tests/scripts/test-stack-restart-policy.sh
-              tests/scripts/test-control-endpoint-lan-first.sh
               tests/scripts/test-frozen-build-source.sh
-              tests/scripts/test-mesh-control-onion.sh
               tests/scripts/test-db-connection-budget.sh
               tests/scripts/test-tenancy-default-domain.sh
               tests/scripts/test-kind-local-domains.sh
@@ -858,6 +856,15 @@ jobs:
           - part: ', tor-flip'
             suites: |
               tests/stack/test-tor-flip-wiring.sh
+          # 2026-12-29: the first leg was CANCELLED at its 40-minute limit on main twice
+          # (Dec 26 and Dec 29), every suite passing when it was killed. It took 27 to 34
+          # min on most runs, and on a slow runner every suite ran about 1.4x longer. These
+          # two were 19 of those minutes (test-control-endpoint-lan-first.sh 648 s,
+          # test-mesh-control-onion.sh 487 s on the slow run), so they get their own leg.
+          - part: ', control-endpoint'
+            suites: |
+              tests/scripts/test-control-endpoint-lan-first.sh
+              tests/scripts/test-mesh-control-onion.sh
           # 2026-10-30: the org release suite (scripts/release.sh, beta and stable, with
           # 29 mutations) takes ~8 min serially; with it, the first leg (17 min on
           # PR #839 with the beta-only suite) would near its 25-minute limit.
