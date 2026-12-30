@@ -100,6 +100,10 @@ EXEMPT: dict[str, str] = {
         "home tier (apps/42, 38c, 39c, 49e) not in the profile; /bff/home/** 503s on kind.",
     "hugmesh-home-ui.hugmesh-frontend":
         "home UI (apps/49e) not in the profile; /building/** 503s on kind.",
+    "hugmesh-superadmin-service-catalog-ui.hugmesh-frontend":
+        "Service Catalog console (apps/49d, front door only with the DEFAULT-OFF "
+        "catalogFrontDoor slug, hugmesh-generator#1658) not in the profile; "
+        "/superadmin/service-catalog/** 503s on kind.",
     "hugmesh-character-studio-ui.hugmesh-frontend":
         "character-studio UI (apps/49b) not in the profile; /character-studio/** 503s on kind.",
     "hugmesh-games-ui.hugmesh-frontend":

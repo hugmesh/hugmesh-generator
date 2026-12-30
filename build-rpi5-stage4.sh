@@ -948,8 +948,9 @@ OPTIONS
         tube) — the FULL-SET shortcut, equivalent to --optional-services all.
         EXCLUDE_SERVICES still subtracts (e.g. --all-services with
         --exclude-services "games" bakes everything but games).
-        NOTE: the INFRA-level slugs (egress-vpn, tor, workloadConsole, anubis) are
-        NOT included by "all" — add them explicitly via OPTIONAL_SERVICES / brand.conf.
+        NOTE: the INFRA-level slugs (egress-vpn, tor, workloadConsole,
+        catalogFrontDoor, anubis) are NOT included by "all" — add them explicitly
+        via OPTIONAL_SERVICES / brand.conf.
 
     Tor v3 onion (hidden) service — add the slug "tor" to OPTIONAL_SERVICES (or
         brand.conf) to bake the node-level Tor onion service: net-vpn/tor + a reconcile

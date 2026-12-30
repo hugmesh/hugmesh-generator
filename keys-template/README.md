@@ -313,6 +313,7 @@ Each entry under `users[]`:
 | `password` | Plaintext fallback (hashed by the system on apply — avoid committing). |
 | `sudo` | Add a sudoers entry. |
 | `sudo_nopasswd` | Make that entry `NOPASSWD`. |
+| `test_only` | Create the account only on an image built with `--env test`. A prod image refuses it. `gen-provision-keys.sh --test-admin NAME:PUBKEY_FILE` writes such an account. |
 | `ssh_authorized_keys[]` | Public keys → `~/.ssh/authorized_keys`. |
 | `ssh_authorized_keys_file` | Path on KEYS to an authorized_keys file. |
 

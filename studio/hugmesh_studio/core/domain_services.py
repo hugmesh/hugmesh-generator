@@ -100,6 +100,8 @@ INFRA_WHERE = {
                        "per-node control",
     "anubis": "the ‘Network & services’ step — cluster-plane, it has no per-node "
               "control",
+    "catalogFrontDoor": "the ‘Network & services’ step — cluster-plane, it has no "
+                         "per-node control",
 }
 
 #: scope -> WHAT that choice binds. Kept apart from SCOPE_WHERE because they are two

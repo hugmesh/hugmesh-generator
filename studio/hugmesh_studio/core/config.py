@@ -546,7 +546,7 @@ OPTIONAL_SERVICES_CHOICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "
 # listing tor here changes nothing tor emits on x86. (x86's --egress-vpn FILE is a
 # DIFFERENT thing — a desktop node's own VPN profile — not the cluster egress-vpn
 # service this slug selects.) frite/jetson/opi5/opz2 parse no --optional-services.
-INFRA_SERVICES_CHOICES = ("tor", "egress-vpn", "workloadConsole", "anubis")
+INFRA_SERVICES_CHOICES = ("tor", "egress-vpn", "workloadConsole", "anubis", "catalogFrontDoor")
 
 # Which optional-service slugs each builder's --optional-services accepts. Only x86 and
 # rpi5 parse --optional-services/--exclude-services/--enable-games at all — the other
@@ -586,13 +586,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
 REGISTRY_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "coturn",
-    "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
+    "meshbridge", "egress-vpn", "tor", "workloadConsole", "catalogFrontDoor", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
     "observability", "service-catalog-builder", "optional-services-operator")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "egress-vpn",
-    "tor", "workloadConsole", "headwind", "attestation-server", "anubis")
+    "tor", "workloadConsole", "catalogFrontDoor", "headwind", "attestation-server", "anubis")
 BUILDER_DESELECTABLE_SERVICES = ("anubis",)
 
 # --optional-services sentinels (mirror build-menu.sh's OPT_SERVICES + the builders):
@@ -797,6 +797,13 @@ SERVICE_DESCRIPTIONS: dict[str, str] = {
     "egress-vpn": "Routes this node's outbound traffic through a provided VPN profile.",
     "workloadConsole": "In-cluster workload console — inspect and restart mesh workloads "
                        "from the browser.",
+    # hugmesh-generator#1658: the one lock this switch gives up is named, in plain
+    # words, because that is the whole decision the operator is making.
+    "catalogFrontDoor": "Service Catalog on the normal site — superadmins can open it "
+                         "from anywhere the site is reachable. Off, it opens only over "
+                         "the private tailnet. On gives up that network lock; the "
+                         "superadmin role check stays, and its data asks for a fresh "
+                         "second factor once MFA is turned on.",
     # ISSUE #226 ASK 7. Worded in the order _opt_anubis_installed actually decides
     # in (scripts/_optional-services-lib.sh:478-482): it tests _opt_selected FIRST
     # and only falls through to the ENV split when the operator said nothing, so a
@@ -820,7 +827,7 @@ SERVICE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Media & Play", ("owncast", "tube", "games")),
     ("Characters & Avatars", ("character-studio", "character-forge", "edge-ai-tts")),
     ("Home & Buildings", ("home",)),
-    ("Network & Access", ("egress-vpn", "workloadConsole")),
+    ("Network & Access", ("egress-vpn", "workloadConsole", "catalogFrontDoor")),
     # All three of these are here because PRIVACY is what they are FOR, which is the
     # axis the operator reads. `tor` and `anubis` sat under "Network & Access" only
     # because they are also network-level, which is the implementation detail, not

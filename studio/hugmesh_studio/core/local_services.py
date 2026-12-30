@@ -363,12 +363,18 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
 # Reasons are ONE lay-user sentence (operator ask 2026-08-14: "just say disabled
 # and clean up language"): the row's visible text is "Disabled" + this sentence.
 # Technical whys live here as comments, not on the surface.
-# EMPTY as of 2026-08-14: every catalogued slug now has a real lane. The map and
+# EMPTY from 2026-08-14 to 2026-12-30, when catalogFrontDoor arrived. The map and
 # its honesty contract STAY — a future slug the local mesh genuinely cannot run
 # belongs here with one lay sentence, never as a live checkbox over a mechanism
 # that does not exist. (workloadConsole left this map when the DevOps/kind lane
 # gave it the Kubernetes API its only driver needs.)
-UNAVAILABLE_LOCALLY: dict[str, str] = {}
+UNAVAILABLE_LOCALLY: dict[str, str] = {
+    # hugmesh-generator#1658: the switch only adds a front-door route and its access
+    # row on a cluster; the docker stack does not wire the console to its :8088 front
+    # door at all (docs/LOCAL-STACK.md), so a local toggle would change no bytes.
+    "catalogFrontDoor": "The local test mesh does not serve the Service Catalog on "
+                         "its front door.",
+}
 
 # `wiki` is deliberately absent from core.config's catalogues: those mirror the node
 # builders' --optional-services slugs, and a test there asserts SERVICE_DESCRIPTIONS
