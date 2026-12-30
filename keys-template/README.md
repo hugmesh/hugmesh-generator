@@ -78,25 +78,6 @@ flowchart TB
 ./scripts/gen-provision-keys.sh --role control-plane-additional -o keys-pki-02  # HA CP
 ```
 
-With a brand (`brand.conf`, or `BRAND`, `CLUSTER_DOMAIN` and `ORG` in the environment) the
-host names, site domain, Vault path and sign-in settings on the stick follow it, as they do
-in the image.
-
-Trees made this way do not know each other yet. Link them before writing the sticks:
-
-```bash
-./scripts/link-mesh-keys.sh --pki keys-pki --worker keys-backend --worker keys-frontend
-```
-
-This gives the set one Kubernetes CA, one join token and the nodes' real addresses, and
-turns on the cluster setup at first boot. The router needs no setup: each node keeps the
-router's changing address for everything outside and adds a private, fixed one for the
-cluster, so plug all of them into the same router or switch. To use fixed LAN addresses
-instead, write `keys-pki=192.168.77.10` and so on. Switch the nodes on in any order,
-within 15 minutes of each other (a worker waits that long for the pki node). Workers can
-join for 24 hours after the pki node is up (`--token-ttl`). It does not add a mesh auth key (`tailscale/authkey`),
-which only a running headscale can create.
-
 `--role` takes one of six KEYS profiles: `pki`, `backend`, `frontend`, `host`,
 `control-plane-additional` or `mesh-extension` (an admin-owned, registry-enforced
 node; see `device-registry/README.md`). A node role such as `omnibus` or `edge-ai`
