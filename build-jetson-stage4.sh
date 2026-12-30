@@ -2580,10 +2580,6 @@ else
         JETSON_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" -j"${JOBS}" Image modules dtbs
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" INSTALL_MOD_PATH="${SYSROOT}" modules_install
-        # kubeadm's preflight reads the kernel's config and refuses to start without it.
-        # The running kernel does not publish it (IKCONFIG is off, hardening), so ship it
-        # root-only at a path kubeadm looks in.
-        install -m 0600 .config "${SYSROOT}/lib/modules/${JETSON_KVER}/config"
         mkdir -p "${SYSROOT}/boot/dtb/nvidia"
         cp arch/arm64/boot/Image "${SYSROOT}/boot/${JETSON_KERNEL_IMG}"
         # Ship the FULL nvidia DTB dir (the board DTB is selected by extlinux's

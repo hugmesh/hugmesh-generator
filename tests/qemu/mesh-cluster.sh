@@ -109,8 +109,6 @@ TIMEOUT="2700"                 # per-node boot -> console-marker budget (TCG is 
 JOIN_TIMEOUT="900"             # kubectl node-registration budget after all joins
 READY_TIMEOUT="1800"           # Ready budget after registration (only with the Ready gate)
 KEEP=false
-KEEP_RUNNING=false             # leave the guests up at the end (pass or fail) for a look over ssh
-NODES=3                        # 1 = the control plane alone (issue #512), 2 = one joiner, 3 = all
 DRY_RUN=false
 
 # Host-side forwarded ports, one disjoint set per node (a single launch-x86.sh
@@ -159,10 +157,6 @@ Usage: $0 [OPTIONS]
                        mirror serves: tests/qemu/registry-mirror.sh up
       --dry-run      print the 3-node plan; boot NOTHING (no root, no keys)
       --keep         keep overlays + scratch files in the run dir
-      --keep-running leave the guests running at the end, pass or fail (implies
-                     --keep); the run prints each node's ssh command and pid file
-      --nodes N      boot only the first N nodes: 1 = the control plane alone (needs
-                     about a third of the RAM), 2 = one joiner. Default: 3
   -h, --help         this help
 EOF
 exit "${1:-0}"
@@ -191,14 +185,10 @@ while [[ $# -gt 0 ]]; do
         --ready-timeout)  READY_TIMEOUT="$2"; shift 2 ;;
         --dry-run)        DRY_RUN=true; shift ;;
         --keep)           KEEP=true; shift ;;
-        --keep-running)   KEEP_RUNNING=true; KEEP=true; shift ;;
-        --nodes)          NODES="$2"; shift 2 ;;
         -h|--help)        usage 0 ;;
         *) echo "Unknown arg: $1" >&2; usage 1 ;;
     esac
 done
-
-case "${NODES}" in 1|2|3) ;; *) echo "--nodes: '${NODES}' is not 1, 2 or 3" >&2; exit 1 ;; esac
 
 # The Ready gate is opt-in and spelled exactly "1": anything else (unset, 0,
 # "true") leaves today's report-only behaviour untouched.
@@ -327,13 +317,13 @@ CP_IP="$(node_ip 1)"
 
 # ── Dry-run: the ALWAYS-green plan (no root, no boot, no keys, no secrets) ───
 if ${DRY_RUN}; then
-    echo "mesh-cluster PLAN (${NODES} nodes, shared L2 ${MESH_NET}, subnet ${SUBNET_PREFIX}.0/${PREFIX_LEN}) — no boot, no build, no keys"
+    echo "mesh-cluster PLAN (3 nodes, shared L2 ${MESH_NET}, subnet ${SUBNET_PREFIX}.0/${PREFIX_LEN}) — no boot, no build, no keys"
     if [ -n "${IDENTITIES}" ]; then
         echo "identities: ${IDENTITIES} (the planner's file — one identity source)"
     else
         echo "identities: built-in table (pass --identities FILE for the planner's)"
     fi
-    for ((i = 1; i <= NODES; i++)); do
+    for i in 1 2 3; do
         kind="${NODE_KIND[$((i - 1))]}"
         printf 'NODE %d %-6s role=%-8s hostname=%-16s mac=%s ip=%s/'"${PREFIX_LEN}"' ssh=%s ui=%s http=%s api=%s hs=%s\n' \
             "${i}" "${kind}" "$(node_role "${i}")" "$(node_hostname "${i}")" \
@@ -345,13 +335,13 @@ if ${DRY_RUN}; then
     done
     echo "markers: cp='Running kubeadm init' -> 'First control plane initialised' -> '=== keys-provision complete ==='"
     echo "         workers='Joined cluster (' (fail: 'kubeadm join failed against')"
-    echo "gate   : kubectl get nodes lists ${NODES} registered nodes (Ready needs a CNI — reported, not gated)"
+    echo "gate   : kubectl get nodes lists 3 registered nodes (Ready needs a CNI — reported, not gated)"
     if ${GATE_READY}; then
-        echo "ready  : GATED (MESH_CLUSTER_GATE_READY=1) — fewer than ${NODES} Ready nodes within ${READY_TIMEOUT}s fails the run"
+        echo "ready  : GATED (MESH_CLUSTER_GATE_READY=1) — fewer than 3 Ready nodes within ${READY_TIMEOUT}s fails the run"
     else
         echo "ready  : reported only (MESH_CLUSTER_GATE_READY=1 gates it; CNI images: tests/qemu/registry-mirror.sh)"
     fi
-    echo "RESULT:  DRY-RUN planned ${NODES} nodes (nothing booted)"
+    echo "RESULT:  DRY-RUN planned 3 nodes (nothing booted)"
     exit 0
 fi
 
@@ -366,7 +356,7 @@ fi
 # Each node's architecture needs its own emulator: x86 rows qemu-system-x86_64, Pi
 # rows qemu-system-aarch64. The first missing one is the one named.
 need_qemu=""
-for _a in "${ARCHES[@]:0:NODES}"; do
+for _a in "${ARCHES[@]}"; do
     case "${_a}" in
         pi)  command -v qemu-system-aarch64 >/dev/null 2>&1 || need_qemu="qemu-system-aarch64" ;;
         x86) command -v qemu-system-x86_64  >/dev/null 2>&1 || need_qemu="qemu-system-x86_64" ;;
@@ -469,7 +459,7 @@ write_cp_kubeadm_config() { # <dest>
     # offline. The encryption-provider extraArgs/extraVolumes stay: provision.sh
     # writes /etc/kubernetes/encryption-config.yaml before kubeadm init runs.
     cat > "$1" <<EOF
-apiVersion: kubeadm.k8s.io/v1beta4
+apiVersion: kubeadm.k8s.io/v1beta3
 kind: InitConfiguration
 bootstrapTokens:
   - token: "${JOIN_TOKEN}"
@@ -482,7 +472,7 @@ localAPIEndpoint:
 nodeRegistration:
   criSocket: unix:///run/containerd/containerd.sock
 ---
-apiVersion: kubeadm.k8s.io/v1beta4
+apiVersion: kubeadm.k8s.io/v1beta3
 kind: ClusterConfiguration
 kubernetesVersion: stable
 controlPlaneEndpoint: "${CP_IP}:6443"
@@ -493,8 +483,7 @@ apiServer:
     - ${CP_IP}
     - 127.0.0.1
   extraArgs:
-    - name: encryption-provider-config
-      value: /etc/kubernetes/encryption-config.yaml
+    encryption-provider-config: /etc/kubernetes/encryption-config.yaml
   extraVolumes:
     - name: encryption-config
       hostPath: /etc/kubernetes/encryption-config.yaml
@@ -569,8 +558,8 @@ build_keys_payload() { # <idx>
         || die "KEYS image build failed for node${idx}"
 }
 
-step "Building the KEYS provisioning payloads (${NODES})"
-for ((i = 1; i <= NODES; i++)); do
+step "Building the three KEYS provisioning payloads"
+for i in 1 2 3; do
     mkdir -p "$(node_dir "${i}")/launch"
     build_keys_payload "${i}"
 done
@@ -606,12 +595,6 @@ launch_node() { # <idx>
 
 cleanup() {
     local f d
-    if ${KEEP_RUNNING}; then
-        for d in "${RUN_DIR}"/node*/launch; do
-            [ -f "${d}/qemu.pid" ] && info "left running: pid $(cat "${d}/qemu.pid") (${d%/launch})"
-        done
-        return 0
-    fi
     for d in "${RUN_DIR}"/node*/launch; do
         f="${d}/qemu.pid"
         [ -f "${f}" ] && kill "$(cat "${f}")" 2>/dev/null || true
@@ -689,7 +672,7 @@ fi
 
 # ── 4. The two joiners (only once the CP is actually up) ─────────────────────
 if [ -z "${FAILED}" ]; then
-    for ((i = 2; i <= NODES; i++)); do
+    for i in 2 3; do
         step "Booting node${i} (worker, role=${WORKER_ROLE}) on the shared L2"
         launch_node "${i}" 2>&1 | tee "$(node_dir "${i}")/launch.log"
         lrc=${PIPESTATUS[0]}
@@ -697,7 +680,7 @@ if [ -z "${FAILED}" ]; then
     done
 fi
 if [ -z "${FAILED}" ]; then
-    for ((i = 2; i <= NODES; i++)); do
+    for i in 2 3; do
         step "Waiting for node${i} to join (budget ${TIMEOUT}s)"
         if wait_console "$(node_dir "${i}")/launch/console.log" \
                 'Joined cluster \(' \
@@ -710,7 +693,7 @@ if [ -z "${FAILED}" ]; then
     done
 fi
 
-# ── 5. Registration gate: kubectl get nodes on the CP must list them all ────
+# ── 5. Registration gate: kubectl get nodes on the CP must list 3 nodes ──────
 NODES_SEEN=0
 READY_SEEN=0
 get_nodes() {
@@ -727,60 +710,54 @@ if [ -z "${FAILED}" ]; then
     while [ "${SECONDS}" -lt "${deadline}" ]; do
         out="$(get_nodes)"
         NODES_SEEN="$(printf '%s\n' "${out}" | grep -cE '^[[:alnum:]]' || true)"
-        [ "${NODES_SEEN}" -ge "${NODES}" ] && break
+        [ "${NODES_SEEN}" -ge 3 ] && break
         sleep "${MESH_VERIFY_INTERVAL:-10}"
     done
     printf '%s\n' "${out}" > "${RUN_DIR}/kubectl-get-nodes.txt"
-    if [ "${NODES_SEEN}" -ge "${NODES}" ]; then
+    if [ "${NODES_SEEN}" -ge 3 ]; then
         info "kubectl sees ${NODES_SEEN} registered nodes:"
         printf '%s\n' "${out}" | sed 's/^/    | /'
         READY_SEEN="$(count_ready "${out}")"
         if ${GATE_READY}; then
             # Registration lands before the CNI converges, so the gate polls for
             # Ready on its own budget instead of judging the first snapshot.
-            step "Ready gate (MESH_CLUSTER_GATE_READY=1): waiting for ${NODES} Ready nodes (budget ${READY_TIMEOUT}s)"
+            step "Ready gate (MESH_CLUSTER_GATE_READY=1): waiting for 3 Ready nodes (budget ${READY_TIMEOUT}s)"
             deadline=$((SECONDS + READY_TIMEOUT))
-            while [ "${READY_SEEN}" -lt "${NODES}" ] && [ "${SECONDS}" -lt "${deadline}" ]; do
+            while [ "${READY_SEEN}" -lt 3 ] && [ "${SECONDS}" -lt "${deadline}" ]; do
                 sleep "${MESH_VERIFY_INTERVAL:-10}"
                 out="$(get_nodes)"
                 READY_SEEN="$(count_ready "${out}")"
             done
             printf '%s\n' "${out}" > "${RUN_DIR}/kubectl-get-nodes.txt"
-            if [ "${READY_SEEN}" -ge "${NODES}" ]; then
-                info "Ready: ${READY_SEEN}/${NODES} (GATED by MESH_CLUSTER_GATE_READY=1)"
+            if [ "${READY_SEEN}" -ge 3 ]; then
+                info "Ready: ${READY_SEEN}/3 (GATED by MESH_CLUSTER_GATE_READY=1)"
             else
-                warn "Ready: only ${READY_SEEN}/${NODES} nodes Ready within ${READY_TIMEOUT}s (GATED by MESH_CLUSTER_GATE_READY=1)"
+                warn "Ready: only ${READY_SEEN}/3 nodes Ready within ${READY_TIMEOUT}s (GATED by MESH_CLUSTER_GATE_READY=1)"
                 printf '%s\n' "${out}" | sed 's/^/    | /'
-                FAILED="${FAILED} ready-count:${READY_SEEN}/${NODES}"
+                FAILED="${FAILED} ready-count:${READY_SEEN}/3"
             fi
         else
-            info "Ready: ${READY_SEEN}/${NODES} (Ready needs a CNI — reported, not gated; MESH_CLUSTER_GATE_READY=1 gates it)"
+            info "Ready: ${READY_SEEN}/3 (Ready needs a CNI — reported, not gated; MESH_CLUSTER_GATE_READY=1 gates it)"
         fi
     else
-        warn "kubectl sees only ${NODES_SEEN}/${NODES} registered nodes"
+        warn "kubectl sees only ${NODES_SEEN}/3 registered nodes"
         FAILED="${FAILED} node-count:${NODES_SEEN}"
     fi
 fi
 
 # ── 6. Polite teardown (overlays are throwaway; goldens untouched) ───────────
-if ${KEEP_RUNNING}; then
-    for ((i = 1; i <= NODES; i++)); do
-        info "node${i}: ssh -i ${SSHKEY} -p $(node_ssh_port "${i}") ${SSH_USER}@localhost"
-    done
-else
-    step "Powering the cluster down"
-    for ((i = NODES; i >= 1; i--)); do
-        gssh "${i}" 65 'sudo poweroff' </dev/null >/dev/null 2>&1 || true
-    done
-    sleep 3
-fi
+step "Powering the cluster down"
+for i in 3 2 1; do
+    gssh "${i}" 65 'sudo poweroff' </dev/null >/dev/null 2>&1 || true
+done
+sleep 3
 
 echo
 if [ -z "${FAILED}" ]; then
     if ${GATE_READY}; then
-        info "${GREEN}MESH-CLUSTER RESULT: PASS${RST} (${NODES} nodes registered AND Ready over the shared L2) — artifacts: ${RUN_DIR}"
+        info "${GREEN}MESH-CLUSTER RESULT: PASS${RST} (3 nodes registered AND Ready over the shared L2) — artifacts: ${RUN_DIR}"
     else
-        info "${GREEN}MESH-CLUSTER RESULT: PASS${RST} (${NODES} nodes registered over the shared L2; Ready ${READY_SEEN}/${NODES} reported, not gated) — artifacts: ${RUN_DIR}"
+        info "${GREEN}MESH-CLUSTER RESULT: PASS${RST} (3 nodes registered over the shared L2; Ready ${READY_SEEN}/3 reported, not gated) — artifacts: ${RUN_DIR}"
     fi
     exit 0
 else
