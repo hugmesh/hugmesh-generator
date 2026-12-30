@@ -34,6 +34,19 @@ data:
               trusted-proxies: {{ . | quote }}
               {{- end }}
               routes:
+              {{- /* THE OFFLINE WIKI, ONE ROUTE PER BRAND (hugmesh-wiki-bff-api#40). Each entry
+                     of .Values.wikiOfflineBrands sends /wiki/offline/** on that brand's
+                     domain to that brand's own kiwix-serve (apps/34e-wiki-kiwix.yaml), and
+                     to nothing else. Rendered FIRST, so it wins over the deep-link route
+                     that sends a /wiki/** navigation to the host shell. Empty => nothing
+                     renders and every existing render is byte-identical. */}}
+              {{- range .Values.wikiOfflineBrands }}
+                - id: wiki-offline-{{ .slug }}
+                  uri: http://wiki-kiwix-{{ .slug }}.hugmesh-backend.svc.cluster.local:8080
+                  predicates:
+                    - Host={{ .domain }}
+                    - Path=/wiki/offline/**
+              {{- end }}
               {{- range .Values.routes }}
                 - id: {{ .id }}
                   uri: {{ .uri }}

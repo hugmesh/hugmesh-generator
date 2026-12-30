@@ -164,7 +164,7 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
-| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions) | (non-Java: no JKS) |
+| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39), and `wiki-kiwix` (kiwix-serve for one brand's snapshot, one per brand, reading it read-only with no database login; hugmesh-wiki-bff-api#40, see the note below) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions) | (non-Java: no JKS) |
 | `wiki-snapshot-db-role` (PostSync Job that keeps `wikibff_snapshot` in place, wiki slug) | (pod default SA, no token) | `s0:c101` | — (connects as the wiki-bff-db owner role) | (non-Java: no JKS) |
 | `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
@@ -267,6 +267,15 @@ category-isolated volumes.
 > category the sidecar could not read them. It runs as its own service account
 > (`tube-downloader`, no RBAC), drops all capabilities, has a read-only root, and is
 > listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
+
+> **`wiki-kiwix` MCS note.** Each brand's kiwix-serve
+> (`manifests/wiki-kiwix/`, one Application per brand from `apps/34e-wiki-kiwix.yaml`,
+> hugmesh-wiki-bff-api#40) **shares `s0:c98`** with the `wiki-snapshot` CronJob. It reads
+> the ZIM files that job writes on the node-pinned `wiki-snapshots` volume, a
+> `hugmesh-local` local-path PV the kubelet does not relabel, so at any other category it
+> could not read them. It mounts only its own brand's folder, read-only, has no database
+> login, no Secret and no service account token, drops all capabilities, has a read-only
+> root, and is listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
 
 > **`velero` cloud-backups MCS note.** The opt-in, inert cloud-backups leg
 > (`specs/cluster/apps/55-velero.yaml`, `specs/cluster/manifests/velero/`) runs

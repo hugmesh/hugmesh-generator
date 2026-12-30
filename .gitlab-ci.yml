@@ -1227,6 +1227,14 @@ lint:gateway-vanity-domains:
   script:
     - bash tests/scripts/test-gateway-vanity-domains.sh
 
+# The fe-gateway's per-brand offline wiki routes (hugmesh-wiki-bff-api#40): each
+# `wikiOfflineBrands` entry adds one Host + Path route to that brand's kiwix-serve,
+# first in the table. A REAL `helm template`, like the job above.
+lint:gateway-wiki-offline:
+  extends: lint:gateway-mfa-env
+  script:
+    - bash tests/scripts/test-gateway-wiki-offline.sh
+
 # MFA OPERATIONAL FLIP wiring gate (issue #47). The companion of the two jobs
 # above: they pin the default-OFF POSTURE, this one pins the SWITCH — MFA=1 must
 # reach EVERY consumer of the gateway MFA trio on every lane it claims to drive
@@ -1571,6 +1579,18 @@ lint:casdoor-domains-appset:
     - pip install --quiet pyyaml
   script:
     - bash tests/scripts/test-casdoor-domains-appset.sh
+
+# The offline wiki's read path (hugmesh-wiki-bff-api#40): one kiwix-serve per brand,
+# each mounting only its own brand's snapshot folder read-only and reachable only from
+# the fe-gateway, with its own negative controls.
+lint:wiki-kiwix:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-wiki-kiwix.sh
 
 # Outbound (client-side) mTLS must be given the password to the stores it uses.
 # The init containers minted a PKCS12 pair under a generated password and wrote
