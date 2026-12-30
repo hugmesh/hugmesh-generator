@@ -12,7 +12,7 @@
 #   for SUPERADMIN over the TAILNET — never on the public UI. The three federation fields below
 #   pin that: kind=remote-shell (a top-level shell remote, not a per-user MFE), visibility=internal
 #   (NOT public — the ManifestService superadmin tier withholds it from the public manifest), and
-#   requiresRole=SUPERADMIN (the federation-api authz floor). Combined with the tailnet
+#   requiresRole=ROLE_SUPERADMIN (the federation-api authz floor). Combined with the tailnet
 #   superadmin-gateway (apps/22-gateway-superadmin.yaml), the gateway route-access ROLE_SUPERADMIN
 #   rows (manifests/route-access/initdb/20-schema.sql), and the Angular superadminGuard (in the UI
 #   repo), this is the full three-lock tailnet-only surface.
@@ -44,7 +44,7 @@ spec:
   # ⚠ TAILNET-ONLY federation tier:
   kind: remote-shell        # top-level superadmin console shell remote (not a per-user MFE)
   visibility: internal      # NOT public — withheld from the public manifest (superadmin tier)
-  requiresRole: SUPERADMIN  # the federation-api authz floor for discovery + bundle access
+  requiresRole: ROLE_SUPERADMIN  # the federation-api authz floor; the explicit role token the 048 row seeds
   # The owner of an internal/superadmin remote is the platform (no per-user owner_user_id);
   # the federation-api seeds it as a platform-owned internal module.
   ownerUserId: null

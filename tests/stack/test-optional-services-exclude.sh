@@ -459,6 +459,38 @@ grep -q "'/social/forum/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.
 # both homeservers gone => shared social-ui pruned.
 [ ! -f "${TREE}/apps/45-social-ui.yaml" ] && ok "shared 45-social-ui pruned when BOTH homeservers excluded" || bad "social-ui survived with both homeservers gone"
 
+# catalogFrontDoor (hugmesh-generator#1658): the DEFAULT-OFF front-door switch for
+# the Service Catalog console. Off, the fe-gateway route AND its fe row go, while the
+# tailnet superadmin-gateway row of the same path stays (the console is always
+# deployed there). On, both fe halves survive. The route and the row are asserted
+# together because a route without its row is NO_RULE, which the gateway forwards.
+SC_ROW_FE="('hugmesh-fe-gateway',  '/superadmin/service-catalog/\*\*'"
+SC_ROW_SA="('hugmesh-superadmin-gateway', '/superadmin/service-catalog/\*\*'"
+seed_tree "sc-off"
+OPTIONAL_SERVICES="akkoma tuwunel phpbb"
+gate_optional_services
+grep -q -- '- id: superadmin-service-catalog-ui$' "${TREE}/apps/20-gateway-fe.yaml" \
+  && bad "catalogFrontDoor OFF: the fe-gateway route to the console survived" \
+  || ok  "catalogFrontDoor OFF: the fe-gateway route to the console is removed"
+grep -qF "${SC_ROW_FE//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && bad "catalogFrontDoor OFF: the fe route-access row survived (the path would be ungoverned if the route came back)" \
+  || ok  "catalogFrontDoor OFF: the fe route-access row is removed with the route"
+grep -qF "${SC_ROW_SA//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && ok  "catalogFrontDoor OFF: the tailnet superadmin-gateway row is KEPT (the console stays reachable there)" \
+  || bad "catalogFrontDoor OFF: the tailnet superadmin-gateway row was dropped too"
+grep -q -- '/superadmin/service-catalog/\*\*' "${TREE}/apps/20-gateway-fe.yaml" \
+  && ok  "catalogFrontDoor OFF: the deep-link list still sends HTML navigations to the shell (harmless with no remote route)" \
+  || bad "catalogFrontDoor OFF: the deep-link entry vanished"
+seed_tree "sc-on"
+OPTIONAL_SERVICES="akkoma tuwunel phpbb catalogFrontDoor"
+gate_optional_services
+grep -q -- '- id: superadmin-service-catalog-ui$' "${TREE}/apps/20-gateway-fe.yaml" \
+  && ok  "catalogFrontDoor ON: the fe-gateway route to the console is kept" \
+  || bad "catalogFrontDoor ON: the fe-gateway route was pruned although the slug is selected"
+grep -qF "${SC_ROW_FE//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && ok  "catalogFrontDoor ON: the fe ROLE_SUPERADMIN row is kept" \
+  || bad "catalogFrontDoor ON: the fe row was pruned although the slug is selected"
+
 # ── every drop must cover EVERY gateway that carries the path ─────────────────
 # The spot-checks above ask "did this one row go?". They cannot ask "did the row
 # go EVERYWHERE it exists", and 20-schema.sql grants several paths on more than
@@ -486,9 +518,15 @@ if command -v python3 >/dev/null; then
     # carries two VACUITY GUARDS (rc 3 / rc 4) so a sweep that strips nothing or
     # matches nothing can no longer report "clean". Guarded on its own by
     # tests/scripts/test-route-access-coverage-scanner.sh.
+    # ONE deliberate keep: catalogFrontDoor drops only the front-door
+    # (hugmesh-fe-gateway) row of the Service Catalog console; the tailnet
+    # superadmin-gateway row of the same path must survive, because the console
+    # itself stays deployed there (hugmesh-generator#1658). The scanner fails if
+    # this keep goes stale.
     python3 "${REPO}/tests/scripts/route_access_coverage.py" \
         "${WORK}/gate-$(basename "${_b}").sh" \
-        "${REPO}/specs/cluster/manifests/route-access/initdb/20-schema.sql"
+        "${REPO}/specs/cluster/manifests/route-access/initdb/20-schema.sql" \
+        --keep '/superadmin/service-catalog/**@hugmesh-superadmin-gateway'
     _rc=$?
     _bn="${_b##*/}"
     case "${_rc}" in

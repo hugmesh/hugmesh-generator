@@ -95,7 +95,7 @@ spec:
           # routes below.
           - id: remote-deeplink-to-host-shell
             uri: http://{{BRAND}}-host-shell.{{BRAND}}-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**,/superadmin/service-catalog/**
             header: "Accept, .*text/html.*"
           # Each remote below is its own standalone nginx bundle (own
           # index.html/remoteEntry.json at its own webroot), so StripPrefix maps
@@ -137,6 +137,14 @@ spec:
             path: /user/**
             filters:
               - StripPrefix=1
+          # Superadmin Service Catalog console (OPTIONAL slug `catalogFrontDoor`,
+          # DEFAULT-OFF, hugmesh-generator#1658): pruned with its route-access row
+          # unless the mesh selects it. StripPrefix=2 (<base href="/"> image).
+          - id: superadmin-service-catalog-ui
+            uri: http://{{BRAND}}-superadmin-service-catalog-ui.{{BRAND}}-frontend.svc.cluster.local:8080
+            path: /superadmin/service-catalog/**
+            filters:
+              - StripPrefix=2
           - id: character-studio-ui
             uri: http://{{BRAND}}-character-studio-ui.{{BRAND}}-frontend.svc.cluster.local:8080
             path: /character-studio/**
