@@ -1976,12 +1976,13 @@ GIT_BASE        ?= https://github.com/hugmesh
 GIT_REF         ?= main
 SOCIAL          ?=
 # ALTERNATIVE third-party social backends (tests/stack/compose.alt-social.yaml),
-# each DEFAULT-OFF behind its own compose profile and independent of SOCIAL:
+# each behind its own compose profile and independent of SOCIAL. phpBB is on by default
+# (the forum keeps its categories, topics and posts there; PHPBB= turns it off), Akkoma off:
 #   PHPBB=1   phpBB       — alternative FORUM to the first-party forum-ui/-bff
 #   AKKOMA=1  Akkoma      — alternative FEDIVERSE server to Mastodon
 # They compose with each other and with SOCIAL, e.g.
 #   make stack-up SOCIAL=1 AKKOMA=1     (Mastodon AND Akkoma side by side)
-PHPBB           ?=
+PHPBB           ?= 1
 AKKOMA          ?=
 # ANUBIS=1 — the Techaro Anubis proof-of-work anti-scraper gate in front of the
 # web routes (compose.local.yaml's `anubis` profile; the cluster's
@@ -2385,7 +2386,7 @@ STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/s
 # My Tube reads YouTube through the Google app members sign in with, unless TUBE_GOOGLE_CLIENT_ID/_SECRET
 # name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
 # so a Google token is never sealed with the sample key compose.local.yaml spells.
-STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD
+STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET
 STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-$$(bash tests/stack/gen-media-keys-env.sh --google-app ID)}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-$$(bash tests/stack/gen-media-keys-env.sh --google-app SECRET)}}" 
 STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
              STACK_SRC='$(STACK_SRC)' CASDOOR_ISSUER_URI='$(CASDOOR_ISSUER)' \
