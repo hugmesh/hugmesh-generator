@@ -135,8 +135,6 @@ spec:
         - podSelector:
             matchLabels: { app: hugmesh-user-bff-api }
         - podSelector:
-            matchLabels: { app: hugmesh-discord-bridge }   # relays Discord channels to rooms
-        - podSelector:
             matchLabels: { app: tuwunel-admin-sync }
         # The default-room Job (tuwunel/default-room-job.yaml) creates #<name> and joins members.
         - podSelector:

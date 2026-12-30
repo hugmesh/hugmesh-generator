@@ -20,8 +20,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${MEDIA_KEYS_ENV_FILE:-${HERE}/.env}"
-# gen-discord-bridge-env.sh keeps its keys the same way: it names them in STACK_KEYS.
-KEYS="${STACK_KEYS:-TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD}"
+KEYS="TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD"
 
 read_key() {
   [ -f "${ENV_FILE}" ] || return 0
@@ -61,4 +60,4 @@ done
 if [ -s "${ENV_FILE}" ] && [ -n "$(tail -c 1 "${ENV_FILE}")" ]; then new=$'\n'"${new}"; fi
 printf '%s' "${new}" >> "${ENV_FILE}"
 chmod 600 "${ENV_FILE}"
-echo "gen-media-keys-env.sh: added this stack's own keys to ${ENV_FILE##*/}"
+echo "gen-media-keys-env.sh: added this stack's own media keys to ${ENV_FILE##*/}"

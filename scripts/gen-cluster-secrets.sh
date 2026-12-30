@@ -114,7 +114,7 @@ fi
 # same secret/<brand>/mail + casdoor github_/discord_ props the keys USB carries,
 # WITHOUT putting them in a committed brand profile. JSON shape (all optional):
 #   { "github":  {"client_id":"...","client_secret":"..."},
-#     "discord": {"client_id":"...","client_secret":"...","bot_token":"..."},
+#     "discord": {"client_id":"...","client_secret":"..."},
 #     "mail":    {"provider":"gmail","host":"...","port":"587","tls":"starttls",
 #                 "user":"...","password":"...","from":"...","dkim_key":"..."} }
 # Missing fields fall back to env -> brand preset -> placeholder/empty.
@@ -241,13 +241,6 @@ TUBE_GOOGLE_STATE_HMAC_KEY="$(openssl rand -base64 32)"
 # signs its stateless authorization codes with (>= 32 chars). Shared by tuwunel and user-bff.
 MATRIX_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
 MATRIX_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
-# Discord bridge: its Matrix token pair and the token of its admin API. The bot token is Discord's, so it is a
-# placeholder (the bridge waits) until the operator gives one: env DISCORD_BOT_TOKEN or keys file discord.bot_token.
-DISCORD_BRIDGE_AS_TOKEN="$(openssl rand -hex 32)"
-DISCORD_BRIDGE_HS_TOKEN="$(openssl rand -hex 32)"
-DISCORD_BRIDGE_ADMIN_TOKEN="$(openssl rand -hex 32)"
-DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN:-$(keyfile_get discord.bot_token)}"
-DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN:-REPLACE_WITH_DISCORD_BOT_TOKEN}"
 # AI assistant sign-in (optional slug `assistant`): the client secret and code-signing key as for
 # Matrix, plus the key the app signs its own sessions with.
 ASSISTANT_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
@@ -708,11 +701,6 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/matrix-sso" \
             client_secret="${MATRIX_SSO_CLIENT_SECRET}" \
             signing_key="${MATRIX_SSO_SIGNING_KEY}"
-        vault kv put "${VAULT_KV_MOUNT}/${BASE}/discord-bridge" \
-            as_token="${DISCORD_BRIDGE_AS_TOKEN}" \
-            hs_token="${DISCORD_BRIDGE_HS_TOKEN}" \
-            admin_token="${DISCORD_BRIDGE_ADMIN_TOKEN}" \
-            bot_token="${DISCORD_BOT_TOKEN}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/assistant-sso" \
             client_secret="${ASSISTANT_SSO_CLIENT_SECRET}" \
             signing_key="${ASSISTANT_SSO_SIGNING_KEY}" \
@@ -951,10 +939,6 @@ TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
 TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
 MATRIX_SSO_CLIENT_SECRET="${MATRIX_SSO_CLIENT_SECRET}" \
 MATRIX_SSO_SIGNING_KEY="${MATRIX_SSO_SIGNING_KEY}" \
-DISCORD_BRIDGE_AS_TOKEN="${DISCORD_BRIDGE_AS_TOKEN}" \
-DISCORD_BRIDGE_HS_TOKEN="${DISCORD_BRIDGE_HS_TOKEN}" \
-DISCORD_BRIDGE_ADMIN_TOKEN="${DISCORD_BRIDGE_ADMIN_TOKEN}" \
-DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN}" \
 ASSISTANT_SSO_CLIENT_SECRET="${ASSISTANT_SSO_CLIENT_SECRET}" \
 ASSISTANT_SSO_SIGNING_KEY="${ASSISTANT_SSO_SIGNING_KEY}" \
 ASSISTANT_SESSION_KEY="${ASSISTANT_SESSION_KEY}" \
@@ -1143,21 +1127,6 @@ data = {
         },
     },
     f"{brand}-backend": {
-        "discord-bridge": {
-            "asToken": os.environ["DISCORD_BRIDGE_AS_TOKEN"],
-            "hsToken": os.environ["DISCORD_BRIDGE_HS_TOKEN"],
-            "adminToken": os.environ["DISCORD_BRIDGE_ADMIN_TOKEN"],
-            "botToken": os.environ["DISCORD_BOT_TOKEN"],
-            "registration.yaml": (
-                "id: hugmesh-discord-bridge-mesh\n"
-                f'url: "http://{brand}-discord-bridge.{brand}-backend.svc.cluster.local:8080"\n'
-                f'as_token: "{os.environ["DISCORD_BRIDGE_AS_TOKEN"]}"\n'
-                f'hs_token: "{os.environ["DISCORD_BRIDGE_HS_TOKEN"]}"\n'
-                'sender_localpart: "discordbridge"\n'
-                "rate_limited: false\n"
-                "namespaces: { users: [], aliases: [], rooms: [] }\n"
-            ),
-        },
         "matrix-sso": {
             "clientSecret": os.environ["MATRIX_SSO_CLIENT_SECRET"],
             "signingKey": os.environ["MATRIX_SSO_SIGNING_KEY"],

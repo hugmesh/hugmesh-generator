@@ -2,9 +2,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - tuwunel.yaml
-  - discord-bridge.yaml   # Discord channels <-> Matrix rooms; waits until it is given a Discord bot
   - admin-sync-job.yaml   # maps Casdoor ROLE_MOD/ROLE_ADMIN -> Matrix admin-room membership
   - default-room-job.yaml   # default public room for everyone (app attribute tuwunel.default_room)
   - instance-block-sync-job.yaml   # approved Matrix instance blocks -> forbidden_remote_server_names (#564)
-images:
-  - { name: hugmesh/discord-bridge, newName: registry.hugmesh.net/hugmesh/hugmesh-discord-bridge, newTag: main }

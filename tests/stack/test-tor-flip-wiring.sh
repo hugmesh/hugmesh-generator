@@ -243,7 +243,7 @@ PY
 
 control N19-down-leaves-tor T11-teardown-reaps <<PY
 ${MUT_LIB}
-sub("Makefile", "--profile social --profile discord --profile tor --profile anubis", "--profile social --profile discord --profile anubis", block="\nstack-down:")
+sub("Makefile", "--profile social --profile tor --profile anubis", "--profile social --profile anubis", block="\nstack-down:")
 PY
 
 control N20-probe-pointed-at-onion T12-e2e-lane <<PY

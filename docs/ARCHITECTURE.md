@@ -631,7 +631,6 @@ each says which.
 | `hugmesh/hugmesh-actions` | Spring APIs |
 | `hugmesh/hugmesh-admin-bff-api` | Spring admin BFF (allowlist, namespace access, usage, token broker; also the Workload Console, cloud-backups and desktop-governance modules) |
 | `hugmesh/hugmesh-mod-bff-api` | Spring moderator BFF |
-| `hugmesh/hugmesh-discord-bridge` | Discord channels to Matrix rooms (bot + Matrix appservice), see `docs/DISCORD-BRIDGE.md` |
 | `hugmesh/hugmesh-user-bff-api` | Spring user BFF (owns native login / session / Casdoor exchange) |
 | `hugmesh/hugmesh-forum-bff-api` | Spring forum BFF (phpBB-facing) |
 | `hugmesh/hugmesh-forum-api` | phpBB 3.3 headless JSON API extension — the forum-bff backend |
