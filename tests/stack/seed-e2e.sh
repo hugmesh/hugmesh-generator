@@ -523,30 +523,6 @@ ensure_fragment_sync_client() { # <base-url> <org>
   log "machine app ${FRAGMENT_SYNC_CLIENT_ID} mint self-check OK"
 }
 
-# The MACHINE client tuwunel's block list is read with (tests/stack/matrix-blocks/run.sh): federation-api shows
-# moderators' approved server blocks to ROLE_SERVICE only. The app names the role itself (a client-credentials token
-# gets none from role membership) and has no other grant, so nobody can sign in here and pick the role up.
-ensure_matrix_blocks_client() { # <base-url> <org>
-  local base="$1" org="$2" id=app-instance-block secret app verb
-  secret="${MATRIX_BLOCKS_CLIENT_SECRET:-$(bash "${HERE}/gen-media-keys-env.sh" --read MATRIX_BLOCKS_CLIENT_SECRET 2>/dev/null || true)}"
-  [ -n "${secret}" ] || { log "no MATRIX_BLOCKS_CLIENT_SECRET in tests/stack/.env (make stack-up writes it): ${id} not created"; return 0; }
-  app="$(MB_SECRET="${secret}" jq -n --arg org "${org}" --arg cid "${id}" \
-    '{owner:"admin", name:$cid, displayName:"hugmesh Matrix block list (machine)", organization:$org,
-      clientId:$cid, clientSecret:env.MB_SECRET, redirectUris:[], grantTypes:["client_credentials"],
-      expireInHours:1, enablePassword:false, enableSignUp:false,
-      tokenFormat:"JWT-Custom", tokenSigningMethod:"RS256", tokenFields:["Id","Name"],
-      tokenAttributes:[{name:"roles", category:"Static Value", value:"ROLE_SERVICE", type:"Array"}]}')"
-  verb=add-application
-  curl -s -b "${CJ}" "${base}/api/get-application?id=admin/${id}" | jq -e '.data.name // empty | length > 0' >/dev/null \
-    && verb="update-application?id=admin/${id}"
-  printf '%s' "${app}" | curl -s -b "${CJ}" "${base}/api/${verb}" -H 'content-type: application/json' -d @- >/dev/null
-  printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' "${id}" "${secret}" \
-    | curl -s --max-time 10 -X POST "${base}/api/login/oauth/access_token" -d @- \
-    | jq -e '.access_token | split(".")[1] | gsub("-";"+") | gsub("_";"/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson | .roles | index("ROLE_SERVICE")' >/dev/null \
-    || die "${id} cannot mint a token that carries ROLE_SERVICE at ${base}"
-  log "machine app ${id} mints ROLE_SERVICE"
-}
-
 # ══ LEG 0: the per-domain Casdoors' admins (hugmesh-generator#1034) ═════════════
 # The Studio starts one Casdoor per own-idp domain on :8001+ (core/own_casdoor.py, published
 # in tests/stack/.compose.own-domains.yaml). Each is a fresh Casdoor whose built-in admin
@@ -578,7 +554,6 @@ ensure_org    "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_roles  "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_app    "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_fragment_sync_client "${CASDOOR_URL}" "${CASDOOR_ORG}"
-ensure_matrix_blocks_client "${CASDOOR_URL}" "${CASDOOR_ORG}"
 ensure_oauth_providers "${CASDOOR_URL}"
 # SEED_OAUTH_ONLY=1: just the Google/Discord providers on an already-seeded stack (no persona or credential changes).
 [ "${SEED_OAUTH_ONLY:-0}" = 1 ] && { log "SEED_OAUTH_ONLY: done"; exit 0; }
