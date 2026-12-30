@@ -66,13 +66,28 @@ read_env() {
     printf '%s' "${line#*=}" | tr -d '"'"'"' '
 }
 
-# Report the propagation state (best-effort; never fatal). Records locally for the
-# next sync + the OpenRC status; a future PR can PUT it back to the BFF.
+# Report the propagation state (best-effort; never fatal). Records it locally for the
+# next sync + the OpenRC status, and PUTs it to admin-bff's /bff/admin/egress-vpn/report
+# with the tunnel's own counters (hugmesh-generator#1575): the same mTLS identity and
+# host as the export, so the admin UI stops showing an assignment as pending and the
+# Network page shows the tunnel as it is now. A failed PUT is logged, never fatal.
 report_state() {
-    local st="$1"
+    local st="$1" body code
     mkdir -p "${CACHE_DIR}" 2>/dev/null || true
     printf '%s\n' "${st}" > "${STATE_FILE}" 2>/dev/null || true
     log "propagation_state=${st}"
+    [ -n "${REPORT_URL:-}" ] || return 0
+    body="$(vpn_report_body "${FP}" "${st}" 2>/dev/null)" || body=""
+    [ -n "${body}" ] || { warn "could not build the report body — report not sent"; return 0; }
+    # CURL_ARGS is the export's own mTLS argument list (set before the first report).
+    code="$(curl "${CURL_ARGS[@]}" -X PUT -H 'Content-Type: application/json' \
+        --data-binary "${body}" -o /dev/null -w '%{http_code}' "${REPORT_URL}" 2>/dev/null)" || true
+    case "${code}" in
+        2[0-9][0-9]) log "reported state=${st} to ${REPORT_URL} (HTTP ${code})" ;;
+        ''|000)      warn "report could not reach ${REPORT_URL} — continuing" ;;
+        *)           warn "report refused (HTTP ${code}) — continuing" ;;
+    esac
+    return 0
 }
 
 # ── Pre-flight (every miss => keep cache, exit 0) ──────────────────────────────
@@ -110,6 +125,8 @@ if [ -z "${EGRESS_URL}" ] || [ -z "${BFF_CERT}" ] || [ ! -r "${BFF_CERT}" ]; the
     warn "no reachable BFF export transport (URL/cert) — bootstrap/offline, keeping cache + service as-is"
     exit 0
 fi
+# The report endpoint sits next to the export (hugmesh-generator#1575).
+REPORT_URL="${EGRESS_URL%/export}/report"
 
 # ── 1. fetch the per-node export over in-cluster mTLS ──────────────────────────
 TMP="$(mktemp 2>/dev/null)" || { warn "mktemp failed — keeping cache"; exit 0; }
@@ -124,6 +141,19 @@ fi
 
 # ── 2. verify: signed + Ed25519 + STRICT-monotonic generation ──────────────────
 if ! vpn_verify_export "${TMP}" "${PUB_KEY}" "${LAST_GOOD}"; then
+    # THE STEADY STATE (as hugmesh-tor-export-sync, #752): admin-bff keeps serving the
+    # export already applied. Byte-identical to the cached one AND still verifying against
+    # the baked key = nothing to apply; re-send the last state with fresh tunnel counters
+    # so the Network page stays current (hugmesh-generator#1575).
+    if [ -s "${EXPORT_JSON}" ] && cmp -s "${TMP}" "${EXPORT_JSON}" \
+            && vpn_verify_export "${TMP}" "${PUB_KEY}"; then
+        log "export gen=$(vpn_gen "${TMP}" 2>/dev/null) already in force"
+        LAST_STATE="$(head -1 "${STATE_FILE}" 2>/dev/null | tr -cd 'a-z')"
+        case "${LAST_STATE}" in
+            applied|failed|degraded) report_state "${LAST_STATE}" ;;
+        esac
+        exit 0
+    fi
     warn "export verify/rollback failed — REJECTING (keeping last-good cache + service as-is)"
     exit 0
 fi

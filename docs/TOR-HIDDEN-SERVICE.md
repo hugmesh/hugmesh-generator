@@ -439,6 +439,18 @@ admin-bff answers 401. **Open:** nothing bakes that file onto a node today
 (`provision.sh` writes node.env without it), which is the same gap the enrollment
 self-report has.
 
+**3. Health (hugmesh-generator#1575).** Every 5 minutes (`HUGMESH_TOR_HEALTH_EVERY`, in
+seconds; `HUGMESH_TOR_HEALTH=off` turns it off) the agent checks its own Tor: does the
+SocksPort (`127.0.0.1:9050`) answer, and does a request to each onion it exports, sent over
+that SocksPort, get any HTTP answer within 30 s? The result
+(`{"socksUp", "checkedAt", "onions": {"@primary"|slug: "up"|"down"}}`) is kept in
+`/var/lib/hugmesh/tor-export/health.json` and rides on every report as `health`, so the
+admin Network page can say whether each onion is reachable. The certificate is not checked
+(it names the cluster domain, not the onion) and nothing is sent but a GET whose answer is
+thrown away. With the SocksPort shut nothing is probed and every onion is down. admin-bff
+drops a health part that breaks its rules without refusing the report, and an older
+admin-bff ignores it.
+
 **Recovery after a reseed.** The export generation is the node's `config_generation` plus
 the highest `tor-onion` capability generation; both restart low after a rebuilt or reseeded
 admin-bff database, so the strict rule would then refuse every export. A person runs, on the
