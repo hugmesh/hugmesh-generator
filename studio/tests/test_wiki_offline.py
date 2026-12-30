@@ -78,6 +78,13 @@ def test_the_window_carries_it_into_the_mesh_and_back(tmp_path, monkeypatch):
     page.mount_brand()
     box = page.domain_services.wiki_offline_box
     assert box.check.isChecked() and page.collect_bootstrap().wiki_offline is True
+    # the box is really on the Docker Domain services step, with a check box one can see and click
+    page.resize(1280, 860)
+    page.show()
+    app.processEvents()
+    assert box.isVisible() and box.check.isVisible()
+    assert box.check.width() > 100 and box.check.height() >= 16 and box.help.height() > 20
+    page.hide()
     box.set_value(False)
     cfg = LocalMeshBootstrapConfig.from_dict(page.collect_bootstrap().to_dict())
     assert cfg.wiki_offline is False
