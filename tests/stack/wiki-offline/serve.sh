@@ -1,6 +1,10 @@
 #!/bin/sh
-# serve.sh — the offline wiki reader of a Docker mesh (hugmesh-generator#1607): one kiwix-serve
-# per brand, each given ONLY that brand's snapshot, behind one nginx that picks the brand by Host.
+# serve.sh — the offline wiki reader (hugmesh-generator#1607): one kiwix-serve per brand, each
+# given ONLY that brand's snapshot, behind one nginx that picks the brand by Host. The same file
+# runs a Docker mesh's reader (tests/stack/wiki-offline/, one container, WIKI_OFFLINE_ROLE=all) and
+# a cluster's (specs/cluster/manifests/wiki-kiwix/, a byte-equal copy: the kiwix-serve container
+# runs it as WIKI_OFFLINE_ROLE=kiwix and the nginx container beside it as WIKI_OFFLINE_ROLE=door;
+# they share the pod's loopback).
 #
 # WHICH BRAND. The same host map the gateways use for sign-in, APP_TENANCY_HOSTS
 # ("host=brand,host=brand"): a listed host reads that brand's snapshot, every other host reads
@@ -86,8 +90,15 @@ CONF
 # The test (tests/stack/test-wiki-offline-stack.sh) stops here and reads the file.
 [ "${WIKI_OFFLINE_CONFIG_ONLY:-0}" = 1 ] && exit 0
 
-nginx -e stderr -p "${RUN}/nginx" -c "${RUN}/nginx/nginx.conf" -g "daemon off;" &
-NGINX=$!
+ROLE="${WIKI_OFFLINE_ROLE:-all}"
+case "${ROLE}" in
+  door) exec nginx -e stderr -p "${RUN}/nginx" -c "${RUN}/nginx/nginx.conf" -g "daemon off;" ;;
+  all)  nginx -e stderr -p "${RUN}/nginx" -c "${RUN}/nginx/nginx.conf" -g "daemon off;" &
+        NGINX=$! ;;
+  kiwix) NGINX="" ;;
+  *) echo "[wiki-offline] unknown WIKI_OFFLINE_ROLE ${ROLE}" >&2; exit 2 ;;
+esac
+alive() { [ -z "${NGINX}" ] || kill -0 "${NGINX}" 2>/dev/null; }
 
 start_brand() { # brand port
   kiwix-serve --address=127.0.0.1 --port="$2" --urlRootLocation=/wiki/offline "${SNAPSHOTS}/$1/current.zim" &
@@ -101,7 +112,7 @@ stop_brand() { # brand
   rm -f "${RUN}/$1.pid" "${RUN}/$1.served"
 }
 
-while kill -0 "${NGINX}" 2>/dev/null; do
+while alive; do
   n=0
   for b in ${brands}; do
     port="$(port_of ${n})"; n=$((n + 1))

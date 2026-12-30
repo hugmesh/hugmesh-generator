@@ -196,6 +196,9 @@ spec:
         # ⚠ Like the rest of this file's cluster lane, mirrored for parity from a
         # live-verified compose fix — NOT independently verified on a cluster.
         trustedProxies: "10\\.244\\..*|127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1"
+        # The offline wiki reader's route (hugmesh-generator#1607): /wiki/offline/** to the
+        # wiki-kiwix pod, first, with the Host kept. The chart's values.yaml says more.
+        wikiOffline: true
         routes:
           # Each federated micro-frontend on its own nginx remote (specific
           # paths first)…

@@ -187,7 +187,7 @@ KIND_ADDON_MAP="
 metrics-server  01-metrics-server.yaml
 keda            01-metrics-server.yaml 01b-keda.yaml
 mod             32-mod-bff-db.yaml 33-mod-bff-api.yaml 46-mod-ui.yaml
-wiki            34a-wiki-bff-db.yaml 34b-wiki-bff-api.yaml 34e-wiki-kiwix.yaml 49a-wiki-ui.yaml
+wiki            34a-wiki-bff-db.yaml 34b-wiki-bff-api.yaml 49a-wiki-ui.yaml
 forum           38-forum-bff-db.yaml 39-forum-bff-api.yaml 49-forum-ui.yaml
 remote-fragment 41-remote-fragment.yaml
 matrix          30-tuwunel.yaml

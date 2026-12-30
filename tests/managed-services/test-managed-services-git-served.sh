@@ -71,10 +71,21 @@ mk_app() {  # src_app endpoint dbname -> prints path to a mutated copy
     _mgd_rewrite_op "${out}" pg-liquibase-url "jdbc:postgresql://${ep}/${db}"
     printf '%s' "${out}"
 }
+copy_among_siblings() {  # kust dir, prefix -> a copy that sits among SYMLINKS to the real
+    # siblings (the same trick as tests/scripts/lib/idp_issuer_render.py), so a resource such as
+    # wiki-bff-api's `../wiki-kiwix` resolves as it does in the repo. Prints the copy's path.
+    local dir="$1" pre="$2" base parent home sib
+    base="$(basename "${dir}")"; parent="$(cd "$(dirname "${dir}")" && pwd)"
+    home="${TMPROOT}/${pre}-${base}"; mkdir -p "${home}"
+    for sib in "${parent}"/*; do
+        [ "$(basename "${sib}")" = "${base}" ] || ln -sfn "${sib}" "${home}/$(basename "${sib}")"
+    done
+    rm -rf "${home:?}/${base}"; cp -r "${dir}" "${home}/${base}"
+    printf '%s' "${home}/${base}"
+}
 strip_replacements() {  # kust dir -> no-replacements copy under TMPROOT, prints its path
     local dir="$1"
-    local out="${TMPROOT}/nr-$(basename "${dir}")"
-    cp -r "${dir}" "${out}"
+    local out; out="$(copy_among_siblings "${dir}" nr)"
     python3 - "${out}/kustomization.yaml" <<'PY'
 import sys, yaml
 p = sys.argv[1]
@@ -86,8 +97,7 @@ PY
 }
 strip_carrier() {  # kust dir -> no-configMapGenerator copy under TMPROOT, prints its path
     local dir="$1"
-    local out="${TMPROOT}/nc-$(basename "${dir}")"
-    cp -r "${dir}" "${out}"
+    local out; out="$(copy_among_siblings "${dir}" nc)"
     python3 - "${out}/kustomization.yaml" <<'PY'
 import sys, yaml
 p = sys.argv[1]
