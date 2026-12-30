@@ -3434,29 +3434,6 @@ _stage_kubelet_node_labels() {
     mv -f "${tmp}" "${conf}"
 }
 
-# Wait until the control plane's API answers, so that the nodes of a new mesh can be
-# switched on in any order: the join below is tried once, and `kubeadm init` on the first
-# node takes minutes. Bounded, because sshd starts only after keys-provision: a node whose
-# control plane never appears must still come up and be reachable. An answer here is not
-# trusted for anything; kubeadm checks the CA hash itself.
-_wait_for_control_plane() { # HOST:PORT
-    local api="$1" max="${KUBEADM_JOIN_WAIT:-900}" step="${KUBEADM_JOIN_WAIT_STEP:-5}" start="${SECONDS}" said=-60 waited
-    have curl || return 0
-    while ! curl -ksS -o /dev/null -m 4 "https://${api}/healthz" 2>/dev/null; do
-        waited=$((SECONDS - start))
-        if [ "${waited}" -ge "${max}" ]; then
-            warn "the control plane at ${api} did not answer within ${max}s; trying the join anyway"
-            return 0
-        fi
-        if [ $((waited - said)) -ge 60 ]; then
-            log "Waiting for the control plane at ${api} (${waited}s of at most ${max}s)"
-            said="${waited}"
-        fi
-        sleep "${step}"
-    done
-    log "The control plane at ${api} answers"
-}
-
 # Shared kubeadm join helper. Workers omit the extra args; additional
 # control-plane nodes pass `--control-plane --certificate-key <ck>`.
 # Idempotent: a node that already has a kubelet.conf is treated as joined.
@@ -3471,7 +3448,6 @@ _kubeadm_join() {
         warn "Incomplete kubernetes.join block (api/token/ca_cert_hash) — cannot join"
         return 1
     fi
-    _wait_for_control_plane "${api}"
     log "Running kubeadm join against ${api}${extra:+ (${extra[*]})}"
     if kubeadm join "${api}" --token "${token}" \
             --discovery-token-ca-cert-hash "${hash}" "${extra[@]}"; then
@@ -5532,8 +5508,6 @@ metadata:
   name: default
 spec:
   calicoNetwork:
-    nodeAddressAutodetectionV4:
-      kubernetes: NodeInternalIP
     ipPools:
       - name: default-ipv4-ippool
         cidr: ${cidr}
