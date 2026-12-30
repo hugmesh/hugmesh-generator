@@ -177,10 +177,6 @@ spec:
             # admin-bff's broker is pointed at (SYNAPSE_URL / MASTODON_URL there), and
             # for the same reason the direct Services rather than the :4443 mTLS proxy
             # fronts: repointing at those belongs to the outbound client-cert wave.
-            # The Discord bridge's admin API (page /mod/discord-bridge). No Secret (no Matrix chat, or no Vault
-            # entry yet) means "not set up": those calls answer 503.
-            - { name: DISCORD_BRIDGE_BASE_URL, value: "http://hugmesh-discord-bridge.hugmesh-backend.svc.cluster.local:8080" }
-            - { name: DISCORD_BRIDGE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: adminToken, optional: true } } }
             - { name: MATRIX_BASE_URL,   value: "http://tuwunel.hugmesh-backend.svc.cluster.local:8008" }
             - { name: MASTODON_BASE_URL, value: "http://akkoma.hugmesh-backend.svc.cluster.local:4000" }
             # Config datastore: the mod_action audit table. The app's

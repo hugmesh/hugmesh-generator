@@ -2711,11 +2711,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         box = getattr(ds, "page_editors_box", None)
         return box.value() if box is not None else {}
 
-    def _discord_bot_token_file(self) -> str:
-        """The Discord bridge's token file as the Domain services step holds it now."""
-        box = getattr(self.__dict__.get("domain_services"), "discord_bridge_box", None)
-        return box.value() if box is not None else ""
-
     def _page_editors_door(self) -> tuple[str, str]:
         """(TLS front door, its CA file or "") of the Docker mesh on this computer."""
         try:
@@ -3267,7 +3262,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             domain_services_reviewed=reviewed_record_names(self.mesh_domains, records),
             # the page editors' GitHub connection (#1609): the Domain services step's box
             page_editors=self._page_editors_setting(),
-            discord_bot_token_file=self._discord_bot_token_file(),
         )
 
     # ── the mesh's own look (row 0's Look tab) ──────────────────────────────────────
@@ -3483,9 +3477,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             box = getattr(self.__dict__.get("domain_services"), "page_editors_box", None)
             if box is not None:
                 box.set_value(cfg.page_editors or {})
-            box = getattr(self.__dict__.get("domain_services"), "discord_bridge_box", None)
-            if box is not None:
-                box.set_value(cfg.discord_bot_token_file)
             chk = self.__dict__.get("page_editors_check")
             if chk is not None:
                 chk.refresh()

@@ -833,9 +833,6 @@ services:
       # immediately after a seed that verified the persona. One value, both
       # sides: keep it equal to seed-e2e.sh's CASDOOR_ORG default.
       CASDOOR_ORG: ${CASDOOR_ORG:-hugmesh}
-      # The Discord bridge's admin API, for inviting a Discord server's members (/admin/discord-servers). Blank = none.
-      DISCORD_BRIDGE_BASE_URL: ${DISCORD_BRIDGE_BASE_URL:-}
-      DISCORD_BRIDGE_ADMIN_TOKEN: ${DISCORD_BRIDGE_ADMIN_TOKEN:-}
       # Default service roles for new members (comma list of forum,matrix,mastodon,...). Empty = off.
       # Studio sets it from the mesh's "Default roles for new members" option; admin-bff only ever
       # fills an EMPTY policy from it (MemberDefaultRolesSeeder), so the admin panel stays the owner.
@@ -1134,8 +1131,9 @@ services:
   # ── hugmesh-discord-bridge — relays Discord channels to Matrix rooms (OPT-IN, profile "discord") ──
   # A Matrix appservice plus a Discord bot (hugmesh/hugmesh-discord-bridge). Moderators add and remove
   # channel-to-room links at run time from the moderator page; mod-bff talks to the bridge's admin API.
-  # `make stack-up SOCIAL=1 DISCORD=1 DISCORD_BOT_TOKEN_FILE=<path>` makes the other keys
-  # (gen-discord-bridge-env.sh) and tells tuwunel about the bridge (compose.discord.yaml).
+  # Needs, in the environment before `up`: DISCORD_BOT_TOKEN (the bot), DISCORD_BRIDGE_AS_TOKEN and
+  # DISCORD_BRIDGE_HS_TOKEN (the appservice pair), DISCORD_BRIDGE_ADMIN_TOKEN (24+ characters). The
+  # homeserver must also be told about the appservice once: tests/stack/register-discord-bridge.sh.
   # They default to blank, not `:?`: compose interpolates every service, profiles included, so a
   # required variable here broke `docker compose config` and every stack bring-up for anyone
   # without a bridge. The bridge itself stops at start-up naming any one that is blank.
@@ -1149,6 +1147,7 @@ services:
       BRIDGE_MATRIX_HOMESERVER: http://tuwunel:8008
       BRIDGE_MATRIX_AS_TOKEN: ${DISCORD_BRIDGE_AS_TOKEN:-}
       BRIDGE_MATRIX_HS_TOKEN: ${DISCORD_BRIDGE_HS_TOKEN:-}
+      BRIDGE_MATRIX_BOT_USER: "@discordbridge:${MATRIX_SERVER_NAME:-localhost}"
       BRIDGE_ADMIN_TOKEN: ${DISCORD_BRIDGE_ADMIN_TOKEN:-}
       BRIDGE_STATE_FILE: /data/links.json
     volumes:

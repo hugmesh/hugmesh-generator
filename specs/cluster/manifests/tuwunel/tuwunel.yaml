@@ -256,8 +256,6 @@ spec:
             limits: { cpu: "2", memory: 1536Mi }
           env:
             - { name: TUWUNEL_CONFIG, value: /etc/tuwunel/tuwunel.toml }
-            # Bridges are registered by the files in this folder, read at start (discord-bridge.yaml).
-            - { name: TUWUNEL_APPSERVICE_DIR, value: /etc/tuwunel-appservices }
             # DARK/GATED TURN secret (optional service: coturn). Conduit-family
             # honours TUWUNEL_<KEY> env overrides, so TUWUNEL_TURN_SECRET overrides
             # the empty turn_secret in tuwunel.toml — but ONLY when the SHARED Secret
@@ -320,7 +318,6 @@ spec:
               value: '[{brand="Sign in",client_id="app-tuwunel",client_secret="$(MATRIX_SSO_CLIENT_SECRET)",issuer_url="$(MATRIX_SSO_PUBLIC_URL)",callback_url="$(MATRIX_SSO_PUBLIC_URL)/_matrix/client/unstable/login/sso/callback/app-tuwunel",default=true,discovery_url="http://127.0.0.1:8090/bff/user/matrix-sso/openid-configuration",scope=["openid","profile"],userid_claims=["preferred_username"],trusted=true,registration=true}]'
           volumeMounts:
             - { name: config, mountPath: /etc/tuwunel }
-            - { name: appservices, mountPath: /etc/tuwunel-appservices, readOnly: true }
             - { name: data,   mountPath: /var/lib/tuwunel }
           readinessProbe:
             httpGet: { path: /_matrix/client/versions, port: http }
@@ -347,12 +344,6 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 15
       volumes:
-        # optional: a mesh whose Vault has no <base>/discord-bridge yet still gets its homeserver
-        - name: appservices
-          secret:
-            secretName: discord-bridge
-            optional: true
-            items: [{ key: registration.yaml, path: discord-bridge.yaml }]
         - name: config
           configMap: { name: tuwunel-config }
         - name: data
