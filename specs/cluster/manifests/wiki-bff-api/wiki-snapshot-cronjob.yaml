@@ -1,6 +1,19 @@
-# wiki-snapshot — Tier 2 of the wiki (hugmesh-wiki-bff-api#39): once a night, pack every
-# brand's PUBLISHED wiki pages into an offline ZIM file on the wiki-snapshots volume, for
-# kiwix-serve (Tier 3) to serve while the write side is down.
+# wiki-snapshot — Tier 2 of the wiki (hugmesh-wiki-bff-api#39): pack each brand's PUBLISHED
+# wiki pages into an offline ZIM file on the wiki-snapshots volume, for kiwix-serve (Tier 3)
+# to serve while the write side is down.
+#
+# WHEN (hugmesh-generator#1607): this starts every ten minutes, and each run asks the wiki
+# database what is due (snapshot/plan.sql in hugmesh-wiki-bff-api): a brand whose admin
+# pressed Rebuild now or asked to roll back to a kept snapshot, a brand whose nightly hour
+# (UTC, default 03:00) has passed since the job last looked at it, or one that reached its
+# "rebuild after N publishes" setting. Those settings and requests are rows in the
+# wiki_snapshot_state table, which the admin console writes through wiki-bff; a run with
+# nothing due exits after one small query. The job writes each result back to that table
+# (report.sql), so the console shows the last build, the last failure and the kept snapshots.
+# Rebuild now therefore starts within ten minutes, without wiki-bff needing Kubernetes rights
+# to start a Job. Before wiki-bff has created that table (an older wiki-bff), or when the plan
+# cannot be read, a run falls back to the old rule: every brand, only in the run that starts
+# in WIKI_SNAPSHOT_FALLBACK_HOUR's first ten minutes.
 #
 # OWNERSHIP (operator decision on #39, the same split as the tube download worker): the
 # job's code and image live in hugmesh-wiki-bff-api (snapshot/: export.sql, build_zim.py,
@@ -14,8 +27,10 @@
 #
 # NEVER BLOCKS AN EDIT: the pod logs in as wikibff_snapshot, which can only SELECT
 # wiki_page and wiki_attachment and has default_transaction_read_only=on
-# (wiki-snapshot-db-role-job.yaml). It never calls the wiki BFF. Postgres readers do not
-# block writers, so a slow or failed run leaves authors untouched.
+# (wiki-snapshot-db-role-job.yaml). Its one write is its own result columns of
+# wiki_snapshot_state (column grants), in an explicit READ WRITE transaction. It never
+# calls the wiki BFF. Postgres readers do not block writers, so a slow or failed run
+# leaves authors untouched.
 #
 # ⚠ MANAGED POSTGRES: PGHOST below is the in-cluster wiki-bff-db. The _mgd_pg rewrite that
 # re-points the BFF's R2DBC/Liquibase URLs (apps/34b-wiki-bff-api.yaml) does not reach it,
@@ -31,18 +46,18 @@ metadata:
   namespace: hugmesh-backend
   labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
 spec:
-  schedule: "17 3 * * *"          # nightly, 03:17 UTC
+  schedule: "*/10 * * * *"        # every ten minutes; plan.sql says which brands are due
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
+  startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 2
   jobTemplate:
     metadata:
       labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
     spec:
-      backoffLimit: 0             # a failed run waits for the next night, not a retry storm
+      backoffLimit: 0             # a failed brand is due again only at its next trigger, not a retry storm
       activeDeadlineSeconds: 3600
-      ttlSecondsAfterFinished: 86400
+      ttlSecondsAfterFinished: 3600
       template:
         metadata:
           labels: { app: wiki-snapshot, app.kubernetes.io/part-of: hugmesh.net }
@@ -79,7 +94,10 @@ spec:
                       key: password
                 - { name: WIKI_SNAPSHOT_DIR,      value: "/snapshots" }
                 - { name: WIKI_SNAPSHOT_WORK_DIR, value: "/tmp" }
+                # Snapshots kept when a brand has no setting (the console sets 1 to 10).
                 - { name: WIKI_SNAPSHOT_KEEP,     value: "3" }
+                # The no-plan fallback's nightly hour, UTC (see WHEN above).
+                - { name: WIKI_SNAPSHOT_FALLBACK_HOUR, value: "3" }
                 - { name: HOME, value: "/tmp" }
               securityContext:
                 allowPrivilegeEscalation: false
