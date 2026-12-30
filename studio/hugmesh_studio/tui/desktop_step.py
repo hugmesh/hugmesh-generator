@@ -35,8 +35,7 @@ COMMANDS = (
     ("py single TARGET|-", "PYTHON_SINGLE_TARGET"),
     ("use LINE | use rm LINE", "a package.use line"),
     ("kw LINE | kw rm LINE", "a package.accept_keywords line"),
-    ("ai", "which Desktop options carry an AI help badge, and its state"),
-    ("ai ask OPTION QUESTION...", "ask the local model; its answer is shown, never applied"),
+    ("ai", "which Desktop options carry an AI help badge, and its state (Local AI screen runs it)"),
     ("p", "check with emerge --pretend (x86; runs the builder, minutes)"),
     ("a / u", "apply portage's own suggested changes / undo that apply"),
     ("row N", "mesh: edit desktop row N"),
@@ -68,7 +67,6 @@ class DesktopScreen:
         self.row = 0
         self.last_result: dp.PretendResult | None = None
         self.last_applied: list[ds.OverlayChange] = []
-        self.suggestion = None         # the last ``ai ask`` answer (ai_help.Suggestion), never applied
         self.found: list = []          # the last ``find``'s catalog entries
 
     # ── which config ─────────────────────────────────────────────────────────
@@ -140,9 +138,6 @@ class DesktopScreen:
         if probs:
             out.append("")
             out += [("Fix: " if p.level == "error" else "Note: ") + p.text for p in probs]
-        if self.suggestion is not None:
-            out += ["", f"AI suggestion for {self.suggestion.option} (not applied; you decide):"]
-            out += ["  " + ln for ln in self.suggestion.text.strip().splitlines()]
         res = self.last_result
         if res is not None:
             out += ["", f"emerge --pretend: {res.status}"
@@ -245,20 +240,6 @@ class DesktopScreen:
                 spec.extra_users = [u for u in spec.extra_users if u.name != args[1]]
             else:
                 return "user add|rm"
-        elif cmd == "ai" and args[:1] == ["ask"]:
-            from ..core import ai_help
-            from ..core import local_ai_status as lai
-            if len(args) < 3:
-                return "ai ask OPTION QUESTION..."
-            if args[1] not in ai_help.HELP:
-                return f"no AI help for {args[1]!r}; 'ai' lists the options that have it"
-            res = self.last_result
-            ctx = "\n".join(f"{k} {line}" for k, line in res.needs) if res is not None else ""
-            try:
-                self.suggestion = ai_help.ask(args[1], " ".join(args[2:]), context=ctx)
-            except lai.LocalAIError as exc:
-                return str(exc)
-            return "AI suggestion below (nothing was changed)"
         elif cmd == "ai":
             from ..core import ai_help
             return "; ".join(f"{r['option']}: {r['badge']}" for r in ai_help.table())
