@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|139|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|143|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/39c-home-bff-api.yaml|specs/cluster/manifests/home-bff-api|1|no"
   "specs/cluster/apps/57-assistant.yaml|specs/cluster/manifests/assistant|4|no"
@@ -146,9 +146,10 @@ APPS=(
 # 167/165: +4 for the assistant slug (hugmesh/assistant-sso, read into two namespaces), same way.
 # 173/171: owncast +4 (stream key, admin password, two database logins) and tube +2 (two database
 # logins); tube's five moved from the unserved file into its own Application.
-EXP_TOTAL=173      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=171       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=138     # ... carried by apps/04 (files listed in its kustomization resources)
+# 177/175/142: +4 served for the Discord bridge (hugmesh/discord-bridge), which comes with tuwunel.
+EXP_TOTAL=177      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=175       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=142     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_OWNED=16       # ... carried by an optional service's own Application (an APPS row above)
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
