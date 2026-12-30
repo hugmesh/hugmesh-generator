@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 213 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 132, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 22
-// Pattern shapes: literal 46, prefix-glob 163, segment-glob 4
+// Rows: 214 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 133, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 22
+// Pattern shapes: literal 46, prefix-glob 164, segment-glob 4
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -130,6 +130,7 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/mod/**', role: 'ROLE_MOD', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/mod/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/user/**', role: 'ROLE_USER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/superadmin/service-catalog/**', role: 'ROLE_SUPERADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/character-studio/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/character-forge/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/api-docs/**', role: 'ROLE_ADMIN', allow: true },

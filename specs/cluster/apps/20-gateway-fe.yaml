@@ -241,7 +241,7 @@ spec:
           # that /login/** never is.
           - id: remote-deeplink-to-host-shell
             uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**
+            path: /social/matrix/**,/social/mastodon/**,/social/forum/**,/wiki/**,/tube/**,/owncast/**,/character-studio/**,/character-forge/**,/building/**,/admin/**,/mod/**,/user/**,/games/**,/superadmin/service-catalog/**
             header: "Accept, .*text/html.*"
           - id: matrix-ui
             uri: http://hugmesh-matrix-ui.hugmesh-frontend.svc.cluster.local:80
@@ -291,6 +291,22 @@ spec:
             path: /user/**
             filters:
               - StripPrefix=1
+          # SUPERADMIN Service Catalog console remote (/superadmin/service-catalog/**
+          # -> hugmesh-superadmin-service-catalog-ui on :8080), mounted in the host
+          # shell by its superadminGuard (hugmesh-generator#1658, plan A). OPTIONAL
+          # slug `catalogFrontDoor`, DEFAULT-OFF: gate_optional_services REMOVES
+          # this route, and its ROLE_SUPERADMIN route-access row, unless the mesh
+          # selects it. Without the slug the console stays tailnet-only, on the
+          # superadmin gateway. StripPrefix=2 for the same reason as that
+          # gateway's route of the same id: the image bakes <base href="/">, so
+          # an unstripped remoteEntry.json request falls into the SPA fallback and
+          # the console renders as a blank page. The pod is in hugmesh-frontend
+          # beside this gateway, so tier-ingress already admits the hop.
+          - id: superadmin-service-catalog-ui
+            uri: http://hugmesh-superadmin-service-catalog-ui.hugmesh-frontend.svc.cluster.local:8080
+            path: /superadmin/service-catalog/**
+            filters:
+              - StripPrefix=2
           # Character Studio (VN) micro-frontend remote (/character-studio/** ->
           # hugmesh-character-studio-ui on :8080, non-root nginx). Role floor
           # ROLE_USER (route-DB). OPTIONAL slug `character-studio`:

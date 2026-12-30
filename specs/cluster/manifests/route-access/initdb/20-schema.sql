@@ -582,6 +582,17 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- Self-service user micro-frontend UI (hugmesh-user-ui at /user/**). The
   -- authenticated floor — any logged-in principal reaches their own profile/prefs.
   ('hugmesh-fe-gateway',  '/user/**',              'ROLE_USER',      true),  -- user self-service UI
+  -- Superadmin Service Catalog console bundle at the normal front door
+  -- (hugmesh-superadmin-service-catalog-ui at /superadmin/service-catalog/**,
+  -- hugmesh-generator#1658 plan A). ROLE_SUPERADMIN only. Static bundle, no data:
+  -- every call the console makes is /bff/superadmin/** or /bff/admin/**, whose fe
+  -- rows are already mfa_required=true (blanket flip below), so step-up sign-in
+  -- rides the data path. The tailnet twin is the hugmesh-superadmin-gateway row of
+  -- the same pattern further down.
+  -- ⚠ gate_optional_services REMOVES this row, together with the fe route of the
+  -- same path, unless the DEFAULT-OFF catalogFrontDoor slug is selected. The two
+  -- go together: a route with no row is NO_RULE and would be forwarded.
+  ('hugmesh-fe-gateway',  '/superadmin/service-catalog/**', 'ROLE_SUPERADMIN', true),  -- Service Catalog console bundle (catalogFrontDoor slug)
   -- Character Studio (VN) micro-frontend UI (hugmesh-character-studio-ui at
   -- /character-studio/**). Authenticated floor — any logged-in principal reaches it.
   -- ⚠ gate_optional_services REMOVES this row when the character-studio slug is

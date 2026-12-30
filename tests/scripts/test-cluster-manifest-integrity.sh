@@ -1008,10 +1008,24 @@ p=sys.argv[1]+"/manifests/route-access/initdb/20-schema.sql"
 lines=open(p,encoding="utf-8").read().splitlines(True)
 n=0
 for i,l in enumerate(lines):
-    if "\x27/superadmin/service-catalog/**\x27" in l and l.lstrip().startswith("("):
+    if "\x27/superadmin/service-catalog/**\x27" in l and "hugmesh-superadmin-gateway" in l and l.lstrip().startswith("("):
         lines[i]="  -- DISABLED "+l.lstrip(); n+=1
 assert n==1, "expected exactly 1 seed row to comment out, found %d" % n
 open(p,"w",encoding="utf-8").write("".join(lines))
+SCPY
+'
+# (16f2) THE FRONT-DOOR TWIN (hugmesh-generator#1658). The catalogFrontDoor slug adds
+#       a second gateway route at the console's mountAt, on hugmesh-fe-gateway. Its own
+#       row must be checked on its own: deleting ONLY the fe row (the tailnet row
+#       intact) is the public front door forwarding a superadmin remote on NO_RULE.
+expect_catch "front-door mountAt row deleted, tailnet row kept" "[federation-remote]" '
+  python3 - "$T" <<SCPY
+import sys
+p=sys.argv[1]+"/manifests/route-access/initdb/20-schema.sql"
+lines=open(p,encoding="utf-8").read().splitlines(True)
+keep=[l for l in lines if not ("\x27/superadmin/service-catalog/**\x27" in l and "hugmesh-fe-gateway" in l and l.lstrip().startswith("("))]
+assert len(lines)-len(keep)==1, "expected exactly 1 fe seed row to delete, found %d" % (len(lines)-len(keep))
+open(p,"w",encoding="utf-8").write("".join(keep))
 SCPY
 '
 # (16g) `optional: true` AS A SILENT ESCAPE HATCH. The first cut collected only

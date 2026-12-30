@@ -207,9 +207,10 @@ def test_only_tor_is_a_per_domain_infra_slug():
     for slug in INFRA_SERVICES_CHOICES:
         if slug != "tor":
             assert slug not in ds.PER_DOMAIN_INFRA
-    # the read-only table still shows all four infra slugs, tor included (the node
+    # the read-only table still shows every infra slug, tor included (the node
     # must RUN tor for any onion), and says where the per-domain half lives
-    assert [r[0] for r in ds.other_scope_rows(ImageConfig())][:4] == list(INFRA_SERVICES_CHOICES)
+    n = len(INFRA_SERVICES_CHOICES)
+    assert [r[0] for r in ds.other_scope_rows(ImageConfig())][:n] == list(INFRA_SERVICES_CHOICES)
     assert "Tor front door" in ds.INFRA_WHERE["tor"]
 
 

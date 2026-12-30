@@ -1,5 +1,16 @@
 # What this repo CANNOT land for the Service Catalog console
 
+> **Status, 2026-12-30 (hugmesh-generator#1658).** Items 1 and 2 below have landed:
+> hugmesh-host-shell#269 added the guard and the `REMOTE_ROUTES` entry exactly as
+> written here, and hugmesh-superadmin-service-catalog-ui#51 made the denial relative.
+> Two more links turned out to be missing and are closed with #1658: the host shell's
+> static manifest had no `service-catalog` address for the route to load
+> (hugmesh-host-shell#291), and the generator's DEFAULT-OFF `catalogFrontDoor` slug
+> now mounts the console on the normal front door (fe-gateway route + ROLE_SUPERADMIN
+> row + the federation_modules flip of the 048 row). What is still open is the
+> superadmin gateway's own shell/login routes (the last section of item 1). The rest
+> of this file is kept as the record of why each value is what it is.
+
 The Deployment, Service, ServiceAccount, NetworkPolicy, Application, gateway route and
 push credential in this PR make the console **servable**. Two things still stand between
 that and a superadmin actually seeing it, and **neither is landable in this repo**. They

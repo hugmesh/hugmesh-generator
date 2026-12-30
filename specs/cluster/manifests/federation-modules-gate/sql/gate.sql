@@ -91,6 +91,10 @@ UPDATE federation_modules SET enabled = false WHERE slug = 'character-studio';
 UPDATE federation_modules SET enabled = false WHERE slug = 'character-forge';
 -- ── Home and building management — catalogue slug: home ──────────────────────
 UPDATE federation_modules SET enabled = false WHERE slug = 'home';
+-- ── Service Catalog at the front door — catalogue slug: catalogFrontDoor ─────
+-- (MODULE slug differs: superadmin-service-catalog; federation-api 048 seeds it
+-- disabled). Off unless the mesh selects the slug (hugmesh-generator#1658).
+UPDATE federation_modules SET enabled = false WHERE slug = 'superadmin-service-catalog';
 
 -- Read the registry BACK into the Job log rather than trusting the UPDATEs — a
 -- silent no-op here is a menu entry that never appears (or one that never goes
