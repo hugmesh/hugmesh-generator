@@ -4217,6 +4217,9 @@ if ! ${ROLE_CLIENT}; then
 fi
 
 mkdir -p "${SYSROOT}/etc/init.d" "${SYSROOT}/etc/firewalld/zones"
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in growroot headscale tailscaled keys-provision; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"
     chmod +x "${SYSROOT}/etc/init.d/${svc}"

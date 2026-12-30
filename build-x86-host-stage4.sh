@@ -5425,6 +5425,9 @@ cp "${SHARED_SPECS}/etc/init.d/hugmesh-update"      "${SYSROOT}/etc/init.d/hugme
 fi   # ! UNAFFILIATED (headscale/keys-provision/backup/update platform tools)
 # UNAFFILIATED keeps only growroot (first-boot .img root expansion — generic).
 if ${UNAFFILIATED}; then _base_svcs="growroot"; else _base_svcs="containerd kubelet headscale tailscaled keys-provision growroot"; fi
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in ${_base_svcs}; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"; chmod +x "${SYSROOT}/etc/init.d/${svc}"
 done

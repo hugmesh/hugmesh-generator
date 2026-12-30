@@ -124,6 +124,21 @@ is "the fixed address, not the router's" "$(ep 10.213.77.10 "192.168.31.17 10.21
 is "not one this node does not hold" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.101")" https://192.168.31.17:8080
 is "as before without one" "$(ep "" "192.168.31.17")" https://192.168.31.17:8080
 
+echo "== a lost connection stops no service =="
+D="${REPO}/specs/etc/NetworkManager/dispatcher.d/10-openrc-status"
+sed "s#/run/openrc/softlevel#${W}/softlevel#" "${D}" > "${W}/disp"; : > "${W}/softlevel"
+printf '#!/bin/sh\n[ "$2" = status ] && { echo " * status: ${S_NM}"; exit; }\necho "$* background=${IN_BACKGROUND:-}" >> "${W}/calls"\n' > "${W}/bin/rc-service"
+printf '#!/bin/sh\nexit ${S_OFFLINE:-0}\n' > "${W}/bin/nm-online"; chmod +x "${W}/bin/rc-service" "${W}/bin/nm-online"
+disp() { : > "${W}/calls"; env PATH="${W}/bin:${PATH}" "${@:2}" sh "${W}/disp" eth0 "$1"; cat "${W}/calls"; }
+for e in down pre-sleep connectivity-change; do is "${e}: OpenRC is told nothing" "$(disp "${e}" S_NM=started S_OFFLINE=1)" ""; done
+is "the first connection after boot starts what waits for it" "$(disp up S_NM=inactive)" "NetworkManager start background=YES"
+is "a second one changes nothing" "$(disp up S_NM=started)" ""
+is "not before the network is really there" "$(disp up S_NM=starting S_OFFLINE=1)" ""
+rm -f "${W}/bin/rc-service" "${W}/bin/nm-online"
+[ -x "${D}" ] && ok "the script is executable (NetworkManager skips it otherwise)" || bad "not executable"
+is "every image builder installs it" "$(grep -lE '^install -Dm0755 "\$\{SHARED_SPECS\}/etc/NetworkManager/dispatcher.d/10-openrc-status"' "${REPO}"/build-*-stage4.sh | wc -l)" "$(ls "${REPO}"/build-*-stage4.sh | wc -l)"
+is "containerd counts as started once it answers" "$(sh -c 'ewaitfile() { echo "$2"; }; ewarn() { :; }; depend() { :; }; . "$1"; start_post' _ "${REPO}/specs/etc/init.d/containerd")" /run/containerd/containerd.sock
+
 echo "== headscale starts without a sign-in secret =="
 sed -n '/^headscale_oidc_needs_secret() {/,/^}/p' "${PROV}" > "${W}/oidc.sh"
 oidc() { sed "s#/var/lib/headscale/oidc_client_secret#${W}/secret#" "${REPO}/keys-template/headscale/config.yaml" > "${W}/hs.yaml"; [ -z "${1:-}" ] || cat "$1" >> "${W}/hs.yaml"; cp "${W}/hs.yaml" "${W}/hs.before"
