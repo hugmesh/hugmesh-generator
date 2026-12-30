@@ -1,5 +1,5 @@
 # compose.wiki-offline.yaml — the offline wiki reader (hugmesh-generator#1607), the Docker
-# twin of the cluster's wiki-snapshot CronJob + per-brand kiwix-serve. ON BY DEFAULT
+# twin of the cluster's wiki-snapshot CronJob + reader pod (manifests/wiki-kiwix). ON BY DEFAULT
 # (operator decision on #1607, 2026-12-30): the Makefile adds `--profile wiki-offline` unless
 # `make stack-up WIKI_OFFLINE=0` (the Studio's "Offline wiki reader" box, core/wiki_offline.py).
 #

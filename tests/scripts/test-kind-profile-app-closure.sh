@@ -225,7 +225,6 @@ WAIT_EXEMPT_KEYS=(
   "13a-optional-services.yaml"
   "13b-node-storage.yaml"
   "13c-games-instances.yaml"
-  "34e-wiki-kiwix.yaml"
 )
 WAIT_EXEMPT_WHY=(
   "NOT an Application: it is an ApplicationSet, so \`kubectl get application casdoor-domains\` never resolves and it cannot appear in a wait list built on that verb. It also ships with ZERO generator list elements, so it produces no child Applications to wait for either — bootstrap-kind.sh applies it ONLY so apply_core_app's sed retargets the GitHub repoURL/targetRevision literals inside its TEMPLATE (the issue-#48 contract). There is nothing here whose failure could be hidden."
@@ -233,7 +232,6 @@ WAIT_EXEMPT_WHY=(
   "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
   "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
   "ApplicationSet, not an Application: `kubectl get application` cannot resolve it; its child Applications are generated per catalog/instance entry and are watched through them (the mesh payload on kind, operator decision 2026-12-10)."
-  "NOT an Application: the per-brand kiwix-serve ApplicationSet (hugmesh-wiki-bff-api#40), so \`kubectl get application wiki-kiwix\` never resolves. Like casdoor-domains it ships with ZERO generator list elements, so it produces no child Applications to wait for until a writer supplies a brand; the kind wiki row applies it so its TEMPLATE's repoURL/targetRevision literals are retargeted."
 )
 wait_exempt_reason() { # <file> -> prints reason, or empty
   local k="$1" i
