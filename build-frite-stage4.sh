@@ -3181,15 +3181,28 @@ build_installer_medium() {
     [ -f "${inst_root}/dtb/${FRITE_DTB}" ] || { err "INSTALLER medium: board DTB ${FRITE_DTB} missing from ${inst_root}/dtb — refusing to package a non-booting medium."; exit 1; }
     cp "${FRITE_LIVE_INITRD}" "${inst_root}/initrd.img"
 
+    # Same as the LIVE medium: the installed layout's fstab names LABEL=FRITE_BOOT (vfat) and
+    # LABEL=FRITE_ROOT, neither of which exists on this medium, so OpenRC's fsck step failed
+    # ("Filesystems couldn't be fixed"), rc aborted and sshd never started (seen in QEMU 2026-12-30:
+    # the encrypted-root installer reached a login prompt but never answered ssh). The medium's
+    # live root is mounted by dracut, so its fstab carries only the tmpfs entries. The INSTALLED
+    # fstab that install-frite.sh rewrites comes from the stage4 tarball, not from this squashfs.
+    INST_FSTAB_BAK="${SYSROOT}/etc/fstab.installed-layout"
+    cp -a "${SYSROOT}/etc/fstab" "${INST_FSTAB_BAK}"
+    grep -E '^(tmpfs|#)' "${INST_FSTAB_BAK}" > "${SYSROOT}/etc/fstab"
     info "Squashing the rootfs (INSTALLER live medium) ..."
-    if command -v mksquashfs >/dev/null; then
+    inst_squash_rc=0
+    { if command -v mksquashfs >/dev/null; then
         mksquashfs "${SYSROOT}" "${inst_root}/LiveOS/squashfs.img" \
-            -noappend -comp xz -e boot/dtb 2>/dev/null \
-            || mksquashfs "${SYSROOT}" "${inst_root}/LiveOS/squashfs.img" -noappend
+            -noappend -comp xz -e boot/dtb -e etc/fstab.installed-layout 2>/dev/null \
+            || mksquashfs "${SYSROOT}" "${inst_root}/LiveOS/squashfs.img" -noappend -e etc/fstab.installed-layout
     else
-        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' -cpf - . \
+        tar -C "${SYSROOT}" --xattrs --xattrs-include='*.*' --numeric-owner --exclude='./boot/dtb' --exclude='./etc/fstab.installed-layout' -cpf - . \
             | tar2sqfs -q -c xz -j "${JOBS}" "${inst_root}/LiveOS/squashfs.img"
-    fi
+    fi; } || inst_squash_rc=$?
+    # put the installed layout back FIRST: a --resume reads this sysroot next
+    mv -f "${INST_FSTAB_BAK}" "${SYSROOT}/etc/fstab"
+    [ "${inst_squash_rc}" -eq 0 ] || { err "INSTALLER medium: squashing the rootfs failed (rc ${inst_squash_rc})"; exit 1; }
     [ -s "${inst_root}/LiveOS/squashfs.img" ] || { err "INSTALLER medium: squashfs.img was not produced — aborting."; exit 1; }
 
     # The medium's extlinux boots the squashfs ephemerally. FRITE_INST, not
