@@ -4559,6 +4559,9 @@ provision_backup() {
 
     # Mount any configured network shares (by file → fstab) so the backup
     # script can write to them. NFS and CIFS supported.
+    # A server that does not answer must not hold up first boot (mount.nfs alone retries
+    # for minutes, and the pod network is set up after this).
+    local wait="${BACKUP_MOUNT_WAIT:-20}"
     local nfs_srv nfs_exp nfs_mp cifs_unc cifs_mp cifs_cred
     nfs_srv="$(jqm '.backup.nfs.server // ""')"; nfs_exp="$(jqm '.backup.nfs.export // ""')"
     nfs_mp="$(jqm '.backup.nfs.mountpoint // "/mnt/backup-nfs"')"
@@ -4573,7 +4576,7 @@ provision_backup() {
             if ! grep -q "${nfs_mp}" /etc/fstab; then
                 printf '%s:%s  %s  nfs  %s  0 0\n' "${nfs_srv}" "${nfs_exp}" "${nfs_mp}" "${nfs_opts}" >> /etc/fstab
             fi
-            mount "${nfs_mp}" 2>/dev/null || warn "NFS mount ${nfs_mp} deferred to boot"
+            timeout -k 5 "${wait}" mount "${nfs_mp}" 2>/dev/null || warn "NFS mount ${nfs_mp} deferred to boot"
             log "Configured NFS backup share ${nfs_srv}:${nfs_exp} -> ${nfs_mp}"
         else
             warn "NFS backup share has an invalid server/export/mountpoint/options — skipping (not writing fstab)"
@@ -4593,7 +4596,7 @@ provision_backup() {
                 printf '%s  %s  cifs  credentials=%s,_netdev,uid=0,gid=0,file_mode=0600,dir_mode=0700  0 0\n' \
                     "${cifs_unc}" "${cifs_mp}" "${cifs_cred:-/etc/hugmesh/cifs.cred}" >> /etc/fstab
             fi
-            mount "${cifs_mp}" 2>/dev/null || warn "CIFS mount ${cifs_mp} deferred to boot"
+            timeout -k 5 "${wait}" mount "${cifs_mp}" 2>/dev/null || warn "CIFS mount ${cifs_mp} deferred to boot"
             log "Configured CIFS backup share ${cifs_unc} -> ${cifs_mp}"
         else
             warn "CIFS backup share UNC '${cifs_unc}' or mountpoint failed validation — skipping (not writing fstab)"

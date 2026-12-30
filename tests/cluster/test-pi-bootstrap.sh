@@ -74,6 +74,30 @@ pc 0; has "applies the Installation" "apply -f -" calls
 pc 3; no "leaves another network alone" "apply -f -" calls
 pc 1; has "a failed install is said out loud" "WARN Calico operator install failed" out
 
+echo "== a backup server that does not answer =="
+sed -n '/^provision_backup() {/,/^}/p' "${PROV}" | sed "s#/etc/#${W}/etc/#g; s#/usr/local/#${W}/usr/local/#g" > "${W}/bk.sh"
+mkdir -p "${W}/etc"; : > "${W}/etc/fstab"; printf '#!/bin/sh\necho "$*" >> "${W}/mounts"\nexec sleep 30\n' > "${W}/bin/mount"; chmod +x "${W}/bin/mount"
+jq -n --arg w "${W}" '{backup:{enabled:true, nfs:{server:"10.0.0.5",export:"/e",mountpoint:($w+"/nfs")}, cifs:{unc:"//nas/x",mountpoint:($w+"/cifs")}}}' > "${W}/m.json"
+s0="${SECONDS}"
+PATH="${W}/bin:${PATH}" BACKUP_MOUNT_WAIT=1 MANIFEST="${W}/m.json" BASE="${W}" bash -c 'set -uo pipefail; log() { echo "$*"; }; warn() { echo "WARN $*"; }
+    jqm() { jq -r "$1" "${MANIFEST}"; }; jqe() { jq -e "$1" "${MANIFEST}" >/dev/null; }; . "${W}/bk.sh"; provision_backup' > "${W}/out" 2>&1
+is "both shares were tried" "$(wc -l < "${W}/mounts")" 2
+[ $((SECONDS - s0)) -lt 15 ] && ok "first boot goes on" || bad "first boot waited $((SECONDS - s0))s"
+has "the NFS share is left for later" "NFS mount ${W}/nfs deferred" out
+has "the CIFS share too" "CIFS mount ${W}/cifs deferred" out
+
+echo "== backups go to the share, or say so =="
+sed "s#/etc/hugmesh/backup.json#${W}/b.json#g" "${REPO}/specs/usr/local/sbin/hugmesh-backup" > "${W}/backup.sh"
+grep -F "${W}/b.json" "${W}/backup.sh" >/dev/null && ok "drives the real script" || bad "the backup script no longer reads /etc/hugmesh/backup.json"
+jq -n --arg w "${W}" '{targets:["local","nfs"], local:{path:($w+"/loc")}, nfs:{mountpoint:($w+"/share")}}' > "${W}/b.json"
+printf '#!/bin/sh\nexit 1\n' > "${W}/bin/mount"; mkdir -p "${W}/share"
+bk() { printf '#!/bin/sh\nexit %s\n' "$1" > "${W}/bin/mountpoint"; chmod +x "${W}/bin/mountpoint"; PATH="${W}/bin:${PATH}" bash "${W}/backup.sh" > "${W}/out" 2>&1; }
+bk 1; has "a share that is not mounted is reported" "FAILED: target nfs" out
+[ ! -e "${W}/share/hugmesh" ] && ok "and nothing is written in its place" || bad "wrote to the unmounted folder"
+[ -d "${W}/loc" ] && ok "the local copy still happens" || bad "the local target was dropped"
+bk 0; [ -d "${W}/share/hugmesh" ] && ok "a mounted share is used" || bad "a mounted share was not used"
+rm -f "${W}/bin/mount" "${W}/bin/mountpoint"
+
 echo "== where ArgoCD runs =="
 boot ARGOCD_REPO_PUBLIC=1; no "Pis only: not pinned to a machine that is not there" "patch Deployment" calls
 boot ARGOCD_REPO_PUBLIC=1 S_ARCH="arm64 amd64"; has "with an x86 node: pinned to it" "patch Deployment argocd-server" calls
