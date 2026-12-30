@@ -114,13 +114,31 @@ services:
   # `docker volume rm hugmesh-real_tuwunel` / `hugmesh-local_tuwunel`,
   # depending on which compose project — up-real.sh vs `make stack-up
   # SOCIAL=1` — created it).
+  # The tuwunel image holds one program and no shell; this puts a static busybox where run.sh can use it.
+  tuwunel-tools:
+    restart: "no"
+    image: busybox:1.37-musl
+    command: ["sh", "-c", "mkdir -p /hug/bin && cp /bin/busybox /hug/busybox.new && mv /hug/busybox.new /hug/busybox && /hug/busybox --install -s /hug/bin"]
+    volumes: [tuwunel-tools:/hug]
   tuwunel:
     restart: unless-stopped
     image: ghcr.io/matrix-construct/tuwunel:v1.7.0
-    volumes: [tuwunel:/var/lib/tuwunel]
+    # matrix-blocks/run.sh starts tuwunel and keeps the servers it blocks current (hugmesh-generator#1644).
+    entrypoint: ["/hug/busybox", "sh", "/matrix-blocks/run.sh"]
+    volumes:
+      - tuwunel:/var/lib/tuwunel
+      - tuwunel-tools:/hug
+      - ./matrix-blocks:/matrix-blocks:ro
+    depends_on:
+      tuwunel-tools: { condition: service_completed_successfully }
     # Loopback by default, like casdoor above (STACK_BIND_ADDR opts into LAN).
     ports: ["${STACK_BIND_ADDR:-127.0.0.1}:8008:8008"]
     environment:
+      BLOCKS_ADMIN_URL: "http://hugmesh-admin-bff-api:8080"
+      BLOCKS_FEDERATION_URL: "http://hugmesh-federation-api:8080"
+      BLOCKS_TOKEN_URL: "http://casdoor:8000/api/login/oauth/access_token"
+      BLOCKS_CLIENT_ID: app-instance-block
+      BLOCKS_CLIENT_SECRET: ${MATRIX_BLOCKS_CLIENT_SECRET:-}
       TUWUNEL_SERVER_NAME: ${MATRIX_SERVER_NAME:-localhost}
       # tuwunel's default bind is loopback-only — 0.0.0.0 so the gateway/BFF
       # services (and the host port publish) can reach it.
@@ -404,5 +422,6 @@ volumes:
   # `hugmesh-real_synapse` from the up-real.sh path and/or
   # `hugmesh-local_synapse` from the `make stack-up SOCIAL=1` path — reclaim
   # with `docker volume rm hugmesh-real_synapse hugmesh-local_synapse`.
+  tuwunel-tools:
   tuwunel:
   cassandra:

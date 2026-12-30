@@ -3,12 +3,13 @@
 # even `SOCIAL=1`) comes up without them:
 #
 #   phpBB   — an alternative FORUM to the first-party hugmesh-forum-ui +
-#             hugmesh-forum-bff-api pair.        `make stack-up PHPBB=1`
+#             hugmesh-forum-bff-api pair, and where that pair keeps its posts.
+#             On by default: `make stack-up PHPBB=` leaves it out
 #   Akkoma  — an alternative FEDIVERSE server to Mastodon (Akkoma is a Pleroma
 #             fork, same ActivityPub/Mastodon-client API surface).
 #                                                `make stack-up AKKOMA=1`
 #
-# Both are DEFAULT-OFF, following the tube/owncast precedent: optional services
+# Akkoma is DEFAULT-OFF, following the tube/owncast precedent: an optional service
 # that must never slow down or destabilise the default bring-up. They compose
 # freely with SOCIAL=1 (`make stack-up SOCIAL=1 AKKOMA=1` runs Mastodon AND
 # Akkoma side by side, which is the point — the test stack can then prove the
