@@ -1405,7 +1405,6 @@ _PROFILE_SERVICE_OWNERS: dict[str, dict[str, str | None]] = {
         "tuwunel": "tuwunel",
         "mastodon-db": None, "mastodon-redis": None, "mastodon-web": None,
         "mastodon-sidekiq": None, "mastodon-streaming": None,
-        "tuwunel-tools": "tuwunel",   # puts a busybox where tuwunel's start script finds it
         "mastodon-init": None, "mastodon-autoconfirm": None,
         "mastodon-front": None,
     },

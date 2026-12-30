@@ -47,7 +47,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${HERE}/compose.real.yaml"
-COMPOSE="${COMPOSE:-docker compose} -f ${COMPOSE_FILE} --profile social"   # mastodon-init sits behind that profile
+COMPOSE="${COMPOSE:-docker compose} -f ${COMPOSE_FILE}"
 export MATRIX_SERVER_NAME="${MATRIX_SERVER_NAME:-localhost}"
 export MATRIX_REG_SECRET="${MATRIX_REG_SECRET:-hugmesh-reg-secret}"
 MASTODON_ENV="${HERE}/.mastodon.env"
