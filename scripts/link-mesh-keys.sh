@@ -8,8 +8,7 @@
 #   * one Kubernetes CA on the pki tree (kept if it is there, else created) and its hash
 #     on the workers. A worker tree never receives a CA private key;
 #   * one bootstrap token, valid for --token-ttl after `kubeadm init`;
-#   * the nodes' real LAN addresses and names, on every tree;
-#   * with --domain, the site's domain.
+#   * the nodes' real LAN addresses and names, on every tree.
 # Running it again on the same trees replaces the token and keeps the CA.
 #
 #   scripts/link-mesh-keys.sh --pki DIR=IP --worker DIR=IP [--worker DIR=IP ...]
@@ -25,23 +24,21 @@ Usage: link-mesh-keys.sh --pki DIR=IP --worker DIR=IP [options]
   --pki DIR=IP       The control plane's KEYS tree and its fixed LAN IPv4 address
   --worker DIR=IP    A worker's KEYS tree and its fixed LAN IPv4 address (repeatable)
   --node NAME=IP     Another machine every node should know by name (repeatable)
-  --domain D         The site's domain: .hugmesh.cluster_domain (and facade_host)
   --token-ttl HOURS  How long after `kubeadm init` workers can join: 1-168 (default 24)
 USAGE
 }
 
-PKI="" DOMAIN="" TTL=24; WORKERS=() EXTRA=()
+PKI="" TTL=24; WORKERS=() EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --pki|--worker|--node|--domain|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
+        --pki|--worker|--node|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
     case "$1" in
         --pki) [ -z "${PKI}" ] || die "--pki given twice"; PKI="$2" ;;
         --worker) WORKERS+=("$2") ;;
         --node) EXTRA+=("$2") ;;
-        --domain) DOMAIN="$2" ;;
         --token-ttl) TTL="$2" ;;
     esac
     shift 2
@@ -49,8 +46,6 @@ done
 [ -n "${PKI}" ] || die "--pki DIR=IP is required"
 [ "${#WORKERS[@]}" -gt 0 ] || die "at least one --worker DIR=IP is required"
 [[ "${TTL}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "${TTL}" -le 168 ] || die "--token-ttl must be 1-168 hours"
-[ -z "${DOMAIN}" ] || [[ "${DOMAIN}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
-    || die "--domain '${DOMAIN}' is not a DNS name"
 for t in jq openssl python3; do command -v "${t}" >/dev/null || die "missing ${t}"; done
 
 is_lan_ip() {
@@ -159,10 +154,8 @@ HASH="sha256:$(openssl x509 -pubkey -noout -in "${CA}.crt" | openssl pkey -pubin
 
 edit() { # DIR JQ-FILTER: the common edits, then the role's own
     local pj="$1/provision.json" tmp="$1/provision.json.tmp"
-    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" --arg dom "${DOMAIN}" '
+    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" '
         .nodes = $nodes | .mesh.pki_lan_ip = $ip | .kubernetes.bootstrap = true
-        | if $dom == "" then . else .hugmesh.cluster_domain = $dom
-            | if .hugmesh.facade_host then .hugmesh.facade_host = "scale." + $dom else . end end
         | '"$2" "${pj}" > "${tmp}"
     mv -f "${tmp}" "${pj}"      # 0600 (umask): it holds the join token
 }

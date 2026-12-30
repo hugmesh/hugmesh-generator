@@ -78,12 +78,15 @@ flowchart TB
 ./scripts/gen-provision-keys.sh --role control-plane-additional -o keys-pki-02  # HA CP
 ```
 
+With a brand (`brand.conf`, or `BRAND`, `CLUSTER_DOMAIN` and `ORG` in the environment) the
+host names, site domain, Vault path and sign-in settings on the stick follow it, as they do
+in the image.
+
 Trees made this way do not know each other yet. Link them before writing the sticks:
 
 ```bash
 ./scripts/link-mesh-keys.sh --pki keys-pki=192.168.77.10 \
-    --worker keys-backend=192.168.77.11 --worker keys-frontend=192.168.77.12 \
-    --domain example.org
+    --worker keys-backend=192.168.77.11 --worker keys-frontend=192.168.77.12
 ```
 
 This gives the set one Kubernetes CA, one join token and the nodes' real addresses, and
