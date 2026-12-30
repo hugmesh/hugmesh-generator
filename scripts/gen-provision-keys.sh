@@ -211,8 +211,8 @@ Options:
                       (backend-gpu->backend, omnibus->pki, edge-ai->host, generic->
                       host, and every old spelling of those) — one vocabulary, see
                       scripts/_roles-lib.sh. The six profile names above always mean
-                      the PROFILE: `-r host` is still the plain worker profile, never
-                      the backend-gpu role that spells itself `host` on the CLI.
+                      the PROFILE: "-r host" is still the plain worker profile, never
+                      the backend-gpu role that spells itself "host" on the CLI.
                       (control-plane-additional = a 2nd/3rd HA control-plane that
                        kubeadm join --control-plane's the existing cluster)
                       (mesh-extension = an ADMIN-owned Layer-B registry-ENFORCED

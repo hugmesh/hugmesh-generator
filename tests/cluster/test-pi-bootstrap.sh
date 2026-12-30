@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# test-pi-bootstrap.sh: a cluster started by a Raspberry Pi must be able to bring itself up.
+# Three things used to stop it: Calico came only through ArgoCD (whose pods need Calico),
+# ArgoCD was pinned to an x86 node that a Pi cluster does not have, and the bootstrap
+# demanded a token for a repository anyone can read. Offline: kubectl and curl are stubs.
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CNI="${REPO}/specs/cluster/bootstrap/install-cni.sh"
+BOOT="${REPO}/specs/cluster/bootstrap/bootstrap.sh"
+PROV="${REPO}/specs/etc/keys-provision/provision.sh"
+P=0; F=0
+ok()  { echo "  PASS $*"; P=$((P+1)); }
+bad() { echo "  FAIL $*"; F=$((F+1)); }
+is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', expected '$3'"; fi; }
+has() { if grep -F -e "$2" "${W}/$3" >/dev/null 2>&1; then ok "$1"; else bad "$1: no '$2'"; fi; }
+no()  { if grep -F -e "$2" "${W}/$3" >/dev/null 2>&1; then bad "$1: found '$2'"; else ok "$1"; fi; }
+W="$(mktemp -d)"; trap 'rm -rf "${W}"' EXIT
+mkdir -p "${W}/bin"
+cat > "${W}/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${W}/calls"
+case "$*" in
+    *"get deploy tigera-operator"*) [ -n "${S_OPERATOR:-}" ] ;;
+    *"get nodes"*'type=="Ready"'*) [ -z "${S_NODES_FAIL:-}" ] || exit 1; printf '%s\n' "${S_READY:-False}" ;;
+    *"get nodes"*arch*) [ -z "${S_NODES_FAIL:-}" ] || exit 1; printf '%s' "${S_ARCH-arm64}" ;;
+    *"get deploy,statefulset"*) echo "Deployment argocd-server" ;;
+    *"wait --for=condition=established"*) [ -z "${S_CRD_FAIL:-}" ] ;;
+    *"apply"*"-f -"*) cat >/dev/null ;;
+    *"get application hugmesh-root"*|*"get configmap lan-dns"*) exit 1 ;;
+esac
+STUB
+cat > "${W}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "curl $*" >> "${W}/calls"
+case "$*" in
+    *info/refs*) [ -n "${S_PUBLIC:-}" ]; exit ;;
+    *tigera-operator.yaml*) while [ $# -gt 0 ]; do [ "$1" = -o ] && printf '%s' "${S_BODY:-operator}" > "$2"; shift; done ;;
+esac
+STUB
+chmod +x "${W}/bin/"*
+export W
+# The real checksum belongs to the real file: the stubbed download gets its own.
+sed "s/^CALICO_OPERATOR_SHA256=.*/CALICO_OPERATOR_SHA256=$(printf operator | sha256sum | cut -d' ' -f1)/" "${CNI}" > "${W}/cni.sh"
+cni()  { : > "${W}/calls"; env PATH="${W}/bin:${PATH}" HUGMESH_CRD_TIMEOUT=0 "$@" bash "${W}/cni.sh" > "${W}/out" 2>&1; }
+boot() { : > "${W}/calls"; env -u ARGOCD_REPO_TOKEN -u ARGOCD_REPO_PUBLIC -u ARGOCD_NODE_ARCH PATH="${W}/bin:${PATH}" HUGMESH_CRD_TIMEOUT=0 "$@" bash "${BOOT}" > "${W}/out" 2>&1; }
+
+echo "== the pod network =="
+cni; is "a fresh cluster gets the operator" "$?" 0
+has "applied server-side (the CRD is too big otherwise)" "apply --server-side" calls
+cni S_BODY=tampered; is "a download with another checksum is refused" "$?" 1
+no "and not applied" "apply" calls
+cni S_READY=True; is "a cluster that has a network says so" "$?" 3
+no "and is left alone" "apply" calls
+cni S_READY=$'False\nTrue'; is "one Ready node among several is enough" "$?" 3
+cni S_NODES_FAIL=1; is "an unreadable node list is an error" "$?" 1
+no "not a reason to install" "apply" calls
+cni S_OPERATOR=1; is "a second run changes nothing" "$?" 0
+no "no second apply" "apply" calls
+cni S_CRD_FAIL=1; is "an operator that never registers is an error" "$?" 1
+v="$(sed -n 's/^CALICO_VERSION="\(v[0-9.]*\)"$/\1/p' "${CNI}")"
+t="$(sed -n 's/^ *targetRevision: \(v[0-9.]*\)\.x$/\1/p' "${REPO}/specs/cluster/apps/01-calico.yaml")"
+is "same Calico release line as the ArgoCD application" "${v%.*}" "${t}"
+is "same version as the emulator's image mirror" "$(sed -n 's/^CALICO_VERSION="\(.*\)"$/\1/p' "${REPO}/tests/qemu/registry-mirror.sh")" "${v}"
+main="$(sed -n '/^main() {/,/^}/p' "${PROV}" | grep -oE '^ +provision_(calico|hugmesh|kubernetes)\b' | tr -d ' ' | tr '\n' ' ')"
+is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kubernetes provision_calico provision_hugmesh "
+
+echo "== provision_calico =="
+sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
+: > "${W}/admin.conf"
+pc() { : > "${W}/calls"; printf 'exit %s\n' "$1" > "${W}/install-cni.sh"
+    PATH="${W}/bin:${PATH}" bash -c 'set -uo pipefail; log() { echo "$*"; }; warn() { echo "WARN $*"; }; have() { command -v "$1" >/dev/null; }
+        jqm() { echo true; }; . "${W}/fn.sh"; provision_calico' > "${W}/out" 2>&1; }
+pc 0; has "applies the Installation" "apply -f -" calls
+pc 3; no "leaves another network alone" "apply -f -" calls
+pc 1; has "a failed install is said out loud" "WARN Calico operator install failed" out
+
+echo "== where ArgoCD runs =="
+boot ARGOCD_REPO_PUBLIC=1; no "Pis only: not pinned to a machine that is not there" "patch Deployment" calls
+boot ARGOCD_REPO_PUBLIC=1 S_ARCH="arm64 amd64"; has "with an x86 node: pinned to it" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 S_NODES_FAIL=1; has "unknown: pinned, as before" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 ARGOCD_NODE_ARCH=amd64; has "the operator's choice wins (amd64)" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 S_ARCH=amd64 ARGOCD_NODE_ARCH=any; no "the operator's choice wins (any)" "patch Deployment" calls
+boot ARGOCD_NODE_ARCH=arm; is "an unknown choice is refused" "$?" 1
+
+echo "== the repository credential =="
+boot S_PUBLIC=1; has "a public repository needs no token" "readable by anyone" out
+no "and gets no credential" "create secret generic hugmesh-generator-repo" calls
+boot; is "a private one without a token still stops" "$?" 1
+has "and says why" "ARGOCD_REPO_TOKEN not set" out
+boot S_PUBLIC=1 ARGOCD_REPO_TOKEN=dummy; has "a given token is used" "create secret generic hugmesh-generator-repo" calls
+no "without asking the server" "info/refs" calls
+
+echo "== test-pi-bootstrap: ${P} passed, ${F} failed =="
+[ "${F}" -eq 0 ]

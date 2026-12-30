@@ -5511,13 +5511,23 @@ provision_binhost() {
 
 # ── Calico CNI config from KEYS (control-plane) ───────────────────
 # Renders the Tigera Installation CR from provision.json .calico, so pod CIDR /
-# encapsulation / NAT / block size are controlled by the USB config. The
-# operator itself is installed by ArgoCD (apps/01-calico.yaml); this applies the
-# Installation once a kubeconfig + the operator CRD exist.
+# encapsulation / NAT / block size are controlled by the USB config. Runs BEFORE
+# the GitOps bootstrap: ArgoCD's own pods need the pod network, so ArgoCD cannot
+# be what first installs it. bootstrap/install-cni.sh puts the operator there;
+# ArgoCD (apps/01-calico.yaml) takes it over afterwards.
 provision_calico() {
     [ "$(jqm '.calico.enabled // false')" = "true" ] || { log "Calico config disabled"; return 0; }
     [ -f /etc/kubernetes/admin.conf ] || { log "Calico: no kubeconfig yet (apply after kubeadm init)"; return 0; }
     have kubectl || return 0
+    local cni=/var/lib/hugmesh/cluster/bootstrap/install-cni.sh rc=0
+    if [ -f "${cni}" ]; then
+        KUBECONFIG=/etc/kubernetes/admin.conf bash "${cni}" || rc=$?
+        case "${rc}" in
+            0) ;;
+            3) log "Calico: the cluster already has another pod network, leaving it alone"; return 0 ;;
+            *) warn "Calico operator install failed: nodes stay NotReady until 'bash ${cni}' works and provisioning is run again" ;;
+        esac
+    fi
     local cidr enc nat block
     cidr="$(jqm '.calico.pod_cidr // "10.244.0.0/16"')"
     enc="$(jqm '.calico.encapsulation // "VXLAN"')"
@@ -5647,8 +5657,8 @@ main() {
         provision_kubernetes
         provision_backup
         provision_update     # OPT-IN binpkg auto-update plumbing (default-off; superadmin enables via ConfigMap; absence => off)
+        provision_calico     # the pod network, before anything that runs as a pod
         provision_hugmesh
-        provision_calico
         provision_vault
     fi
     provision_secureboot   # schedule org SB cert MOK enrollment (EFI systems only)
