@@ -1,0 +1,112 @@
+# hugmesh-discord-bridge — relays Discord channels to Matrix rooms (hugmesh-generator#1669). It comes with
+# the homeserver and WAITS until the mesh's operator gives it a Discord bot: put the bot's token in Vault
+# at <base>/discord-bridge, property bot_token, and restart this Deployment. Moderators then add the bot
+# to their Discord server and link channels to rooms on the moderator page (Discord bridges).
+# Its Matrix registration is a file tuwunel reads at start (tuwunel.yaml, TUWUNEL_APPSERVICE_DIR).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hugmesh-discord-bridge
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-discord-bridge }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hugmesh-local
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hugmesh-discord-bridge
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-discord-bridge, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # two copies would relay every message twice
+  selector: { matchLabels: { app: hugmesh-discord-bridge } }
+  template:
+    metadata: { labels: { app: hugmesh-discord-bridge } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: { hugmesh.net/backend: "true" }
+      imagePullSecrets: [{ name: harbor-registry }]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seLinuxOptions: { type: container_t, level: "s0:c104" }   # docs/SECURITY.md matrix
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bridge
+          image: hugmesh/discord-bridge
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: BRIDGE_IDLE_WITHOUT_TOKEN, value: "true" }
+            - { name: BRIDGE_DISCORD_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: botToken, optional: true } } }
+            - { name: BRIDGE_MATRIX_HOMESERVER, value: "http://tuwunel.hugmesh-backend.svc.cluster.local:8008" }
+            - { name: BRIDGE_MATRIX_AS_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: asToken } } }
+            - { name: BRIDGE_MATRIX_HS_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: hsToken } } }
+            - { name: BRIDGE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: adminToken } } }
+            - { name: BRIDGE_STATE_FILE, value: /data/links.json }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits:   { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: hugmesh-discord-bridge }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hugmesh-discord-bridge
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-discord-bridge }
+spec:
+  type: ClusterIP
+  selector: { app: hugmesh-discord-bridge }
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+# Only the homeserver and the moderator backend may call it. It may reach DNS, the homeserver and Discord
+# (public addresses on 443; Discord publishes no address list), and nothing else in the mesh.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hugmesh-discord-bridge
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-discord-bridge, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector: { matchLabels: { app: hugmesh-discord-bridge } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: tuwunel } }
+        - podSelector: { matchLabels: { app: hugmesh-mod-bff-api } }
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: tuwunel } }
+      ports: [{ protocol: TCP, port: 8008 }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [{ protocol: TCP, port: 443 }]
