@@ -114,5 +114,33 @@ if vpn_verify_export "${GOOD}" "${PUB_B64}" "${LG}"; then bad "ACCEPTED gen=7 ==
 printf '9' > "${LG}"
 if vpn_verify_export "${GOOD}" "${PUB_B64}" "${LG}"; then bad "ACCEPTED gen=7 < last-good=9 (rollback)"; else ok "REJECT gen<last-good (rollback)"; fi
 
+# ── Case 7: the report-back body (hugmesh-generator#1575) ──────────────────────
+# Counters from a sandbox sysfs; with no WireGuard interface, `up` comes from the
+# runner's status exit code. Never `wg show` (it would need CAP_NET_ADMIN).
+SYSN="${WORK}/sys-net"; mkdir -p "${SYSN}/wg0/statistics"
+printf '1234\n' > "${SYSN}/wg0/statistics/rx_bytes"; printf '567\n' > "${SYSN}/wg0/statistics/tx_bytes"
+RUN_UP="${WORK}/runner-up"; printf '#!/bin/sh\nexit 0\n' > "${RUN_UP}"; chmod +x "${RUN_UP}"
+RUN_DOWN="${WORK}/runner-down"; printf '#!/bin/sh\nexit 3\n' > "${RUN_DOWN}"; chmod +x "${RUN_DOWN}"
+body="$(VPN_SYS_NET="${SYSN}" VPN_RUNNER_CMD="${RUN_DOWN}" vpn_report_body 'nodekey:a+b=' applied)"
+[ "$(printf '%s' "${body}" | jq -c .)" = '{"node":"nodekey:a+b=","state":"applied","tunnel":{"interfaceName":"wg0","up":true,"rxBytes":1234,"txBytes":567}}' ] \
+    && ok "report body: node + state + the wg0 counters from sysfs (the interface existing means up)" \
+    || bad "report body with wg0: ${body}"
+body="$(VPN_SYS_NET="${WORK}/no-such" VPN_RUNNER_CMD="${RUN_UP}" vpn_report_body fp-1 degraded)"
+[ "$(printf '%s' "${body}" | jq -c .tunnel)" = '{"up":true}' ] \
+    && ok "no WireGuard interface, runner says up (OpenVPN): tunnel {up:true}, no made-up counters" || bad "openvpn body: ${body}"
+body="$(VPN_SYS_NET="${WORK}/no-such" VPN_RUNNER_CMD="${RUN_DOWN}" vpn_report_body fp-1 failed)"
+[ "$(printf '%s' "${body}" | jq -c .tunnel)" = '{"up":false}' ] \
+    && ok "no interface and the runner says down: tunnel {up:false}" || bad "down body: ${body}"
+body="$(VPN_SYS_NET="${WORK}/no-such" VPN_RUNNER_CMD="${WORK}/absent" vpn_report_body fp-1 failed)"
+[ "$(printf '%s' "${body}" | jq -c .tunnel)" = '{"up":false}' ] \
+    && ok "no runner at all: tunnel {up:false}" || bad "no-runner body: ${body}"
+rm -f "${SYSN}/wg0/statistics/rx_bytes"
+body="$(VPN_SYS_NET="${SYSN}" VPN_RUNNER_CMD="${RUN_DOWN}" vpn_report_body fp-1 applied)"
+[ "$(printf '%s' "${body}" | jq -c .tunnel)" = '{"interfaceName":"wg0","up":true,"txBytes":567}' ] \
+    && ok "an unreadable counter is left out, never sent as 0" || bad "missing-counter body: ${body}"
+grep -q 'wg show' "${LIB}" && grep -v '^ *#' "${LIB}" | grep -q 'wg show' \
+    && bad "vpn-verify.sh runs 'wg show' (needs CAP_NET_ADMIN the reconcile domain does not hold)" \
+    || ok "the report reads no netlink (no 'wg show' outside comments)"
+
 echo "== RESULT: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

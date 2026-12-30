@@ -135,6 +135,10 @@ files_read_usr_files(hugmesh_vpn_reconcile_t)
 corecmd_exec_bin(hugmesh_vpn_reconcile_t)                                                       # INFERRED-WIDE: jq/openssl/curl/runner
 corecmd_exec_shell(hugmesh_vpn_reconcile_t)
 logging_send_syslog_msg(hugmesh_vpn_reconcile_t)
+# The report-back's tunnel counters (hugmesh-generator#1575): read-only sysfs
+# (/sys/class/net/<if>/statistics). CERTAIN. Deliberately NOT net_admin / generic
+# netlink, which `wg show` would need.
+dev_read_sysfs(hugmesh_vpn_reconcile_t)
 
 ########################################
 # vpn-verify.sh (specs/usr/lib/hugmesh/vpn-verify.sh) is SOURCED by the

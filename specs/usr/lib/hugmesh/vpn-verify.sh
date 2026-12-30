@@ -146,3 +146,46 @@ vpn_verify_export() {
     fi
     return 0
 }
+
+# ── the report-back body (hugmesh-generator#1575) ─────────────────────────────
+# The egress VPN agent PUTs {node, state, tunnel} to admin-bff's
+# /bff/admin/egress-vpn/report after every pass, so the admin Network page shows the
+# tunnel as it is now: up or not, and the bytes in and out. Telemetry only.
+#
+# The counters come from sysfs (/sys/class/net/<if>/statistics), which the agent's
+# SELinux domain may read, NOT from `wg show`: that needs CAP_NET_ADMIN and a generic
+# netlink socket, which the reconcile domain deliberately does not hold. So the latest
+# WireGuard handshake is not sent yet (admin-bff accepts it when a future agent can).
+# Seams for the unit test: VPN_SYS_NET (default /sys/class/net), VPN_RUNNER_CMD
+# (default /usr/sbin/hugmesh-vpn-runner) and WG_IF (default wg0).
+
+# vpn_tunnel_json -> one JSON object on stdout (never fails):
+#   {interfaceName, up: true, rxBytes, txBytes} while the WireGuard interface exists
+#   (wg-quick creates it on up and removes it on down); otherwise {up}, from
+#   `hugmesh-vpn-runner status` (exit 0 = a tunnel is up, e.g. OpenVPN).
+vpn_tunnel_json() {
+    local ifc sysnet runner dir rx tx up
+    ifc="${WG_IF:-wg0}"; sysnet="${VPN_SYS_NET:-/sys/class/net}"
+    runner="${VPN_RUNNER_CMD:-/usr/sbin/hugmesh-vpn-runner}"
+    dir="${sysnet}/${ifc}"
+    if [ -d "${dir}" ]; then
+        rx="$(tr -cd '0-9' < "${dir}/statistics/rx_bytes" 2>/dev/null)"
+        tx="$(tr -cd '0-9' < "${dir}/statistics/tx_bytes" 2>/dev/null)"
+        jq -nc --arg i "${ifc}" --arg rx "${rx}" --arg tx "${tx}" \
+            '{interfaceName: $i, up: true}
+             + (if $rx != "" then {rxBytes: ($rx | tonumber)} else {} end)
+             + (if $tx != "" then {txBytes: ($tx | tonumber)} else {} end)'
+        return 0
+    fi
+    up=false
+    [ -x "${runner}" ] && "${runner}" status >/dev/null 2>&1 && up=true
+    jq -nc --argjson up "${up}" '{up: $up}'
+}
+
+# vpn_report_body <node-fp> <state> -> the PUT body on stdout.
+vpn_report_body() {
+    local t
+    t="$(vpn_tunnel_json 2>/dev/null)" || t=""
+    [ -n "${t}" ] || t='{"up":false}'
+    jq -nc --arg node "$1" --arg st "$2" --argjson t "${t}" '{node: $node, state: $st, tunnel: $t}'
+}
