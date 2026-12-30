@@ -138,7 +138,7 @@ rm -f "${SYSN}/wg0/statistics/rx_bytes"
 body="$(VPN_SYS_NET="${SYSN}" VPN_RUNNER_CMD="${RUN_DOWN}" vpn_report_body fp-1 applied)"
 [ "$(printf '%s' "${body}" | jq -c .tunnel)" = '{"interfaceName":"wg0","up":true,"txBytes":567}' ] \
     && ok "an unreadable counter is left out, never sent as 0" || bad "missing-counter body: ${body}"
-grep -q 'wg show' "${LIB}" && grep -v '^ *#' "${LIB}" | grep -q 'wg show' \
+grep -q 'wg show' "${LIB}" && grep -v '^ *#' "${LIB}" | grep 'wg show' >/dev/null \
     && bad "vpn-verify.sh runs 'wg show' (needs CAP_NET_ADMIN the reconcile domain does not hold)" \
     || ok "the report reads no netlink (no 'wg show' outside comments)"
 
