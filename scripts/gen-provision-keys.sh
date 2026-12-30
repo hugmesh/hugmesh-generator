@@ -589,6 +589,13 @@ rm -rf "${OUT_DIR}/examples"
 # mesh-extension role (which repopulates it below) so SUPERADMIN/primary keys-out
 # carry NO device-registry material at all.
 [ "${ROLE}" = "mesh-extension" ] || rm -rf "${OUT_DIR}/device-registry"
+# The desktop sign-in templates make a node a governed DESKTOP: sudo then comes only from an
+# SSO group claim, and keys-provision drops every sudo grant in users.json. A cluster node
+# has no desktop session to carry that claim, so with them nobody could administer it.
+# (A desktop image brings its own copy, whatever stick it boots from.)
+case "${ROLE}" in
+    pki|backend|frontend|control-plane-additional) rm -rf "${OUT_DIR}/desktop-governance" ;;
+esac
 
 # ── Orchestration superdomain -> generated KEYS bundle (KEYS channel, design §2.7) ──
 # EVERY role's node joins the SAME orchestration superdomain, so stamp the effective

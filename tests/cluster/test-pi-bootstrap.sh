@@ -114,5 +114,18 @@ has "and says why" "ARGOCD_REPO_TOKEN not set" out
 boot S_PUBLIC=1 ARGOCD_REPO_TOKEN=dummy; has "a given token is used" "create secret generic hugmesh-generator-repo" calls
 no "without asking the server" "info/refs" calls
 
+echo "== someone can administer the node =="
+ssh-keygen -q -t ed25519 -N '' -f "${W}/k"
+for r in pki backend frontend host; do NONINTERACTIVE=1 bash "${REPO}/scripts/gen-provision-keys.sh" --random -r "${r}" --test-admin helper:"${W}/k.pub" -o "${W}/st-${r}" > "${W}/st-${r}.log" 2>&1 & done; wait
+# The real first-boot decision, on the real stick.
+sed -n '/^desktop_governance_governed() {/,/^}/p' "${PROV}" | sed "s#/etc/hugmesh#${W}/none#" > "${W}/gov.sh"
+gov() { BASE="${W}/st-$1" bash -c '. "${W}/gov.sh"; desktop_governance_governed && echo desktop || echo node'; }
+for r in pki backend frontend; do
+    is "${r}: a cluster node, not a governed desktop" "$(gov "${r}")" node
+    is "${r}: the test administrator's sudo is on the stick" "$(jq -r '.users[] | select(.name=="helper") | "\(.sudo) \(.sudo_nopasswd)"' "${W}/st-${r}/users.json")" "true true"
+done
+is "pki: the administrator has sudo, with a password" "$(jq -r '.users[] | select(.name=="admin") | "\(.sudo) \(.sudo_nopasswd)"' "${W}/st-pki/users.json")" "true false"
+is "host: the desktop files stay" "$(gov host)" desktop
+
 echo "== test-pi-bootstrap: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
