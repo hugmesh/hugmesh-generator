@@ -34,18 +34,19 @@ data:
               trusted-proxies: {{ . | quote }}
               {{- end }}
               routes:
-              {{- /* THE OFFLINE WIKI, ONE ROUTE PER BRAND (hugmesh-wiki-bff-api#40). Each entry
-                     of .Values.wikiOfflineBrands sends /wiki/offline/** on that brand's
-                     domain to that brand's own kiwix-serve (apps/34e-wiki-kiwix.yaml), and
-                     to nothing else. Rendered FIRST, so it wins over the deep-link route
-                     that sends a /wiki/** navigation to the host shell. Empty => nothing
-                     renders and every existing render is byte-identical. */}}
-              {{- range .Values.wikiOfflineBrands }}
-                - id: wiki-offline-{{ .slug }}
-                  uri: http://wiki-kiwix-{{ .slug }}.hugmesh-backend.svc.cluster.local:8080
+              {{- /* THE OFFLINE WIKI READER (hugmesh-wiki-bff-api#40, hugmesh-generator#1607).
+                     .Values.wikiOffline (the fe-gateway sets it) sends /wiki/offline/** to the
+                     one reader pod (manifests/wiki-kiwix), which picks the brand from the
+                     Host, so the Host goes through unchanged. Rendered FIRST, so it wins over
+                     the deep-link route that sends a /wiki/** navigation to the host shell.
+                     Unset (the be/pki gateways) => nothing renders. */}}
+              {{- if .Values.wikiOffline }}
+                - id: wiki-offline
+                  uri: http://wiki-kiwix.hugmesh-backend.svc.cluster.local:8080
                   predicates:
-                    - Host={{ .domain }}
                     - Path=/wiki/offline/**
+                  filters:
+                    - PreserveHostHeader
               {{- end }}
               {{- range .Values.routes }}
                 - id: {{ .id }}

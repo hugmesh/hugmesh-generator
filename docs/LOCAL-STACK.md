@@ -475,7 +475,7 @@ existed, run `make stack-seed` once. Watch it with `docker compose logs tuwunel 
 an offline copy, and members with the wiki role read it at **`/wiki/offline/`** at the front
 door, also while the wiki's own services are down. `make stack-up WIKI_OFFLINE=0` leaves it out;
 in the Studio it is the "Offline wiki reader" box on the Domain services step. It is the Docker
-twin of the cluster's wiki-snapshot CronJob and per-brand kiwix-serve, three containers in
+twin of the cluster's wiki-snapshot CronJob and reader pod (`manifests/wiki-kiwix`, the same `serve.sh`), three containers in
 `tests/stack/compose.wiki-offline.yaml`:
 
 | Container | What it does |
