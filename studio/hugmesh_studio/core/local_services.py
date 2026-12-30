@@ -218,17 +218,15 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
                    "Needs a stack restart to change."),
     LocalService(
         slug="phpbb", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_PHPBB,
-        # Registry says `default: on`; OFF here for the same reason tuwunel is —
-        # a from-scratch bring-up should not silently grow containers. The row is
-        # a real toggle now: it was in UNAVAILABLE_LOCALLY ("NO phpBB backend —
-        # nothing to enable"), which stopped being true when the phpbb profile
-        # landed in tests/stack/compose.alt-social.yaml.
-        default_on=False,
+        # ON, like the registry (hugmesh-generator#1645): the forum is always deployed and
+        # can hold nothing without this. Only new choices start ticked; a saved mesh keeps
+        # what it recorded, and a mesh with no recorded choice stays off (effective_phpbb).
+        default_on=True,
         local_note="The forum board. The first-party forum (always deployed) keeps its "
                    "categories, topics and posts here: WITHOUT this, nobody can create a "
                    "forum category or post. phpBB 3.3 with the hugmesh forum-api extension "
                    "and its own Postgres, installed unattended on first run (the first "
-                   "start builds the image). Serves on :8081. Needs a stack restart to "
+                   "start builds the image). On unless you untick it. Serves on :8081. Needs a stack restart to "
                    "change — it starts/stops containers."),
     LocalService(
         slug="akkoma", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_AKKOMA,

@@ -422,6 +422,20 @@ PY
 RC=$?
 if [ "${RC}" = "0" ]; then ok "all token claim assertions"; else bad "token claim assertions"; fi
 
+# (6) CLIENT-CREDENTIALS roles. Such a token is issued for the APPLICATION, so role membership (a svc-* user in
+# init_data.json) never reaches it; a "Static Value" attribute does. init-job.yaml's MACHINE_ONLY apps rely on it.
+machine_roles(){ # tokenAttributes-JSON -> the roles claim of a fresh client-credentials token
+  local j='{"owner":"admin","name":"app-machine-test","organization":"hugmesh","clientId":"app-machine-test","clientSecret":"test-secret-not-real","redirectUris":[],"grantTypes":["client_credentials"],"expireInHours":1,"enablePassword":false,"tokenFormat":"JWT-Custom","tokenSigningMethod":"RS256","tokenFields":["Id","Name"],"tokenAttributes":['"$1"']}'
+  api POST /api/add-application "${j}" >/dev/null 2>&1; api POST "/api/update-application?id=admin/app-machine-test" "${j}" >/dev/null 2>&1
+  curl -fsS "${BASE}/api/login/oauth/access_token" -d 'grant_type=client_credentials&client_id=app-machine-test&client_secret=test-secret-not-real' \
+    | python3 -c 'import base64,json,sys; p=json.load(sys.stdin)["access_token"].split(".")[1]; print(json.dumps(json.loads(base64.urlsafe_b64decode(p+"==")).get("roles")))'
+}
+api POST /api/add-role '{"owner":"hugmesh","name":"ROLE_SERVICE","users":["admin/app-machine-test","hugmesh/app-machine-test"],"roles":[],"isEnabled":true}' >/dev/null 2>&1
+got="$(machine_roles '{"name":"roles","category":"Existing Field","value":"Roles","type":"Array"}')"
+[ "${got}" = null ] || [ "${got}" = "[]" ] && ok "role membership gives a client-credentials token no roles" || bad "client-credentials roles from membership are now ${got:-unreadable}: MACHINE_ONLY may no longer be needed"
+got="$(machine_roles '{"name":"roles","category":"Static Value","value":"ROLE_SERVICE","type":"Array"}')"
+[ "${got}" = '["ROLE_SERVICE"]' ] && ok "a Static Value attribute puts ROLE_SERVICE in it" || bad "Static Value roles came out as ${got:-unreadable}"
+
 echo ""
 echo "== summary: ${P} pass / ${F} fail =="
 [ "${F}" -eq 0 ] || exit 1
