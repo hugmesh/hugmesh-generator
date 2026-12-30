@@ -5508,6 +5508,8 @@ metadata:
   name: default
 spec:
   calicoNetwork:
+    nodeAddressAutodetectionV4:
+      kubernetes: NodeInternalIP
     ipPools:
       - name: default-ipv4-ippool
         cidr: ${cidr}

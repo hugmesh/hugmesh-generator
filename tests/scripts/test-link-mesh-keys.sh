@@ -59,6 +59,30 @@ is "one address in the certificate list" "$(grep -c '^    - 192.168.77.10 ' "${K
 is "lifetime" "$(grep -c '^    ttl: "48h0m0s"$' "${KC}")" 1
 is "CA kept" "$(pj backend .kubernetes.join.ca_cert_hash)" "${H}"
 
+echo "== the kubelet registers the cluster's address =="
+is "backend: kubelet setting" "$(sed -n 's/^KUBELET_EXTRA_ARGS=//p' "${W}/backend/kubernetes/kubelet.confd")" '"--node-ip=192.168.77.11"'
+is "backend: installed once, other files kept" "$(jq -c '[.files[].dest]' "${W}/backend/provision.json")" '["/usr/local/share/ca-certificates/hugmesh-cluster-ca.crt","/etc/conf.d/kubelet"]'
+is "fixed LAN addresses: no network profile" "$(find "${W}"/{pki,backend,frontend} -name '*.nmconnection' | wc -l)" 0
+# keys-provision's own label step must keep the setting, and the kubelet must see both.
+fn="$(awk '/^_stage_kubelet_node_labels\(\)/{f=1} f{print} f&&/^}/{exit}' "${REPO}/specs/etc/keys-provision/provision.sh")"
+tag="$(grep -m1 '^_KUBELET_LABELS_TAG=' "${REPO}/specs/etc/keys-provision/provision.sh")"
+cp "${W}/backend/kubernetes/kubelet.confd" "${W}/confd"
+( log(){ :; }; warn(){ :; }; eval "${tag}"; eval "${fn}"; MANIFEST="${W}/backend/provision.json" KUBELET_CONFD="${W}/confd" _stage_kubelet_node_labels )
+is "address and labels both reach the kubelet" "$(. "${W}/confd"; echo "${KUBELET_EXTRA_ARGS}")" "--node-ip=192.168.77.11 --node-labels=hugmesh.net/backend=true"
+
+echo "== no addresses given: the router's may change =="
+if o="$(bash "${LINK}" --pki "${W}/pki" --worker "${W}/backend" --worker "${W}/frontend" 2>&1)"; then ok "links without any address"; else bad "refused: ${o}"; fi
+i=10
+for r in pki backend frontend; do
+    c="${W}/${r}/network/hugmesh-cluster-lan.nmconnection"
+    is "${r}: asks the router AND keeps 10.213.77.${i}" "$(grep -A3 '^\[ipv4\]' "${c}" | grep -E '^(method|address1)' | paste -sd' ')" "method=auto address1=10.213.77.${i}/24"
+    is "${r}: kubelet uses the private one" "$(grep -c -- "--node-ip=10.213.77.${i}\"" "${W}/${r}/kubernetes/kubelet.confd")" 1
+    is "${r}: everyone's private address" "$(pj "${r}" '[.nodes[].ip]|join(" ")')" "10.213.77.10 10.213.77.11 10.213.77.12"
+    i=$((i+1))
+done
+is "workers join the private address" "$(pj frontend .kubernetes.join.api_server)" 10.213.77.10:6443
+is "the old address is gone from the certificate list" "$(grep -c '192.168.77' "${KC}")" 0
+
 echo "== refusals change nothing =="
 sum() { (cd "${W}" && find pki backend frontend -type f -exec sha256sum {} + | sort | sha256sum); }
 refuse() { # NAME EXPECTED-TEXT ARGS...
@@ -70,6 +94,12 @@ A=(--pki "${W}/pki=192.168.77.10"); B=(--worker "${W}/backend=192.168.77.11")
 refuse "public address" "not a private LAN" --pki "${W}/pki=8.8.8.8" "${B[@]}"
 refuse "same address twice" "used twice" "${A[@]}" --worker "${W}/backend=192.168.77.10"
 refuse "roles swapped" "expected 'control-plane'" --pki "${W}/backend=192.168.77.10" --worker "${W}/pki=192.168.77.11"
+refuse "an address for some trees only" "for every tree or for none" "${A[@]}" --worker "${W}/backend"
+refuse "an address inside the service range" "not a private LAN" --pki "${W}/pki=10.96.0.10" "${B[@]}"
+refuse "a private net inside the pod range" "--private-net" --pki "${W}/pki" --worker "${W}/backend" --private-net 10.244.3.0/24
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=x -addext "subjectAltName=IP:192.0.2.1" -keyout /dev/null -out "${W}/pki/headscale/tls.crt" 2>/dev/null
+refuse "a headscale certificate for another address" "does not cover" --pki "${W}/pki" --worker "${W}/backend"
+rm -f "${W}/pki/headscale/tls.crt"
 refuse "no worker" "at least one --worker" "${A[@]}"
 refuse "token lifetime out of range" "--token-ttl" "${A[@]}" "${B[@]}" --token-ttl 169
 mkdir -p "${W}/backend/kubernetes/pki"; echo x > "${W}/backend/kubernetes/pki/ca.key"

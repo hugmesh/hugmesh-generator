@@ -24,6 +24,10 @@ spec:
           enabled: true
           calicoNetwork:
             bgp: Disabled
+            # The address the node registered with (kubelet --node-ip), not the first one
+            # found: a node can also hold a router-assigned address that changes.
+            nodeAddressAutodetectionV4:
+              kubernetes: NodeInternalIP
             ipPools:
               - name: default-ipv4-ippool
                 cidr: 10.244.0.0/16

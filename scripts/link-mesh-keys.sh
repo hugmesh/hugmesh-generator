@@ -11,7 +11,14 @@
 #   * the nodes' real LAN addresses and names, on every tree.
 # Running it again on the same trees replaces the token and keeps the CA.
 #
-#   scripts/link-mesh-keys.sh --pki DIR=IP --worker DIR=IP [--worker DIR=IP ...]
+#   scripts/link-mesh-keys.sh --pki DIR --worker DIR [--worker DIR ...]
+#
+# Without addresses the router needs no setup: every node keeps the address the router
+# hands out (it may change at any time) for everything outside, and ALSO gets a private,
+# unchanging one on the same cable, which the cluster uses. The control plane's address is
+# in its certificates and in etcd, so that one can never be a changing address. All nodes
+# must share one network (one router or switch). With DIR=IP the addresses are the LAN's
+# own, and keeping them fixed (static or reserved) is up to you.
 #
 # It does not mint a mesh (headscale) auth key: only a running headscale can. Nodes join
 # the cluster over the LAN without one. It prints no secret.
@@ -20,31 +27,36 @@ set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 usage() {
     cat <<'USAGE'
-Usage: link-mesh-keys.sh --pki DIR=IP --worker DIR=IP [options]
-  --pki DIR=IP       The control plane's KEYS tree and its fixed LAN IPv4 address
-  --worker DIR=IP    A worker's KEYS tree and its fixed LAN IPv4 address (repeatable)
+Usage: link-mesh-keys.sh --pki DIR[=IP] --worker DIR[=IP] [options]
+  --pki DIR[=IP]     The control plane's KEYS tree
+  --worker DIR[=IP]  A worker's KEYS tree (repeatable)
+                     Give =IP for every tree (fixed LAN addresses) or for none (the
+                     router's addresses may change; the nodes get private ones)
+  --private-net NET  The private /24 used when no address is given
+                     (default 10.213.77.0/24; change it if your LAN uses that range)
   --node NAME=IP     Another machine every node should know by name (repeatable)
   --token-ttl HOURS  How long after `kubeadm init` workers can join: 1-168 (default 24)
 USAGE
 }
 
-PKI="" TTL=24; WORKERS=() EXTRA=()
+PKI="" TTL=24 PNET=""; WORKERS=() EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --pki|--worker|--node|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
+        --pki|--worker|--node|--private-net|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
     case "$1" in
         --pki) [ -z "${PKI}" ] || die "--pki given twice"; PKI="$2" ;;
         --worker) WORKERS+=("$2") ;;
         --node) EXTRA+=("$2") ;;
+        --private-net) PNET="$2" ;;
         --token-ttl) TTL="$2" ;;
     esac
     shift 2
 done
-[ -n "${PKI}" ] || die "--pki DIR=IP is required"
-[ "${#WORKERS[@]}" -gt 0 ] || die "at least one --worker DIR=IP is required"
+[ -n "${PKI}" ] || die "--pki DIR is required"
+[ "${#WORKERS[@]}" -gt 0 ] || die "at least one --worker DIR is required"
 [[ "${TTL}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "${TTL}" -le 168 ] || die "--token-ttl must be 1-168 hours"
 for t in jq openssl python3; do command -v "${t}" >/dev/null || die "missing ${t}"; done
 
@@ -55,17 +67,37 @@ try:
     ip = ipaddress.IPv4Address(sys.argv[1])
 except ValueError:
     sys.exit(1)
-sys.exit(not any(ip in ipaddress.ip_network(n)
-                 for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+def within(*nets):
+    return any(ip in ipaddress.ip_network(n) for n in nets)
+# 10.244/16 and 10.96/12 are the cluster's own pod and service addresses.
+sys.exit(not within("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+         or within("10.244.0.0/16", "10.96.0.0/12"))
 PY
 }
+
+# ── No addresses given: hand out private ones ────────────────────────────────
+PRIVATE=false given=0
+for t in "${PKI}" "${WORKERS[@]}"; do [[ "${t}" != *=* ]] || given=$((given + 1)); done
+if [ "${given}" -eq 0 ]; then
+    PRIVATE=true PNET="${PNET:-10.213.77.0/24}"
+    [[ "${PNET}" =~ ^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\.0/24$ ]] && is_lan_ip "${BASH_REMATCH[1]}.10" \
+        || die "--private-net '${PNET}' must be a private /24 such as 10.213.77.0/24, outside 10.96.0.0/12 and 10.244.0.0/16"
+    [[ "${PNET}" =~ ^(.*)\.0/24$ ]]; base="${BASH_REMATCH[1]}"
+    [ "${#WORKERS[@]}" -le 200 ] || die "too many workers for one /24"
+    PKI+="=${base}.10"
+    for i in "${!WORKERS[@]}"; do WORKERS[i]+="=${base}.$((11 + i))"; done
+elif [ "${given}" -ne $((${#WORKERS[@]} + 1)) ]; then
+    die "give an address (DIR=IP) for every tree or for none"
+elif [ -n "${PNET}" ]; then
+    die "--private-net is only for trees given without an address"
+fi
 
 # ── Check everything before changing anything ────────────────────────────────
 umask 077
 NODES='[]' SEEN_IP=" " SEEN_NAME=" "
 add_node() { # NAME IP ROLE
     [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "'$1' is not a host name"
-    is_lan_ip "$2" || die "'$2' (for $1) is not a private LAN IPv4 address"
+    is_lan_ip "$2" || die "'$2' (for $1) is not a private LAN IPv4 address outside the cluster's own 10.96.0.0/12 and 10.244.0.0/16"
     case "${SEEN_IP}" in *" $2 "*) die "address $2 is used twice" ;; esac
     case "${SEEN_NAME}" in *" $1 "*) die "host name $1 is used twice: set a different .hostname in one tree" ;; esac
     SEEN_IP+="$2 " SEEN_NAME+="$1 "
@@ -73,7 +105,6 @@ add_node() { # NAME IP ROLE
 }
 add_tree() { # DIR=IP control-plane|worker
     local dir="${1%=*}" ip="${1##*=}" pj role
-    [[ "$1" == *=* ]] || die "'$1' must be DIR=IP"
     pj="${dir}/provision.json"
     jq -e . "${pj}" >/dev/null 2>&1 || die "${pj} is missing or not JSON (make the tree with gen-provision-keys.sh)"
     role="$(jq -r '.kubernetes.role // ""' "${pj}")"
@@ -90,6 +121,11 @@ for e in "${EXTRA[@]}"; do
     [[ "${e}" == *=* ]] || die "--node '${e}' must be NAME=IP"
     add_node "${e%=*}" "${e##*=}" host
 done
+# A ready-made headscale certificate (external CA) must name the address the nodes dial.
+if [ -f "${PKI_DIR}/headscale/tls.crt" ] \
+   && ! openssl x509 -noout -checkip "${PKI_IP}" -in "${PKI_DIR}/headscale/tls.crt" | grep 'does match' >/dev/null; then
+    die "${PKI_DIR}/headscale/tls.crt does not cover ${PKI_IP}: make that tree again with --pki-ip ${PKI_IP}"
+fi
 KCFG="${PKI_DIR}/kubernetes/kubeadm-config.yaml"
 [ -f "${KCFG}" ] || die "${KCFG} is missing"
 CA="${PKI_DIR}/kubernetes/pki/ca"
@@ -152,19 +188,59 @@ fi
 HASH="sha256:$(openssl x509 -pubkey -noout -in "${CA}.crt" | openssl pkey -pubin -outform der | openssl dgst -sha256 | awk '{print $NF}')"
 [[ "${HASH}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "could not compute the CA hash"
 
+# The node's own address: which one the kubelet registers (it would take the router's,
+# which can change), and, for a private one, the network profile that adds it.
+own_address() { # DIR IP
+    local net="$1/network" prof
+    prof="${net}/hugmesh-cluster-lan.nmconnection"
+    mkdir -p "$1/kubernetes" "${net}"
+    printf '# from the KEYS stick (link-mesh-keys.sh): the address this node registers with\nKUBELET_EXTRA_ARGS="--node-ip=%s"\n' "$2" > "$1/kubernetes/kubelet.confd"
+    if ${PRIVATE}; then
+        cat > "${prof}" <<EOF
+[connection]
+id=hugmesh-cluster-lan
+type=ethernet
+autoconnect=true
+autoconnect-priority=10
+
+[ipv4]
+method=auto
+address1=$2/24
+dhcp-timeout=2147483647
+may-fail=true
+
+[ipv6]
+method=auto
+may-fail=true
+EOF
+    else
+        rm -f "${prof}"
+        rmdir "${net}" 2>/dev/null || true
+    fi
+}
+
 edit() { # DIR JQ-FILTER: the common edits, then the role's own
     local pj="$1/provision.json" tmp="$1/provision.json.tmp"
     HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" '
         .nodes = $nodes | .mesh.pki_lan_ip = $ip | .kubernetes.bootstrap = true
+        | .files = ([.files[]? | select(.dest != "/etc/conf.d/kubelet")]
+                    + [{src: "kubernetes/kubelet.confd", dest: "/etc/conf.d/kubelet", mode: "0644", owner: "root:root"}])
         | '"$2" "${pj}" > "${tmp}"
     mv -f "${tmp}" "${pj}"      # 0600 (umask): it holds the join token
 }
+own_address "${PKI_DIR}" "${PKI_IP}"
 edit "${PKI_DIR}" '.kubernetes.first = true | .kubernetes.config_file = "kubernetes/kubeadm-config.yaml" | .kubernetes.pki_dir = "kubernetes/pki"'
 for w in "${WORKERS[@]}"; do
+    own_address "${w%=*}" "${w##*=}"
     edit "${w%=*}" '.kubernetes.join = {api_server: ($ip + ":6443"), token: env.TOKEN, ca_cert_hash: env.HASH}'
 done
 
 echo "==> Linked $((${#WORKERS[@]} + 1)) KEYS trees into one cluster (Kubernetes CA ${CA_STATE})"
 jq -r '.[] | "    \(.name)  \(.ip)  \(.role)"' <<<"${NODES}"
-echo "    Give these machines exactly these addresses (static, or reserved in the router)."
+if ${PRIVATE}; then
+    echo "    The nodes set these private addresses themselves. The router needs no setup: its own"
+    echo "    addresses may change. Plug all of them into the same router or switch."
+else
+    echo "    Give these machines exactly these addresses (static, or reserved in the router)."
+fi
 echo "    Boot the control plane first. Workers can join for ${TTL}h after it is up."

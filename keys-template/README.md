@@ -85,13 +85,14 @@ in the image.
 Trees made this way do not know each other yet. Link them before writing the sticks:
 
 ```bash
-./scripts/link-mesh-keys.sh --pki keys-pki=192.168.77.10 \
-    --worker keys-backend=192.168.77.11 --worker keys-frontend=192.168.77.12
+./scripts/link-mesh-keys.sh --pki keys-pki --worker keys-backend --worker keys-frontend
 ```
 
 This gives the set one Kubernetes CA, one join token and the nodes' real addresses, and
-turns on the cluster setup at first boot. Give each machine exactly that address (static,
-or reserved in the router) and boot the pki node first: workers can join for 24 hours
+turns on the cluster setup at first boot. The router needs no setup: each node keeps the
+router's changing address for everything outside and adds a private, fixed one for the
+cluster, so plug all of them into the same router or switch. To use fixed LAN addresses
+instead, write `keys-pki=192.168.77.10` and so on. Boot the pki node first: workers can join for 24 hours
 after it is up (`--token-ttl`). It does not add a mesh auth key (`tailscale/authkey`),
 which only a running headscale can create.
 
