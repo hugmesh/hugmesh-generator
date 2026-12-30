@@ -134,6 +134,11 @@ MCS_SHARED_OK = {
     # kubelet does not relabel), so both must run at the tube category.
     # docs/SECURITY.md "`tube` download-worker MCS note" (hugmesh-tube-bff-api#7).
     "s0:c55": {"hugmesh-tube", "tube-downloader"},
+    # Each brand's kiwix-serve reads the ZIM files the wiki-snapshot CronJob writes, on
+    # the same wiki-snapshots volume (a local-path PV the kubelet does not relabel), so
+    # it runs at the snapshot job's category. docs/SECURITY.md "`wiki-kiwix` MCS note"
+    # (hugmesh-wiki-bff-api#40).
+    "s0:c98": {"wiki-snapshot", "wiki-kiwix"},
 }
 
 WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")

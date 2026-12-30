@@ -1,0 +1,94 @@
+# wiki-kiwix ApplicationSet — Tier 3 of the wiki (hugmesh-wiki-bff-api#40): one
+# Application "wiki-kiwix-<slug>" per brand, each instantiating the per-brand base
+# specs/cluster/manifests/wiki-kiwix in hugmesh-backend, beside the wiki-snapshots volume
+# the nightly wiki-snapshot CronJob (34b, hugmesh-wiki-bff-api#39) writes.
+#
+# ONE SERVER PER BRAND (operator decision on wiki-bff-api#40, 2026-12-30). kiwix-serve
+# has no sign-in, and the volume holds every brand's snapshot. Each Application mounts
+# ONLY its brand's folder (subPath = the brand's domain, the folder name the snapshot job
+# uses) and the fe-gateway sends ONLY that brand's domain to it: a route per brand from
+# the gateway chart's `wikiOfflineBrands` list (Host=<domain>, Path=/wiki/offline/**),
+# behind the fe-gateway's existing ROLE_WIKI rule for /wiki/**.
+#
+# WHO WRITES THE ELEMENT LIST: the same single-writer model as 05b-casdoor-domains.yaml
+# (docs/OPTIONAL-SERVICES.md §7.1). Git carries the EMPTY scaffold, so this creates
+# NOTHING until a writer supplies a brand: the build-time bake from the KEYS-manifest
+# domains[], or a runtime reconciler mirroring the admin-bff domain registry (neither
+# writes this list yet). The roots' ignoreDifferences keep selfHeal from reverting a
+# runtime write. The SAME brands must be written to the gateway's `wikiOfflineBrands`,
+# or a brand has a server and no route (it answers nobody) or a route and no server
+# (the gateway answers 503).
+#
+# ELEMENT SCHEMA (goTemplate, missingkey=error, every field REQUIRED):
+#   slug    DNS-label brand slug; names the Application, the Deployment and the Service
+#           (wiki-kiwix-<slug>) and labels the pods hugmesh.net/domain=<slug>
+#   domain  the brand's domain, exactly as the wiki stores it: the snapshot folder name
+#           under the wiki-snapshots volume, and the gateway route's Host
+#
+# A removed element PRUNES its Application (prune: true). The snapshots stay on the
+# volume; the snapshot job owns them.
+#
+# TOKENLESS-KIND CONTRACT: the literal repoURL + targetRevision below are what
+# bootstrap-kind.sh's apply_core_app sed retargets at the in-cluster git daemon.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: wiki-kiwix
+  namespace: devops
+  annotations:
+    # After the wiki BFF and its snapshot volume (34b, wave "3").
+    argocd.argoproj.io/sync-wave: "4"
+    hugmesh.net/source-of-truth: admin-bff domain registry (#118) / KEYS-manifest domains
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        # One element per brand, see ELEMENT SCHEMA above. EMPTY in git.
+        elements: []
+  template:
+    metadata:
+      name: "wiki-kiwix-{{ .slug }}"
+      labels:
+        app.kubernetes.io/part-of: hugmesh.net
+        hugmesh.net/domain: "{{ .slug }}"
+      annotations:
+        argocd.argoproj.io/sync-wave: "4"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/hugmesh/hugmesh-generator.git
+        targetRevision: main
+        path: specs/cluster/manifests/wiki-kiwix
+        kustomize:
+          namespace: hugmesh-backend
+          nameSuffix: "-{{ .slug }}"
+          # The brand label goes on the selectors by patch, not commonLabels: commonLabels
+          # would also rewrite the NetworkPolicy's fe-gateway podSelector, and without the
+          # label on the Service's selector one brand's Service would reach every brand's pods.
+          patches:
+            - target: { group: apps, kind: Deployment, name: wiki-kiwix }
+              patch: |-
+                - op: replace
+                  path: /spec/template/spec/containers/0/volumeMounts/0/subPath
+                  value: "{{ .domain }}"
+                - op: add
+                  path: /spec/selector/matchLabels/hugmesh.net~1domain
+                  value: "{{ .slug }}"
+                - op: add
+                  path: /spec/template/metadata/labels/hugmesh.net~1domain
+                  value: "{{ .slug }}"
+                - op: add
+                  path: /spec/template/metadata/annotations
+                  value:
+                    hugmesh.net/domain-name: "{{ .domain }}"
+            - target: { version: v1, kind: Service, name: wiki-kiwix }
+              patch: |-
+                - op: add
+                  path: /spec/selector/hugmesh.net~1domain
+                  value: "{{ .slug }}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: hugmesh-backend
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
