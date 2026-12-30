@@ -395,6 +395,9 @@ OPTIONS
         (#582), e.g. shop-example. With tor on a node role it is baked into
         /etc/hugmesh/tor/domains and the node mints that domain's onion at first
         boot. Dropped with a warning otherwise.
+    --tor-device SLUG   This device's own onion, registered to the domain SLUG
+        (#1642 part c). Its key is minted on the device at first boot and never
+        leaves it. Needs tor on a node role, like --tor-domain.
     -H hostname / -T timezone / -u user
     -C, --config FILE   drop-in brand.conf profile (sourced; CLI overrides it).
 
@@ -579,6 +582,7 @@ while [[ $# -gt 0 ]]; do
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -1078,7 +1082,7 @@ if ${PRINT_PLAN}; then
     _plan HOSTNAME           "${HOSTNAME}"
     _plan OPTIONAL_SERVICES  "$(${ROLE_CLIENT} && echo "n/a (role=desktop; no cluster GitOps tree baked)" || echo "${OPTIONAL_SERVICES:-none}")"
     _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
-    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>; nothing without --tor-domain (#582)
+    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan STANDALONE         "${STANDALONE}"
     _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"

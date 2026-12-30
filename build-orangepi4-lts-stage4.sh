@@ -549,6 +549,9 @@ OPTIONS
         (#582), e.g. shop-example. With tor on a node role it is baked into
         /etc/hugmesh/tor/domains and the node mints that domain's onion at first
         boot. Dropped with a warning otherwise.
+    --tor-device SLUG   This device's own onion, registered to the domain SLUG
+        (#1642 part c). Its key is minted on the device at first boot and never
+        leaves it. Needs tor on a node role, like --tor-domain.
     --page-editors ORG/PAGES[,ORG/SETTINGS]   The GitHub repositories the admin
         console's page and app settings editors open pull requests on (#1609).
         {domain} in PAGES is each domain. No token rides it (the
@@ -732,6 +735,7 @@ while [[ $# -gt 0 ]]; do
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
         --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
         --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
         --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --brand)              BRAND="$2";                 shift 2 ;;
@@ -1464,7 +1468,7 @@ if ${PRINT_PLAN}; then
         _plan K8S                "$(node_role_k8s_topology "${ROLE}")"
         _plan OPTIONAL_SERVICES  "${OPTIONAL_SERVICES:-none}"
         _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
-        tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>; nothing without --tor-domain (#582)
+        tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
         _plan RELEASE_STATE      "${RELEASE_STATE}"
         _plan GAMES_DOMAIN       "${GAMES_DOMAIN:-none}"
         _plan IDP                "${IDP}"

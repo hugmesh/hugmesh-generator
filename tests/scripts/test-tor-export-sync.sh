@@ -392,6 +392,21 @@ has "$(report_hdr)" "X-Internal-Token: dflt-token" && ok "R3 default /etc/hugmes
 fresh r4; rm -f "${R}/var/lib/hugmesh/tor/hostname"
 make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
 [ "$(report | jq -c .)" = "{\"machineKeyFp\":\"${FP}\",\"domains\":{}}" ] && ok "R4 no primary yet -> 'primary' OMITTED (not null, not empty); no domains -> {}" || bad "R4 body: $(report | jq -c .)"
+# R4b this device's own onion (#1642 part c): reported with its domain; never as a domain
+fresh r4b; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "${ONION_G}" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo shop > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+{ [ "$(report | jq -c .device)" = "{\"domain\":\"shop\",\"onion\":\"${ONION_G}\"}" ] && [ "$(report | jq -c .domains)" = "{}" ]; } \
+    && ok "R4b the device's own onion is reported as device {domain, onion}, not as a domain" || bad "R4b body: $(report | jq -c .)"
+fresh r4c; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "not-an-onion" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo shop > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+{ [ "$(report | jq -c .device)" = "null" ] && has "$(out)" "this device's own onion"; } \
+    && ok "R4c a device onion that is not a v3 onion is logged and left out, the rest still reported" || bad "R4c body: $(report | jq -c .)"
+fresh r4d; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "${ONION_G}" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo 'Bad.Slug' > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+[ "$(report | jq -c .device)" = "null" ] && ok "R4d a device onion under an invalid domain slug is left out" || bad "R4d body: $(report | jq -c .)"
 # R5 a 422 is logged with the answer and never aborts
 fresh r5; printf '422' > "${STATE_DIR}/resp-code"; printf '{"error":"primary is not a v3 onion"}' > "${STATE_DIR}/resp-body"
 make_export "${STATE_DIR}/export.json" "${PRIV}" 1 true "10.0.0.7:443" false '[]'; run_sync

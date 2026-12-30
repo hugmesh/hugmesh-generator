@@ -257,5 +257,59 @@ then ok "F the Studio emits --tor-domain for Tor node images only, by key direct
 else bad "F the Studio's --tor-domain emission is wrong (see the traceback above)"
 fi
 
+# ── G: --tor-device, this device's own onion (#1642 part c) ──────────────────────
+dev() {  # dev NAME on|off VALUE... -> rc; root ${WORK}/NAME, output ${WORK}/NAME.out
+    local name="$1" sel="$2"; shift 2
+    rm -rf "${WORK:?}/${name}"; mkdir -p "${WORK}/${name}"
+    ( set -u
+      err()  { echo "ERR $*" >&2; exit 1; }
+      info() { echo "INFO $*"; }
+      warn() { echo "WARN $*"; }
+      # shellcheck disable=SC1090
+      . "${LIB}"
+      for v in "$@"; do tor_device_set "${v}"; done
+      tor_domains_plan_line "${sel}"
+      tor_domains_render "${WORK}/${name}" "${sel}" ) > "${WORK}/${name}.out" 2>&1
+}
+dev g1 on shop-example; rc=$?
+f="${WORK}/g1/etc/hugmesh/tor/device"
+{ [ "${rc}" -eq 0 ] && [ "$(grep -v '^#' "${f}" 2>/dev/null)" = shop-example ] && [ "$(stat -c %a "${f}")" = 644 ] \
+  && [ ! -e "${f}.new" ] && [ ! -e "${WORK}/g1/${FILE_REL}" ] && grep -qx 'PLAN_TOR_DEVICE=shop-example' "${WORK}/g1.out"; } \
+    && ok "G on: the domain slug is baked into /etc/hugmesh/tor/device (0644), the plan names it, no domains file" \
+    || bad "G on (rc=${rc}): $(cat "${WORK}/g1.out")"
+dev g2 off shop-example; rc=$?
+{ [ "${rc}" -eq 0 ] && [ ! -e "${WORK}/g2/etc/hugmesh/tor/device" ] && grep -q '^WARN --tor-device shop-example: tor is not selected' "${WORK}/g2.out" \
+  && grep -qx 'PLAN_TOR_DEVICE=dropped (tor is not selected on a node role): shop-example' "${WORK}/g2.out"; } \
+    && ok "G off: warned, nothing written, plan says dropped" || bad "G off (rc=${rc}): $(cat "${WORK}/g2.out")"
+for v in "" "Shop" "shop.example" "-shop"; do
+    dev g3 on "${v}"; rc=$?
+    { [ "${rc}" -ne 0 ] && grep -q 'ERR --tor-device' "${WORK}/g3.out" && [ ! -e "${WORK}/g3/etc/hugmesh/tor/device" ]; } \
+        && ok "G refused: '${v}'" || bad "G not refused: '${v}' (rc=${rc})"
+done
+dev g4 on shop brandb; rc=$?
+{ [ "${rc}" -ne 0 ] && grep -q 'given twice' "${WORK}/g4.out"; } && ok "G refused: given twice (one onion per device)" || bad "G twice accepted (rc=${rc})"
+dev g5 on default; [ "$(grep -v '^#' "${WORK}/g5/etc/hugmesh/tor/device" 2>/dev/null)" = default ] \
+    && ok "G accepted: default (the mesh's own brand)" || bad "G default refused"
+for b in ${TOR_BUILDERS}; do
+    n="${b#build-}"; n="${n%-stage4.sh}"
+    case "${n}" in
+        x86-host) ON=(--role backend --with-tor); OFF=(--role backend) ;;
+        rpi5)     ON=(--role backend --optional-services tor); OFF=(--role backend) ;;
+        jetson)   ON=(--optional-services tor); OFF=() ;;
+        orangepi4-lts) ON=(--role frontend --optional-services tor); OFF=(--role frontend) ;;
+        *)        ON=(--role backend --optional-services tor); OFF=(--role backend) ;;
+    esac
+    plan "${b}" "${ON[@]}" --tor-device shop-example
+    { [ "${RC}" -eq 0 ] && grep -qx 'PLAN_TOR_DEVICE=shop-example' "${WORK}/plan.txt"; } \
+        && ok "G ${n}: with tor, --tor-device is in the plan" || bad "G ${n}: not in the plan (rc=${RC}): $(grep TOR "${WORK}/plan.txt")"
+    plan "${b}" "${OFF[@]}" --tor-device shop-example
+    { [ "${RC}" -eq 0 ] && grep -qx 'PLAN_TOR_DEVICE=dropped (tor is not selected on a node role): shop-example' "${WORK}/plan.txt"; } \
+        && ok "G ${n}: without tor the plan says it is dropped" || bad "G ${n}: without tor (rc=${RC}): $(grep TOR "${WORK}/plan.txt")"
+    plan "${b}" "${ON[@]}" --tor-device shop.example
+    { [ "${RC}" -ne 0 ] && grep -q -- "--tor-device 'shop.example' is not a domain key directory name" "${WORK}/plan.txt"; } \
+        && ok "G ${n}: a bad slug is refused before the build" || bad "G ${n}: a bad slug was not refused (rc=${RC})"
+    grep -q -- '--tor-device SLUG' "${REPO}/${b}" && ok "G ${n}: --help documents the flag" || bad "G ${n}: no --tor-device in the usage text"
+done
+
 echo "tor-domains-bake: ${P} passed, ${F} failed"
 [ "${F}" -eq 0 ]
