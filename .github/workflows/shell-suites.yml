@@ -611,6 +611,7 @@ jobs:
             tests/scripts/test-kernel-artifact-cache.sh
             tests/scripts/test-kernel-reconfig-x86.sh
             tests/scripts/test-keys-breakglass-root-key.sh
+            tests/scripts/test-link-mesh-keys.sh
             tests/scripts/test-kind-addon-channel.sh
             tests/scripts/test-kind-argocd-git-timeouts.sh
             tests/scripts/test-kind-bootstrap-honesty.sh
