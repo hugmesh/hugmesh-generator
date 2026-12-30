@@ -100,7 +100,7 @@ gate_optional_services() {
             warn "${dep} requires edge-ai — dropping it (no model server selected)"
         done
     fi
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole edge-ai edge-ai-analysis edge-ai-tts assistant; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home headwind attestation-server egress-vpn tor workloadConsole catalogFrontDoor edge-ai edge-ai-analysis edge-ai-tts assistant; do
         _opt_selected "${slug}" && continue
         info "OPTIONAL_SERVICES: '${slug}' NOT selected — pruning it from the baked tree"
         case "${slug}" in
@@ -308,6 +308,19 @@ gate_optional_services() {
                 _opt_drop_kustomize_line "${tree}/manifests/admin-bff-api/kustomization.yaml" 'path: workload-console-patch.yaml'
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-be-gateway \
                     '/bff/superadmin/workloads/**' '/bff/admin/workloads/**'
+                ;;
+            catalogFrontDoor)
+                # The Service Catalog at the normal front door (hugmesh-generator#1658,
+                # plan A). The console pod itself (apps/49d) is NOT owned: it always
+                # ships, for the tailnet superadmin-gateway. Deselected (the default),
+                # the fe-gateway loses its route to the console AND the route-access row
+                # for that path, together: a route with no row is NO_RULE and the
+                # gateway forwards it, so dropping only the row would leave the path
+                # ungoverned rather than closed. The federation_modules flip of
+                # superadmin-service-catalog is rendered by _opt_render_federation_modules.
+                _opt_drop_route "${apps}/20-gateway-fe.yaml" superadmin-service-catalog-ui
+                _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
+                    '/superadmin/service-catalog/**'
                 ;;
             headwind)
                 # Headwind MDM (managed phones) — DEFAULT-OFF, admin-only devops
@@ -852,7 +865,7 @@ _opt_render_federation_modules() {
     local got
     local rendered
     rendered=""
-    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home; do
+    for slug in akkoma tuwunel phpbb games owncast tube character-studio character-forge home catalogFrontDoor; do
         mod="$(_opt_federation_module "${reg}" "${slug}")"
         if [ -z "${mod}" ]; then
             warn "federation-modules-gate: '${slug}' declares no federationModule in optional-services.yaml — nothing to gate"

@@ -376,11 +376,13 @@ def test_federation_selection_is_catalogue_ordered():
 def test_validate_refuses_unavailable_and_unknown_slugs_with_a_reason():
     assert ls.validate_selection(None) == []
     assert ls.validate_selection(ls.local_slugs()) == []
-    # UNAVAILABLE_LOCALLY is EMPTY as of 2026-08-14 — every catalogued slug has a
-    # lane (workloadConsole moved onto the DevOps/kind lane, which supplies the
-    # Kubernetes API its only driver needs). The refusal contract still holds for
-    # an unknown slug, and the map stays for a future genuinely-unrunnable one.
-    assert ls.UNAVAILABLE_LOCALLY == {}
+    # UNAVAILABLE_LOCALLY was EMPTY from 2026-08-14 (workloadConsole moved onto the
+    # DevOps/kind lane). catalogFrontDoor (hugmesh-generator#1658) is its one entry:
+    # the switch is a cluster front-door route, which the docker stack does not have.
+    # Selecting it locally must be REFUSED with that reason, never accepted and dropped.
+    assert set(ls.UNAVAILABLE_LOCALLY) == {"catalogFrontDoor"}
+    problems = ls.validate_selection(("catalogFrontDoor",))
+    assert len(problems) == 1 and "front door" in problems[0], problems
     problems = ls.validate_selection(("nope",))
     assert len(problems) == 1 and "unknown" in problems[0]
 

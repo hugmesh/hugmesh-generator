@@ -410,6 +410,39 @@ run_case "${GATE_OK}" "${WORK}/escaped.sql"
 if [ "${RC}" -eq 1 ]; then ok "B8 a doubled-quote escape does not desynchronise the parse (the /svc/** gap is still seen)"
 else bad "B8 the '' escape broke the parse (rc=${RC}, wanted 1): ${OUT}"; fi
 
+# B9 — A DELIBERATE KEEP (--keep PATH@GATEWAY, hugmesh-generator#1658). A slug
+#      that owns only ONE gateway's exposure of a path (catalogFrontDoor: the
+#      front door, never the tailnet) names the row it leaves behind. The named
+#      row is no longer a gap (B9a), an UNNAMED second gateway still is (B9b), and
+#      a keep that names a row which does not exist is STALE and red (B9c), so a
+#      keep cannot quietly outlive the design it states.
+cat > "${WORK}/keep.sql" <<'SEOF'
+-- canonical seed
+INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
+  ('gw-a', '/svc/**', 'ROLE_X', true),
+  ('gw-b', '/svc/**', 'ROLE_X', true);
+SEOF
+OUT="$(python3 "${SCAN}" "${GATE_OK}" "${WORK}/keep.sql" --keep '/svc/**@gw-b' 2>&1)"; RC=$?
+if [ "${RC}" -eq 0 ]; then ok "B9a a named keep is not a gap -> rc 0"
+else bad "B9a a named keep was still graded a gap (rc=${RC}, wanted 0): ${OUT}"; fi
+cat > "${WORK}/keep3.sql" <<'SEOF'
+-- canonical seed
+INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
+  ('gw-a', '/svc/**', 'ROLE_X', true),
+  ('gw-b', '/svc/**', 'ROLE_X', true),
+  ('gw-c', '/svc/**', 'ROLE_X', true);
+SEOF
+OUT="$(python3 "${SCAN}" "${GATE_OK}" "${WORK}/keep3.sql" --keep '/svc/**@gw-b' 2>&1)"; RC=$?
+case "${RC}:${OUT}" in
+  1:*"'/svc/**' still granted on gw-c"*) ok "B9b a keep covers only the gateway it names: gw-c is still a gap -> rc 1" ;;
+  *) bad "B9b a keep widened past the gateway it names (rc=${RC}, wanted 1 naming gw-c): ${OUT}" ;;
+esac
+OUT="$(python3 "${SCAN}" "${GATE_OK}" "${WORK}/keep.sql" --keep '/svc/**@gw-b' --keep '/svc/**@gw-z' 2>&1)"; RC=$?
+case "${RC}:${OUT}" in
+  1:*"STALE keep: '/svc/**' on gw-z"*) ok "B9c a keep naming a row that does not exist is STALE -> rc 1" ;;
+  *) bad "B9c a stale keep was accepted (rc=${RC}, wanted 1 naming gw-z): ${OUT}" ;;
+esac
+
 # ─────────────────────────────────────────────────────────────────────────────
 # C) ANTI-ROT — the scanner is the one the stack suite actually runs
 # ─────────────────────────────────────────────────────────────────────────────
