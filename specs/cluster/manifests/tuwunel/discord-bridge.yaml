@@ -80,7 +80,7 @@ spec:
   selector: { app: hugmesh-discord-bridge }
   ports: [{ name: http, port: 8080, targetPort: http }]
 ---
-# Only the homeserver and the moderator backend may call it. It may reach DNS, the homeserver and Discord
+# Only the homeserver and the moderator and admin backends may call it. It may reach DNS, the homeserver and Discord
 # (public addresses on 443; Discord publishes no address list), and nothing else in the mesh.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -95,6 +95,7 @@ spec:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: tuwunel } }
         - podSelector: { matchLabels: { app: hugmesh-mod-bff-api } }
+        - podSelector: { matchLabels: { app: hugmesh-admin-bff-api } }
       ports: [{ protocol: TCP, port: 8080 }]
   egress:
     - to:

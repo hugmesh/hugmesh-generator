@@ -49,9 +49,10 @@ Qt-free, like everything in this package; the window's tabs call the same functi
 from __future__ import annotations
 
 import dataclasses
+import os
 
-from ..core import (brand_look, brand_model, domain_reach, mesh_accounts, mesh_sso, plain_words,
-                    platform_info, reach_apply)
+from ..core import (brand_look, brand_model, discord_bridge, domain_reach, mesh_accounts, mesh_sso,
+                    plain_words, platform_info, reach_apply)
 from ..core.config import (DOMAIN_IDP_OWN, DOMAIN_IDP_SUPERDOMAIN, SIGNIN_FROM_MESH,
                            SIGNIN_HANDLE_LABELS, SIGNIN_HANDLE_PROVIDERS, clean_signin_handle,
                            signin_handle_problem,
@@ -1048,6 +1049,34 @@ PEOPLE_COMMANDS = ("add NAME [ROLE,ROLE] [EMAIL] · remove NAME (the planned peo
                    "password) · sso (sign-in options) · sso google|discord CLIENT_ID "
                    "[nosignup] (then the secret, hidden) · sso off google|discord "
                    "(the running mesh)")
+DISCORD_COMMANDS = "discord PATH (the Discord bot's token file, for the whole mesh) · discord off"
+
+
+def _discord_config(view: BrandView):
+    """The local mesh's configuration that holds the Discord bridge's token file, or
+    None on a route whose bridge is set on the cluster."""
+    cfg = getattr(view.session.host, "cfg", None)
+    return cfg if hasattr(cfg, "discord_bot_token_file") else None
+
+
+def _feed_discord(view: BrandView, line: str) -> str:
+    """``discord`` (what is set), ``discord PATH`` and ``discord off``."""
+    cfg = _discord_config(view)
+    if cfg is None:
+        return discord_bridge.IMAGE_NOTE
+    path = line.strip()[len("discord"):].strip()          # a path may hold spaces
+    if not path:
+        return discord_bridge.summary(cfg.discord_bot_token_file) or (
+            "Discord bridge: off. " + discord_bridge.HOW)
+    if path.lower() == "off":
+        cfg.discord_bot_token_file = ""
+        return "Discord bridge: off."
+    path = os.path.expanduser(path)
+    why = discord_bridge.problems(path, social=True)
+    if why:
+        return "Discord bridge not changed: " + why[0] + "."
+    cfg.discord_bot_token_file = path
+    return "Discord bridge: on when the mesh starts. Needs Matrix on a domain of this mesh."
 
 
 def live_role(word: str) -> str:
@@ -1079,6 +1108,12 @@ def people_lines(view: BrandView) -> list[str]:
             + " (member is always given)")
         out.append("      sign-in options: type  sso  to read what the web login page offers")
         out.append("")
+    cfg = _discord_config(view)
+    if cfg is not None:
+        out.append("   " + (discord_bridge.summary(cfg.discord_bot_token_file)
+                            or "Discord:    bridge off"))
+        out.append("")
+        out.append("commands: " + DISCORD_COMMANDS)
     out.append("commands: " + PEOPLE_COMMANDS)
     return out
 
@@ -1139,6 +1174,8 @@ def feed_people(view: BrandView, line: str) -> str:
     in it once, for the operator to hand on; it is never stored)."""
     words = line.split()
     verb = words[0].lower() if words else ""
+    if verb == "discord":
+        return _feed_discord(view, line)
     if verb == "add" and len(words) >= 2:
         roles = [r for r in (words[2].split(",") if len(words) > 2 else []) if r]
         email = words[3] if len(words) > 3 else ""
