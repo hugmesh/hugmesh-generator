@@ -536,6 +536,12 @@ data:
     # webauthnCredentials, accessKey/accessSecret, AND the bare "Properties" map (we emit
     # ONLY the two named Properties.* keys, never the whole map).
 
+    # Apps that only a service signs in with, and whose token must carry a role. Casdoor gives a client-credentials
+    # token no roles at all: it is issued for the APPLICATION, so the svc-* user's membership in init_data.json never
+    # reaches it (measured on 3.80.0, tests/casdoor/test-jwt-custom-token.sh). The app names its role itself instead.
+    # Only with the client_credentials grant: with any other, a person signing in here would get the role too.
+    MACHINE_ONLY = {"signup-gate", "instance-block", "test-ingest", "mod-delegate"}
+
     def reconcile_app(name, role):
         secret = open(f"{SECRETS}/apps/{name}").read().strip()
         appname = f"app-{name}"
@@ -584,6 +590,12 @@ data:
         # !!! callback (invalid_redirect_uri). Re-running this reconcile after any
         # !!! server_url change (with the new value substituted here) is a
         # !!! follow-up, not yet automated.
+        if name in MACHINE_ONLY:
+            app["grantTypes"] = ["client_credentials"]
+            app["enablePassword"] = False
+            app["redirectUris"] = []
+            app["tokenAttributes"] = [
+                {"name": "roles", "category": "Static Value", "value": role, "type": "Array"}]
         if name == "headscale":
             app["redirectUris"] = ["https://scale.hugmesh.net/oidc/callback"]
         verb = write_application(appname, app)

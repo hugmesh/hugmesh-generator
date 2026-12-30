@@ -10,7 +10,12 @@
 #
 # The role wikibff_snapshot: LOGIN, no superuser / createdb / createrole, NOINHERIT,
 # CONNECTION LIMIT 2, default_transaction_read_only=on, and SELECT on exactly
-# wiki_page and wiki_attachment (not wiki_access, not wiki_audit_log). Its password
+# wiki_page and wiki_attachment (not wiki_access, not wiki_audit_log). On
+# wiki_snapshot_state (hugmesh-generator#1607, wiki-bff changelog 009) it may read the
+# row and write only the job's own columns: its results (last_*, current_file,
+# snapshots_json, updated_at) and clearing the two requests. It can never change a brand's
+# schedule or retention. That grant waits for the table: an older wiki-bff has none, and the
+# job then runs on its nightly fallback. Its password
 # comes from Vault (secret/<brand>/wiki-bff-db, property snapshot_password) through the
 # ESO Secret wiki-bff-db-snapshot-auth, the same Secret the CronJob logs in with. The Job
 # itself connects as the owner role wikibff (Secret wiki-bff-db-auth), which can create
@@ -85,6 +90,17 @@ spec:
               GRANT CONNECT ON DATABASE wikibff TO wikibff_snapshot;
               GRANT USAGE ON SCHEMA public TO wikibff_snapshot;
               GRANT SELECT ON TABLE public.wiki_page, public.wiki_attachment TO wikibff_snapshot;
+              DO $$
+              BEGIN
+                IF to_regclass('public.wiki_snapshot_state') IS NULL THEN
+                  RAISE NOTICE 'wiki_snapshot_state does not exist yet (older wiki-bff); the job runs on its nightly fallback';
+                  RETURN;
+                END IF;
+                GRANT SELECT ON TABLE public.wiki_snapshot_state TO wikibff_snapshot;
+                GRANT INSERT (domain, last_attempt_at, last_outcome, last_duration_ms, last_built_at, last_file, last_pages, last_attachments, last_size_bytes, last_sha256, last_failure_at, last_failure_reason, current_file, snapshots_json, updated_at) ON TABLE public.wiki_snapshot_state TO wikibff_snapshot;
+                GRANT UPDATE (last_attempt_at, last_outcome, last_duration_ms, last_built_at, last_file, last_pages, last_attachments, last_size_bytes, last_sha256, last_failure_at, last_failure_reason, current_file, snapshots_json, updated_at, rebuild_requested_at, rebuild_requested_by, rollback_requested_file, rollback_requested_at, rollback_requested_by) ON TABLE public.wiki_snapshot_state TO wikibff_snapshot;
+              END
+              $$;
               SQL
               echo "[wiki-snapshot-db-role] read-only role wikibff_snapshot is in place"
           securityContext:

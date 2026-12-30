@@ -116,7 +116,7 @@ Useful overrides:
 
 ```bash
 make stack-up SOCIAL=1                       # also bring up tuwunel + Mastodon
-make stack-up PHPBB=1                        # also bring up phpBB (alt forum)
+make stack-up PHPBB=                         # leave phpBB out (the forum can then hold no posts)
 make stack-up AKKOMA=1                       # also bring up Akkoma (alt fediverse)
 make stack-up SOCIAL=1 AKKOMA=1              # Mastodon AND Akkoma side by side
 make stack-up STACK_NO_CLONE=1               # build .stack-src AS-IS (see below)
@@ -313,7 +313,7 @@ ships only dev placeholders, so nothing secret is committed.
 | http://localhost:8008 | tuwunel / Matrix (only with `SOCIAL=1`). Loopback only |
 | http://localhost:3000 | Mastodon web (only with `SOCIAL=1`). Loopback only |
 | http://localhost:4000 | Mastodon streaming (only with `SOCIAL=1`). Loopback only |
-| http://localhost:8081 | phpBB (only with `PHPBB=1`) — alternative forum. Loopback only |
+| http://localhost:8081 | phpBB (on by default; `PHPBB=` leaves it out) — holds the forum's categories, topics and posts. Loopback only |
 | http://localhost:4001 | Akkoma (only with `AKKOMA=1`) — alternative fediverse server. Loopback only |
 | (not published) | Cassandra (gateway revocation list + URL registry) — reachable only inside the compose network as `cassandra:9042` |
 
@@ -460,17 +460,25 @@ header comment:
   CPU/GPU with the backend and AI pools. `HS_HOST` needs its own Cloudflare tunnel hostname
   (`No TLS Verify`, `https://127.0.0.1:8443`) added by the operator.
 
-## Alternative social backends — `PHPBB=1` / `AKKOMA=1`
+## Blocked Matrix servers
 
-Two third-party servers are **options** alongside the first-party
-stack. Each sits behind its own compose profile in
-`tests/stack/compose.alt-social.yaml`. Both are **DEFAULT-OFF** (the
-tube/owncast precedent) and independent of `SOCIAL`, so a plain `make stack-up`
-is unaffected:
+With `SOCIAL=1`, tuwunel applies the server blocks set on the console's Federation page, and the
+blocks moderators asked for and an admin approved, within about a minute and without a restart
+(`tests/stack/matrix-blocks/run.sh`). A service that is down lifts nothing: the last known list stays.
+Approved blocks need the machine sign-in `make stack-seed` creates; on a stack seeded before it
+existed, run `make stack-seed` once. Watch it with `docker compose logs tuwunel | grep matrix-blocks`.
+
+## Alternative social backends — `PHPBB` / `AKKOMA`
+
+Two third-party servers sit alongside the first-party stack, each behind its own
+compose profile in `tests/stack/compose.alt-social.yaml` and independent of
+`SOCIAL`. **phpBB is on by default**: the first-party forum keeps its categories,
+topics and posts there. `make stack-up PHPBB=` leaves it out. Studio starts a new
+mesh with it ticked; a saved mesh keeps what it recorded. **Akkoma is off by default**:
 
 | Knob | Service | Alternative to | Port |
 |---|---|---|---|
-| `PHPBB=1` | phpBB 3.3 + the `hugmesh/forumapi` extension | the first-party `hugmesh-forum-ui` + `hugmesh-forum-bff-api` | 8081, **and `/social/phpbb/` at the front door** |
+| `PHPBB=1` (default) | phpBB 3.3 + the `hugmesh/forumapi` extension | the first-party `hugmesh-forum-ui` + `hugmesh-forum-bff-api` | 8081, **and `/social/phpbb/` at the front door** |
 | `AKKOMA=1` | Akkoma v3.20.0 | Mastodon (Akkoma is a Pleroma fork with the same ActivityPub + Mastodon-client API surface) | 4001 |
 
 The fe-gateway also mounts phpBB at **`/social/phpbb/`**, a sibling of the
@@ -486,9 +494,9 @@ Mastodon-compatible API answers directly, e.g.
 `curl http://localhost:4001/api/v1/instance`.
 
 ```bash
-make stack-up PHPBB=1                 # core platform + phpBB
+make stack-up                         # core platform + phpBB
+make stack-up PHPBB=                  # core platform without it
 make stack-up SOCIAL=1 AKKOMA=1       # Mastodon AND Akkoma together
-make stack-up SOCIAL=1 PHPBB=1 AKKOMA=1
 ```
 
 Each gets its **own Postgres** rather than sharing `mastodon-db`. Akkoma needs

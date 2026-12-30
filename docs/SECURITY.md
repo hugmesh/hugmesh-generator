@@ -164,7 +164,7 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
-| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39), and `wiki-kiwix` (kiwix-serve for one brand's snapshot, one per brand, reading it read-only with no database login; hugmesh-wiki-bff-api#40, see the note below) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions) | (non-Java: no JKS) |
+| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39), and `wiki-kiwix` (kiwix-serve for one brand's snapshot, one per brand, reading it read-only with no database login; hugmesh-wiki-bff-api#40, see the note below) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions; writes only its own result columns of wiki_snapshot_state, hugmesh-generator#1607) | (non-Java: no JKS) |
 | `wiki-snapshot-db-role` (PostSync Job that keeps `wikibff_snapshot` in place, wiki slug) | (pod default SA, no token) | `s0:c101` | — (connects as the wiki-bff-db owner role) | (non-Java: no JKS) |
 | `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
@@ -200,7 +200,10 @@ category-isolated volumes.
   ingest-only machine role) and `svc-mod-delegate` (`ROLE_MOD_DELEGATE`, mod-bff's ban and
   domain-lock writes to admin-bff, acting for a verified moderator). The `casdoor-init` job also creates client-credentials
   machine apps for `user-bff` (`ROLE_API`), `matrix` / `mastodon` / `fragment-sync`
-  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. The users and roles shown for the other
+  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. Casdoor gives a
+  client-credentials token no roles from role membership, so the machine-only apps
+  (`signup-gate`, `instance-block`, `test-ingest`, `mod-delegate`) name their role in the token
+  themselves and have no other grant (`MACHINE_ONLY` in the job). The users and roles shown for the other
   rows (`svc-gateway-superadmin`, `svc-federation`, `svc-mod-bff`, `svc-user-bff`,
   `svc-forum-bff`, `svc-wiki-bff`, `svc-service-catalog-ui`,
   `svc-character-forge-bff`, `ROLE_FEDERATION`, `ROLE_MOD_API`, `ROLE_USER_API`,
