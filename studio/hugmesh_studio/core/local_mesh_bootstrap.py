@@ -63,7 +63,7 @@ from .local_services import (
 )
 from .egress_conf import validate_egress_conf
 from . import docker_people
-from . import page_editors
+from . import discord_bridge, page_editors
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -461,6 +461,9 @@ class LocalMeshBootstrapConfig:
     # file by reference; the Studio never reads or keeps the token. EMPTY (the default, every
     # older record): no overlay, the editors stay dark, the env and argv are byte-identical.
     page_editors: dict = field(default_factory=dict)
+    # ── the Discord bridge (hugmesh-generator#1669, core/discord_bridge.py): the path of the
+    # file that holds the bot's token, never the token. Named = `make stack-up DISCORD=1`.
+    discord_bot_token_file: str = ""
 
     def is_prod(self) -> bool:
         return self.env == "prod"
@@ -979,6 +982,7 @@ class LocalMeshBootstrap:
                               own_menu=menu_placement.clean(self.own_row().get("menu_placement")),
                               look_brands=self.look_brands(),
                               page_editors_setting=self.cfg.page_editors,
+                              discord_bot_token_file=self.cfg.discord_bot_token_file,
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
@@ -1244,6 +1248,9 @@ class LocalMeshBootstrap:
         # the page editors' repositories (#1609): a setting the overlay could not use
         for why in page_editors.problems(self.cfg.page_editors):
             problems.append("Page editors: " + why + ".")
+        for why in discord_bridge.problems(self.cfg.discord_bot_token_file,
+                                           self.cfg.effective_social()):
+            problems.append("Discord bridge: " + why + ".")
         # BRAND — a Vault path segment + a dot-sourced profile selector. BLOCK only the
         # shapes the tool itself hard-errors on (#387): empty (BASE=${BRAND:-hugmesh}
         # would silently mean something other than the UI shows) and non-DNS-label
@@ -1489,6 +1496,8 @@ class LocalMeshBootstrap:
             lines.append(f"Issuer:     {c.issuer()}")
         if c.page_editors:
             lines.append(page_editors.summary(c.page_editors))
+        if c.discord_bot_token_file.strip():
+            lines.append(discord_bridge.summary(c.discord_bot_token_file))
         # I6.6: disclose the chosen IdP — and the honest external-mode limit
         # (the Makefile consumes all three vars, so token VALIDATION really
         # re-points at the external issuer/JWKS; the coupled login/MFA/role legs
@@ -2711,6 +2720,7 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         auth_key=_read_authkey(args),
         login_server=args.login_server, node_name=args.node_name,
         own_headscale=bool(getattr(args, "own_headscale", False)),
+        discord_bot_token_file=getattr(args, "discord_bot_token_file", "") or "",
         # --brand has no argparse default (None = not typed), so a typed 'hugmesh' can
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
@@ -3047,6 +3057,10 @@ def main(argv: list[str] | None = None) -> int:
                         "separated (forum,matrix,mastodon,games,mesh,owncast,tube,wiki). "
                         "EMPTY (default) = off: an admin grants each role by hand. Never "
                         "moderator or admin. The admin console can change it later.")
+    p.add_argument("--discord-bot-token-file", default="", metavar="PATH",
+                   help="run the Discord bridge (needs Matrix, --social): the full path of "
+                        "the file that holds the Discord bot's token. The path is kept, "
+                        "never the token. See docs/DISCORD-BRIDGE.md.")
     p.add_argument("--login-primary", default="",
                    help="web login-theme primary colour (#RRGGBB). Derives the full "
                         "palette (core/theme.py) into HUG_THEME_CSS; the "

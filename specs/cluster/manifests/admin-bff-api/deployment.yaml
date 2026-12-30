@@ -177,6 +177,10 @@ spec:
             # explanation, for all three BFFs. tests/scripts/test-service-env-contract.sh
             # fails the build if this stops matching what casdoor-init registers.
             - { name: CASDOOR_ORG, value: "hugmesh" }
+            # The Discord bridge's admin API (page /admin/discord-servers). No Secret (no Matrix chat, or no Vault
+            # entry yet) means "not set up".
+            - { name: DISCORD_BRIDGE_BASE_URL, value: "http://hugmesh-discord-bridge.hugmesh-backend.svc.cluster.local:8080" }
+            - { name: DISCORD_BRIDGE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: adminToken, optional: true } } }
             # casdoor.gateway-base — the pki-tier gateway this BFF reaches Casdoor
             # through for ordinary JWT traffic, and broker.gateway-url — the base
             # GatewayRevocationClient POSTs coarse ban keys to. BOTH default to the

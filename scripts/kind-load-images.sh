@@ -182,6 +182,7 @@ IMAGES=(
   # the only way to get them was to retag the Docker lane's images by hand, which a
   # clean `make kind-images` could never reproduce.
   "hugmesh-mod-bff-api=${REGISTRY}/hugmesh-mod-bff-api:main=java"
+  "hugmesh-discord-bridge=${REGISTRY}/hugmesh-discord-bridge:main="
   "hugmesh-mod-ui=${REGISTRY}/hugmesh-mod-ui:main="
   "hugmesh-wiki-bff-api=${REGISTRY}/hugmesh-wiki-bff-api:main=java"
   "hugmesh-wiki-ui=${REGISTRY}/hugmesh-wiki-ui:main="

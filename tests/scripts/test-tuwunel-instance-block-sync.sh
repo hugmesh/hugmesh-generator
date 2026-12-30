@@ -25,6 +25,9 @@
 #      ConfigMap and sets the Deployment hash; the same list again changes nothing; a
 #      written ConfigMap with a stale Deployment hash restarts only; a federation-api
 #      failure (exit 1) and a refusal (exit 2) write nothing.
+#      The admins' own block rules (admin-bff, #1644) join the list; one that cannot be
+#      blocked is left out and reported, never a stop; admin-bff failing changes nothing,
+#      a 404 means no rules; rules are reported live only once the restart is complete.
 #   6. The manifests: the CronJob is in the tuwunel kustomization, hardened (non-root,
 #      read-only root, no capabilities, its own ServiceAccount, both Secrets optional);
 #      the Role grants get/patch on exactly the one ConfigMap and the one Deployment;
@@ -130,8 +133,8 @@ spec = importlib.util.spec_from_file_location("sync", sys.argv[1]); m = importli
 spec.loader.exec_module(m)
 toml = open(sys.argv[2]).read()
 
-def harness(files, answer, cm_data, dep_hash, fail=None):
-    state = {"cm": dict(cm_data), "hash": dep_hash, "patches": [], "fed": 0}
+def harness(files, answer, cm_data, dep_hash, fail=None, rules=(), ready=1):
+    state = {"cm": dict(cm_data), "hash": dep_hash, "patches": [], "fed": 0, "reports": []}
     def _read(p):
         if p == "/etc/tuwunel/tuwunel.toml": return toml
         return files.get(p, "")
@@ -139,11 +142,21 @@ def harness(files, answer, cm_data, dep_hash, fail=None):
     def service_token(*a): return "tok"
     def _call(method, url, **kw):
         state["fed"] += 1
+        assert kw["headers"]["Authorization"] == "Bearer tok", kw
+        if "federation-policy" in url:
+            if fail == "admin": raise OSError("connection refused")
+            if fail in (403, 404): raise m.urllib.error.HTTPError(url, fail, "x", {}, None)
+            if method == "POST":
+                assert url.endswith("/matrix/report"), url
+                state["reports"].append(json.loads(kw["body"]))
+                if fail == "report": raise OSError("connection reset")
+                return None
+            return list(rules)
         if fail == "federation": raise OSError("connection refused")
         return answer
     def kube(method, path, body=None):
         if method == "GET" and "/configmaps/" in path: return {"data": dict(state["cm"])}
-        if method == "GET": return {"spec": {"template": {"metadata": {"annotations": {m.HASH_ANNOTATION: state["hash"]} if state["hash"] else {}}}}}
+        if method == "GET": return {"metadata": {"generation": 2}, "status": {"observedGeneration": 2, "updatedReplicas": 1, "availableReplicas": ready}, "spec": {"template": {"metadata": {"annotations": {m.HASH_ANNOTATION: state["hash"]} if state["hash"] else {}}}}}
         state["patches"].append((path.rsplit("/", 2)[-2], body))
         if "/configmaps/" in path: state["cm"].update(body["data"])
         else: state["hash"] = body["spec"]["template"]["metadata"]["annotations"][m.HASH_ANNOTATION]
@@ -183,6 +196,26 @@ assert rc == 2 and not st5["patches"], st5
 
 rc, st6 = harness(secrets, [], {"forbidden": want}, m.value_hash(want))   # an approved un-block
 assert rc == 0 and st6["cm"]["forbidden"] == "[]" and st6["hash"] == m.value_hash("[]"), st6
+
+# the admins' rules (#1644): merged with the approved blocks, a bad one left out and reported
+rules = [{"server": "bad.example"}, {"server": "evil.example"}, {"server": "10.0.0.1"}, {"server": "hugmesh.net"}]
+both = '["^bad[.]example$","^evil[.]example$"]'
+rc, st7 = harness(secrets, ans, {}, None, rules=rules)
+assert rc == 0 and st7["cm"]["forbidden"] == both and not st7["reports"], st7      # restarting: not live yet
+for ready, n in ((0, 0), (1, 1)):
+    rc, st8 = harness(secrets, ans, {"forbidden": both}, m.value_hash(both), rules=rules, ready=ready)
+    assert rc == 0 and not st8["patches"] and len(st8["reports"]) == n, (ready, st8)
+assert st8["reports"][0]["applied"] == ["bad.example", "evil.example"], st8
+assert [r["server"] for r in st8["reports"][0]["refused"]] == ["10.0.0.1", "hugmesh.net"], st8
+rc, st9 = harness(secrets, ans, {"forbidden": both}, m.value_hash(both), rules=rules, fail="report")
+assert rc == 0 and not st9["patches"], st9
+for fail in ("admin", 403):                                   # never a silent un-block
+    rc, st10 = harness(secrets, ans, {"forbidden": both}, m.value_hash(both), rules=rules, fail=fail)
+    assert rc == 1 and not st10["patches"], (fail, st10)
+rc, st11 = harness(secrets, ans, {}, None, fail=404)          # an older admin-bff
+assert rc == 0 and st11["cm"]["forbidden"] == want, st11
+rc, st12 = harness(secrets, ans, {}, None, rules=[{"host": "x"}])
+assert rc == 2 and not st12["patches"], st12
 PY
 
 # --- 6. the manifests ---------------------------------------------------------
