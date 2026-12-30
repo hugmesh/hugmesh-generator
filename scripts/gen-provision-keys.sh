@@ -78,6 +78,7 @@ GEN_ROOT_PASSWORD="${GEN_ROOT_PASSWORD:-false}"
 # path lands, that flow likewise grants the building ADMIN host-scoped sudo
 # (same users.json .sudo=true mechanism, scoped to the admin's domain).
 SUDO_NOPASSWD="${SUDO_NOPASSWD:-false}"
+TEST_ADMIN="${TEST_ADMIN:-}"            # NAME:PUBKEY_FILE (--test-admin): key-only admin for test images
 
 # ── Optional mail + OAuth creds (ABSENT BY DEFAULT) ─────────────────
 # Source, in order: an existing keys USB (KEYS/secrets/mail.json + an optional
@@ -225,6 +226,11 @@ Options:
                       (env: REGISTRY_PUB / REGISTRY_PUB_FILE)
       --random        Generate random passwords instead of prompting (hashes are
                       written to the key-USB config; NOT echoed in plaintext).
+      --test-admin NAME:PUBKEY_FILE
+                      ALSO write a second administrator that logs in by this SSH
+                      public key only (no password; sudo without one), on any role.
+                      For automated testing: only images built with --env test
+                      create it, a prod image refuses. (env: TEST_ADMIN)
       --root-password Generate a ROOT password too (default: NO root password —
                       root login is LOCKED on the image). When set, the root
                       password is stored SALTED+HASHED in users.json (key-USB),
@@ -335,6 +341,7 @@ while [[ $# -gt 0 ]]; do
         -o|--out)      OUT_DIR="$2"; shift 2 ;;
         -t|--template) TEMPLATE="$2"; shift 2 ;;
         -u|--admin)    ADMIN="$2"; shift 2 ;;
+        --test-admin)  TEST_ADMIN="$2"; shift 2 ;;
         -r|--role)     ROLE="$2"; shift 2 ;;
         --random)      RANDOM_PW=true; shift ;;
         --root-password) GEN_ROOT_PASSWORD=true; shift ;;
@@ -392,6 +399,16 @@ case "${HEADSCALE_PUBLIC_DERP}" in
     false|0|no|off|"") HEADSCALE_PUBLIC_DERP=false ;;
     *) echo "ERROR: HEADSCALE_PUBLIC_DERP must be true or false (got '${HEADSCALE_PUBLIC_DERP}')" >&2; exit 1 ;;
 esac
+
+# --test-admin: checked BEFORE anything is built. A private key must never land on a stick here.
+if [ -n "${TEST_ADMIN}" ]; then
+    if ! [[ "${TEST_ADMIN}" =~ ^[a-z_][a-z0-9_-]{0,31}:.+$ ]] || [ "${TEST_ADMIN%%:*}" = root ] || [ "${TEST_ADMIN%%:*}" = "${ADMIN}" ]; then
+        echo "ERROR: --test-admin wants NAME:PUBKEY_FILE, with a NAME that is not root or the admin '${ADMIN}'" >&2; exit 1
+    fi
+    if [ "$(grep -c . "${TEST_ADMIN#*:}" 2>/dev/null)" != 1 ] || ! grep -qE '^(ssh-|ecdsa-|sk-)[^ ]+ [A-Za-z0-9+/=]+' "${TEST_ADMIN#*:}"; then
+        echo "ERROR: --test-admin: '${TEST_ADMIN#*:}' is not a file with one SSH PUBLIC key" >&2; exit 1
+    fi
+fi
 
 # --mesh-control-*: checked BEFORE anything is built.
 case "${MESH_CONTROL_TRANSPORT}" in
@@ -1368,6 +1385,24 @@ else
     echo "          with the default (no) the key is installed but sshd refuses root, and"
     echo "          keys-provision logs a WARNING saying so."
     echo "  Add: kubernetes/pki/ca.crt, kubernetes join token, tailscale/authkey, certs/cluster-ca.crt"
+fi
+
+# ── Optional test-image administrator (any role) ───────────────────
+if [ -n "${TEST_ADMIN}" ]; then
+    python3 - "${OUT_DIR}/users.json" "${TEST_ADMIN%%:*}" "${TEST_ADMIN#*:}" <<'PY'
+import json, os, sys
+f, name, keyfile = sys.argv[1:4]
+d = json.load(open(f)) if os.path.exists(f) else {}
+# "*" = no password can ever match, yet the account is not locked, so sshd takes the key.
+d.setdefault("users", []).append({
+    "name": name, "comment": "Test-image administrator (key only)",
+    "groups": ["wheel"], "shell": "/bin/bash", "sudo": True, "sudo_nopasswd": True,
+    "password_hash": "*", "test_only": True,
+    "ssh_authorized_keys": [open(keyfile).read().strip()]})
+json.dump(d, open(f, "w"), indent=2)
+PY
+    chmod 0600 "${OUT_DIR}/users.json"
+    echo "  test administrator '${TEST_ADMIN%%:*}': key only; created on --env test images, refused on prod"
 fi
 
 # ── Per-API JKS keystores + cluster truststore ─────────────────────
