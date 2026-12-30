@@ -243,4 +243,5 @@ if ${PRIVATE}; then
 else
     echo "    Give these machines exactly these addresses (static, or reserved in the router)."
 fi
-echo "    Boot the control plane first. Workers can join for ${TTL}h after it is up."
+echo "    Switch them on within 15 minutes of each other, in any order. A worker made later can"
+echo "    join for ${TTL}h after the control plane is up."

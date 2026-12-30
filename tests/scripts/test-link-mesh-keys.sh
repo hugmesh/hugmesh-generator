@@ -83,6 +83,20 @@ done
 is "workers join the private address" "$(pj frontend .kubernetes.join.api_server)" 10.213.77.10:6443
 is "the old address is gone from the certificate list" "$(grep -c '192.168.77' "${KC}")" 0
 
+echo "== a worker waits for the control plane =="
+pf() { awk -v n="$1" '$0 ~ "^"n"\\(\\)"{f=1} f{print} f&&/^}/{exit}' "${REPO}/specs/etc/keys-provision/provision.sh"; }
+join() { # ANSWERS-AFTER-N-TRIES MAX-WAIT -> what happened, in order
+    ( N=0; log(){ echo "log $*"; }; warn(){ echo "warn $*"; }; have(){ :; }
+      tries="$1"; curl(){ N=$((N+1)); [ "${N}" -gt "${tries}" ]; }
+      kubeadm(){ echo "kubeadm after ${N} tries"; }
+      eval "$(pf _wait_for_control_plane)"; eval "$(pf _kubeadm_join)"
+      KUBEADM_JOIN_WAIT="$2" KUBEADM_JOIN_WAIT_STEP=0.1 _kubeadm_join 10.213.77.10:6443 t h ) 2>&1; }
+o="$(join 3 30)"
+is "joins once the API answers" "$(grep kubeadm\ after <<<"${o}")" "kubeadm after 4 tries"
+is "says that it is waiting, once a minute at most" "$(grep -c 'log Waiting for the control plane' <<<"${o}")" 1
+o="$(join 999 1)"
+is "gives up waiting, says so, and still tries" "$(grep -cE 'warn the control plane .* did not answer within 1s|^kubeadm after' <<<"${o}")" 2
+
 echo "== refusals change nothing =="
 sum() { (cd "${W}" && find pki backend frontend -type f -exec sha256sum {} + | sort | sha256sum); }
 refuse() { # NAME EXPECTED-TEXT ARGS...

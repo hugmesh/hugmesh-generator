@@ -92,8 +92,9 @@ This gives the set one Kubernetes CA, one join token and the nodes' real address
 turns on the cluster setup at first boot. The router needs no setup: each node keeps the
 router's changing address for everything outside and adds a private, fixed one for the
 cluster, so plug all of them into the same router or switch. To use fixed LAN addresses
-instead, write `keys-pki=192.168.77.10` and so on. Boot the pki node first: workers can join for 24 hours
-after it is up (`--token-ttl`). It does not add a mesh auth key (`tailscale/authkey`),
+instead, write `keys-pki=192.168.77.10` and so on. Switch the nodes on in any order,
+within 15 minutes of each other (a worker waits that long for the pki node). Workers can
+join for 24 hours after the pki node is up (`--token-ttl`). It does not add a mesh auth key (`tailscale/authkey`),
 which only a running headscale can create.
 
 `--role` takes one of six KEYS profiles: `pki`, `backend`, `frontend`, `host`,
