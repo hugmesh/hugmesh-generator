@@ -4579,6 +4579,9 @@ provision_backup() {
         if [[ "${nfs_srv}" =~ ^[A-Za-z0-9._:-]+$ ]] && [[ "${nfs_exp}" =~ ^/[A-Za-z0-9._/-]*$ ]] \
            && [[ "${nfs_mp}" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "${nfs_opts}" =~ ^[A-Za-z0-9=,.:_@/+-]+$ ]]; then
             mkdir -p "${nfs_mp}"
+            # noauto: hugmesh-backup mounts the share when it needs it. At boot an absent
+            # server would keep every start, and sshd with it, waiting for minutes.
+            case ",${nfs_opts}," in *,noauto,*) ;; *) nfs_opts+=",noauto" ;; esac
             if ! grep -q "${nfs_mp}" /etc/fstab; then
                 printf '%s:%s  %s  nfs  %s  0 0\n' "${nfs_srv}" "${nfs_exp}" "${nfs_mp}" "${nfs_opts}" >> /etc/fstab
             fi
@@ -4599,7 +4602,7 @@ provision_backup() {
         if [[ "${cifs_unc}" =~ ^//[A-Za-z0-9._$/-]+$ ]] && [[ "${cifs_mp}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             mkdir -p "${cifs_mp}"
             if ! grep -q "${cifs_mp}" /etc/fstab; then
-                printf '%s  %s  cifs  credentials=%s,_netdev,uid=0,gid=0,file_mode=0600,dir_mode=0700  0 0\n' \
+                printf '%s  %s  cifs  credentials=%s,_netdev,noauto,uid=0,gid=0,file_mode=0600,dir_mode=0700  0 0\n' \
                     "${cifs_unc}" "${cifs_mp}" "${cifs_cred:-/etc/hugmesh/cifs.cred}" >> /etc/fstab
             fi
             timeout -k 5 "${wait}" mount "${cifs_mp}" 2>/dev/null || warn "CIFS mount ${cifs_mp} deferred to boot"

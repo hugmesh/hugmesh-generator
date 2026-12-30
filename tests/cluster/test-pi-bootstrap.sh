@@ -85,6 +85,7 @@ is "both shares were tried" "$(wc -l < "${W}/mounts")" 2
 [ $((SECONDS - s0)) -lt 15 ] && ok "first boot goes on" || bad "first boot waited $((SECONDS - s0))s"
 has "the NFS share is left for later" "NFS mount ${W}/nfs deferred" out
 has "the CIFS share too" "CIFS mount ${W}/cifs deferred" out
+is "and neither is mounted at boot, where it would delay sshd" "$(awk '$4 ~ /(^|,)noauto(,|$)/' "${W}/etc/fstab" | wc -l)" 2
 
 echo "== backups go to the share, or say so =="
 sed "s#/etc/hugmesh/backup.json#${W}/b.json#g" "${REPO}/specs/usr/local/sbin/hugmesh-backup" > "${W}/backup.sh"
