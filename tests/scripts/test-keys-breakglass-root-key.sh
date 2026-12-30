@@ -216,7 +216,7 @@ f="${WORK}/run_init"; printf '%s\n' "${stock}" > "${f}"; ri "${f}" >/dev/null
 sum="$(cksum < "${f}")"; ri "${f}" >/dev/null
 [ "${sum}" = "$(cksum < "${f}")" ] && ok "run_init: a second run changes nothing" || bad "run_init: second run edited the file"
 printf 'auth include system-auth\n' > "${f}"
-ri "${f}" | grep -q 'WARNING.*no pam_rootok' && ok "run_init: a file without the line is reported" || bad "run_init: missing line not reported"
+ri "${f}" | grep 'WARNING.*no pam_rootok' >/dev/null && ok "run_init: a file without the line is reported" || bad "run_init: missing line not reported"
 [ -z "$(ri "${WORK}/absent")" ] && [ ! -e "${WORK}/absent" ] && ok "run_init: no file (not an SELinux image) is left alone" || bad "run_init: created or reported a missing file"
 awk '/^    provision_root_services/{a=NR} /^        provision_kubernetes$/{b=NR} END{exit !(a&&b&&a<b)}' "${PROV}" \
     && ok "run_init: main() does this before Kubernetes starts" || bad "run_init: step missing or after provision_kubernetes"
