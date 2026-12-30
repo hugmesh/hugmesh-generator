@@ -34,16 +34,18 @@ Usage: link-mesh-keys.sh --pki DIR[=IP] --worker DIR[=IP] [options]
                      router's addresses may change; the nodes get private ones)
   --private-net NET  The private /24 used when no address is given
                      (default 10.213.77.0/24; change it if your LAN uses that range)
+  --dns IP[,IP]      Name servers the cluster's pods use when no address is given (default
+                     1.1.1.1,9.9.9.9): they would keep the router's old one otherwise
   --node NAME=IP     Another machine every node should know by name (repeatable)
   --token-ttl HOURS  How long after `kubeadm init` workers can join: 1-168 (default 24)
 USAGE
 }
 
-PKI="" TTL=24 PNET=""; WORKERS=() EXTRA=()
+PKI="" TTL=24 PNET="" DNS=""; WORKERS=() EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --pki|--worker|--node|--private-net|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
+        --pki|--worker|--node|--private-net|--dns|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
     case "$1" in
@@ -51,6 +53,7 @@ while [ $# -gt 0 ]; do
         --worker) WORKERS+=("$2") ;;
         --node) EXTRA+=("$2") ;;
         --private-net) PNET="$2" ;;
+        --dns) DNS="$2" ;;
         --token-ttl) TTL="$2" ;;
     esac
     shift 2
@@ -88,9 +91,14 @@ if [ "${given}" -eq 0 ]; then
     for i in "${!WORKERS[@]}"; do WORKERS[i]+="=${base}.$((11 + i))"; done
 elif [ "${given}" -ne $((${#WORKERS[@]} + 1)) ]; then
     die "give an address (DIR=IP) for every tree or for none"
-elif [ -n "${PNET}" ]; then
-    die "--private-net is only for trees given without an address"
+elif [ -n "${PNET}${DNS}" ]; then
+    die "--private-net and --dns are only for trees given without an address"
 fi
+[[ "${DNS}" =~ ^[0-9A-Fa-f:.,]*$ ]] || die "--dns takes IP addresses separated by commas"
+IFS=, read -r -a RESOLVERS <<<"${DNS:-1.1.1.1,9.9.9.9}"
+[ "${#RESOLVERS[@]}" -ge 1 ] && [ "${#RESOLVERS[@]}" -le 3 ] || die "--dns takes one to three addresses"
+python3 -c 'import ipaddress, sys
+for a in sys.argv[1:]: ipaddress.ip_address(a)' "${RESOLVERS[@]}" 2>/dev/null || die "--dns '${DNS}' is not a list of IP addresses"
 
 # ── Check everything before changing anything ────────────────────────────────
 umask 077
@@ -191,11 +199,15 @@ HASH="sha256:$(openssl x509 -pubkey -noout -in "${CA}.crt" | openssl pkey -pubin
 # The node's own address: which one the kubelet registers (it would take the router's,
 # which can change), and, for a private one, the network profile that adds it.
 own_address() { # DIR IP
-    local net="$1/network" prof
+    local net="$1/network" prof args="--node-ip=$2"
     prof="${net}/hugmesh-cluster-lan.nmconnection"
     mkdir -p "$1/kubernetes" "${net}"
-    printf '# from the KEYS stick (link-mesh-keys.sh): the address this node registers with\nKUBELET_EXTRA_ARGS="--node-ip=%s"\n' "$2" > "$1/kubernetes/kubelet.confd"
+    # A pod keeps the name servers it started with. The router's own go stale with its
+    # addresses, and the cluster's DNS would then resolve nothing outside.
+    ! ${PRIVATE} || args+=" --resolv-conf=/etc/hugmesh/pod-resolv.conf"
+    printf '# from the KEYS stick (link-mesh-keys.sh): the address this node registers with\nKUBELET_EXTRA_ARGS="%s"\n' "${args}" > "$1/kubernetes/kubelet.confd"
     if ${PRIVATE}; then
+        printf 'nameserver %s\n' "${RESOLVERS[@]}" > "$1/kubernetes/pod-resolv.conf"
         cat > "${prof}" <<EOF
 [connection]
 id=hugmesh-cluster-lan
@@ -214,17 +226,18 @@ method=auto
 may-fail=true
 EOF
     else
-        rm -f "${prof}"
+        rm -f "${prof}" "$1/kubernetes/pod-resolv.conf"
         rmdir "${net}" 2>/dev/null || true
     fi
 }
 
 edit() { # DIR JQ-FILTER: the common edits, then the role's own
     local pj="$1/provision.json" tmp="$1/provision.json.tmp"
-    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" '
+    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" --argjson private "${PRIVATE}" '
         .nodes = $nodes | .mesh.pki_lan_ip = $ip | .kubernetes.bootstrap = true
-        | .files = ([.files[]? | select(.dest != "/etc/conf.d/kubelet")]
-                    + [{src: "kubernetes/kubelet.confd", dest: "/etc/conf.d/kubelet", mode: "0644", owner: "root:root"}])
+        | .files = ([.files[]? | select(.dest != "/etc/conf.d/kubelet" and .dest != "/etc/hugmesh/pod-resolv.conf")]
+                    + [{src: "kubernetes/kubelet.confd", dest: "/etc/conf.d/kubelet", mode: "0644", owner: "root:root"}]
+                    + (if $private then [{src: "kubernetes/pod-resolv.conf", dest: "/etc/hugmesh/pod-resolv.conf", mode: "0644", owner: "root:root"}] else [] end))
         | '"$2" "${pj}" > "${tmp}"
     mv -f "${tmp}" "${pj}"      # 0600 (umask): it holds the join token
 }

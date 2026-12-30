@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# test-pi-bootstrap.sh: a cluster started by a Raspberry Pi must be able to bring itself up.
+# Three things used to stop it: Calico came only through ArgoCD (whose pods need Calico),
+# ArgoCD was pinned to an x86 node that a Pi cluster does not have, and the bootstrap
+# demanded a token for a repository anyone can read. Offline: kubectl and curl are stubs.
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CNI="${REPO}/specs/cluster/bootstrap/install-cni.sh"
+BOOT="${REPO}/specs/cluster/bootstrap/bootstrap.sh"
+PROV="${REPO}/specs/etc/keys-provision/provision.sh"
+P=0; F=0
+ok()  { echo "  PASS $*"; P=$((P+1)); }
+bad() { echo "  FAIL $*"; F=$((F+1)); }
+is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', expected '$3'"; fi; }
+has() { if grep -F -e "$2" "${W}/$3" >/dev/null 2>&1; then ok "$1"; else bad "$1: no '$2'"; fi; }
+no()  { if grep -F -e "$2" "${W}/$3" >/dev/null 2>&1; then bad "$1: found '$2'"; else ok "$1"; fi; }
+W="$(mktemp -d)"; trap 'rm -rf "${W}"' EXIT
+mkdir -p "${W}/bin"
+cat > "${W}/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${W}/calls"
+case "$*" in
+    *"get deploy tigera-operator"*) [ -n "${S_OPERATOR:-}" ] ;;
+    *"get nodes"*'type=="Ready"'*) [ -z "${S_NODES_FAIL:-}" ] || exit 1; printf '%s\n' "${S_READY:-False}" ;;
+    *"get nodes"*arch*) [ -z "${S_NODES_FAIL:-}" ] || exit 1; printf '%s' "${S_ARCH-arm64}" ;;
+    *"get deploy,statefulset"*) echo "Deployment argocd-server" ;;
+    *"wait --for=condition=established"*) [ -z "${S_CRD_FAIL:-}" ] ;;
+    *"apply"*"-f -"*) cat >/dev/null ;;
+    *"get application hugmesh-root"*|*"get configmap lan-dns"*) exit 1 ;;
+esac
+STUB
+cat > "${W}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "curl $*" >> "${W}/calls"
+case "$*" in
+    *info/refs*) [ -n "${S_PUBLIC:-}" ]; exit ;;
+    *tigera-operator.yaml*) while [ $# -gt 0 ]; do [ "$1" = -o ] && printf '%s' "${S_BODY:-operator}" > "$2"; shift; done ;;
+esac
+STUB
+chmod +x "${W}/bin/"*
+export W
+# The real checksum belongs to the real file: the stubbed download gets its own.
+sed "s/^CALICO_OPERATOR_SHA256=.*/CALICO_OPERATOR_SHA256=$(printf operator | sha256sum | cut -d' ' -f1)/" "${CNI}" > "${W}/cni.sh"
+cni()  { : > "${W}/calls"; env PATH="${W}/bin:${PATH}" HUGMESH_CRD_TIMEOUT=0 "$@" bash "${W}/cni.sh" > "${W}/out" 2>&1; }
+boot() { : > "${W}/calls"; env -u ARGOCD_REPO_TOKEN -u ARGOCD_REPO_PUBLIC -u ARGOCD_NODE_ARCH PATH="${W}/bin:${PATH}" HUGMESH_CRD_TIMEOUT=0 "$@" bash "${BOOT}" > "${W}/out" 2>&1; }
+
+echo "== the pod network =="
+cni; is "a fresh cluster gets the operator" "$?" 0
+has "applied server-side (the CRD is too big otherwise)" "apply --server-side" calls
+cni S_BODY=tampered; is "a download with another checksum is refused" "$?" 1
+no "and not applied" "apply" calls
+cni S_READY=True; is "a cluster that has a network says so" "$?" 3
+no "and is left alone" "apply" calls
+cni S_READY=$'False\nTrue'; is "one Ready node among several is enough" "$?" 3
+cni S_NODES_FAIL=1; is "an unreadable node list is an error" "$?" 1
+no "not a reason to install" "apply" calls
+cni S_OPERATOR=1; is "a second run changes nothing" "$?" 0
+no "no second apply" "apply" calls
+cni S_CRD_FAIL=1; is "an operator that never registers is an error" "$?" 1
+v="$(sed -n 's/^CALICO_VERSION="\(v[0-9.]*\)"$/\1/p' "${CNI}")"
+t="$(sed -n 's/^ *targetRevision: \(v[0-9.]*\)\.x$/\1/p' "${REPO}/specs/cluster/apps/01-calico.yaml")"
+is "same Calico release line as the ArgoCD application" "${v%.*}" "${t}"
+is "same version as the emulator's image mirror" "$(sed -n 's/^CALICO_VERSION="\(.*\)"$/\1/p' "${REPO}/tests/qemu/registry-mirror.sh")" "${v}"
+main="$(sed -n '/^main() {/,/^}/p' "${PROV}" | grep -oE '^ +provision_(calico|hugmesh|kubernetes)\b' | tr -d ' ' | tr '\n' ' ')"
+is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kubernetes provision_calico provision_hugmesh "
+
+echo "== provision_calico =="
+sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
+: > "${W}/admin.conf"
+pc() { : > "${W}/calls"; printf 'exit %s\n' "$1" > "${W}/install-cni.sh"
+    PATH="${W}/bin:${PATH}" bash -c 'set -uo pipefail; log() { echo "$*"; }; warn() { echo "WARN $*"; }; have() { command -v "$1" >/dev/null; }
+        jqm() { echo true; }; . "${W}/fn.sh"; provision_calico' > "${W}/out" 2>&1; }
+pc 0; has "applies the Installation" "apply -f -" calls
+pc 3; no "leaves another network alone" "apply -f -" calls
+pc 1; has "a failed install is said out loud" "WARN Calico operator install failed" out
+
+echo "== a backup server that does not answer =="
+sed -n '/^provision_backup() {/,/^}/p' "${PROV}" | sed "s#/etc/#${W}/etc/#g; s#/usr/local/#${W}/usr/local/#g" > "${W}/bk.sh"
+mkdir -p "${W}/etc"; : > "${W}/etc/fstab"; printf '#!/bin/sh\necho "$*" >> "${W}/mounts"\nexec sleep 30\n' > "${W}/bin/mount"; chmod +x "${W}/bin/mount"
+jq -n --arg w "${W}" '{backup:{enabled:true, nfs:{server:"10.0.0.5",export:"/e",mountpoint:($w+"/nfs")}, cifs:{unc:"//nas/x",mountpoint:($w+"/cifs")}}}' > "${W}/m.json"
+s0="${SECONDS}"
+PATH="${W}/bin:${PATH}" BACKUP_MOUNT_WAIT=1 MANIFEST="${W}/m.json" BASE="${W}" bash -c 'set -uo pipefail; log() { echo "$*"; }; warn() { echo "WARN $*"; }
+    jqm() { jq -r "$1" "${MANIFEST}"; }; jqe() { jq -e "$1" "${MANIFEST}" >/dev/null; }; . "${W}/bk.sh"; provision_backup' > "${W}/out" 2>&1
+is "both shares were tried" "$(wc -l < "${W}/mounts")" 2
+[ $((SECONDS - s0)) -lt 15 ] && ok "first boot goes on" || bad "first boot waited $((SECONDS - s0))s"
+has "the NFS share is left for later" "NFS mount ${W}/nfs deferred" out
+has "the CIFS share too" "CIFS mount ${W}/cifs deferred" out
+is "and neither is mounted at boot, where it would delay sshd" "$(awk '$4 ~ /(^|,)noauto(,|$)/' "${W}/etc/fstab" | wc -l)" 2
+
+echo "== backups go to the share, or say so =="
+sed "s#/etc/hugmesh/backup.json#${W}/b.json#g" "${REPO}/specs/usr/local/sbin/hugmesh-backup" > "${W}/backup.sh"
+grep -F "${W}/b.json" "${W}/backup.sh" >/dev/null && ok "drives the real script" || bad "the backup script no longer reads /etc/hugmesh/backup.json"
+jq -n --arg w "${W}" '{targets:["local","nfs"], local:{path:($w+"/loc")}, nfs:{mountpoint:($w+"/share")}}' > "${W}/b.json"
+printf '#!/bin/sh\nexit 1\n' > "${W}/bin/mount"; mkdir -p "${W}/share"
+bk() { printf '#!/bin/sh\nexit %s\n' "$1" > "${W}/bin/mountpoint"; chmod +x "${W}/bin/mountpoint"; PATH="${W}/bin:${PATH}" bash "${W}/backup.sh" > "${W}/out" 2>&1; }
+bk 1; has "a share that is not mounted is reported" "FAILED: target nfs" out
+[ ! -e "${W}/share/hugmesh" ] && ok "and nothing is written in its place" || bad "wrote to the unmounted folder"
+[ -d "${W}/loc" ] && ok "the local copy still happens" || bad "the local target was dropped"
+bk 0; [ -d "${W}/share/hugmesh" ] && ok "a mounted share is used" || bad "a mounted share was not used"
+rm -f "${W}/bin/mount" "${W}/bin/mountpoint"
+
+echo "== where ArgoCD runs =="
+boot ARGOCD_REPO_PUBLIC=1; no "Pis only: not pinned to a machine that is not there" "patch Deployment" calls
+boot ARGOCD_REPO_PUBLIC=1 S_ARCH="arm64 amd64"; has "with an x86 node: pinned to it" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 S_NODES_FAIL=1; has "unknown: pinned, as before" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 ARGOCD_NODE_ARCH=amd64; has "the operator's choice wins (amd64)" "patch Deployment argocd-server" calls
+boot ARGOCD_REPO_PUBLIC=1 S_ARCH=amd64 ARGOCD_NODE_ARCH=any; no "the operator's choice wins (any)" "patch Deployment" calls
+boot ARGOCD_NODE_ARCH=arm; is "an unknown choice is refused" "$?" 1
+
+echo "== the repository credential =="
+boot S_PUBLIC=1; has "a public repository needs no token" "readable by anyone" out
+no "and gets no credential" "create secret generic hugmesh-generator-repo" calls
+boot; is "a private one without a token still stops" "$?" 1
+has "and says why" "ARGOCD_REPO_TOKEN not set" out
+boot S_PUBLIC=1 ARGOCD_REPO_TOKEN=dummy; has "a given token is used" "create secret generic hugmesh-generator-repo" calls
+no "without asking the server" "info/refs" calls
+
+echo "== the private network's server keeps one address =="
+{ for f in ipv4_literal resolve_lan_ip resolve_pki_lan_ip resolve_endpoint; do sed -n "/^${f}() {/,/^}/p" "${PROV}"; done; } | sed "s#/etc/hugmesh#${W}/none#g" > "${W}/ep.sh"
+ep() { S_ADDRS="$2" bash -c 'jqm() { [ "$1" = ".mesh.pki_lan_ip // \"\"" ] && echo "'"$1"'"; }; mesh_control_active() { false; }; mesh_control_blocked() { false; }; warn() { :; }
+    ip() { case "$*" in *route*) echo "1.1.1.1 via 192.168.31.2 dev eth0 src 192.168.31.17 uid 0" ;; *) for a in ${S_ADDRS}; do echo "2: eth0 inet ${a}/24 scope global eth0"; done ;; esac; }
+    . "${W}/ep.sh"; resolve_endpoint'; }
+is "the fixed address, not the router's" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.10")" https://10.213.77.10:8080
+is "not one this node does not hold" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.101")" https://192.168.31.17:8080
+is "as before without one" "$(ep "" "192.168.31.17")" https://192.168.31.17:8080
+
+echo "== a lost connection stops no service =="
+D="${REPO}/specs/etc/NetworkManager/dispatcher.d/10-openrc-status"
+sed "s#/run/openrc/softlevel#${W}/softlevel#" "${D}" > "${W}/disp"; : > "${W}/softlevel"
+printf '#!/bin/sh\n[ "$2" = status ] && { echo " * status: ${S_NM}"; exit; }\necho "$* background=${IN_BACKGROUND:-}" >> "${W}/calls"\n' > "${W}/bin/rc-service"
+printf '#!/bin/sh\nexit ${S_OFFLINE:-0}\n' > "${W}/bin/nm-online"; chmod +x "${W}/bin/rc-service" "${W}/bin/nm-online"
+disp() { : > "${W}/calls"; env PATH="${W}/bin:${PATH}" "${@:2}" sh "${W}/disp" eth0 "$1"; cat "${W}/calls"; }
+for e in down pre-sleep connectivity-change; do is "${e}: OpenRC is told nothing" "$(disp "${e}" S_NM=started S_OFFLINE=1)" ""; done
+is "the first connection after boot starts what waits for it" "$(disp up S_NM=inactive)" "NetworkManager start background=YES"
+is "a second one changes nothing" "$(disp up S_NM=started)" ""
+is "not before the network is really there" "$(disp up S_NM=starting S_OFFLINE=1)" ""
+rm -f "${W}/bin/rc-service" "${W}/bin/nm-online"
+[ -x "${D}" ] && ok "the script is executable (NetworkManager skips it otherwise)" || bad "not executable"
+is "every image builder installs it" "$(grep -lE '^install -Dm0755 "\$\{SHARED_SPECS\}/etc/NetworkManager/dispatcher.d/10-openrc-status"' "${REPO}"/build-*-stage4.sh | wc -l)" "$(ls "${REPO}"/build-*-stage4.sh | wc -l)"
+is "containerd counts as started once it answers" "$(sh -c 'ewaitfile() { echo "$2"; }; ewarn() { :; }; depend() { :; }; . "$1"; start_post' _ "${REPO}/specs/etc/init.d/containerd")" /run/containerd/containerd.sock
+
+echo "== headscale starts without a sign-in secret =="
+sed -n '/^headscale_oidc_needs_secret() {/,/^}/p' "${PROV}" > "${W}/oidc.sh"
+oidc() { sed "s#/var/lib/headscale/oidc_client_secret#${W}/secret#" "${REPO}/keys-template/headscale/config.yaml" > "${W}/hs.yaml"; [ -z "${1:-}" ] || cat "$1" >> "${W}/hs.yaml"; cp "${W}/hs.yaml" "${W}/hs.before"
+    bash -c 'warn() { echo "WARN $*"; }; . "${W}/oidc.sh"; headscale_oidc_needs_secret "${W}/hs.yaml"' > "${W}/out" 2>&1; }
+keys() { python3 -c 'import sys, yaml; print(" ".join(sorted(yaml.safe_load(open(sys.argv[1])))))' "$1"; }
+printf 'after_oidc:\n  kept: true\n' > "${W}/tail"
+rm -f "${W}/secret"; oidc "${W}/tail"
+is "only the oidc block goes" "$(keys "${W}/hs.yaml")" "$(keys "${W}/hs.before" | sed 's/\<oidc \?//')"
+is "what follows it is whole" "$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["after_oidc"])' "${W}/hs.yaml")" "{'kept': True}"
+has "and it says so" "WARN headscale: no sign-in secret" out
+echo s > "${W}/secret"; oidc
+cmp -s "${W}/hs.yaml" "${W}/hs.before" && ok "with the secret nothing changes" || bad "changed a config that has its secret"
+
+echo "== someone can administer the node =="
+ssh-keygen -q -t ed25519 -N '' -f "${W}/k"
+for r in pki backend frontend host; do NONINTERACTIVE=1 bash "${REPO}/scripts/gen-provision-keys.sh" --random -r "${r}" --test-admin helper:"${W}/k.pub" -o "${W}/st-${r}" > "${W}/st-${r}.log" 2>&1 & done; wait
+# The real first-boot decision, on the real stick.
+sed -n '/^desktop_governance_governed() {/,/^}/p' "${PROV}" | sed "s#/etc/hugmesh#${W}/none#" > "${W}/gov.sh"
+gov() { BASE="${W}/st-$1" bash -c '. "${W}/gov.sh"; desktop_governance_governed && echo desktop || echo node'; }
+for r in pki backend frontend; do
+    is "${r}: a cluster node, not a governed desktop" "$(gov "${r}")" node
+    is "${r}: the test administrator's sudo is on the stick" "$(jq -r '.users[] | select(.name=="helper") | "\(.sudo) \(.sudo_nopasswd)"' "${W}/st-${r}/users.json")" "true true"
+done
+is "pki: the administrator has sudo, with a password" "$(jq -r '.users[] | select(.name=="admin") | "\(.sudo) \(.sudo_nopasswd)"' "${W}/st-pki/users.json")" "true false"
+is "host: the desktop files stay" "$(gov host)" desktop
+
+echo "== test-pi-bootstrap: ${P} passed, ${F} failed =="
+[ "${F}" -eq 0 ]
