@@ -1010,6 +1010,12 @@ data = {
             "username": "admin",
             "password": os.environ["CASDOOR_ADMIN_PLAIN"],
         },
+        # The tailnet superadmin gateway's bff_ session bridge + exchange token
+        # (hugmesh-generator#1658 plan B). Same value as the backend and frontend
+        # entries, same Vault path; ESO fetches it independently per namespace.
+        "bff-internal-token": {
+            "token": os.environ["BFF_INTERNAL_TOKEN"],
+        },
         # platform SUPERADMIN bootstrap user (casdoor-init creates + assigns ROLE_SUPERADMIN).
         "casdoor-superadmin": {
             "username": os.environ["CASDOOR_SUPERADMIN_USERNAME"],

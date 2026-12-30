@@ -1704,6 +1704,155 @@ else:
             "§15 fails open on a missing table")
 
 
+# ── §16 SIGN-IN ON THE TAILNET (hugmesh-generator#1658, plan B) ─────────────────
+# The superadmin gateway used to route only the console, its BFF and the federation
+# manifest: no shell to mount the console into and nothing to sign in with. It now
+# serves the host shell, the login page and user-bff's sign-in/session calls. What
+# must hold, simulated from the real route table and seed, not grepped:
+#   (a) an HTML navigation under /superadmin/** reaches the SHELL, a bundle request
+#       on the same path still reaches the CONSOLE (the deep-link route carries an
+#       Accept predicate, which first_match above does not model, so this section
+#       evaluates it);
+#   (b) the shell's static files, the login page and the four sign-in calls are
+#       routed; a shell call this gateway does not serve gets NO route (a `/**`
+#       catch-all would answer it with index.html and a 200);
+#   (c) anonymous: exactly the shell, the login page and the anonymous sign-in calls
+#       are allowed; the console, its BFF, the manifest and the session read are not;
+#   (d) every route path is governed by a row under THIS gateway (an unmatched path
+#       is NO_RULE and is forwarded), and no PUBLIC row exists here outside the
+#       anonymous set;
+#   (e) the gateway runs the bff_ session bridge + exchange, and its back-channel
+#       token has an ExternalSecret in hugmesh-pki.
+print()
+print("-- §16 sign-in on the tailnet superadmin gateway (#1658 plan B) --")
+
+def _load_sa_routes_with_headers(path):
+    doc = yaml.safe_load(open(path, encoding="utf-8"))
+    values = yaml.safe_load(doc["spec"]["source"]["helm"]["values"])
+    out = []
+    for r in values.get("routes", []) or []:
+        hdr = None
+        if r.get("header"):
+            name, _, rx = str(r["header"]).partition(",")
+            hdr = (name.strip().lower(), re.compile(rx.strip()))
+        out.append({"id": r["id"],
+                    "paths": [x.strip() for x in str(r.get("path") or "").split(",") if x.strip()],
+                    "header": hdr})
+    return values, out
+
+def _first_match_h(routes, path, accept):
+    for r in routes:
+        if r["paths"] and not any(ant_to_re(p).match(path) for p in r["paths"]):
+            continue
+        if r["header"]:
+            name, rx = r["header"]
+            if name != "accept" or accept is None or not rx.fullmatch(accept):
+                continue
+        return r
+    return None
+
+HTML = "text/html,application/xhtml+xml,*/*;q=0.8"
+ANON_ALLOWED = {"/", "/index.html", "/favicon.ico", "/importmap.json", "/remoteEntry.json",
+                "/*.js", "/*.css", "/assets/**", "/login/**", "/bff/login", "/bff/login-options",
+                # pre-existing device-facing rows (headwind / attestation), network-locked
+                "/hmdm/rest/**", "/attest/auditor/**", "/attest/api/status"}
+
+def section16(values, routes, rows):
+    findings = []
+    route_cases = [
+        ("/superadmin/service-catalog/add", HTML, "superadmin-deeplink-to-host-shell"),
+        ("/superadmin/service-catalog/remoteEntry.json", "application/json", "superadmin-service-catalog-ui"),
+        ("/superadmin/service-catalog/chunk-AB12.js", None, "superadmin-service-catalog-ui"),
+        ("/", HTML, "superadmin-host-shell"),
+        ("/main-3F2A.js", "*/*", "superadmin-host-shell"),
+        ("/assets/logo.svg", "*/*", "superadmin-host-shell"),
+        ("/login/", HTML, "login-ui"),
+        ("/bff/login", "application/json", "superadmin-user-bff-sign-in"),
+        ("/bff/session", "application/json", "superadmin-user-bff-sign-in"),
+        ("/bff/sessionOut", "application/json", "superadmin-user-bff-sign-in"),
+        ("/bff/superadmin/service-store/builder", "application/json", "superadmin-bff"),
+        ("/bff/user/notifications", "application/json", None),
+        ("/bff/announcements/home", "application/json", None),
+    ]
+    for path, accept, want in route_cases:
+        got = _first_match_h(routes, path, accept)
+        gid = got["id"] if got else None
+        if gid != want:
+            findings.append("(a/b) %s (Accept %s) routes to %s, want %s" % (path, accept, gid, want))
+    for r in routes:
+        if any(p in ("/**", "**") for p in r["paths"]):
+            findings.append("(b) route %s is a /** catch-all: unrouted shell calls would get index.html" % r["id"])
+    m = rows_to_map(rows)
+    anon_cases = [("/", True), ("/main-3F2A.js", True), ("/assets/logo.svg", True),
+                  ("/login/", True), ("/bff/login", True), ("/bff/login-options", True),
+                  ("/superadmin/service-catalog/remoteEntry.json", False),
+                  ("/bff/superadmin/service-store/builder", False),
+                  ("/api/federation/manifest", False), ("/bff/session", False)]
+    for path, want in anon_cases:
+        d, pat, _ = decide(m, SA, path, [])
+        if (d == "ALLOW") != want:
+            findings.append("(c) anonymous %s -> %s via %s, want %s" % (path, d, pat, "ALLOW" if want else "DENY"))
+    d, pat, _ = decide(m, SA, "/superadmin/service-catalog/remoteEntry.json", ["ROLE_SUPERADMIN"])
+    if d != "ALLOW":
+        findings.append("(c) a superadmin is refused the console bundle (%s via %s)" % (d, pat))
+    for r in routes:
+        for p in r["paths"]:
+            sample = p.replace("/**", "/x").replace("*", "x")
+            _, pat, _ = decide(m, SA, sample, ["ROLE_SUPERADMIN"])
+            if pat is None:
+                findings.append("(d) route %s path %s has NO row under %s (NO_RULE => forwarded)" % (r["id"], p, SA))
+    for gw, pat, role, allow in rows:
+        if gw == SA and role == "PUBLIC" and allow and pat not in ANON_ALLOWED:
+            findings.append("(d) PUBLIC row %s on %s is outside the anonymous sign-in set" % (pat, SA))
+    env = {e.get("name"): e for e in values.get("extraEnv", []) or []}
+    for k in ("APP_BFF_SESSION_ENABLED", "HUGMESH_GATEWAY_BFF_EXCHANGE_ENABLED"):
+        if str((env.get(k) or {}).get("value")) != "true":
+            findings.append("(e) %s is not \"true\" on the superadmin gateway" % k)
+    tok = ((env.get("INTERNAL_TOKEN") or {}).get("valueFrom") or {}).get("secretKeyRef") or {}
+    if tok.get("name") != "bff-internal-token":
+        findings.append("(e) INTERNAL_TOKEN does not come from the bff-internal-token Secret")
+    eso = open(f"{root}/specs/cluster/manifests/external-secrets/sso-externalsecrets.yaml", encoding="utf-8").read()
+    if not any(d and d.get("kind") == "ExternalSecret"
+               and (d.get("metadata") or {}).get("name") == "bff-internal-token"
+               and (d.get("metadata") or {}).get("namespace") == "hugmesh-pki"
+               for d in yaml.safe_load_all(eso)):
+        findings.append("(e) no bff-internal-token ExternalSecret in hugmesh-pki")
+    return findings
+
+_sa_values, _sa_routes = _load_sa_routes_with_headers(CLUSTER_SA)
+_f16 = section16(_sa_values, _sa_routes, ROWS)
+if _f16:
+    for f in _f16:
+        bad("§16 " + f)
+else:
+    ok("§16 the tailnet superadmin gateway serves sign-in and the shell: HTML deep links reach "
+       "the shell, bundles reach the console, unrouted shell calls get no route, only the "
+       "anonymous sign-in set is PUBLIC, every route is governed, and the session bridge "
+       "has its token")
+
+import copy as _copy
+def _ctl16(label, mutate_values=None, mutate_routes=None, mutate_rows=None):
+    v, r, w = _copy.deepcopy(_sa_values), _copy.deepcopy(_sa_routes), list(ROWS)
+    if mutate_values: mutate_values(v)
+    if mutate_routes: r = mutate_routes(r)
+    if mutate_rows: w = mutate_rows(w)
+    if section16(v, r, w):
+        ok("§16 negative control: %s -> CAUGHT" % label)
+    else:
+        bad("§16 negative control: %s was NOT caught" % label)
+
+_ctl16("a /** catch-all route to the shell appended",
+       mutate_routes=lambda r: r + [{"id": "catch-all", "paths": ["/**"], "header": None}])
+_ctl16("the deep-link route's Accept predicate removed",
+       mutate_routes=lambda r: [dict(x, header=None) if x["id"] == "superadmin-deeplink-to-host-shell" else x for x in r])
+_ctl16("the /bff/login PUBLIC row removed",
+       mutate_rows=lambda w: [x for x in w if not (x[0] == SA and x[1] == "/bff/login")])
+_ctl16("a PUBLIC row for /bff/superadmin/** added",
+       mutate_rows=lambda w: w + [(SA, "/bff/superadmin/**", "PUBLIC", True)])
+_ctl16("the session bridge switched off",
+       mutate_values=lambda v: [e.update(value="false") for e in v["extraEnv"] if e.get("name") == "APP_BFF_SESSION_ENABLED"])
+
+
 print()
 print(f"== RESULT: {passed} passed, {failed} failed ==")
 sys.exit(1 if failed else 0)
