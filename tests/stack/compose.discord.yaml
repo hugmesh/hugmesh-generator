@@ -4,6 +4,7 @@
 # The id differs from the one that script registers: tuwunel refuses one id in its database and in a file.
 services:
   tuwunel:
+    restart: unless-stopped
     environment:
       TUWUNEL_APPSERVICE_DIR: /etc/tuwunel-appservices
     configs:
