@@ -93,7 +93,7 @@ EOF
     -v "${KUBELET_INIT}:/etc/init.d/kubelet:ro" \
     -v "${WORK}/kubelet-config.yaml:/var/lib/kubelet/config.yaml:ro" \
     -v "${WORK}/stub:/stub:ro" -v "${keys}:/keys:ro" -v "${out}:/out" \
-    -e KEYS_PREMOUNTED=1 -e KEYS_MOUNT=/keys \
+    -e KEYS_PREMOUNTED=1 -e KEYS_MOUNT=/keys -e KUBEADM_JOIN_WAIT=0 \
     --entrypoint bash "${IMAGE}" -c '
       export PATH=/stub:$PATH
       bash /usr/sbin/keys-provision > /out/provision.out 2>&1 || true
