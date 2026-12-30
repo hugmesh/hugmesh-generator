@@ -1,9 +1,9 @@
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
 nodeRegistration:
   criSocket: unix:///run/containerd/containerd.sock
 ---
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
 # Stable MagicDNS control-plane endpoint (NOT a node IP) so additional
@@ -29,7 +29,8 @@ apiServer:
   # BEFORE `kubeadm init`, so the key never lives in git. extraVolumes mounts the
   # host file into the static apiserver pod. See docs/ENCRYPTION-AT-REST.md.
   extraArgs:
-    encryption-provider-config: /etc/kubernetes/encryption-config.yaml
+    - name: encryption-provider-config
+      value: /etc/kubernetes/encryption-config.yaml
   extraVolumes:
     - name: encryption-config
       hostPath: /etc/kubernetes/encryption-config.yaml

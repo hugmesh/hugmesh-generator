@@ -7865,6 +7865,12 @@ kernel_cache_try_restore() {
     entry="$(kc_lookup "${KERNEL_CACHE_ROOT}" "x86" "${KCACHE_KEY}" \
                 "${KCACHE_KVER}" "${KCACHE_CFG}" "${KCACHE_FP}" || true)"
     [ -n "${entry}" ] || return 1
+    # A cluster node needs the kernel's config in its module tree (kernel_config_preserve);
+    # an entry stored before the config was cached cannot supply it, so compile again.
+    if ! ${ROLE_CLIENT:-false} && ! grep -q '^file config ' "${entry}/manifest" 2>/dev/null; then
+        kc_prune "${entry}" "stored before the kernel config was cached (a cluster node needs it)"
+        return 1
+    fi
     rm -rf "${KCACHE_TMP}"; mkdir -p "${KCACHE_TMP}" || return 1
     if ! kc_restore "${entry}" "boot.tar=${KCACHE_TMP}/boot.tar" "modules.tar=${KCACHE_TMP}/modules.tar"; then
         kc_prune "${entry}" "payload could not be read back"; return 1
@@ -7952,7 +7958,8 @@ kernel_reconfig_reset() {
 }
 
 # kernel_config_preserve — after the kernel phase (hit or miss): keep the final .config
-# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot (never in an artifact).
+# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot. A cluster node role also gets
+# a root-only copy in its module tree (kubeadm needs it); a client image never does.
 kernel_config_preserve() {
     local kver src=""
     kver="$(ls -1 "${SYSROOT}/lib/modules" 2>/dev/null | sort -V | tail -1 || true)"
@@ -7966,6 +7973,13 @@ kernel_config_preserve() {
     if [ -n "${src}" ] && [ -s "${src}" ]; then
         cp -f "${src}" "${KRC_DIR}/config-${kver}"
         info "Kernel config kept for reconfiguration: ${KRC_DIR}/config-${kver}"
+        # A cluster node also carries it, root-only: kubeadm's preflight reads the kernel's
+        # config and refuses to start without it, and the running kernel does not publish
+        # it (IKCONFIG is off, hardening).
+        if ! ${ROLE_CLIENT:-false}; then
+            install -m 0600 "${src}" "${SYSROOT}/lib/modules/${kver}/config" \
+                || { err "cannot install the kernel config into the module tree (kubeadm init would refuse to start)"; exit 1; }
+        fi
     else
         warn "kernel reconfiguration: this kernel came from a cache entry stored before the"
         warn "config was cached — the Studio's \"Kernel config…\" will refuse this image until it"
