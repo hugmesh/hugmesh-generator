@@ -469,7 +469,7 @@ write_cp_kubeadm_config() { # <dest>
     # offline. The encryption-provider extraArgs/extraVolumes stay: provision.sh
     # writes /etc/kubernetes/encryption-config.yaml before kubeadm init runs.
     cat > "$1" <<EOF
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
 bootstrapTokens:
   - token: "${JOIN_TOKEN}"
@@ -482,7 +482,7 @@ localAPIEndpoint:
 nodeRegistration:
   criSocket: unix:///run/containerd/containerd.sock
 ---
-apiVersion: kubeadm.k8s.io/v1beta3
+apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
 controlPlaneEndpoint: "${CP_IP}:6443"
@@ -493,7 +493,8 @@ apiServer:
     - ${CP_IP}
     - 127.0.0.1
   extraArgs:
-    encryption-provider-config: /etc/kubernetes/encryption-config.yaml
+    - name: encryption-provider-config
+      value: /etc/kubernetes/encryption-config.yaml
   extraVolumes:
     - name: encryption-config
       hostPath: /etc/kubernetes/encryption-config.yaml

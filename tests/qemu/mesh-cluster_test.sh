@@ -392,6 +392,19 @@ out="$(STUB_NODES=2 run_driver run-short)"; rc=$?
 [ "${rc}" -ne 0 ] && ok "driver: a missing registration fails the run" || bad "MUTATION missed: 2/3 nodes did not fail the driver"
 echo "${out}" | grep -q 'node-count:2' && ok "driver: NAMES the node-count shortfall" || bad "driver: node-count shortfall not named"
 
+echo "== [kubeadm] the config API is one the images' kubeadm still reads (1.37 dropped v1beta3) =="
+REPO_K="$(cd "${HERE}/../.." && pwd)"
+for kc in "${REPO_K}/specs/etc/kubernetes/kubeadm-config.yaml" "${REPO_K}/keys-template/kubernetes/kubeadm-config.yaml" "${cfg}"; do
+    kn="${kc#"${REPO_K}/"}"; kn="${kn#"${work}/"}"
+    grep -q 'kubeadm.k8s.io/v1beta4' "${kc}" && ! grep -q 'kubeadm.k8s.io/v1beta3' "${kc}" \
+        && ok "kubeadm: ${kn} is v1beta4" || bad "kubeadm: ${kn} is not v1beta4 (kubeadm init refuses it)"
+    # v1beta4 takes extraArgs as a list, and every one of these files must turn on the
+    # etcd Secret encryption: a stick's file replaces the baked one whole.
+    grep -A1 '^  extraArgs:' "${kc}" | grep -q -- '- name: encryption-provider-config' \
+        && grep -q 'mountPath: /etc/kubernetes/encryption-config.yaml' "${kc}" \
+        && ok "kubeadm: ${kn} turns on etcd Secret encryption" || bad "kubeadm: ${kn} leaves etcd Secrets unencrypted"
+done
+
 echo "== [driver] --nodes N: the control plane alone, and never fewer than asked (issue #512) =="
 : > "${work}/run-one.calls"
 out="$(STUB_NODES=1 run_driver run-one --nodes 1)"; rc=$?

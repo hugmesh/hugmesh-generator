@@ -5149,6 +5149,13 @@ kernel_cache_try_restore() {
         kc_prune "${entry}" "restored payload carries no ${RPI_KERNEL_IMG}"
         return 1
     fi
+    # Entries stored before the config travelled with the modules: kubeadm would refuse
+    # to start on a node built from one.
+    if [ ! -s "${SYSROOT}/lib/modules/${kver}/config" ]; then
+        kc_prune "${entry}" "stored before the kernel config was kept with the modules"
+        rm -rf "${SYSROOT}/lib/modules/${kver}"
+        return 1
+    fi
     RPI_KVER="${kver}"
     KCACHE_HIT=true
     return 0
@@ -5377,6 +5384,13 @@ else
         # point dracut --kver at the EXACT module tree this build just installed
         # under ${SYSROOT}/lib/modules/. Empty if the kernel is skipped/unbuilt.
         RPI_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
+
+        # kubeadm's preflight reads the kernel's config and refuses to start without it.
+        # The running kernel does not publish it (IKCONFIG is off, hardening), so ship it
+        # root-only at a path kubeadm looks in. It sits in the module tree, so the kernel
+        # cache keeps it too.
+        [ -n "${RPI_KVER}" ] || { err "make kernelrelease gave no version: the kernel config cannot be installed"; exit 1; }
+        install -m 0600 .config "${SYSROOT}/lib/modules/${RPI_KVER}/config"
 
         mkdir -p "${SYSROOT}/boot/overlays"
         cp arch/arm64/boot/Image "${SYSROOT}/boot/${RPI_KERNEL_IMG}"
