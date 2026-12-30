@@ -2197,6 +2197,17 @@ provision_mesh_control() {
     return 0
 }
 
+# headscale refuses to start when its config names an OIDC client secret file that is not
+# there, and then no node can join the private network at all. Without the secret nobody can
+# sign in anyway, so the oidc block is switched off (joining takes an auth key) and said so.
+headscale_oidc_needs_secret() { # CONFIG
+    local path
+    path="$(sed -n '/^oidc:/,/^[^[:space:]#]/s/^[[:space:]]\{1,\}client_secret_path:[[:space:]]*//p' "$1" 2>/dev/null | head -1 | sed -e 's/[[:space:]]#.*$//' | tr -d "\"' ")"
+    [ -n "${path}" ] && [ ! -s "${path}" ] || return 0
+    sed -i '/^oidc:/,/^[^[:space:]#]/{/^oidc:/s/^/# off, no client secret: /;/^[[:space:]]\{1,\}[^[:space:]#]/s/^/#/}' "$1"
+    warn "headscale: no sign-in secret (${path}) on this stick, so nodes cannot join by signing in, only with an auth key. Run gen-cluster-secrets.sh before gen-provision-keys.sh to include it"
+}
+
 provision_headscale() {
     have headscale || { log "headscale not installed — skipping"; return 0; }
     local enabled
@@ -2238,6 +2249,7 @@ provision_headscale() {
             && chmod 600 /var/lib/headscale/oidc_client_secret \
             && log "Installed headscale OIDC client-secret"
     fi
+    headscale_oidc_needs_secret /etc/headscale/config.yaml
     # ── Layer-A BOOTSTRAP policy (device-license registry) ────────────────────
     # During the bootstrap window — BEFORE the BFF /export exists / is reachable —
     # apply the MINIMAL baked bootstrap policy (tagOwners + autoApprovers + the

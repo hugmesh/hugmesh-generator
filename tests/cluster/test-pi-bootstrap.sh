@@ -124,6 +124,19 @@ is "the fixed address, not the router's" "$(ep 10.213.77.10 "192.168.31.17 10.21
 is "not one this node does not hold" "$(ep 10.213.77.10 "192.168.31.17 10.213.77.101")" https://192.168.31.17:8080
 is "as before without one" "$(ep "" "192.168.31.17")" https://192.168.31.17:8080
 
+echo "== headscale starts without a sign-in secret =="
+sed -n '/^headscale_oidc_needs_secret() {/,/^}/p' "${PROV}" > "${W}/oidc.sh"
+oidc() { sed "s#/var/lib/headscale/oidc_client_secret#${W}/secret#" "${REPO}/keys-template/headscale/config.yaml" > "${W}/hs.yaml"; [ -z "${1:-}" ] || cat "$1" >> "${W}/hs.yaml"; cp "${W}/hs.yaml" "${W}/hs.before"
+    bash -c 'warn() { echo "WARN $*"; }; . "${W}/oidc.sh"; headscale_oidc_needs_secret "${W}/hs.yaml"' > "${W}/out" 2>&1; }
+keys() { python3 -c 'import sys, yaml; print(" ".join(sorted(yaml.safe_load(open(sys.argv[1])))))' "$1"; }
+printf 'after_oidc:\n  kept: true\n' > "${W}/tail"
+rm -f "${W}/secret"; oidc "${W}/tail"
+is "only the oidc block goes" "$(keys "${W}/hs.yaml")" "$(keys "${W}/hs.before" | sed 's/\<oidc \?//')"
+is "what follows it is whole" "$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["after_oidc"])' "${W}/hs.yaml")" "{'kept': True}"
+has "and it says so" "WARN headscale: no sign-in secret" out
+echo s > "${W}/secret"; oidc
+cmp -s "${W}/hs.yaml" "${W}/hs.before" && ok "with the secret nothing changes" || bad "changed a config that has its secret"
+
 echo "== someone can administer the node =="
 ssh-keygen -q -t ed25519 -N '' -f "${W}/k"
 for r in pki backend frontend host; do NONINTERACTIVE=1 bash "${REPO}/scripts/gen-provision-keys.sh" --random -r "${r}" --test-admin helper:"${W}/k.pub" -o "${W}/st-${r}" > "${W}/st-${r}.log" 2>&1 & done; wait

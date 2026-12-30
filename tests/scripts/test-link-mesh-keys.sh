@@ -76,12 +76,19 @@ i=10
 for r in pki backend frontend; do
     c="${W}/${r}/network/hugmesh-cluster-lan.nmconnection"
     is "${r}: asks the router AND keeps 10.213.77.${i}" "$(grep -A3 '^\[ipv4\]' "${c}" | grep -E '^(method|address1)' | paste -sd' ')" "method=auto address1=10.213.77.${i}/24"
-    is "${r}: kubelet uses the private one" "$(grep -c -- "--node-ip=10.213.77.${i}\"" "${W}/${r}/kubernetes/kubelet.confd")" 1
+    is "${r}: kubelet uses the private one" "$(grep -c -- "--node-ip=10.213.77.${i} --resolv-conf=/etc/hugmesh/pod-resolv.conf\"" "${W}/${r}/kubernetes/kubelet.confd")" 1
+    is "${r}: pods get name servers that are not the router's" "$(paste -sd' ' "${W}/${r}/$(pj "${r}" '.files[]|select(.dest=="/etc/hugmesh/pod-resolv.conf").src')")" "nameserver 1.1.1.1 nameserver 9.9.9.9"
     is "${r}: everyone's private address" "$(pj "${r}" '[.nodes[].ip]|join(" ")')" "10.213.77.10 10.213.77.11 10.213.77.12"
     i=$((i+1))
 done
 is "workers join the private address" "$(pj frontend .kubernetes.join.api_server)" 10.213.77.10:6443
 is "the old address is gone from the certificate list" "$(grep -c '192.168.77' "${KC}")" 0
+
+bash "${LINK}" --pki "${W}/pki" --worker "${W}/backend" --worker "${W}/frontend" --dns 10.9.9.1 >/dev/null 2>&1
+is "other name servers can be chosen" "$(cat "${W}/backend/kubernetes/pod-resolv.conf")" "nameserver 10.9.9.1"
+is "and the file is listed once" "$(pj backend '[.files[]|select(.dest=="/etc/hugmesh/pod-resolv.conf")]|length')" 1
+link >/dev/null || bad "linking with fixed addresses again refused"
+is "fixed LAN addresses: the pods' name servers are left alone" "$(find "${W}"/{pki,backend,frontend} -name pod-resolv.conf | wc -l) $(grep -c resolv-conf "${W}/backend/kubernetes/kubelet.confd") $(pj backend '[.files[]|select(.dest=="/etc/hugmesh/pod-resolv.conf")]|length')" "0 0 0"
 
 echo "== a worker waits for the control plane =="
 pf() { awk -v n="$1" '$0 ~ "^"n"\\(\\)"{f=1} f{print} f&&/^}/{exit}' "${REPO}/specs/etc/keys-provision/provision.sh"; }
@@ -111,6 +118,8 @@ refuse "roles swapped" "expected 'control-plane'" --pki "${W}/backend=192.168.77
 refuse "an address for some trees only" "for every tree or for none" "${A[@]}" --worker "${W}/backend"
 refuse "an address inside the service range" "not a private LAN" --pki "${W}/pki=10.96.0.10" "${B[@]}"
 refuse "a private net inside the pod range" "--private-net" --pki "${W}/pki" --worker "${W}/backend" --private-net 10.244.3.0/24
+refuse "a name server that is not an address" "--dns" --pki "${W}/pki" --worker "${W}/backend" --dns $'1.1.1.1\nsearch evil'
+refuse "name servers with fixed addresses" "only for trees" "${A[@]}" "${B[@]}" --dns 1.1.1.1
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=x -addext "subjectAltName=IP:192.0.2.1" -keyout /dev/null -out "${W}/pki/headscale/tls.crt" 2>/dev/null
 refuse "a headscale certificate for another address" "does not cover" --pki "${W}/pki" --worker "${W}/backend"
 rm -f "${W}/pki/headscale/tls.crt"
