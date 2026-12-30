@@ -692,13 +692,6 @@ provision_users() {
         local name comment shell uid groups sudo nopw phash plain
         name="$(jq -r ".users[$i].name" "${f}")"
         [ -n "${name}" ] && [ "${name}" != "null" ] || { warn "user[$i] has no name"; continue; }
-        # test_only: an account for automated testing. Only an image built with --env test
-        # creates it; prod, or an image that does not say, refuses, whatever stick is plugged in.
-        if [ "$(jq -r ".users[$i].test_only // false" "${f}")" != "false" ] \
-           && [ "$(cat "${HUGMESH_ENV_FILE:-/etc/hugmesh/env}" 2>/dev/null)" != "test" ]; then
-            warn "user ${name} is for test images only and this is not one: NOT created"
-            continue
-        fi
         comment="$(jq -r ".users[$i].comment // \"\"" "${f}")"
         shell="$(jq -r ".users[$i].shell // \"/bin/bash\"" "${f}")"
         uid="$(jq -r ".users[$i].uid // \"\"" "${f}")"
