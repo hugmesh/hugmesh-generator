@@ -1111,6 +1111,35 @@ jobs:
           [ -z "$failed" ] || { echo "::error::failed:$failed"; }
           exit $rc
 
+  function-matrix:
+    # Every test account against every console and social function, decided from the
+    # route-access seed. Offline: no mesh, no password. The journey features find no mesh
+    # here and must skip with a reason. These suites change tracked files on purpose, so
+    # each one gets a checkout of its own.
+    name: function matrix (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: governance
+            suite: tests/scripts/test-e2e-governance-function-matrix.sh
+          - name: social
+            suite: tests/scripts/test-e2e-social-function-matrix.sh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: browser and test packages
+        run: |
+          npm ci --prefix tests/e2e
+          cd tests/e2e && npx playwright install --with-deps chromium
+      - name: run the suite
+        # A suite that could not run exits 2, which fails this step too.
+        run: TMPDIR="$RUNNER_TEMP" bash "${{ matrix.suite }}" </dev/null
+
   extras:
     name: shell suites (tool-heavy)
     runs-on: ubuntu-latest

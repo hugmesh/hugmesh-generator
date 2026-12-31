@@ -1367,8 +1367,6 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-366}"
 #   test-e2e-env-interface-dimensions.sh needs node_modules + chromium + Qt6
 #   test-e2e-func-media-games.sh         needs node_modules + chromium + Qt6
 #   test-e2e-gherkin-harness.sh          needs node_modules + a chromium
-#   test-e2e-governance-function-matrix.sh needs node_modules + a chromium
-#   test-e2e-social-function-matrix.sh   needs node_modules + a chromium
 #   test-e2e-studio-gui-lane.sh          needs node_modules + chromium + Qt6
 #
 # THE NINTH WAS DIFFERENT, AND IS NOW WIRED. tests/scripts/test-e2e-reporter-shape.sh
@@ -1487,8 +1485,6 @@ PREMERGE_UNGATED=(
   tests/scripts/test-e2e-env-interface-dimensions.sh
   tests/scripts/test-e2e-func-media-games.sh
   tests/scripts/test-e2e-gherkin-harness.sh
-  tests/scripts/test-e2e-governance-function-matrix.sh
-  tests/scripts/test-e2e-social-function-matrix.sh
   tests/scripts/test-e2e-studio-gui-lane.sh
   tests/scripts/test-eso-target-collisions.sh
   # LIVE-CLUSTER ONLY, and MEASURED in the shell-suites job image before being
