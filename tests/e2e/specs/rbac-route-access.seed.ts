@@ -23,7 +23,6 @@
 import type { RouteRule } from './rbac-route-access';
 
 export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
-  { gateway: 'hugmesh-fe-gateway', urlPattern: '/mutation-probe/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/api/auth/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/login/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/.well-known/**', role: 'PUBLIC', allow: true },
