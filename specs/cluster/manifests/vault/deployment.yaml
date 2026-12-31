@@ -165,7 +165,7 @@ data:
       initialized="$(printf '%s' "${status}" | grep -o '"initialized": *[a-z]*' | awk '{print $2}')"
       sealed="$(printf '%s' "${status}" | grep -o '"sealed": *[a-z]*' | awk '{print $2}')"
       if [ "${initialized}" = "false" ]; then
-        echo "[auto-unseal] Vault not initialized — run hugmesh-vault-init once on the control-plane node; waiting"
+        echo "[auto-unseal] Vault not initialized — run the one-time 'vault operator init' (see README); waiting"
         sleep 10; continue
       fi
       if [ "${sealed}" = "true" ]; then

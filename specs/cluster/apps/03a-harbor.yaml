@@ -119,15 +119,8 @@ spec:
         existingSecretAdminPasswordKey: HARBOR_ADMIN_PASSWORD
         # Pin everything to the pki/control-plane node, matching every other
         # hugmesh-pki workload (casdoor, route-access-db, vault, ...).
-        # Harbor publishes x86_64 images only. The chart has no nodeSelector for all of its
-        # parts, so each one gets it: without an x86_64 node they wait instead of crashing on
-        # a Pi, and the nodes take the images from GitHub (specs/etc/containerd/certs.d).
-        portal: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        core: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        jobservice: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        registry: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        database: { internal: { nodeSelector: { kubernetes.io/arch: amd64 } } }
-        redis: { internal: { nodeSelector: { kubernetes.io/arch: amd64 } } }
+        nodeSelector:
+          hugmesh.net/pki: "true"
         persistence:
           persistentVolumeClaim:
             registry:      { storageClass: hugmesh-local }

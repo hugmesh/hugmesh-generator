@@ -10,7 +10,7 @@
 > `vault-0`, so no host `vault` CLI is needed) and the deterministic e2e identity
 > catalogue (`tests/qemu/seed-accounts.sh --roles`, applied over a Casdoor port-forward).
 > First-party images are **built locally and `kind load`ed** under the exact refs the
-> manifests render (`registry.hugmesh.net/hugmesh/<repo>:main`, the gateway too). The
+> manifests render (`registry.hugmesh.net/hugmesh/<repo>:main`, gateway `:dev`). The
 > in-cluster Harbor is empty on a fresh cluster and is not used.
 >
 > **What this profile does NOT deploy.** It is a slice, not a small production cluster.

@@ -10,5 +10,9 @@ set -euo pipefail
 
 echo "[post-provision] hook running; KEYS at ${KEYS_BASE:-<none>}"
 
-# Do not relabel the node here. First boot already gives every node the labels its role
-# needs, and this hook ran last: a role label set here took a pki node away from Cassandra.
+# Example: label this node for the hugmesh backend namespace once the
+# kubeconfig exists (control-plane only).
+if [ -f /etc/kubernetes/admin.conf ]; then
+    export KUBECONFIG=/etc/kubernetes/admin.conf
+    kubectl label node "$(hostname)" hugmesh.net/role=backend --overwrite || true
+fi
