@@ -1698,7 +1698,7 @@ PY
 expect_catch "chart values.yaml top-level image: busybox:latest" "$(ipw "charts/hugmesh-gateway/values.yaml: image 'busybox:latest'")" '
   imgswap charts/hugmesh-gateway/values.yaml "image:
   repository: registry.hugmesh.net/hugmesh/hugmesh-gateway
-  tag: dev
+  tag: main   # like every other first-party image; no :dev is published
   pullPolicy: IfNotPresent
 " "image: busybox:latest
 "

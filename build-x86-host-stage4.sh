@@ -5371,6 +5371,8 @@ if ! ${UNAFFILIATED}; then
 cp "${SHARED_SPECS}/etc/sysctl.d/99-kubernetes.conf"  "${SYSROOT}/etc/sysctl.d/"
 cp "${SHARED_SPECS}/etc/modules-load.d/kubernetes.conf" "${SYSROOT}/etc/modules-load.d/"
 cp "${SHARED_SPECS}/etc/containerd/config.toml"       "${SYSROOT}/etc/containerd/"
+mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net"
+cp "${SHARED_SPECS}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
 # GPU k8s nodes (backend-gpu / omnibus / edge-ai with the proprietary NVIDIA driver): add
 # the containerd `nvidia` runtime so pods with runtimeClassName: nvidia get the GPU.
 # The nvidia-device-plugin DaemonSet, the edge-ai inference service, and the GPU

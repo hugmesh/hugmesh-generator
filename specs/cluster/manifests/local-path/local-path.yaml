@@ -79,6 +79,8 @@ spec:
           command: [local-path-provisioner, --debug, start, --config, /etc/config/config.json]
           env:
             - { name: POD_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
+            # cmdTimeoutSeconds below: a busy Raspberry Pi needs more than the default 120 s to
+            # start a helper pod, and a volume that times out starts over.
             # Its helper pods run as this account; the built-in default is another name.
             - { name: SERVICE_ACCOUNT_NAME, valueFrom: { fieldRef: { fieldPath: spec.serviceAccountName } } }
           volumeMounts: [{ name: config-volume, mountPath: /etc/config/ }]
@@ -115,7 +117,8 @@ data:
     {
       "nodePathMap": [
         { "node": "DEFAULT_PATH_FOR_NON_LISTED_NODES", "paths": ["/mnt/data/local-path", "/mnt/usb/local-path"] }
-      ]
+      ],
+      "cmdTimeoutSeconds": 600
     }
   setup: |
     #!/bin/sh

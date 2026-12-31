@@ -233,6 +233,8 @@ node_role_bake_k8s_payload() {
     cp "${_sh}/etc/modules-load.d/kubernetes.conf"   "${_s}/etc/modules-load.d/kubernetes.conf"
     cp "${_sh}/etc/sysctl.d/99-kubernetes.conf"      "${_s}/etc/sysctl.d/99-kubernetes.conf"
     cp "${_sh}/etc/containerd/config.toml"           "${_s}/etc/containerd/config.toml"
+    mkdir -p "${_s}/etc/containerd/certs.d/registry.hugmesh.net"
+    cp "${_sh}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${_s}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
     cp "${_sh}/etc/kubernetes/kubelet-config.yaml"   "${_s}/var/lib/kubelet/config.yaml"
     cp "${_sh}/etc/kubernetes/kubeadm-config.yaml"   "${_s}/etc/kubernetes/kubeadm-config.yaml"
     local _svc

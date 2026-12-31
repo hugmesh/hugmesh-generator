@@ -21,7 +21,7 @@ replicaCount: 1
 # itself is unchanged.
 image:
   repository: registry.hugmesh.net/hugmesh/hugmesh-gateway
-  tag: dev
+  tag: main   # like every other first-party image; no :dev is published
   pullPolicy: IfNotPresent
 
 # Harbor's pull-scoped robot-account imagePullSecret (see

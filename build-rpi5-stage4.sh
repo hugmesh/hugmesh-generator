@@ -4208,6 +4208,9 @@ if ! ${ROLE_CLIENT}; then
 
     mkdir -p "${SYSROOT}/etc/containerd"
     cp "${SHARED_SPECS}/etc/containerd/config.toml"           "${SYSROOT}/etc/containerd/config.toml"
+    # Where the site's own images come from: the mesh's registry, else GitHub.
+    mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net"
+    cp "${SHARED_SPECS}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
 
     mkdir -p "${SYSROOT}/var/lib/kubelet"
     cp "${SHARED_SPECS}/etc/kubernetes/kubelet-config.yaml"   "${SYSROOT}/var/lib/kubelet/config.yaml"

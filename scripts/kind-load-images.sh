@@ -3,7 +3,7 @@
 # runs and load them into the kind node under the EXACT refs the rendered
 # manifests pull. The cluster manifests rewrite every first-party image to
 # registry.hugmesh.net/hugmesh/<repo>:main (kustomize `images:` blocks; the
-# gateway chart pins :dev) and reference the in-cluster Harbor — which is empty
+# gateway chart too) and reference the in-cluster Harbor — which is empty
 # on a fresh kind cluster, so ArgoCD would sit in ImagePullBackOff forever.
 # `kind load` places each image directly into the node's containerd store where
 # IfNotPresent finds it and no pull (or harbor-registry pull Secret) happens.
@@ -153,13 +153,13 @@ assert_maven_wired() { # <ctx> <repo>
 }
 
 # repo dir (under STACK_SRC) -> rendered image ref. Tags mirror the manifests:
-# kustomize rewrites first-party images to :main; the hugmesh-gateway chart
-# values pin :dev. java=1 marks the builds that need the m2 registry args.
+# kustomize rewrites first-party images to :main, and the hugmesh-gateway chart
+# values say :main. java=1 marks the builds that need the m2 registry args.
 IMAGES=(
-  "hugmesh-gateway=${REGISTRY}/hugmesh-gateway:dev=java"
+  "hugmesh-gateway=${REGISTRY}/hugmesh-gateway:main=java"
   "hugmesh-user-bff-api=${REGISTRY}/hugmesh-user-bff-api:main=java"
   "hugmesh-admin-bff-api=${REGISTRY}/hugmesh-admin-bff-api:main=java"
-  "hugmesh-host-shell=${REGISTRY}/hugmesh.net:main="
+  "hugmesh-host-shell=${REGISTRY}/hugmesh-host-shell:main="
   "hugmesh-login-ui=${REGISTRY}/hugmesh-login-ui:main="
   "hugmesh-matrix-ui=${REGISTRY}/hugmesh-matrix-ui:main="
   "hugmesh-mastodon-ui=${REGISTRY}/hugmesh-mastodon-ui:main="
