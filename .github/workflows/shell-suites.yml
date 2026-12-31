@@ -627,6 +627,9 @@ jobs:
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh
             tests/scripts/test-lsm-posture-honesty.sh
+            tests/scripts/test-btf-pahole-pairing.sh
+            tests/scripts/test-binpkg-reuse-report.sh
+            tests/scripts/test-group-call-sfu-doc-honesty.sh
             tests/scripts/test-makefile-reown-skips-sysroot.sh
             tests/scripts/test-mesh-domain-fallback.sh
             tests/scripts/test-mesh-extension-gpu-throttle.sh

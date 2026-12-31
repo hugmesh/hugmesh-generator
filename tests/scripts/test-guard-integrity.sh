@@ -1218,7 +1218,7 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # ci-gates unit: +1 gated, +1 total — tests/scripts/test-catalog-internal-consistency.sh
 # (shell-suites.yml alpine job, orphan-guards-verify). PREMERGE_UNGATED untouched.
 # MEASURED with GUARD_PREMERGE=0 on origin/main 32251755 plus this change: 280 of 323.
-PREMERGE_BASELINE="${GUARD_PREMERGE:-280}"
+PREMERGE_BASELINE="${GUARD_PREMERGE:-283}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
@@ -1447,32 +1447,10 @@ PREMERGE_UNGATED=(
   # the one line there, raises PREMERGE_BASELINE by one and drops this entry.
   tests/go-live/test-onion-refuse.sh
   tests/pentest/nuclei/test-templates.sh
-  # NOT UNGATEABLE, JUST NOT GATED YET: python3 + bash over synthetic fixture logs, no
-  # network, no root, no docker -- it would run in any shell-suites image. It sits
-  # here only because naming it in shell-suites.yml is an edit under .github/, which
-  # the change that added it was not allowed to make. THE FOLLOW-UP IS TO ADD IT TO
-  # THAT WORKFLOW'S SUITES LIST, DELETE THIS ENTRY AND RAISE PREMERGE_BASELINE BY ONE. It is
-  # run today by `make binpkg-reuse-report-check`.
-  tests/scripts/test-binpkg-reuse-report.sh
-  # NOT YET IN THE PULL_REQUEST GATE, and that is the only reason it is here: it is
-  # offline, bash + python3 only, and belongs in shell-suites.yml beside
-  # test-lsm-posture-honesty.sh (same job). It is gated post-merge by .gitlab-ci.yml's
-  # lint:btf-pahole-pairing. The lane that wrote it (hugmesh-generator#760) was
-  # forbidden to edit anything under .github, so: add the path to that SUITES list,
-  # delete this entry and raise PREMERGE_BASELINE by one to the number check 7 prints.
-  tests/scripts/test-btf-pahole-pairing.sh
   # CANNOT gate: it needs a kernel SOURCE tree plus gcc, flex, bison and pahole, none
   # of which a shell-suites image carries, and it exits 2 (never a silent pass) when
   # given no tree. Run it with `make btf-kconfig-resolve-check KERNEL_TREE=<tree>`.
   tests/scripts/test-btf-kconfig-resolve.sh
-  # NOT an exemption, a wiring gap: offline, python3 + os.walk over the checkout,
-  # no network, no root. It sits here only because naming it in shell-suites.yml is
-  # an edit under .github/, which the change that added it (the group-call SFU design
-  # page, #734) was not allowed to make. Run post-merge by .gitlab-ci.yml's
-  # lint:group-call-sfu-doc-honesty. Measured only on a developer host, not in a
-  # shell-suites image: check that before gating it. The operator adds the line to
-  # shell-suites.yml, raises PREMERGE_BASELINE by one and drops this entry.
-  tests/scripts/test-group-call-sfu-doc-honesty.sh
   # NOT an exemption, a wiring gap: the lane that added this suite (#509) may not
   # edit .github/. It runs every stage4 builder with --print-plan and needs only
   # bash, sed, paste and timeout, but is UNMEASURED in the shell-suites images
