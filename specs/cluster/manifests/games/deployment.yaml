@@ -88,9 +88,6 @@ spec:
             - { name: CASSANDRA_LOCAL_DC, value: datacenter1 }
             # Refuse to boot on a blank client secret or DB password.
             - { name: APP_SECURITY_REQUIRE_MANAGED_SECRETS, value: "true" }
-            # ingress-nginx, then the portal's nginx or the fe-gateway: the two proxies whose
-            # X-Forwarded-For entries the sign-in limit may count.
-            - { name: APP_RATE_LIMIT_PROXIES_IN_FRONT, value: "2" }
             - { name: APP_UPLOADS_GAMES_DIR, value: /var/hugmesh/games }
             # Mesa picks the best installed driver; force SW only if no GPU.
             - { name: LIBGL_ALWAYS_SOFTWARE, value: "0" }
