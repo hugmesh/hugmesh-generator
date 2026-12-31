@@ -1,16 +1,13 @@
-# wiki-kiwix — Tier 3 of the wiki (hugmesh-wiki-bff-api#40): the offline reader, one pod for
-# every brand (hugmesh-generator#1607, operator decision 2026-12-30: the Docker mesh's shape).
-# manifests/wiki-bff-api lists this directory, so the reader comes and goes with the wiki and
-# no list of brands has to be written anywhere.
+# wiki-kiwix — Tier 3 of the wiki (hugmesh-wiki-bff-api#40): kiwix-serve for ONE brand's
+# offline snapshot. This directory is a per-brand base. apps/34e-wiki-kiwix.yaml (an
+# ApplicationSet, one Application per brand) instantiates it with that brand's slug and
+# domain; nothing renders it on its own.
 #
-# ONE SERVER PER BRAND, INSIDE ONE POD (the decision on wiki-bff-api#40 still holds: kiwix-serve
-# has no sign-in, so no server may see two brands). serve.sh starts one kiwix-serve per brand on
-# the pod's loopback, each opened on only <brand>/current.zim, and an nginx beside them picks the
-# brand from the request's Host by APP_TENANCY_HOSTS (deployment.yaml). The fe-gateway's one
-# /wiki/offline/** route (charts/hugmesh-gateway `wikiOffline`) keeps the Host.
-#
-# serve.sh is a byte-equal copy of tests/stack/wiki-offline/serve.sh, the Docker mesh's reader
-# (tests/scripts/test-wiki-kiwix.sh checks).
+# ONE SERVER PER BRAND (operator decision on wiki-bff-api#40, 2026-12-30). kiwix-serve
+# has no sign-in, so each brand's server mounts only that brand's folder of the
+# wiki-snapshots volume (subPath = the brand's domain) and the fe-gateway sends only that
+# brand's domain to it (charts/hugmesh-gateway `wikiOfflineBrands`). A reader of one brand
+# can never be handed another brand's pages, because no server can see them.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: hugmesh-backend
@@ -18,16 +15,9 @@ resources:
   - deployment.yaml
   - network-policy.yaml
 
-configMapGenerator:
-  - name: wiki-kiwix-serve
-    files:
-      - serve.sh
-
 images:
-  # Upstream images: a release tag AND its index digest, never :latest. Re-pin by resolving
+  # Upstream image: a release tag AND its index digest, never :latest. Re-pin by resolving
   # the new tag's index digest from the registry and changing both together;
   # tests/scripts/cluster_manifest_integrity.py [image-pin] refuses latest, a floating tag or
-  # a missing/malformed digest on a third-party image. kiwix-serve 3.8.2 ships amd64, arm64
-  # and arm. nginx is the pin manifests/tube already uses.
+  # a missing/malformed digest on a third-party image. 3.8.2 ships amd64, arm64 and arm.
   - { name: ghcr.io/kiwix/kiwix-serve, newName: ghcr.io/kiwix/kiwix-serve, newTag: "3.8.2", digest: sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5 }
-  - { name: nginx, newName: nginx, newTag: "1.27-alpine", digest: sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 }

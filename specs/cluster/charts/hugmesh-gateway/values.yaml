@@ -180,14 +180,16 @@ trustedProxies: ""
 # template renders byte-identically.
 vanityDomains: []
 
-# THE OFFLINE WIKI READER (hugmesh-wiki-bff-api#40, hugmesh-generator#1607). true adds one
-# route, ahead of every route below, that sends `/wiki/offline/**` to the reader pod
-# `wiki-kiwix` in hugmesh-backend with the Host kept (PreserveHostHeader): the pod runs one
-# kiwix-serve per brand and picks the brand from the Host. The route-access rule for
-# `/wiki/**` (ROLE_WIKI) applies to it like any other wiki path. The fe-gateway turns it on
-# (apps/20-gateway-fe.yaml); false (the be/pki gateways) renders nothing. With no wiki
-# installed the path answers 503, as before.
-wikiOffline: false
+# THE OFFLINE WIKI, ONE kiwix-serve PER BRAND (hugmesh-wiki-bff-api#40). Each entry
+# `{slug, domain}` adds a route, ahead of every route below, that sends
+# `/wiki/offline/**` with `Host=<domain>` to `wiki-kiwix-<slug>` in hugmesh-backend: that
+# brand's kiwix-serve, which can see only that brand's snapshot folder. The fe-gateway's
+# route-access rule for `/wiki/**` (ROLE_WIKI) applies to it like any other wiki path.
+# Only the fe-gateway serves it. NEVER set in git: written as helm parameters
+# `wikiOfflineBrands[i].slug` / `.domain` by the same writer, and with the same brands,
+# as the wiki-kiwix ApplicationSet's elements (apps/34e-wiki-kiwix.yaml); nothing writes
+# either yet. Empty => every template renders byte-identically.
+wikiOfflineBrands: []
 
 # Downstream routes rendered into an application-routes.yml ConfigMap and
 # loaded via SPRING_CONFIG_ADDITIONAL_LOCATION. id/uri/path per route.

@@ -37,9 +37,6 @@ ALLOW_NAMES = {
     "ENABLE_PASSWORD_AUTH": "boolean feature flag, not a credential",
     # Open WebUI: the name merely CONTAINS "PASS" (BY-PASS); it lets every member use every model.
     "BYPASS_MODEL_ACCESS_CONTROL": "boolean feature flag, not a credential",
-    # The offline wiki's snapshot job (compose.wiki-offline.yaml): libpq's PATH to the pgpass
-    # file wiki-snapshot-init writes; the password itself is never in a compose file.
-    "PGPASSFILE": "a file path, not a credential",
 }
 
 NAME = r"[A-Za-z0-9_.-]*(?:PASS|PWD)[A-Za-z0-9_.-]*"

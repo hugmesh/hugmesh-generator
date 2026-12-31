@@ -1984,10 +1984,6 @@ SOCIAL          ?=
 #   make stack-up SOCIAL=1 AKKOMA=1     (Mastodon AND Akkoma side by side)
 PHPBB           ?= 1
 AKKOMA          ?=
-# WIKI_OFFLINE — the offline wiki reader (tests/stack/compose.wiki-offline.yaml, #1607): the
-# snapshot job and kiwix-serve, read at /wiki/offline/. ON by default (operator decision
-# 2026-12-30); WIKI_OFFLINE=0 (or empty) leaves its three containers out.
-WIKI_OFFLINE    ?= 1
 # ANUBIS=1 — the Techaro Anubis proof-of-work anti-scraper gate in front of the
 # web routes (compose.local.yaml's `anubis` profile; the cluster's
 # specs/cluster/manifests/anubis). The gate publishes on ANUBIS_HOST_PORT (8923)
@@ -2431,8 +2427,7 @@ STACK_BRAND_B_PROFILE := $(if $(strip $(BRAND_B)),--profile brandb,) $(if $(stri
 # the bridge's other keys and registers it with tuwunel (compose.discord.yaml), unless DISCORD_BRIDGE_AS_TOKEN is
 # set already: then the bridge was registered by hand and its values are used as they are.
 STACK_DISCORD_FLAGS := $(if $(strip $(DISCORD)),$(if $(strip $(DISCORD_BRIDGE_AS_TOKEN)),,-f tests/stack/compose.discord.yaml) --profile discord,)
-STACK_WIKI_OFFLINE_PROFILE := $(if $(filter-out 0,$(strip $(WIKI_OFFLINE))),--profile wiki-offline,)
-STACK_GAMES_PROFILE := $(if $(strip $(GAMES)),--profile games,) $(STACK_DISCORD_FLAGS) $(STACK_WIKI_OFFLINE_PROFILE)
+STACK_GAMES_PROFILE := $(if $(strip $(GAMES)),--profile games,) $(STACK_DISCORD_FLAGS)
 # Per-domain OWN Casdoor (issue #47): the Studio writes the (gitignored)
 # $(STACK_OWN_CASDOOR_COMPOSE) overlay — one Casdoor (+ postgres) per Domains-table
 # row whose sign-in says 'own', mirroring the proven compose.brand-b.yaml wiring on
@@ -2779,14 +2774,14 @@ stack-halt: stack-db-env  ## stop the local stack but KEEP its data (identity, r
 	# whole mesh, so restarting left them unable to log in, post, or open the
 	# forum until a full re-seed. Containers and images still go; only the data
 	# survives, so `make stack-up` brings the same mesh back.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
 
 stack-down: stack-db-env  ## stop the local stack and DROP ITS VOLUMES (destroys identity/rooms/accounts — use stack-halt to keep them)
 	# Every profile is listed UNCONDITIONALLY (not via the PHPBB=1/AKKOMA=1
 	# knobs): `down` must reap containers started by an EARLIER `up` whose knobs
 	# this invocation does not repeat, or `make stack-down` leaves the phpbb/
 	# akkoma containers and volumes orphaned while reporting success.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
 	bash tests/stack/gen-route-access-env.sh --remove
 	bash tests/stack/gen-stack-db-env.sh --remove
 
@@ -2808,7 +2803,7 @@ STACK_CLEAN_KEEP_M2_ON = $(filter 1 true yes TRUE YES True Yes,$(strip $(STACK_C
 stack-clean: stack-db-env  ## stop the local stack AND remove the images it built + the m2 registry/cache
 	@echo "==> Removing the local stack: containers, volumes, and the images IT built."
 	@echo "    Pulled base images (postgres/cassandra/mastodon/...) are KEPT."
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
 	bash tests/stack/gen-route-access-env.sh --remove
 	bash tests/stack/gen-stack-db-env.sh --remove
 	$(if $(STACK_CLEAN_KEEP_M2_ON),@echo "==> The private-maven registry $(M2_REGISTRY_NAME) is KEPT (STACK_CLEAN_KEEP_M2: another mesh shares it).",@docker rm -f $(M2_REGISTRY_NAME) >/dev/null 2>&1 || true)
