@@ -693,6 +693,7 @@ jobs:
             tests/scripts/test-todo-census.sh
             tests/scripts/test-tools-path-lib.sh
             tests/scripts/test-tor-export-sync.sh
+            tests/scripts/test-network-report.sh
             tests/scripts/test-node-agent-logrotate.sh
             tests/scripts/test-node-report-token.sh
             tests/scripts/test-tor-node-contract.sh
