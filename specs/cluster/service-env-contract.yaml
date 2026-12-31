@@ -172,6 +172,13 @@ services:
       - key: CASDOOR_ORG
         mustEqual: casdoor.org
         why: "finding #11 again — same IdP authority, third consumer."
+      - key: BROKER_GATEWAY_REVOCATION_CLIENT_SECRET
+        fromSecret: revocation-casdoor/clientSecret
+        optional: true
+        why: >-
+          hugmesh-admin-bff-api#45. The gateway-revocation login is a Casdoor application only
+          casdoor-init registers (app-revocation). Optional because the fast path ships off
+          and the pod must start before ESO syncs.
       - key: APP_BFF_OIDC_CLIENT_ID
         mustEqual: casdoor.clientId(user-bff)
         why: >-
