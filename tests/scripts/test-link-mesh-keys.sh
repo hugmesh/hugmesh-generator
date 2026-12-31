@@ -49,17 +49,6 @@ is "API certificate covers the LAN address" "$(grep -c '^    - 192.168.77.10 ' "
 is "Secret encryption is still configured" "$(grep -c 'name: encryption-provider-config' "${KC}")" 1
 if grep -F -e "${T}" -e "${H}" <<<"${out}" >/dev/null; then bad "output shows the token or the hash"; else ok "output shows neither token nor hash"; fi
 
-echo "== the mesh VPN =="
-for r in backend frontend; do
-    is "${r}: trusts the control plane's VPN server" "$(openssl x509 -noout -fingerprint -sha256 -in "${W}/${r}/certs/cluster-ca.crt" 2>&1)" "$(openssl x509 -noout -fingerprint -sha256 -in "${W}/pki/certs/cluster-ca.crt")"
-    is "${r}: the certificate only" "$(grep -c PRIVATE "${W}/${r}/certs/cluster-ca.crt")" 0
-    is "${r}: offers no routes" "$(pj "${r}" '.tailscale.up_args' | grep -c -e --advertise-routes)" 0
-    is "${r}: keeps its tags" "$(pj "${r}" '.tailscale.up_args' | grep -c -e --advertise-tags=tag:hugmesh)" 1
-done
-is "the control plane offers the cluster to machines outside it" "$(pj pki '.tailscale.up_args' | grep -c -e '--advertise-routes=10.244.0.0/16,10.96.0.0/12')" 1
-is "no node takes the cluster's own ranges from the VPN" "$(for r in pki backend frontend; do pj "${r}" '.tailscale.up_args'; done | grep -c -e --accept-routes)" 0
-is "answers can come back from pods on other nodes" "$(pj pki '.tailscale.up_args' | grep -c -e --snat-subnet-routes=false)" 0
-
 echo "== linking again =="
 link --token-ttl 48 >/dev/null || bad "second run refused"
 T2="$(tok)"

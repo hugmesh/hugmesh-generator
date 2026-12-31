@@ -31,15 +31,6 @@ Tor, so it needs `--mesh-control-transport lan+onion` or `onion`. A candidate is
 against the mesh CA, so a rogue answer on the network is ignored. The discovery services are enabled only where a
 control name exists (a mesh image).
 
-**Joining the mesh VPN.** Only a running headscale can make an auth key, so the KEYS sticks of a new cluster carry
-none. `hugmesh-mesh-enroll` lets the cluster vouch for its nodes instead: a worker writes its public registration key on
-its own Node object (the API server lets a node write only its own), and the control node registers it in headscale.
-One machine per node: a reinstalled node is let in after its old entry is removed (`headscale nodes list`, `headscale
-nodes delete -i ID`). A stick with its own `tailscale/authkey` uses that. The log is `/var/log/hugmesh-mesh-enroll.log`.
-`link-mesh-keys.sh` also gives the workers the mesh CA certificate, and keeps cluster nodes from accepting the pod and
-service ranges over the VPN: a node that accepts them loses its own pods. The control node offers those ranges to
-machines outside the cluster.
-
 **Emulated environments.** The QEMU harness checks a built image's node-network files and services
 (`tests/qemu/assertions.sh`, section "per-node network options"); the shared L2 (`--mesh-net auto`) is what mDNS
 discovery runs over between emulated nodes. Wi-Fi itself is not emulated: a Wi-Fi keyfile is verified, not joined.
