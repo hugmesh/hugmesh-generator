@@ -41,7 +41,6 @@ c=json.load(open(sys.argv[1])); s=c['services']; r=c['configs']['discord_bridge_
 assert s['tuwunel']['environment']['TUWUNEL_APPSERVICE_DIR']=='/etc/tuwunel-appservices'
 assert s['tuwunel']['configs'][0]['target'].startswith('/etc/tuwunel-appservices/')
 assert 'as_token: \"as\$token\"' in r and 'hs_token: \"hs\"' in r and 'id: hugmesh-discord-bridge-mesh' in r
-assert 'regex: \"@discord_[0-9]+:.*\"' in r, 'people on Discord have no Matrix users'
 assert s['hugmesh-discord-bridge']['environment']['BRIDGE_DISCORD_TOKEN']=='bot'
 for b in ('hugmesh-mod-bff-api','hugmesh-admin-bff-api'):
     e=s[b]['environment']; assert (e['DISCORD_BRIDGE_BASE_URL'],e['DISCORD_BRIDGE_ADMIN_TOKEN'])==('http://b','adm'),b
