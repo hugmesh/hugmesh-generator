@@ -31,13 +31,14 @@ ASSERTIONS = os.path.join(QEMU_DIR, "matrix-assertions.sh")
 # Expected per-platform row counts — the canonical census of matrix.tsv. It was 150
 # (orangepi5 14, orangepi4-lts 8, rpi5 20) until 518ef057 (2026-10-21, the Pi omnibus
 # and Orange Pi node rows) and 89af250b (2026-10-22, one RAM floor per Orange Pi
-# role) made it 170; a row added or dropped there must land here too.
-EXPECTED_COUNTS = {"frite": 38, "jetson": 14, "orangepi5": 30,
+# role) made it 170, and the ROCK 5B and NanoPC-T6 (14 orangepi5 rows each, #1061) made
+# it 198; a row added or dropped there must land here too.
+EXPECTED_COUNTS = {"frite": 38, "jetson": 14, "orangepi5": 58,
                    "orangepizero2": 8, "orangepizero2w": 8, "orangepizero3": 8,
                    "orangepi3-lts": 8, "orangepi4-lts": 10,
                    "rpi5": 22, "x86": 24}
 EXPECTED_TOTAL = sum(EXPECTED_COUNTS.values())
-assert EXPECTED_TOTAL == 170, EXPECTED_TOTAL
+assert EXPECTED_TOTAL == 198, EXPECTED_TOTAL
 
 _qemu = shutil.which("qemu-system-x86_64")
 
