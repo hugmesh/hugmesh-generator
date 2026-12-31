@@ -4211,12 +4211,6 @@ if ! ${ROLE_CLIENT}; then
     # Where the site's own images come from: the mesh's registry, else GitHub.
     mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net"
     cp "${SHARED_SPECS}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
-    # A site with its own domain asks registry.<its domain>: the same rule under that name.
-    if [ "${CLUSTER_DOMAIN:-hugmesh.net}" != hugmesh.net ]; then
-        mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}"
-        sed "s|registry\.hugmesh\.net|registry.${CLUSTER_DOMAIN}|g" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" \
-            > "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}/hosts.toml"
-    fi
 
     mkdir -p "${SYSROOT}/var/lib/kubelet"
     cp "${SHARED_SPECS}/etc/kubernetes/kubelet-config.yaml"   "${SYSROOT}/var/lib/kubelet/config.yaml"

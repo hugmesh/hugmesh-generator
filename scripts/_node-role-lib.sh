@@ -235,12 +235,6 @@ node_role_bake_k8s_payload() {
     cp "${_sh}/etc/containerd/config.toml"           "${_s}/etc/containerd/config.toml"
     mkdir -p "${_s}/etc/containerd/certs.d/registry.hugmesh.net"
     cp "${_sh}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${_s}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
-    # A site with its own domain asks registry.<its domain>: the same rule under that name.
-    if [ "${CLUSTER_DOMAIN:-hugmesh.net}" != hugmesh.net ]; then
-        mkdir -p "${_s}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}"
-        sed "s|registry\.hugmesh\.net|registry.${CLUSTER_DOMAIN}|g" "${_s}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" \
-            > "${_s}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}/hosts.toml"
-    fi
     cp "${_sh}/etc/kubernetes/kubelet-config.yaml"   "${_s}/var/lib/kubelet/config.yaml"
     cp "${_sh}/etc/kubernetes/kubeadm-config.yaml"   "${_s}/etc/kubernetes/kubeadm-config.yaml"
     local _svc

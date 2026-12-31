@@ -17,7 +17,7 @@
 # "What the device syncs".
 #
 # repoURL / targetRevision are patched at bootstrap time from
-# the KEYS stick (hugmesh.gitops.repo / .revision), default below.
+# /etc/hugmesh/gitops.env (HUGMESH_GITOPS_REPO / _REV), default below.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
