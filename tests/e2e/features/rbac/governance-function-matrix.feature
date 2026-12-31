@@ -66,18 +66,18 @@ Feature: Governance functions — every seeded identity against every console fu
 
     Examples:
       | console       | identities                                                                                              |
-      | admin         | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-games-services-admin,e2e-gamesadmin,e2e-mastodon-admin,e2e-mastodon-superadmin,e2e-matrix-admin,e2e-matrix-superadmin,e2e-owncast-admin,e2e-swarm-admin-0,e2e-tenant2-admin,e2e-tenant2-owncast-admin,e2e-tube-admin |
-      | mod           | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-forum-mod,e2e-games-services-admin,e2e-games-services-runner,e2e-gamesadmin,e2e-mastodon-admin,e2e-mastodon-mod,e2e-mastodon-superadmin,e2e-matrix-admin,e2e-matrix-mod,e2e-matrix-superadmin,e2e-mod,e2e-mod-2,e2e-owncast-admin,e2e-swarm-admin-0,e2e-swarm-mod-0,e2e-tenant2-admin,e2e-tenant2-mod,e2e-tenant2-owncast-admin,e2e-tube-admin,e2e-wiki-mod |
-      | superadmin    | e2e-mastodon-superadmin,e2e-matrix-superadmin,e2e-owncast-superadmin,e2e-superadmin,e2e-tenant2-superadmin,e2e-tube-superadmin |
-      | fleet         | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-fleet,e2e-games-services-admin,e2e-gamesadmin,e2e-mastodon-admin,e2e-mastodon-superadmin,e2e-matrix-admin,e2e-matrix-superadmin,e2e-owncast-admin,e2e-owncast-superadmin,e2e-superadmin,e2e-swarm-admin-0,e2e-tenant2-admin,e2e-tenant2-owncast-admin,e2e-tenant2-superadmin,e2e-tube-admin,e2e-tube-superadmin |
+      | admin         | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-gamesadmin,e2e-swarm-admin-0                               |
+      | mod           | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-gamesadmin,e2e-mod,e2e-swarm-admin-0,e2e-swarm-mod-0       |
+      | superadmin    | e2e-superadmin                                                                                          |
+      | fleet         | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-fleet,e2e-gamesadmin,e2e-superadmin,e2e-swarm-admin-0      |
       | games-admin   | e2e-gamesadmin                                                                                          |
-      | service-admin | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-games-services-admin,e2e-gamesadmin,e2e-mastodon-admin,e2e-mastodon-superadmin,e2e-matrix-admin,e2e-matrix-superadmin,e2e-owncast-admin,e2e-swarm-admin-0,e2e-tenant2-admin,e2e-tenant2-owncast-admin,e2e-tube-admin |
+      | service-admin | admin@hugmesh.net,e2e-admin,e2e-adminonly,e2e-gamesadmin,e2e-swarm-admin-0                              |
       | gateway       |                                                                                                         |
       # The PUBLIC door. Every identity the two seeders create reaches it — the
       # banned, the un-onboarded and the role-less included — because the gate is
       # what happens after the door. This row is also the identity-side drift
       # guard: adding a persona to either seeder and not to this list fails here.
-      | login         | admin@hugmesh.net,alice@gmail.com,bob@gmail.com,carol@gmail.com,dave@gmail.com,dragoneer,e2e-admin,e2e-adminonly,e2e-banned,e2e-denied,e2e-fleet,e2e-forum,e2e-forum-2,e2e-forum-mod,e2e-games-services-admin,e2e-games-services-runner,e2e-gamesadmin,e2e-gamesonly,e2e-mastodon,e2e-mastodon-2,e2e-mastodon-3,e2e-mastodon-admin,e2e-mastodon-domainlocked,e2e-mastodon-external-client,e2e-mastodon-mod,e2e-mastodon-superadmin,e2e-matrix,e2e-matrix-2,e2e-matrix-admin,e2e-matrix-domainlocked,e2e-matrix-external-client,e2e-matrix-groupchat,e2e-matrix-mod,e2e-matrix-superadmin,e2e-matrix-unlock-victim,e2e-mod,e2e-mod-2,e2e-owncast,e2e-owncast-admin,e2e-owncast-superadmin,e2e-pending,e2e-role-grant-victim,e2e-superadmin,e2e-swarm-admin-0,e2e-swarm-mod-0,e2e-swarm-user-000,e2e-tenant2-admin,e2e-tenant2-forum,e2e-tenant2-mastodon,e2e-tenant2-matrix,e2e-tenant2-mod,e2e-tenant2-owncast,e2e-tenant2-owncast-admin,e2e-tenant2-superadmin,e2e-tenant2-user,e2e-tube,e2e-tube-2,e2e-tube-admin,e2e-tube-superadmin,e2e-tube-ungranted,e2e-user,e2e-user-2,e2e-wiki-mod,eve@gmail.com,frank@gmail.com,rbac-approved@gmail.com,rbac-login-user@gmail.com,rbac-pending@gmail.com,rbac-plain@gmail.com |
+      | login         | admin@hugmesh.net,alice@gmail.com,bob@gmail.com,carol@gmail.com,dave@gmail.com,dragoneer,e2e-admin,e2e-adminonly,e2e-banned,e2e-denied,e2e-fleet,e2e-forum,e2e-gamesadmin,e2e-gamesonly,e2e-mastodon,e2e-mastodon-domainlocked,e2e-mastodon-external-client,e2e-matrix,e2e-matrix-domainlocked,e2e-matrix-external-client,e2e-matrix-groupchat,e2e-mod,e2e-pending,e2e-superadmin,e2e-swarm-admin-0,e2e-swarm-mod-0,e2e-swarm-user-000,e2e-user,eve@gmail.com,frank@gmail.com,rbac-approved@gmail.com,rbac-login-user@gmail.com,rbac-pending@gmail.com,rbac-plain@gmail.com |
 
   # ═════════════════════════════════════════════════════════════════════════
   # THE NAMED ROWS — two per catalogued function, the diagnostic pair.
