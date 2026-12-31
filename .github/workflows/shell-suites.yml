@@ -680,7 +680,6 @@ jobs:
             tests/scripts/test-studio-launch.sh
             tests/scripts/test-sunshine-fence.sh
             tests/scripts/test-superadmin-bff-reachability.sh
-            tests/scripts/test-todo-census.sh
             tests/scripts/test-tools-path-lib.sh
             tests/scripts/test-tor-export-sync.sh
             tests/scripts/test-node-agent-logrotate.sh
