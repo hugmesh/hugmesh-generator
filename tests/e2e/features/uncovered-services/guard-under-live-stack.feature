@@ -15,8 +15,7 @@
 # credential through tests/stack/e2e-password.sh's e2e_password_ensure(), pointed
 # at its OWN scratch dir via E2E_CREDENTIALS_FILE — never the operator's real
 # .e2e-credentials — sourced, not executed; and the false docstring is corrected.
-# Since 2026-12-31 it signs in or seeds only with E2E_LIVE_MESH=1.
-# The first half landed as PR #573 (merged 2026-09-23); the two scenarios below pin the
+# That landed as PR #573 (merged 2026-09-23); the two scenarios below pin the
 # fixed contract so a regression of either half turns red.
 #
 # WHY THE GUARD IS NOT RUN FROM INSIDE A SCENARIO: it regenerates .features-gen/
@@ -47,12 +46,15 @@ Feature: the media/games offline guard survives a compose stack that happens to 
     When I run the shell command "grep -c 'E2E_CREDENTIALS_FILE' tests/scripts/test-e2e-func-media-games.sh"
     Then the command succeeded
 
-  # Operator decision 2026-12-31: a running mesh can be a live public site, so the
-  # guard signs in or creates accounts there only with E2E_LIVE_MESH=1. The suite
-  # below runs the guard's own credential block against a stand-in door.
+  # Decision 64 = SEED, built 2026-12-18: with no credential anywhere and a
+  # compose door that answers, the guard seeds the stack's Casdoor personas
+  # with seed-e2e.sh (Casdoor only) instead of pinning the scenarios to skip,
+  # and E2E_SELF_SEED=0 keeps the old pin-and-skip as an opt-out.
   @issue:generator-562
-  Scenario: the guard leaves a running mesh alone unless told to use it
-    When I run the shell command "bash tests/scripts/test-e2e-media-live-opt-in.sh"
+  Scenario: the guard seeds the live stack itself when no credential exists
+    When I run the shell command "grep -c 'SEED_CASDOOR_ONLY=1 E2E_CREDENTIALS_FILE=' tests/scripts/test-e2e-func-media-games.sh"
+    Then the command succeeded
+    When I run the shell command "grep -c 'E2E_SELF_SEED:-1' tests/scripts/test-e2e-func-media-games.sh"
     Then the command succeeded
 
   # The false claim goes, or becomes true. #562's own scope bullet: "the

@@ -8,22 +8,47 @@
 # are load-bearing rather than decorative:
 #
 #   1. the whole media/games function lane is GREEN with nothing started, and
-#      it stays that way when a mesh happens to be up on this machine. A running
-#      mesh is used ONLY with E2E_LIVE_MESH=1 (operator decision 2026-12-31, which
-#      replaces the default of decision 64, generator#562: that mesh can be a live
-#      public site, where a guard must not sign in or create accounts).
-#        E2E_LIVE_MESH unset (or anything but 1): saved and exported passwords are
-#            ignored, a run-local one is generated, and every mesh address is pinned
-#            to a closed loopback port, so `@env:*` scenarios SKIP with a named reason.
-#        E2E_LIVE_MESH=1, and a credential exists (E2E_PASSWORD exported, or the
-#            run-state file `make stack-seed` wrote, read only): the `@env:docker`
-#            scenarios sign in to the mesh for real. A red is a product regression or
-#            a stale credential; the per-scenario errors tell which.
-#        E2E_LIVE_MESH=1, no credential, and the compose door answers: the guard
-#            CREATES the test accounts there (tests/stack/seed-e2e.sh with
-#            SEED_CASDOOR_ONLY=1) and writes the run-state file, then signs in.
-#            E2E_SELF_SEED=0 stops that and skips instead. A failed seed is a FAIL.
-#        E2E_LIVE_MESH=1, no credential and no door: as without the switch;
+#      what happens when a stack IS reachable is decided by whether this box
+#      holds an e2e credential (decision 64, generator#562; corrected 2026-09-18
+#      and again 2026-09-23 from the earlier, FALSE "offline by construction"
+#      claim this line made). This suite STARTS nothing itself, but it is not
+#      airtight-offline: `tests/e2e/steps/dimensions.ts`'s environment probe is
+#      a real HTTP GET against the compose door, so on a box where the
+#      operator's own `hugmesh-local` stack (or any other reachable one)
+#      happens to be up, `@env:docker`-tagged scenarios correctly switch from
+#      SKIPPING to RUNNING FOR REAL. Those scenarios sign in for real, so this
+#      suite resolves a credential the way `tests/stack/seed-e2e.sh` does (env
+#      override, else the run-state file, read only, including the main
+#      checkout's file when run from a worktree), and when there is none and
+#      the door answers it SEEDS one (below). An `.e2e-credentials` that holds
+#      a key is READ but never WRITTEN. Three regimes, and the docstring
+#      promises only what each one delivers:
+#        (a) an operator credential (E2E_PASSWORD exported, or a run-state
+#            file that `make stack-seed` wrote) AND a reachable door: the
+#            `@env:docker` scenarios run against the live stack as themselves.
+#            Green iff the product is; a red here is a product regression OR a
+#            stale credential (a run-state file that no longer matches the
+#            stack's Casdoor — the same ~30-failed-logins exposure seed-e2e.sh's
+#            own leg 1c names), and the lane's per-scenario errors tell which.
+#        (b) NO operator credential, and the compose door ANSWERS: the guard
+#            SELF-SEEDS (decision 64 = seed, generator#562, built 2026-12-18).
+#            It runs `tests/stack/seed-e2e.sh` with SEED_CASDOOR_ONLY=1 against
+#            the live stack, writing the canonical run-state file (the one
+#            `make stack-seed` writes: an exported E2E_CREDENTIALS_FILE, else
+#            the MAIN checkout's `.e2e-credentials`, also from a worktree). That
+#            file held no key, so nothing an operator relied on is replaced.
+#            The `@env:docker` scenarios then run for real as in (a). A seed
+#            that fails is a FAIL line naming it, never a quiet skip.
+#            E2E_SELF_SEED=0 opts out: a run-local credential is generated and
+#            every environment door probe is pinned to a closed loopback port,
+#            so `@env:*` scenarios SKIP with a named reason (the pre-2026-12-18
+#            behaviour). The pin, not the generated credential, is what keeps
+#            those scenarios from signing in with a value that matches nothing.
+#        (c) NO operator credential and NO door: nothing to seed. A run-local
+#            credential is generated and the door probes are pinned exactly as
+#            in (b)'s opt-out. Green with nothing started.
+#      The pre-#562 behaviour — throwing identically on all 60 affected
+#      scenarios the moment a real door answered — is gone in every regime;
 #   2. every catalogued function is named by a scenario (the census), and the
 #      census can actually FAIL;
 #   3. the access matrix is DERIVED from the two seeded rosters, so seeding one
@@ -40,8 +65,14 @@
 # by proving the guard notices a change that was never made). The final check
 # asserts the tree is byte-identical to how it started.
 #
-# OFFLINE BY DEFAULT. Starts nothing: no stack, no cluster, no emulator, no image
-# build. It touches a mesh that is already running only with E2E_LIVE_MESH=1 (above).
+# OFFLINE-SAFE, NOT OFFLINE-ONLY. Starts NOTHING itself: no stack, no cluster,
+# no emulator, no image build. It DOES notice and use a compose stack that is
+# ALREADY running for an unrelated reason: with an operator credential it signs
+# in as the personas (regime (a)); with none it seeds the stack's Casdoor
+# personas itself and then signs in (regime (b)). Seeding writes the canonical
+# `.e2e-credentials` ONLY when that file holds no key, so an operator's existing
+# credential is never rotated by a guard. With no door, or E2E_SELF_SEED=0, it
+# pins the door probes closed and stays offline in effect.
 #
 # NOT IN .github/workflows/shell-suites.yml, deliberately. That job runs on the
 # `bash:5` image and this script needs node + the Playwright install + a Qt6
@@ -183,9 +214,11 @@ trap 'exit 143' INT TERM HUP
 BACKUP="${WORK}/backup"
 mkdir -p "${BACKUP}"
 
-# >>> credential-resolution (tests/scripts/test-e2e-media-live-opt-in.sh runs this block)
-# ── credential resolution. Without E2E_LIVE_MESH=1 only step 4 runs. With it, the
-# precedence is (decision 64, generator#562):
+# ── credential resolution: read-only, then SELF-SEED, then RUN-LOCAL
+# (decision 64 = seed, generator#562). The issue's chosen option: "such suites
+# call make stack-seed (or resolve credentials the same way) themselves before
+# asserting anything, so 'the stack happens to be up' degrades to a normal
+# green run instead of a credentials throw". Precedence:
 #
 #   1. E2E_PASSWORD already exported          -> used as is (provenance: env)
 #   2. the run-state file, READ ONLY           -> used as is (provenance: file)
@@ -213,7 +246,8 @@ mkdir -p "${BACKUP}"
 # ~90 s x retries on a sign-in that can only 401, and instead of tripping
 # whatever failed-sign-in limit the live Casdoor applies to the e2e-* personas.
 # The pin URL carries the reason in its path so the JSON skip annotation names
-# it. Playwright's own SNAP_BASE_URL is pinned too, so no scenario can reach a mesh.
+# it. Playwright's own SNAP_BASE_URL is NOT touched: the probe merely falls back
+# to it, and the offline scenarios never navigate.
 #
 # Every source+call happens inside a `$( … )` command-substitution subshell, not
 # at this script's top level: e2e-password.sh's own preamble sets
@@ -244,12 +278,7 @@ if common_dir="$(git -C "${REPO}" rev-parse --path-format=absolute --git-common-
    && [ -n "${common_dir}" ] && [ "$(basename "${common_dir}")" = ".git" ]; then
   MAIN_CHECKOUT="$(dirname "${common_dir}")"
 fi
-LIVE_MESH=0
-[ "${E2E_LIVE_MESH:-}" = "1" ] && LIVE_MESH=1
-if [ "${LIVE_MESH}" -eq 0 ]; then
-  # Not even read: a password in hand is what turns a reachable mesh into a sign-in.
-  unset E2E_PASSWORD
-elif [ -n "${E2E_PASSWORD:-}" ]; then
+if [ -n "${E2E_PASSWORD:-}" ]; then
   export E2E_PASSWORD
   E2E_CREDENTIAL_PROVENANCE="env"
 else
@@ -292,7 +321,7 @@ fi
 DOCKER_DOOR="${SNAP_ENV_DOCKER_BASE_URL:-${SNAP_BASE_URL:-https://localhost:${PUBLIC_HTTPS_PORT:-8488}}}"
 DOCKER_DOOR="${DOCKER_DOOR%/}"
 SELF_SEED_FAILED=""
-if [ "${LIVE_MESH}" -eq 1 ] && [ -z "${E2E_CREDENTIAL_PROVENANCE}" ] && [ "${E2E_SELF_SEED:-1}" != "0" ] \
+if [ -z "${E2E_CREDENTIAL_PROVENANCE}" ] && [ "${E2E_SELF_SEED:-1}" != "0" ] \
    && [ "${CRED_UNREADABLE}" -eq 0 ] && command -v curl >/dev/null 2>&1; then
   door_code="$(curl -sk -o /dev/null --max-time 5 -w '%{http_code}' "${DOCKER_DOOR}/" 2>/dev/null || true)"
   if [ -n "${door_code}" ] && [ "${door_code}" != "000" ]; then
@@ -348,9 +377,7 @@ case "${E2E_CREDENTIAL_PROVENANCE}" in
     info "e2e credential: self-seeded into ${CRED_CANDIDATE}; the @env:docker scenarios will sign in as the freshly seeded personas"
     ;;
   generated)
-    if [ "${LIVE_MESH}" -eq 0 ]; then
-      why="E2E_LIVE_MESH=1 is not set"
-    elif [ "${E2E_SELF_SEED:-1}" = "0" ]; then
+    if [ "${E2E_SELF_SEED:-1}" = "0" ]; then
       why="E2E_SELF_SEED=0"
     elif [ -n "${SELF_SEED_FAILED}" ]; then
       why="the self-seed failed"
@@ -359,26 +386,23 @@ case "${E2E_CREDENTIAL_PROVENANCE}" in
     else
       why="no compose door answers at ${DOCKER_DOOR}/"
     fi
-    info "e2e credential: no running mesh is used (${why}) — generated a run-local one at ${E2E_CREDENTIALS_FILE} (mode 600, removed with \${WORK} on exit)"
-    NO_CRED_PIN="http://127.0.0.1:1/no-running-mesh-is-used"
-    for knob in SNAP_BASE_URL SNAP_ENV_DOCKER_BASE_URL SNAP_ENV_QEMU_BASE_URL SNAP_ENV_KIND_BASE_URL SNAP_ENV_KIND_PROBE_URL; do
+    info "e2e credential: none on this box (no E2E_PASSWORD, no key in ${CRED_CANDIDATE}) and no self-seed (${why}) — generated a run-local one at ${E2E_CREDENTIALS_FILE} (mode 600, removed with \${WORK} on exit)"
+    NO_CRED_PIN="http://127.0.0.1:1/no-e2e-credential-on-this-box"
+    for knob in SNAP_ENV_DOCKER_BASE_URL SNAP_ENV_QEMU_BASE_URL SNAP_ENV_KIND_PROBE_URL; do
       if [ -n "${!knob:-}" ] && [ "${!knob}" != "${NO_CRED_PIN}" ]; then
         info "  overriding ${knob}=${!knob}: a generated credential cannot sign in there"
       fi
     done
-    export SNAP_BASE_URL="${NO_CRED_PIN}"
     export SNAP_ENV_DOCKER_BASE_URL="${NO_CRED_PIN}"
-    export SNAP_ENV_KIND_BASE_URL="${NO_CRED_PIN}"
     export SNAP_ENV_QEMU_BASE_URL="${NO_CRED_PIN}"
     export SNAP_ENV_KIND_PROBE_URL="${NO_CRED_PIN}/"
-    info "  every @env:* door probe is pinned to ${NO_CRED_PIN} — those scenarios SKIP (named reason); to run them for real on a mesh where test accounts are allowed: E2E_LIVE_MESH=1"
+    info "  every @env:* door probe is pinned to ${NO_CRED_PIN} — those scenarios SKIP (named reason); to run them for real: make stack-seed, or export E2E_PASSWORD"
     ;;
 esac
 # A self-seed that was tried and failed is a finding, not a skip: the stack is
 # up and this guard could not make it usable. Counted once, here, so the final
 # tally cannot come out green over it.
 [ -n "${SELF_SEED_FAILED}" ] && fail "self-seed against the live compose stack failed (${SELF_SEED_FAILED}); the @env:docker scenarios were pinned to skip"
-# <<< credential-resolution
 
 # Every file the battery is allowed to touch, backed up BEFORE anything runs so
 # the trap can restore from a known-good copy rather than from git (which would
