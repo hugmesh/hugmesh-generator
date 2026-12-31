@@ -28,7 +28,6 @@ import traceback
 
 from ..qt import QtCore, QtWidgets, Signal
 from ...core import mesh_accounts, mesh_sso, saved_meshes, vaults
-from ._oauth_clients_box import OAuthClientsBox
 from ._sso_box import SignInOptionsBox
 
 __all__ = ["PeopleTab"]
@@ -266,10 +265,6 @@ class PeopleTab(QtWidgets.QWidget):
         lay.addWidget(self.sso_note)
         self.sso_box = SignInOptionsBox(self._target, self._generator_dir, self._run)
         lay.addWidget(self.sso_box)
-        # The app id and secret user-bff needs at START live in Vault (core/oauth_clients), so this
-        # box works with the mesh stopped.
-        self.oauth_box = OAuthClientsBox(self._run, self.busy)
-        lay.addWidget(self.oauth_box)
         lay.addStretch(1)
         self.set_view(None)
 
@@ -358,9 +353,10 @@ class PeopleTab(QtWidgets.QWidget):
         self.sso_box.setVisible(offered)
         self.sso_note.setVisible(offered and stopped)
         self.sso_note.setText(
-            "The mesh is not running. Plan who signs in with Google or Discord above; save the "
-            "provider's app id and secret in the Vault box below to have the web login offer "
-            "it from the next start, never in this plan." if stopped else "")
+            "The mesh is not running, so Google and Discord sign-in cannot be switched on yet. "
+            "Plan who signs in with them above (Signs in with); once the mesh runs, enter the "
+            "provider's app id and secret here and they go straight to its sign-in service, "
+            "never into this plan." if stopped else "")
         if not offered:
             return
         if stopped:
