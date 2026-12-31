@@ -8,10 +8,7 @@
 #   * one Kubernetes CA on the pki tree (kept if it is there, else created) and its hash
 #     on the workers. A worker tree never receives a CA private key;
 #   * one bootstrap token, valid for --token-ttl after `kubeadm init`;
-#   * the nodes' real LAN addresses and names, on every tree;
-#   * frontend workers may also run backend services. The backend's reserve about 10 GB
-#     together, more than one 8 GB machine has, and pods that do not fit never start. The
-#     public ingress, LAN DNS, public TURN and go-live stay on the real backend node.
+#   * the nodes' real LAN addresses and names, on every tree.
 # Running it again on the same trees replaces the token and keeps the CA.
 #
 #   scripts/link-mesh-keys.sh --pki DIR --worker DIR [--worker DIR ...]
@@ -40,17 +37,14 @@ Usage: link-mesh-keys.sh --pki DIR[=IP] --worker DIR[=IP] [options]
   --dns IP[,IP]      Name servers the cluster's pods use when no address is given (default
                      1.1.1.1,9.9.9.9): they would keep the router's old one otherwise
   --node NAME=IP     Another machine every node should know by name (repeatable)
-  --dedicated        Keep backend services off the frontend workers (default: they share
-                     the load; do this only if the backend machine has 16 GB or more)
   --token-ttl HOURS  How long after `kubeadm init` workers can join: 1-168 (default 24)
 USAGE
 }
 
-PKI="" TTL=24 PNET="" DNS="" SHARE=true SHARED=false; WORKERS=() EXTRA=()
+PKI="" TTL=24 PNET="" DNS=""; WORKERS=() EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --dedicated) SHARE=false; shift; continue ;;
         --pki|--worker|--node|--private-net|--dns|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
@@ -239,7 +233,7 @@ EOF
 
 edit() { # DIR JQ-FILTER: the common edits, then the role's own
     local pj="$1/provision.json" tmp="$1/provision.json.tmp"
-    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" --argjson private "${PRIVATE}" --argjson share "${SHARE}" '
+    HASH="${HASH}" jq --argjson nodes "${NODES}" --arg ip "${PKI_IP}" --argjson private "${PRIVATE}" '
         .nodes = $nodes | .mesh.pki_lan_ip = $ip | .kubernetes.bootstrap = true
         | .files = ([.files[]? | select(.dest != "/etc/conf.d/kubelet" and .dest != "/etc/hugmesh/pod-resolv.conf")]
                     + [{src: "kubernetes/kubelet.confd", dest: "/etc/conf.d/kubelet", mode: "0644", owner: "root:root"}]
@@ -251,12 +245,7 @@ own_address "${PKI_DIR}" "${PKI_IP}"
 edit "${PKI_DIR}" '.kubernetes.first = true | .kubernetes.config_file = "kubernetes/kubeadm-config.yaml" | .kubernetes.pki_dir = "kubernetes/pki"'
 for w in "${WORKERS[@]}"; do
     own_address "${w%=*}" "${w##*=}"
-    edit "${w%=*}" '.kubernetes.join = {api_server: ($ip + ":6443"), token: env.TOKEN, ca_cert_hash: env.HASH}
-        | if .hugmesh.node_labels["hugmesh.net/backend-overflow"] then
-              .hugmesh.node_labels |= del(.["hugmesh.net/backend", "hugmesh.net/backend-overflow"]) else . end
-        | if $share and .hugmesh.role == "frontend" and .hugmesh.node_labels["hugmesh.net/backend"] == null then
-              .hugmesh.node_labels += {"hugmesh.net/backend": "true", "hugmesh.net/backend-overflow": "true"} else . end'
-    [ "$(jq -r '.hugmesh.node_labels["hugmesh.net/backend-overflow"]' "${w%=*}/provision.json")" != true ] || SHARED=true
+    edit "${w%=*}" '.kubernetes.join = {api_server: ($ip + ":6443"), token: env.TOKEN, ca_cert_hash: env.HASH}'
 done
 
 echo "==> Linked $((${#WORKERS[@]} + 1)) KEYS trees into one cluster (Kubernetes CA ${CA_STATE})"
@@ -267,6 +256,5 @@ if ${PRIVATE}; then
 else
     echo "    Give these machines exactly these addresses (static, or reserved in the router)."
 fi
-! ${SHARED} || echo "    The frontend machine also runs backend services (--dedicated turns that off)."
 echo "    Switch them on within 15 minutes of each other, in any order. A worker made later can"
 echo "    join for ${TTL}h after the control plane is up."

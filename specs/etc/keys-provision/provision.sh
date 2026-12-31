@@ -3523,11 +3523,6 @@ _distribute_kubeconfig() {
 _label_control_plane() {
     local sr; sr="$(jqm '.hugmesh.role // "pki"')"
     KUBECONFIG=/etc/kubernetes/admin.conf kubectl label node "$(hostname)" "hugmesh.net/role=${sr}" --overwrite 2>/dev/null || true
-    # The manifests of the pki tier (Vault, Casdoor, the pki gateway, the internal ingress)
-    # and bootstrap.sh select hugmesh.net/pki=true, not role=pki. Without it they stay Pending.
-    if [ "${sr}" = pki ]; then
-        KUBECONFIG=/etc/kubernetes/admin.conf kubectl label node "$(hostname)" "hugmesh.net/pki=true" --overwrite 2>/dev/null || true
-    fi
     # NODE-STORAGE: the control-plane (x86 host) holds the cluster disks (/mnt/data,
     # /mnt/usb), so it ALWAYS carries hugmesh.net/local-path=true — the label
     # the local-path-provisioner DaemonSet schedules on. This is FULL BACK-COMPAT: the
