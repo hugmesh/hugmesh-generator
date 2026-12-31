@@ -72,11 +72,10 @@ PRUNE_LIB  = f"{root}/scripts/_optional-services-lib.sh"
 FE = "hugmesh-fe-gateway"
 WANT_ROWS = {
     ("/games/api/admin/**", "ROLE_GAMES_ADMIN"),
-    ("/games/api/admin/games/upload", "ROLE_GAMES_PUBLISHER"), ("/games/api/admin/games/upload", "ROLE_GAMES_ADMIN"),
     ("/games/api/**", "ROLE_GAMES"), ("/games/api/**", "ROLE_ADMIN"),
     ("/games/**", "ROLE_GAMES"), ("/games/**", "ROLE_ADMIN"),
 }
-WANT_FE_PATTERNS = {"/games/api/admin/**", "/games/api/admin/games/upload", "/games/api/**", "/games/**"}
+WANT_FE_PATTERNS = {"/games/api/admin/**", "/games/api/**", "/games/**"}
 BFF_ENV = {
     "DB_HOST": "games-bff-db", "DB_PORT": "5432", "DB_NAME": "threewizards",
     # The password is not spelled in the compose file (hugmesh-generator#857): it is

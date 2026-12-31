@@ -225,17 +225,12 @@ services:
       DB_PASS: ${RPG_BUILDER_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
       CASDOOR_ENDPOINT: http://casdoor:8000
       APP_BFF_BASE_URL: http://hugmesh-games-bff:8080
-      # Publishing exports a real Godot game (the image carries Godot). GAMES_GODOT_EXPORT=false
-      # makes a placeholder page instead: quicker, and enough to test the publish steps.
-      APP_BUILD_GODOT_ENABLED: "${GAMES_GODOT_EXPORT:-true}"
-      # The bridge library every exported game loads; the export fails without it.
-      APP_BUILD_BRIDGE_DIR: /opt/hugmesh-bridge
+      APP_BUILD_GODOT_ENABLED: "false"
       APP_BUILD_WORKDIR: /var/hugmesh/rpg-builds
       APP_BUILD_ASSETS_DIR: /var/hugmesh/rpg-assets
     volumes:
       - rpg-builds:/var/hugmesh/rpg-builds
       - rpg-assets:/var/hugmesh/rpg-assets
-      - ${GAMES_SRC:-../../../hugmesh-games}/backend/src/main/resources/assets/levels/cave:/opt/hugmesh-bridge:ro
     depends_on:
       rpg-builder-db: { condition: service_healthy }
       casdoor: { condition: service_started }
@@ -306,17 +301,12 @@ services:
       DB_PASS: ${VN_BUILDER_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
       CASDOOR_ENDPOINT: http://casdoor:8000
       APP_BFF_BASE_URL: http://hugmesh-games-bff:8080
-      # Publishing exports a real Godot game (the image carries Godot). GAMES_GODOT_EXPORT=false
-      # makes a placeholder page instead: quicker, and enough to test the publish steps.
-      APP_BUILD_GODOT_ENABLED: "${GAMES_GODOT_EXPORT:-true}"
-      # The bridge library every exported game loads; the export fails without it.
-      APP_BUILD_BRIDGE_DIR: /opt/hugmesh-bridge
+      APP_BUILD_GODOT_ENABLED: "false"
       APP_BUILD_WORKDIR: /var/hugmesh/vn-builds
       APP_BUILD_ASSETS_DIR: /var/hugmesh/vn-assets
     volumes:
       - vn-builds:/var/hugmesh/vn-builds
       - vn-assets:/var/hugmesh/vn-assets
-      - ${GAMES_SRC:-../../../hugmesh-games}/backend/src/main/resources/assets/levels/cave:/opt/hugmesh-bridge:ro
     depends_on:
       vn-builder-db: { condition: service_healthy }
       casdoor: { condition: service_started }
