@@ -11,6 +11,9 @@ resources:
   - wiki-snapshot-pvc.yaml
   - wiki-snapshot-cronjob.yaml
   - wiki-snapshot-db-role-job.yaml
+  # The offline reader (hugmesh-generator#1607): one pod for every brand, so it comes with
+  # the wiki itself and needs no list of brands (operator decision 2026-12-30).
+  - ../wiki-kiwix
 # First-party images pull from the in-cluster Harbor container registry
 # (registry.hugmesh.net = inherited from GitLab's chart hosts.domain default, kept as-is; now served by Harbor (apps/03a-harbor.yaml), project
 # path = <group>/<repo>). The CI in each repo pushes :<branch> + :<sha>; we track

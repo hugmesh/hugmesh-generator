@@ -140,6 +140,7 @@ from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
 from ._discord_bridge_box import DiscordBridgeBox
 from ._page_editors_box import PageEditorsBox
+from ._wiki_offline_box import WikiOfflineBox
 from ._scroll import scrollable
 from ._widgets import NoWheelComboBox, _file_picker
 from .brand_screen import TAB_SERVICES, BrandSettingsTabs
@@ -602,6 +603,11 @@ class DomainServicesBody:
         self.discord_bridge_box = DiscordBridgeBox(lane or "docker")
         self.discord_bridge_box.setVisible(bool(lane))
         lay.addWidget(self.discord_bridge_box)
+        # ── the offline wiki reader: one for the whole mesh, on by default (#1607). Docker only:
+        # an image build has no such setting yet.
+        self.wiki_offline_box = WikiOfflineBox()
+        self.wiki_offline_box.setVisible(lane == "docker")
+        lay.addWidget(self.wiki_offline_box)
         # ── the apps' editable settings, for the apps THIS domain provides ─────────────────
         self.app_box = AppSettingsBox()
         self.app_box.changed.connect(self._on_app_settings_changed)

@@ -72,11 +72,3 @@ spec:
       namespace: devops
       jsonPointers:
         - /spec/generators/0/list/elements
-    # Per-brand kiwix-serve list (hugmesh-wiki-bff-api#40, 34e-wiki-kiwix.yaml): the
-    # same single-writer model as casdoor-domains above.
-    - group: argoproj.io
-      kind: ApplicationSet
-      name: wiki-kiwix
-      namespace: devops
-      jsonPointers:
-        - /spec/generators/0/list/elements

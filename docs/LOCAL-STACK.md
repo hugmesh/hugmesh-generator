@@ -117,6 +117,7 @@ Useful overrides:
 ```bash
 make stack-up SOCIAL=1                       # also bring up tuwunel + Mastodon
 make stack-up PHPBB=                         # leave phpBB out (the forum can then hold no posts)
+make stack-up WIKI_OFFLINE=0                 # leave the offline wiki reader out
 make stack-up AKKOMA=1                       # also bring up Akkoma (alt fediverse)
 make stack-up SOCIAL=1 AKKOMA=1              # Mastodon AND Akkoma side by side
 make stack-up STACK_NO_CLONE=1               # build .stack-src AS-IS (see below)
@@ -467,6 +468,26 @@ blocks moderators asked for and an admin approved, within about a minute and wit
 (`tests/stack/matrix-blocks/run.sh`). A service that is down lifts nothing: the last known list stays.
 Approved blocks need the machine sign-in `make stack-seed` creates; on a stack seeded before it
 existed, run `make stack-seed` once. Watch it with `docker compose logs tuwunel | grep matrix-blocks`.
+
+## The offline wiki reader — `WIKI_OFFLINE`
+
+**On by default** (hugmesh-generator#1607). Each domain's published wiki pages are packed into
+an offline copy, and members with the wiki role read it at **`/wiki/offline/`** at the front
+door, also while the wiki's own services are down. `make stack-up WIKI_OFFLINE=0` leaves it out;
+in the Studio it is the "Offline wiki reader" box on the Domain services step. It is the Docker
+twin of the cluster's wiki-snapshot CronJob and reader pod (`manifests/wiki-kiwix`, the same `serve.sh`), three containers in
+`tests/stack/compose.wiki-offline.yaml`:
+
+| Container | What it does |
+|---|---|
+| `wiki-snapshot-init` | At every start: waits for the wiki's tables, gives the job its read-only database login (the cluster Job's SQL, `tests/stack/wiki-offline/db-role.sql`) with a new password, and hands the snapshots volume to the job. |
+| `wiki-snapshot` | The snapshot job (`hugmesh-wiki-bff-api/snapshot`), every ten minutes on the clock. Each run asks the wiki database which domains are due: the nightly hour (03:00 UTC unless the admin console changes it), Rebuild now, a roll-back, or "after N publishes". |
+| `wiki-offline` | One kiwix-serve per domain, each given only that domain's snapshot, behind nginx. A request's Host picks the domain, from the same `APP_TENANCY_HOSTS` map the gateways use; every other Host reads the mesh's own domain. It publishes no port: the fe-gateway's `/wiki/offline/**` route checks the wiki role first. |
+
+The admin console's **Offline wiki** page shows the last build and the kept snapshots, and has
+Rebuild now, the schedule and roll-back. Rebuild now starts within ten minutes. Before a domain's
+first build, `/wiki/offline/` answers 503 for it, and so does every domain with `WIKI_OFFLINE=0`.
+The job reads the in-stack `wiki-bff-db`: with `MANAGED_WIKI_BFF_R2DBC_URL` set it finds no pages.
 
 ## Alternative social backends — `PHPBB` / `AKKOMA`
 
