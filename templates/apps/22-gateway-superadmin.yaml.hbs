@@ -61,51 +61,16 @@ spec:
             value: r2dbc:postgresql://superadmin_gateway:$(ROUTE_ACCESS_DB_PASSWORD)@route-access-db.{{BRAND}}-pki.svc.cluster.local:5432/gateway
           - name: HUGMESH_GATEWAY_MTLS_ENABLED
             value: "true"
-          # Sign-in on the tailnet (hugmesh-generator#1658 plan B): the bff_ session
-          # bridge and exchange, as on the fe-gateway. See the reference cluster's
-          # apps/22-gateway-superadmin.yaml for why each value is what it is.
-          - { name: APP_BFF_SESSION_ENABLED, value: "true" }
-          - name: BFF_BASE_URL
-            value: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
-          - name: INTERNAL_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: bff-internal-token
-                key: token
-                optional: true
-          - { name: HUGMESH_GATEWAY_BFF_EXCHANGE_ENABLED, value: "true" }
-          - { name: HUGMESH_GATEWAY_BFF_EXCHANGE_CACHE_TTL_MS, value: "0" }
-          - name: HUGMESH_GATEWAY_BFF_EXCHANGE_ADMIN_BFF_URI
-            value: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
         routes:
-          - id: superadmin-deeplink-to-host-shell
-            uri: http://{{BRAND}}-host-shell.{{BRAND}}-frontend.svc.cluster.local:80
-            path: /superadmin/service-catalog/**
-            header: "Accept, .*text/html.*"
           - id: superadmin-bff
             uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /bff/superadmin/**
-          # StripPrefix=2: the console image bakes <base href="/">, so without it
-          # remoteEntry.json falls into the SPA fallback and the page renders blank.
           - id: superadmin-service-catalog-ui
             uri: http://{{BRAND}}-superadmin-service-catalog-ui.{{BRAND}}-frontend.svc.cluster.local:8080
             path: /superadmin/service-catalog/**
-            filters:
-              - StripPrefix=2
           - id: superadmin-federation
             uri: https://{{BRAND}}-federation-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /api/federation/**
-          - id: login-ui
-            uri: http://{{BRAND}}-login-ui.{{BRAND}}-frontend.svc.cluster.local:80
-            path: /login/**
-            filters:
-              - StripPrefix=1
-          - id: superadmin-user-bff-sign-in
-            uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
-            path: /bff/login,/bff/login-options,/bff/session,/bff/sessionOut
-          - id: superadmin-host-shell
-            uri: http://{{BRAND}}-host-shell.{{BRAND}}-frontend.svc.cluster.local:80
-            path: /,/index.html,/favicon.ico,/importmap.json,/remoteEntry.json,/*.js,/*.css,/assets/**
   destination:
     server: https://kubernetes.default.svc
     namespace: {{BRAND}}-pki
