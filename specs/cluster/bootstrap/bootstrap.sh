@@ -90,6 +90,17 @@ case "${ARGOCD_NODE_ARCH}" in
     *) echo "FATAL: ARGOCD_NODE_ARCH must be amd64 or any (got '${ARGOCD_NODE_ARCH}')" >&2; exit 1 ;;
 esac
 
+# ── Time for the first download of the GitOps repository ───────────
+# The repo-server kills a git fetch after 90 s and the controller stops waiting after 60 s.
+# A killed fetch starts again from nothing, so on a slow connection or a small machine no
+# application ever syncs ("DeadlineExceeded"). Same settings as bootstrap-kind.sh, which
+# explains why each one is set the way it is. ARGOCD_GIT_TIMEOUT overrides.
+echo "==> Giving ArgoCD ${ARGOCD_GIT_TIMEOUT:-15m} for the first download of the GitOps repository"
+kubectl -n "${ARGOCD_NS}" patch configmap argocd-cmd-params-cm --type merge \
+    -p "{\"data\":{\"controller.repo.server.timeout.seconds\":\"900\",\"reposerver.git.request.timeout\":\"${ARGOCD_GIT_TIMEOUT:-15m}\"}}" >/dev/null
+kubectl -n "${ARGOCD_NS}" set env deploy/argocd-repo-server "ARGOCD_EXEC_TIMEOUT=${ARGOCD_GIT_TIMEOUT:-15m}" >/dev/null
+kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller >/dev/null
+
 echo "==> Waiting for ArgoCD to be ready"
 kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-repo-server --timeout=300s || true
 

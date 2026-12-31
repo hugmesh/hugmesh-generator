@@ -67,6 +67,8 @@ is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kuberne
 echo "== the platform gets installed =="
 boot ARGOCD_REPO_PUBLIC=1
 has "ArgoCD goes in server-side (its ApplicationSet CRD does not fit an annotation)" "apply --server-side --force-conflicts -n devops -f -" calls
+has "a slow connection gets time for the first download (the controller)" 'controller.repo.server.timeout.seconds":"900"' calls
+has "and the download itself" "set env deploy/argocd-repo-server ARGOCD_EXEC_TIMEOUT=15m" calls
 sed -n '/^    local try$/,/^}/p' "${PROV}" | sed '1i gitops() { local bs="${W}/bs.sh" argocd_repo_token=""' > "${W}/gitops.sh"
 gitops() { rm -f "${W}/n"; printf 'echo x >> "%s/n"; [ "$(wc -l < "%s/n")" -ge %s ]\n' "${W}" "${W}" "$1" > "${W}/bs.sh"
     GITOPS_RETRY_WAIT=0 bash -c 'warn() { echo "WARN $*"; }; . "${W}/gitops.sh"; gitops' > "${W}/out" 2>&1; wc -l < "${W}/n"; }
