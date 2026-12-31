@@ -2104,6 +2104,11 @@ cross_emerge() {
     # and cc1plus was OOM-killed. Unset it: make.conf's MAKEOPTS (rendered from JOBS) stays the
     # default and package.env can override it. Same rule as the x86 builder.
     unset MAKEOPTS
+    # The outer `make frite` exports MAKEFLAGS (" -- VAR=value ...") into this shell. lynx's makefile
+    # re-runs make as `$(MAKE) -${MAKEFLAGS}`, which turns that into "make - -- ..." and dies with
+    # "No rule to make target '-C'". Same precedence rule as MAKEOPTS: an exported value beats
+    # package.env, so it has to be unset here. Portage adds -j from MAKEOPTS itself.
+    unset MAKEFLAGS
     mkdir -p "${BUILD_ROOT}/log" "${BUILD_ROOT}/edb" "${BUILD_ROOT}/tmp"
     ROOT="${SYSROOT}" SYSROOT="${SYSROOT}" PORTAGE_CONFIGROOT="${SYSROOT}" \
     EMERGE_LOG_DIR="${BUILD_ROOT}/log" PORTAGE_DEPCACHEDIR="${BUILD_ROOT}/edb" \

@@ -1,5 +1,3 @@
-# www-client/lynx and www-client/w3m cross-compile fixups — see
-# env/text-browsers-cross.conf (inherited MAKEFLAGS breaks lynx's inner make;
-# w3m's build-time helper needs QEMU_LD_PREFIX to run under qemu-user).
-www-client/lynx text-browsers-cross.conf
+# www-client/w3m cross-compile fixup — see env/text-browsers-cross.conf (its build-time helper
+# runs under qemu-user and needs QEMU_LD_PREFIX to find the sysroot).
 www-client/w3m text-browsers-cross.conf
