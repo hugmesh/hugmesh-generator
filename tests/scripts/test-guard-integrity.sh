@@ -320,8 +320,8 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 #
 # RE-MEASURED 2026-08-27 on fix/coverage-check-runtime, same procedure: this
 # branch adds tests/scripts/test-e2e-coverage-matrix-harness.sh — the guard OVER
-# test-e2e-coverage-matrix.sh (which itself runs in the `function-matrix` job, with
-# the node_modules and chromium it needs). The
+# test-e2e-coverage-matrix.sh (which itself STAYS in PREMERGE_UNGATED below: it
+# needs node_modules and a real chromium no shell-suites image carries). The
 # harness needs only node+npx, python3, git, md5sum and a STUB playwright it
 # writes itself (~25s, no browser, no npm install), so it is named in
 # shell-suites.yml's NODE job and run first by `make stack-e2e-coverage-check`.
@@ -1222,7 +1222,7 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # test-group-call-sfu-doc-honesty.sh leave PREMERGE_UNGATED for the shell-suites.yml alpine
 # job. The floor had fallen far behind, so it is re-armed at the number check 7 prints.
 # MEASURED by running this file on origin/main 4df569da plus this change: 366 of 404.
-PREMERGE_BASELINE="${GUARD_PREMERGE:-368}"
+PREMERGE_BASELINE="${GUARD_PREMERGE:-366}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
@@ -1358,16 +1358,14 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-368}"
 # so it was given the block its eight siblings already carried. No image the
 # shell-suites workflow runs carries that install — alpine:3, python:3.12-slim
 # (x2) and node:24-alpine — and THREE of the eight additionally build the REAL
-# PyQt wizard offscreen and need a Qt6 binding (the two marked '+ Qt6' below, and the media suite). Listing them would gate a job
+# PyQt wizard offscreen and need a Qt6 binding (the three marked '+ Qt6' below). Listing them would gate a job
 # that can only ever skip, which is the failure mode
 # .github/workflows/shell-suites.yml's header describes at length.
 #
-# SINCE 2026-12-31 that workflow's `function-matrix` job does install the toolchain,
-# so test-e2e-func-media-games.sh and test-e2e-coverage-matrix.sh run there and are
-# gated. The four below still are not.
-#
 #   test-e2e-cli-lane.sh                 needs node_modules + a chromium
+#   test-e2e-coverage-matrix.sh          needs node_modules + a chromium
 #   test-e2e-env-interface-dimensions.sh needs node_modules + chromium + Qt6
+#   test-e2e-func-media-games.sh         needs node_modules + chromium + Qt6
 #   test-e2e-gherkin-harness.sh          needs node_modules + a chromium
 #   test-e2e-studio-gui-lane.sh          needs node_modules + chromium + Qt6
 #
@@ -1483,7 +1481,9 @@ PREMERGE_UNGATED=(
   # raise PREMERGE_BASELINE 196 -> 197 (check 7 will say so).
   tests/scripts/test-bff-jwks-in-cluster.sh
   tests/scripts/test-e2e-cli-lane.sh
+  tests/scripts/test-e2e-coverage-matrix.sh
   tests/scripts/test-e2e-env-interface-dimensions.sh
+  tests/scripts/test-e2e-func-media-games.sh
   tests/scripts/test-e2e-gherkin-harness.sh
   tests/scripts/test-e2e-studio-gui-lane.sh
   tests/scripts/test-eso-target-collisions.sh

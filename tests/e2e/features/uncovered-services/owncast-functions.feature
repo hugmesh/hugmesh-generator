@@ -2,8 +2,8 @@
 # streaming, as opposed to whether the console renders.
 #
 # owncast-console.feature already pins the shell and the nav. This file drives the
-# four consoles behind that nav and states, by name, the one function
-# that cannot be driven yet. Read it next to the derived matrix in
+# four consoles behind that nav and states, by name, the three functions nothing
+# seeded can drive. Read it next to the derived matrix in
 # media-games-function-matrix.feature: this one is the journeys, that one is the
 # arithmetic that says whether the journeys still cover the roster.
 #
@@ -120,37 +120,36 @@ Feature: What each role can actually do inside the Owncast console
     Then the element with test id "owncast-moderation-feed" is not visible
     And the URL matches "/home[?]denied="
 
-  # ── publish / visibility ──────────────────────────────────────────────────
+  # ── publish / visibility / watch: written, and honestly pending ───────────
   #
-  # The visibility controls only render once a stream exists, so both scenarios save
-  # one first. Saving again is an update, so a second run finds the same page.
-  @function:publish @role:e2e-owncast @env:docker
-  Scenario: a streamer creates a stream and saves its title and description @role:e2e-owncast @function:publish @service:owncast @layer:ui @env:docker
-    Given I am signed in as the persona for this scenario
+  # These are not omitted and they are not faked. Each states the journey it will
+  # drive and the exact seeder line that would unblock it, and each SKIPS with
+  # that reason printed in the report. When a ROLE_OWNCAST persona is seeded, the
+  # matching tripwire in media-games-function-matrix.feature goes red first, which
+  # is the prompt to come back here and delete the PENDING line.
+  @function:publish
+  Scenario: a streamer creates a stream and saves its title and description @function:publish @service:owncast @layer:ui
+    Given this scenario is PENDING because "no persona in either e2e roster holds ROLE_OWNCAST, so nothing can open /owncast/stream — the in-remote owncastStreamGuard is canStream() = ROLE_OWNCAST ALONE and an admin is not a streamer. Seed e2e-owncast:ROLE_OWNCAST,ROLE_USER:E2E_OWNCAST_PASSWORD in tests/e2e-extra-personas.sh, then delete this line"
+    And I am signed in as the persona for this scenario
     When I open the path "/owncast/stream"
-    And I fill the element with test id "owncast-stream-title-input" with "e2e stream"
-    And I fill the element with test id "owncast-stream-desc-input" with "saved by the e2e suite"
-    And I click the element with test id "owncast-stream-save"
-    Then the element with test id "owncast-stream-save-notice" is visible
-    And the element with test id "owncast-stream-save-error" is not visible
+    Then the element with test id "owncast-stream-empty" is visible
+    And the element with test id "owncast-stream-title-input" is visible
+    And the element with test id "owncast-stream-save" is visible
 
-  # The canonical disabled+helptext gate: the public radio is disabled only alongside
-  # a VISIBLE explanation of why.
-  @function:visibility @role:e2e-owncast @env:docker
-  Scenario: a streamer without a broadcast grant is refused the public radio, with the reason shown @role:e2e-owncast @function:visibility @service:owncast @layer:ui @env:docker
-    Given I am signed in as the persona for this scenario
+  @function:visibility
+  Scenario: a streamer without a broadcast grant is refused the public radio, with the reason shown @function:visibility @service:owncast @layer:ui
+    Given this scenario is PENDING because "same missing ROLE_OWNCAST persona as owncast/publish — the visibility fieldset lives INSIDE /owncast/stream, which nothing seeded can open. This is the canonical disabled+helptext gate: the public radio disables only alongside a VISIBLE explanation of why, and that pairing is what this scenario exists to pin"
+    And I am signed in as the persona for this scenario
     When I open the path "/owncast/stream"
-    And I fill the element with test id "owncast-stream-title-input" with "e2e stream"
-    And I click the element with test id "owncast-stream-save"
     Then the element with test id "owncast-stream-vis-internal" is visible
     And the element with test id "owncast-stream-vis-public" is disabled
     And the element with test id "owncast-stream-public-disabled-help" is visible
     And the element with test id "owncast-stream-try-public" is visible
 
-  # ── watch: written, and honestly pending ──────────────────────────────────
   @function:watch
   Scenario: a viewer watches a live stream in-platform @function:watch @service:owncast @layer:ui
-    Given this scenario is PENDING because "it needs a live HLS origin, which nothing in this suite starts. The only in-platform player in the owncast console is the OWNER preview inside /owncast/stream; there is no viewer-facing watch surface at all, and this scenario is written so that absence is COUNTED rather than folded into publish"
+    Given this scenario is PENDING because "the only in-platform player in the owncast console is the OWNER preview inside /owncast/stream, so watching needs the same un-seeded ROLE_OWNCAST persona AND a live HLS origin. There is no viewer-facing watch surface in the console at all — this scenario is written so that absence is COUNTED rather than folded into publish"
     And I am signed in as the persona for this scenario
     When I open the path "/owncast/stream"
-    Then the element with test id "owncast-stream-player" is visible
+    Then the element with test id "owncast-stream-video" is visible
+    And the element with test id "owncast-stream-player" is visible

@@ -533,10 +533,8 @@ survived() { echo "  SURVIVED $*"; SURVIVED=$((SURVIVED+1)); }
 cat > "${WORK}/m1.py" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-# Anchored on the start of the list, not on one persona's line: the line it used to
-# look for changed its password variable, and the fault silently stopped applying.
-head = 'E2E_EXTRA_PERSONAS="\\\n'
-s = s.replace(head, head + 'm1-ghost-persona:ROLE_ADMIN,ROLE_USER:E2E_PASSWORD \\\n')
+s = s.replace('dragoneer:ROLE_USER:E2E_PASSWORD \\',
+              'dragoneer:ROLE_USER:E2E_PASSWORD \\\nm1-ghost-persona:ROLE_ADMIN,ROLE_USER:E2E_PASSWORD \\')
 open(p, 'w').write(s)
 PY
 if mutate tests/e2e-extra-personas.sh "${WORK}/m1.py"; then

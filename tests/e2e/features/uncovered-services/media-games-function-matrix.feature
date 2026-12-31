@@ -6,9 +6,9 @@
 # resolves. That is a real result and it is also the shape of coverage that ages
 # worst, because it answers "is the page there" and never "can anybody publish a
 # stream / watch a download / launch an instance / save a character". Those are
-# FUNCTIONS. Some can be driven by a seeded persona today, some also need a stream,
-# a download or a grant nothing seeds, and some have nothing mounted to drive at all.
-# Nothing in the suite could tell those cases apart, so nothing could report the
+# FUNCTIONS. Four of them can be driven by a seeded persona today; six exist and
+# have literally no audience; seven have nothing mounted to drive at all. Nothing
+# in the suite could tell those three cases apart, so nothing could report the
 # difference shrinking or growing.
 #
 # WHAT THIS FEATURE DOES. It is the census and the tripwires, all offline:
@@ -78,9 +78,9 @@ Feature: Every media and games function is catalogued, gated and censused
     Examples: owncast
       | service | function    | role         | pattern               | verdict     |
       | owncast | console     | ROLE_OWNCAST | /owncast/**           | ui          |
-      | owncast | publish     | ROLE_OWNCAST | /bff/owncast/**       | ui          |
-      | owncast | visibility  | ROLE_OWNCAST | /bff/owncast/**       | ui          |
-      | owncast | watch       | ROLE_OWNCAST | /bff/owncast/**       | needs-setup |
+      | owncast | publish     | ROLE_OWNCAST | /bff/owncast/**       | no-audience |
+      | owncast | visibility  | ROLE_OWNCAST | /bff/owncast/**       | no-audience |
+      | owncast | watch       | ROLE_OWNCAST | /bff/owncast/**       | no-audience |
       | owncast | grant       | ROLE_ADMIN   | /bff/owncast/admin/** | ui          |
       | owncast | grant-audit | ROLE_OWNCAST | /bff/owncast/**       | ui          |
       | owncast | moderate    | ROLE_OWNCAST | /bff/owncast/**       | ui          |
@@ -88,8 +88,8 @@ Feature: Every media and games function is catalogued, gated and censused
     Examples: tube
       | service | function  | role      | pattern           | verdict     |
       | tube    | console   | ROLE_TUBE | /tube/**          | ui          |
-      | tube    | queue     | ROLE_TUBE | /bff/tube/**      | needs-setup |
-      | tube    | watch     | ROLE_TUBE | /tube/content/**  | needs-setup |
+      | tube    | queue     | ROLE_TUBE | /bff/tube/**      | no-audience |
+      | tube    | watch     | ROLE_TUBE | /tube/content/**  | no-audience |
       | tube    | subscribe | ROLE_TUBE | /bff/tube/**      | absent      |
       | tube    | access    | ROLE_TUBE | /bff/tube/**      | ui          |
       | tube    | budgets   | ROLE_TUBE | /bff/tube/**      | ui          |
@@ -116,33 +116,33 @@ Feature: Every media and games function is catalogued, gated and censused
 
   # ── 4a. the derived access matrix — who the SEED names ─────────────────────
   #
-  # An empty cell is the loudest row in this table: the seed grants that surface
-  # one role and no seeded persona holds it. Only the two games-services roles a
-  # sync job derives are in that state. An admin who reaches owncast or tube without
-  # the service's role gets there through the gateway admin-bypass, unnamed here.
+  # An empty cell is the loudest row in this table. It says the seed grants that
+  # surface exactly one role and NOT ONE of the 31 seeded personas holds it — the
+  # whole owncast and tube function surface is in that state. The admin who does
+  # reach the console gets there through the gateway admin-bypass, unnamed.
   Scenario Outline: the seed names exactly <personas> for the <service> <function> function @service:<service> @function:<function> @layer:gateway
     Then the "<function>" function is reachable by exactly the roster personas "<personas>"
 
-    Examples: holders of the service's own role
-      | service | function    | personas                                                                                               |
-      | owncast | console     | e2e-owncast, e2e-owncast-admin, e2e-owncast-superadmin, e2e-tenant2-owncast, e2e-tenant2-owncast-admin |
-      | owncast | publish     | e2e-owncast, e2e-owncast-admin, e2e-owncast-superadmin, e2e-tenant2-owncast, e2e-tenant2-owncast-admin |
-      | owncast | grant-audit | e2e-owncast, e2e-owncast-admin, e2e-owncast-superadmin, e2e-tenant2-owncast, e2e-tenant2-owncast-admin |
-      | owncast | moderate    | e2e-owncast, e2e-owncast-admin, e2e-owncast-superadmin, e2e-tenant2-owncast, e2e-tenant2-owncast-admin |
-      | tube    | console     | e2e-tube, e2e-tube-2, e2e-tube-admin, e2e-tube-superadmin, e2e-tube-ungranted                          |
-      | tube    | queue       | e2e-tube, e2e-tube-2, e2e-tube-admin, e2e-tube-superadmin, e2e-tube-ungranted                          |
-      | games   | catalogue   | e2e-games-services-admin, e2e-games-services-runner                                                    |
-
-    Examples: roles a sync job derives, so no roster grants them
+    Examples: nobody at all — the six wired-but-unreachable functions
       | service | function    | personas |
+      | owncast | console     |          |
+      | owncast | publish     |          |
+      | owncast | grant-audit |          |
+      | owncast | moderate    |          |
+      | tube    | console     |          |
+      | tube    | queue       |          |
+
+    Examples: the games app-store, gated on roles nothing mints
+      | service | function    | personas |
+      | games   | catalogue   |          |
       | games   | launch      |          |
       | games   | operator-ui |          |
 
-    Examples: surfaces an admin or a mod role also opens
-      | service | function         | personas                                                                                                                                                                                                                                                                                                                                                                                    |
-      | owncast | grant            | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-games-services-admin, e2e-gamesadmin, e2e-mastodon-admin, e2e-mastodon-superadmin, e2e-matrix-admin, e2e-matrix-superadmin, e2e-owncast-admin, e2e-tenant2-admin, e2e-tenant2-owncast-admin, e2e-tube-admin                                                                                                                                |
-      | games   | entry            | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-games-services-admin, e2e-gamesadmin, e2e-gamesonly, e2e-mastodon-admin, e2e-mastodon-superadmin, e2e-matrix-admin, e2e-matrix-superadmin, e2e-owncast-admin, e2e-tenant2-admin, e2e-tenant2-owncast-admin, e2e-tube-admin                                                                                                                 |
-      | games   | instance-console | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-forum-mod, e2e-games-services-admin, e2e-games-services-runner, e2e-gamesadmin, e2e-mastodon-admin, e2e-mastodon-mod, e2e-mastodon-superadmin, e2e-matrix-admin, e2e-matrix-mod, e2e-matrix-superadmin, e2e-mod, e2e-mod-2, e2e-owncast-admin, e2e-tenant2-admin, e2e-tenant2-mod, e2e-tenant2-owncast-admin, e2e-tube-admin, e2e-wiki-mod |
+    Examples: surfaces with a real seeded audience
+      | service | function         | personas                                                                             |
+      | owncast | grant            | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-gamesadmin                           |
+      | games   | entry            | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-gamesadmin, e2e-gamesonly   |
+      | games   | instance-console | admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-gamesadmin, e2e-mod                  |
 
   # games/admin is the row that would be misread as a gap. ROLE_GAMES_ADMIN is
   # DERIVED — ROLE_GAMES intersect (ROLE_ADMIN union ROLE_MOD), materialised at
@@ -154,19 +154,21 @@ Feature: Every media and games function is catalogued, gated and censused
   @service:games @function:admin @layer:gateway
   Scenario: no roster grants the DERIVED games-admin role directly @service:games @function:admin @layer:gateway
     Then the "admin" function is reachable by exactly the roster personas ""
-    And the "entry" function is reachable by exactly the roster personas "admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-games-services-admin, e2e-gamesadmin, e2e-gamesonly, e2e-mastodon-admin, e2e-mastodon-superadmin, e2e-matrix-admin, e2e-matrix-superadmin, e2e-owncast-admin, e2e-tenant2-admin, e2e-tenant2-owncast-admin, e2e-tube-admin"
+    And the "entry" function is reachable by exactly the roster personas "admin@hugmesh.net, e2e-admin, e2e-adminonly, e2e-gamesadmin, e2e-gamesonly"
 
   # ── 4b. the complement, for the floor rows ────────────────────────────────
   #
   # /character-studio/**, /character-forge/**, /bff/user/** and
-  # /bff/character-forge/** are all granted to ROLE_USER. The interesting fact is who
-  # does NOT hold it: the bare superadmins and bare mods, whose one role is their
-  # tier's, and e2e-pending, which holds none by design. No allow row at the character
-  # tools' floor names any of them. A superadmin plausibly still passes on the
-  # admin-bypass; a BARE MOD is named by nothing and is not an admin, which makes that
-  # the row of this matrix most worth a live check.
-  Scenario Outline: the <service> <function> floor names every seeded persona except the bare tiers @service:<service> @function:<function> @layer:gateway
-    Then the "<function>" function is refused by exactly the roster personas "e2e-mod, e2e-mod-2, e2e-pending, e2e-superadmin, e2e-tenant2-mod, e2e-tenant2-superadmin"
+  # /bff/character-forge/** are all granted to ROLE_USER, which 28 of 31 seeded
+  # handles hold — the interesting fact is the three that do NOT, and they are a
+  # surprising three. e2e-superadmin carries ROLE_SUPERADMIN ALONE and e2e-mod
+  # carries ROLE_MOD ALONE; neither holds ROLE_USER, so no allow row at the
+  # character tools' floor names either of them. e2e-pending holds no roles at all
+  # by design. A superadmin plausibly still passes on the admin-bypass; a BARE MOD
+  # is named by nothing and is not an admin, which makes that the row of this
+  # matrix most worth a live check.
+  Scenario Outline: the <service> <function> floor names every seeded persona except three @service:<service> @function:<function> @layer:gateway
+    Then the "<function>" function is refused by exactly the roster personas "e2e-mod, e2e-pending, e2e-superadmin"
 
     Examples:
       | service          | function |
@@ -182,13 +184,21 @@ Feature: Every media and games function is catalogued, gated and censused
   # ── 4c. the zero-audience tripwires ───────────────────────────────────────
   #
   # access-role-roster.feature asks this question once per SERVICE. It has to be
-  # asked per FUNCTION too: a service can have a healthy audience for its console and
-  # none at all for the thing it exists to do. Both rows here want a role that only a
-  # sync job derives.
+  # asked per FUNCTION too, because a service can have a healthy audience for its
+  # console and none at all for the thing it exists to do — which is exactly
+  # owncast's shape: admins govern broadcasting and nobody can broadcast.
   Scenario Outline: nothing seeded can drive the <service> <function> function @service:<service> @function:<function> @layer:casdoor
     Then the "<function>" function has no seeded persona holding its own access role
 
     Examples:
-      | service | function    |
-      | games   | launch      |
-      | games   | operator-ui |
+      | service | function         |
+      | owncast | publish          |
+      | owncast | visibility       |
+      | owncast | watch            |
+      | tube    | queue            |
+      | tube    | watch            |
+      | tube    | subscribe        |
+      | games   | catalogue        |
+      | games   | launch           |
+      | games   | instance-console |
+      | games   | operator-ui      |

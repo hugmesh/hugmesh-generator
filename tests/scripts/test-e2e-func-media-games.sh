@@ -678,12 +678,12 @@ mutate "M3 catalogue surface silently disagrees with the feature file" "${CATALO
 # matrix does not move; the derived one does; the zero-audience tripwires fire.
 # This is the whole claim of the design, tested by making it come true.
 m4() {
-  sed -i 's#^e2e-banned:ROLE_USER:E2E_BANNED_PASSWORD \\#e2e-banned:ROLE_USER:E2E_BANNED_PASSWORD \\\ne2e-newcomer:ROLE_OWNCAST,ROLE_USER:E2E_NEWCOMER_PASSWORD \\#' "${PERSONAS}"
+  sed -i 's#^e2e-banned:ROLE_USER:E2E_BANNED_PASSWORD \\#e2e-banned:ROLE_USER:E2E_BANNED_PASSWORD \\\ne2e-owncast:ROLE_OWNCAST,ROLE_USER:E2E_OWNCAST_PASSWORD \\#' "${PERSONAS}"
 }
 mutate "M4 a newly seeded ROLE_OWNCAST persona leaves the access matrix unmoved" "${PERSONAS}" norgen m4
 
 # M5 — the catalogue's driveability verdict flips without the Gherkin noticing.
-m5() { sed -i "0,/driveability: 'needs-setup'/s//driveability: 'ui'/" "${CATALOGUE}"; }
+m5() { sed -i "0,/driveability: 'no-audience'/s//driveability: 'ui'/" "${CATALOGUE}"; }
 mutate "M5 a pending function is quietly re-rated drivable" "${CATALOGUE}" norgen m5
 
 # M6 — the ROUTE-ACCESS SEED loses the row a function depends on. The gateway is

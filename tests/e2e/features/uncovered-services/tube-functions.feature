@@ -13,14 +13,14 @@
 #   NOTHING in either e2e roster holds ROLE_TUBE. An admin renders /tube/my
 #   through the gateway admin-bypass, but "the view rendered" is not "the queue
 #   worked": tube access is a per-PRINCIPAL grant the admin does not have either.
-#   So those three are written as PENDING with what each still needs,
+#   So those three are written as PENDING with the seeder line that unblocks them,
 #   not driven as an admin standing in for a member they are not.
 #
 # tube/subscribe is the one function here that a SEED CANNOT UNBLOCK. It is a real
 # Google OAuth consent flow plus a YouTube Data API quota; driving a third-party
 # consent screen from Playwright would be asserting Google, not hugmesh. It is
-# catalogued 'absent' rather than 'needs-setup' precisely so the difference
-# between "waiting on some setup" and "waiting on something that will never
+# catalogued 'absent' rather than 'no-audience' precisely so the difference
+# between "waiting on a seeder line" and "waiting on something that will never
 # arrive" stays visible in the census.
 #
 # ONE CONTRACT ASYMMETRY WORTH NOTING, pinned in the matrix feature rather than
@@ -111,20 +111,16 @@ Feature: What each role can actually do inside the Tube console
       | e2e-user |
       | e2e-mod  |
 
-  # ── the member half ───────────────────────────────────────────────────────
+  # ── the member half: written, pending, and each says what would unblock it ──
   #
-  # ROLE_TUBE opens the page; the queue itself also needs a per-user grant from an
-  # admin. The refusal can be driven today, the queue cannot.
-  @function:queue @role:e2e-tube-ungranted @env:docker
-  Scenario: a tube member without a grant is told so instead of seeing a queue @role:e2e-tube-ungranted @function:queue @service:tube @layer:ui @env:docker
-    Given I am signed in as the persona for this scenario
-    When I open the path "/tube/my"
-    Then the element with test id "tube-my-access-denied" is visible
-    And the element with test id "tube-enqueue" is not visible
-
+  # NOTE none of these carries a @role: tag. It would have to name a persona no
+  # seeder creates, and steps/dimensions.ts validates @role: in the Before hook —
+  # before the PENDING step could skip — so a fictional handle would turn an
+  # honest pending into a hard error. The seeder line each reason quotes is what
+  # to add first; the @role: tag comes with it.
   @function:queue
   Scenario: a tube member enqueues a download from a subscribed channel @function:queue @service:tube @layer:ui
-    Given this scenario is PENDING because "it needs an admin to grant e2e-tube access first, which no seeder does, and a channel imported from a connected Google account to queue from"
+    Given this scenario is PENDING because "no persona in either e2e roster holds ROLE_TUBE. An admin renders /tube/my through the gateway admin-bypass, but the queue is a per-PRINCIPAL tube grant the admin does not hold either, so the view answers access-not-granted (tube-my-access-denied) instead of a queue. Seed e2e-tube:ROLE_TUBE,ROLE_USER:E2E_TUBE_PASSWORD in tests/e2e-extra-personas.sh, then delete this line"
     And I am signed in as the persona for this scenario
     When I open the path "/tube/my"
     Then the element with test id "tube-usage" is visible
@@ -133,14 +129,14 @@ Feature: What each role can actually do inside the Tube console
 
   @function:watch
   Scenario: a tube member watches a completed download in-platform @function:watch @service:tube @layer:ui
-    Given this scenario is PENDING because "needs a COMPLETED job: playback is an HMAC-signed URL minted by GET /bff/tube/media/sign for a contentPath that only exists once a real download finished, and nothing in this suite can make one finish. This is also the one tube function whose gate sits on the BE gateway (/tube/content/** = ROLE_TUBE), not the fe gateway"
+    Given this scenario is PENDING because "needs the same un-seeded ROLE_TUBE persona AND a COMPLETED job: playback is an HMAC-signed URL minted by GET /bff/tube/media/sign for a contentPath that only exists once a real download finished, and nothing in this suite can make one finish. This is also the one tube function whose gate sits on the BE gateway (/tube/content/** = ROLE_TUBE), not the fe gateway"
     And I am signed in as the persona for this scenario
     When I open the path "/tube/my"
     Then the element with test id "tube-watch-empty" is not visible
 
   @function:subscribe
   Scenario: a tube member connects a Google account and syncs subscriptions @function:subscribe @service:tube @layer:ui
-    Given this scenario is PENDING because "this function leaves the mesh entirely — a real Google OAuth consent flow against accounts.google.com plus a YouTube Data API quota. There is no seeded credential and no stub, and driving a third-party consent screen from Playwright would be asserting Google, not hugmesh."
+    Given this scenario is PENDING because "this function leaves the mesh entirely — a real Google OAuth consent flow against accounts.google.com plus a YouTube Data API quota. There is no seeded credential and no stub, and driving a third-party consent screen from Playwright would be asserting Google, not hugmesh. Unlike tube/queue and tube/watch, seeding a ROLE_TUBE persona does NOT unblock this one"
     And I am signed in as the persona for this scenario
     When I open the path "/tube/my"
     Then the element with test id "tube-google" is visible
