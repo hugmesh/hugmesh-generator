@@ -1542,6 +1542,10 @@ services:
       SPRING_LIQUIBASE_URL: "${MANAGED_WIKI_BFF_LIQUIBASE_URL:-jdbc:postgresql://wiki-bff-db:5432/wikibff}"
       SPRING_LIQUIBASE_USER: wikibff
       SPRING_LIQUIBASE_PASSWORD: ${WIKI_BFF_DB_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
+      # The offline wiki reader's health port (compose.wiki-offline.yaml), for the admin
+      # console's Offline wiki page. With WIKI_OFFLINE=0 the name does not resolve and the
+      # page says the reader is not running.
+      APP_WIKI_OFFLINE_READER_HEALTH_URL: http://wiki-offline:8081
     depends_on:
       wiki-bff-db: { condition: service_healthy }
       casdoor: { condition: service_started }

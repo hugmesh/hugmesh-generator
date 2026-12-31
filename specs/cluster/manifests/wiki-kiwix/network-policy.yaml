@@ -3,6 +3,9 @@
 # fe-gateway's /wiki/** row) before it forwards, and kiwix-serve has no sign-in of its
 # own, so any other caller would skip that rule. networkpolicy/tier-ingress.yaml leaves
 # app=wiki-kiwix out of its broad hugmesh-backend admittance for the same reason.
+#
+# wiki-bff may reach the health port (8081) and nothing else: it answers /ready/<brand> with
+# serving, not_built or down for the admin console's Offline wiki page, and serves no page.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,3 +22,7 @@ spec:
           podSelector: { matchLabels: { app.kubernetes.io/instance: hugmesh-fe-gateway } }
       ports:
         - { protocol: TCP, port: 8080 }
+    - from:
+        - podSelector: { matchLabels: { app: hugmesh-wiki-bff-api } }
+      ports:
+        - { protocol: TCP, port: 8081 }
