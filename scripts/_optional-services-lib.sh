@@ -158,8 +158,7 @@ gate_optional_services() {
                 rm -rf "${tree}/manifests/games-ui"
                 _opt_drop_route     "${apps}/20-gateway-fe.yaml" games-bff games-ui
                 _opt_drop_rows  "${tree}/manifests/route-access/initdb/20-schema.sql" hugmesh-fe-gateway \
-                    '/games/admin/**' '/games/api/admin/**' '/games/api/admin/games/upload' \
-                    '/games/api/**' '/games/**'
+                    '/games/admin/**' '/games/api/admin/**' '/games/api/**' '/games/**'
                 # ── GAMES APP-STORE (games-services control plane) — degrade with games ──
                 # The app-store rides the games slug (it needs the games namespace up), so
                 # deselecting games prunes the WHOLE control plane: the 13c instances
