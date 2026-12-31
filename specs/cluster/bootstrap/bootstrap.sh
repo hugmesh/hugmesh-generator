@@ -222,7 +222,7 @@ apply_baked_app() {
     # Same substitution the root apply used, and the same one
     # kind-local/bootstrap-kind.sh:apply_core_app() performs. The fork/mirror
     # override (HUGMESH_GITOPS_REPO / HUGMESH_GITOPS_REV, patched onto a device
-    # via /etc/hugmesh/gitops.env) is applied HERE and nowhere else — if this
+    # from the KEYS stick, hugmesh.gitops.repo) is applied HERE and nowhere else — if this
     # substitution regresses, all 74 Applications point at the upstream PRIVATE
     # repo and every one of them fails to sync with "authentication required".
     # tests/cluster/test-bootstrap-applies-baked-apps.sh section 1e asserts it.
