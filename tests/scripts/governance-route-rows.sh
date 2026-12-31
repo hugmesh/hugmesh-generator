@@ -47,6 +47,9 @@ import json, re, sys
 
 seed = sys.argv[1]
 text = open(seed, encoding='utf-8').read()
+# Drop SQL comments first: a comment that names a tuple documents a row, it seeds none.
+# A quoted string is matched before a comment, so '/bff/admin/**' is never cut.
+text = re.sub(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", lambda m: m.group(1) or ' ', text, flags=re.S)
 
 # One INSERT tuple: ('gateway', '/pattern', 'ROLE', true|false). Anchored on the
 # gateway name, which is the only token in this file shaped like this.

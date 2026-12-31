@@ -275,7 +275,7 @@ done
 # Skipped under ONLY=, which selects from IMAGES above.
 if [ -z "${ONLY:-}" ]; then
   PULLED=(
-    "ghcr.io/hugmesh/hugmesh-games/backend@sha256:f2142f61a782c1801de91d986182cb7eddd4b8d1a9ce1c6359ca0dd7dea3bcc9=${REGISTRY}/hugmesh-games/backend:sha-3ae21def10e8"
+    "ghcr.io/hugmesh/hugmesh-games/backend@sha256:15320f6e46ba2e97eb11d406457eb56031adef7089d99186cf9839b9c75bc42d=${REGISTRY}/hugmesh-games/backend:sha-eaf2e1a43e94"
     "ghcr.io/hugmesh/hugmesh-games/frontend:main=${REGISTRY}/hugmesh-games/frontend:main"
     "ghcr.io/hugmesh/hugmesh-api-docs:main=${REGISTRY}/hugmesh-api-docs:main"
   )

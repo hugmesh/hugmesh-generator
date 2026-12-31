@@ -84,6 +84,9 @@ spec:
         # (route-access-pki-gateway, key password); k8s interpolates it into the
         # R2DBC URL via $(VAR). DEV placeholder secret in test; Vault/ESO in prod.
         extraEnv:
+          # A key this Casdoor application wrote (admin-bff's) is cleared directly only by a
+          # superadmin or by that application (decision 45b, hugmesh-admin-bff-api#45).
+          - { name: APP_REVOCATION_SERVICE_WRITERS, value: app-revocation }
           - name: ROUTE_ACCESS_DB_PASSWORD
             valueFrom:
               secretKeyRef:

@@ -320,8 +320,8 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 #
 # RE-MEASURED 2026-08-27 on fix/coverage-check-runtime, same procedure: this
 # branch adds tests/scripts/test-e2e-coverage-matrix-harness.sh — the guard OVER
-# test-e2e-coverage-matrix.sh (which itself STAYS in PREMERGE_UNGATED below: it
-# needs node_modules and a real chromium no shell-suites image carries). The
+# test-e2e-coverage-matrix.sh (which itself runs in the `function-matrix` job, with
+# the node_modules and chromium it needs). The
 # harness needs only node+npx, python3, git, md5sum and a STUB playwright it
 # writes itself (~25s, no browser, no npm install), so it is named in
 # shell-suites.yml's NODE job and run first by `make stack-e2e-coverage-check`.
@@ -1218,7 +1218,11 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # ci-gates unit: +1 gated, +1 total — tests/scripts/test-catalog-internal-consistency.sh
 # (shell-suites.yml alpine job, orphan-guards-verify). PREMERGE_UNGATED untouched.
 # MEASURED with GUARD_PREMERGE=0 on origin/main 32251755 plus this change: 280 of 323.
-PREMERGE_BASELINE="${GUARD_PREMERGE:-280}"
+# +3 gated: test-btf-pahole-pairing.sh, test-binpkg-reuse-report.sh and
+# test-group-call-sfu-doc-honesty.sh leave PREMERGE_UNGATED for the shell-suites.yml alpine
+# job. The floor had fallen far behind, so it is re-armed at the number check 7 prints.
+# MEASURED by running this file on origin/main 4df569da plus this change: 366 of 404.
+PREMERGE_BASELINE="${GUARD_PREMERGE:-368}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
@@ -1354,17 +1358,17 @@ PREMERGE_BASELINE="${GUARD_PREMERGE:-280}"
 # so it was given the block its eight siblings already carried. No image the
 # shell-suites workflow runs carries that install — alpine:3, python:3.12-slim
 # (x2) and node:24-alpine — and THREE of the eight additionally build the REAL
-# PyQt wizard offscreen and need a Qt6 binding (the three marked '+ Qt6' below). Listing them would gate a job
+# PyQt wizard offscreen and need a Qt6 binding (the two marked '+ Qt6' below, and the media suite). Listing them would gate a job
 # that can only ever skip, which is the failure mode
 # .github/workflows/shell-suites.yml's header describes at length.
 #
+# SINCE 2026-12-31 that workflow's `function-matrix` job does install the toolchain,
+# so test-e2e-func-media-games.sh and test-e2e-coverage-matrix.sh run there and are
+# gated. The four below still are not.
+#
 #   test-e2e-cli-lane.sh                 needs node_modules + a chromium
-#   test-e2e-coverage-matrix.sh          needs node_modules + a chromium
 #   test-e2e-env-interface-dimensions.sh needs node_modules + chromium + Qt6
-#   test-e2e-func-media-games.sh         needs node_modules + chromium + Qt6
 #   test-e2e-gherkin-harness.sh          needs node_modules + a chromium
-#   test-e2e-governance-function-matrix.sh needs node_modules + a chromium
-#   test-e2e-social-function-matrix.sh   needs node_modules + a chromium
 #   test-e2e-studio-gui-lane.sh          needs node_modules + chromium + Qt6
 #
 # THE NINTH WAS DIFFERENT, AND IS NOW WIRED. tests/scripts/test-e2e-reporter-shape.sh
@@ -1447,32 +1451,10 @@ PREMERGE_UNGATED=(
   # the one line there, raises PREMERGE_BASELINE by one and drops this entry.
   tests/go-live/test-onion-refuse.sh
   tests/pentest/nuclei/test-templates.sh
-  # NOT UNGATEABLE, JUST NOT GATED YET: python3 + bash over synthetic fixture logs, no
-  # network, no root, no docker -- it would run in any shell-suites image. It sits
-  # here only because naming it in shell-suites.yml is an edit under .github/, which
-  # the change that added it was not allowed to make. THE FOLLOW-UP IS TO ADD IT TO
-  # THAT WORKFLOW'S SUITES LIST, DELETE THIS ENTRY AND RAISE PREMERGE_BASELINE BY ONE. It is
-  # run today by `make binpkg-reuse-report-check`.
-  tests/scripts/test-binpkg-reuse-report.sh
-  # NOT YET IN THE PULL_REQUEST GATE, and that is the only reason it is here: it is
-  # offline, bash + python3 only, and belongs in shell-suites.yml beside
-  # test-lsm-posture-honesty.sh (same job). It is gated post-merge by .gitlab-ci.yml's
-  # lint:btf-pahole-pairing. The lane that wrote it (hugmesh-generator#760) was
-  # forbidden to edit anything under .github, so: add the path to that SUITES list,
-  # delete this entry and raise PREMERGE_BASELINE by one to the number check 7 prints.
-  tests/scripts/test-btf-pahole-pairing.sh
   # CANNOT gate: it needs a kernel SOURCE tree plus gcc, flex, bison and pahole, none
   # of which a shell-suites image carries, and it exits 2 (never a silent pass) when
   # given no tree. Run it with `make btf-kconfig-resolve-check KERNEL_TREE=<tree>`.
   tests/scripts/test-btf-kconfig-resolve.sh
-  # NOT an exemption, a wiring gap: offline, python3 + os.walk over the checkout,
-  # no network, no root. It sits here only because naming it in shell-suites.yml is
-  # an edit under .github/, which the change that added it (the group-call SFU design
-  # page, #734) was not allowed to make. Run post-merge by .gitlab-ci.yml's
-  # lint:group-call-sfu-doc-honesty. Measured only on a developer host, not in a
-  # shell-suites image: check that before gating it. The operator adds the line to
-  # shell-suites.yml, raises PREMERGE_BASELINE by one and drops this entry.
-  tests/scripts/test-group-call-sfu-doc-honesty.sh
   # NOT an exemption, a wiring gap: the lane that added this suite (#509) may not
   # edit .github/. It runs every stage4 builder with --print-plan and needs only
   # bash, sed, paste and timeout, but is UNMEASURED in the shell-suites images
@@ -1501,12 +1483,8 @@ PREMERGE_UNGATED=(
   # raise PREMERGE_BASELINE 196 -> 197 (check 7 will say so).
   tests/scripts/test-bff-jwks-in-cluster.sh
   tests/scripts/test-e2e-cli-lane.sh
-  tests/scripts/test-e2e-coverage-matrix.sh
   tests/scripts/test-e2e-env-interface-dimensions.sh
-  tests/scripts/test-e2e-func-media-games.sh
   tests/scripts/test-e2e-gherkin-harness.sh
-  tests/scripts/test-e2e-governance-function-matrix.sh
-  tests/scripts/test-e2e-social-function-matrix.sh
   tests/scripts/test-e2e-studio-gui-lane.sh
   tests/scripts/test-eso-target-collisions.sh
   # LIVE-CLUSTER ONLY, and MEASURED in the shell-suites job image before being

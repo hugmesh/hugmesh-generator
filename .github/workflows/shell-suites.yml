@@ -503,6 +503,7 @@ jobs:
             tests/cluster/test-pi-bootstrap.sh
             tests/cluster/test-mesh-enroll.sh
             tests/cluster/test-vault-init.sh
+            tests/scripts/test-extension-keys.sh
             tests/desktop-governance/test-desktop-sudo-mapper.sh
             tests/desktop-governance/test-gen-sso-session-start.sh
             tests/desktop-governance/test-provision-desktop-governance.sh
@@ -584,6 +585,7 @@ jobs:
             tests/scripts/test-download-verify.sh
             tests/scripts/test-dracut-cross-lib.sh
             tests/scripts/test-host-guard-rust-std.sh
+            tests/scripts/test-e2e-media-live-opt-in.sh
             tests/scripts/test-e2e-persona-catalogue.sh
             tests/scripts/test-edge-ai-cuda-host-compiler.sh
             tests/scripts/test-edge-ai-ollama-pin.sh
@@ -628,6 +630,9 @@ jobs:
             tests/scripts/test-kind-profile-app-closure.sh
             tests/scripts/test-kind-profile-route-closure.sh
             tests/scripts/test-lsm-posture-honesty.sh
+            tests/scripts/test-btf-pahole-pairing.sh
+            tests/scripts/test-binpkg-reuse-report.sh
+            tests/scripts/test-group-call-sfu-doc-honesty.sh
             tests/scripts/test-makefile-reown-skips-sysroot.sh
             tests/scripts/test-mesh-domain-fallback.sh
             tests/scripts/test-mesh-extension-gpu-throttle.sh
@@ -1108,6 +1113,54 @@ jobs:
           [ -z "$failed" ] || { echo "::error::failed:$failed"; }
           exit $rc
 
+  function-matrix:
+    # Every test account against every console and social function, decided from the
+    # route-access seed. Offline: no mesh, no password. The journey features find no mesh
+    # here and must skip with a reason. These suites change tracked files on purpose, so
+    # each one gets a checkout of its own.
+    name: function matrix (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: governance
+            suite: tests/scripts/test-e2e-governance-function-matrix.sh
+          - name: social
+            suite: tests/scripts/test-e2e-social-function-matrix.sh
+          - name: media and games
+            suite: tests/scripts/test-e2e-func-media-games.sh
+            qt: true
+          - name: coverage
+            suite: tests/scripts/test-e2e-coverage-matrix.sh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: browser and test packages
+        run: |
+          npm ci --prefix tests/e2e
+          cd tests/e2e && npx playwright install --with-deps chromium
+      - uses: actions/setup-python@v5
+        if: matrix.qt
+        with:
+          python-version: '3.12'
+      - name: Qt binding for the scenarios that draw the Studio wizard
+        if: matrix.qt
+        # The versions the Linux release locks, as in studio-tests.yml.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y libgl1 libegl1 libxkbcommon0 libdbus-1-3 \
+            libfontconfig1 libglib2.0-0
+          grep -E '^(pyside6-essentials|shiboken6)==' studio/packaging/linux-build-requirements.txt > "$RUNNER_TEMP/qt-pins.txt"
+          test "$(wc -l < "$RUNNER_TEMP/qt-pins.txt")" -eq 2 || { echo "::error::the Linux lock no longer pins pyside6-essentials and shiboken6"; exit 1; }
+          python -m pip install --only-binary=:all: -r "$RUNNER_TEMP/qt-pins.txt" pytest PyYAML jsonschema cryptography
+      - name: run the suite
+        # A suite that could not run exits 2, which fails this step too.
+        run: TMPDIR="$RUNNER_TEMP" bash "${{ matrix.suite }}" </dev/null
+
   extras:
     name: shell suites (tool-heavy)
     runs-on: ubuntu-latest
@@ -1301,6 +1354,9 @@ jobs:
     # tag:superadmin; it exits 2 (a failure here) when docker or an image is
     # unavailable. MEASURED 2026-11-04 on a Linux host with docker: 13 passed /
     # 0 failed in ~8 s, and 6 failed against the unfixed policy.
+    # tests/stack/test-tuwunel-bridge-moves.sh runs the pinned tuwunel with stand-in
+    # bridges and checks that it follows one to a new address (about 20 s, own networks).
+    #
     # tests/stack/test-stack-idp-exposure-live.sh (NEW-15) renders the real
     # compose.local.yaml, starts casbin/casdoor:3.80.0 + postgres:16-alpine from that
     # render under a throwaway project on a free port, and proves Casdoor refuses
@@ -1367,6 +1423,7 @@ jobs:
             tests/device-registry/test-headscale-tag-ownership.sh
             tests/device-registry/test-headscale-security-tag-live.sh
             tests/stack/test-stack-idp-exposure-live.sh
+            tests/stack/test-tuwunel-bridge-moves.sh
             tests/device-registry/test-headscale-tag-minters-live.sh
             tests/scripts/test-headscale-embedded-derp-live.sh
             tests/scripts/test-mesh-control-headscale-start.sh

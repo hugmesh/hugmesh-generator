@@ -2396,7 +2396,7 @@ STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/s
 # My Tube reads YouTube through the Google app members sign in with, unless TUBE_GOOGLE_CLIENT_ID/_SECRET
 # name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
 # so a Google token is never sealed with the sample key compose.local.yaml spells.
-STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET
+STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET MATRIX_REGISTRATION_TOKEN
 STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-$$(bash tests/stack/gen-media-keys-env.sh --google-app ID)}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-$$(bash tests/stack/gen-media-keys-env.sh --google-app SECRET)}}" 
 STACK_DISCORD_KEYS := DISCORD_BOT_TOKEN DISCORD_BRIDGE_AS_TOKEN DISCORD_BRIDGE_HS_TOKEN DISCORD_BRIDGE_ADMIN_TOKEN
 STACK_DISCORD_ENV := $(if $(strip $(DISCORD)),$(foreach k,$(STACK_DISCORD_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-discord-bridge-env.sh --read $(k))}" )DISCORD_BRIDGE_BASE_URL="$${DISCORD_BRIDGE_BASE_URL:-http://hugmesh-discord-bridge:8080}" ,)
@@ -3112,7 +3112,7 @@ stack-e2e-bdd-gen: ## compile tests/e2e/features/*.feature into runnable Playwri
 # Makefile gate instead, exactly as the anti-decoration guard above is.
 #   env x interface — was UNWIRED on arrival (tests/scripts/test-guard-integrity.sh
 #   check 3 listed it as "suite(s) nothing runs" on this very tree); wired here.
-stack-e2e-bdd-check: ## STARTS NOTHING (uses a live stack only with an e2e credential present): verify every .feature generates, binds and is collected (+ the anti-decoration guards)
+stack-e2e-bdd-check: ## STARTS NOTHING (the media/games guard uses a live stack only with E2E_LIVE_MESH=1): verify every .feature generates, binds and is collected (+ the anti-decoration guards)
 	@$(E2E_READY) || exit 2
 	$(BDD_RUN) --list --reporter=line
 	bash tests/scripts/test-e2e-gherkin-harness.sh

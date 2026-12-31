@@ -896,6 +896,8 @@ services:
       # account + session + custody. INTERNAL_TOKEN unset -> InternalTokenWebFilter no-ops.
       SPRING_PROFILES_ACTIVE: ${ADMIN_BFF_PROFILES:-casdoor,dev}
       SVC_PASSWORD: ${SVC_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
+      # What lets this broker create Matrix accounts; tuwunel holds the same value (compose.real.yaml).
+      MATRIX_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN:-}
       # Provision broker (AuthController POST /provision/{matrix,mastodon}): the app
       # defaults for broker.synapse-url / broker.mastodon-url are cluster-DNS hosts,
       # unresolvable in compose — point them at the compose social tier (profile
@@ -1339,6 +1341,7 @@ services:
       # mint (any login mode) refused with "svc-password is unset" on the local stack.
       # Same env-name-misnomer class as the FEDERATION_BASE_URL fix in #314.
       APP_HS_TOKEN_SVC_PASSWORD: ${SVC_PASSWORD:?run tests/stack/gen-stack-db-env.sh (make stack-up does)}
+      APP_HS_TOKEN_MATRIX_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN:-}
       # Sign-in provider for a person's own Matrix app (see tuwunel's TUWUNEL_IDENTITY_PROVIDER in compose.real.yaml and
       # tests/stack/gen-matrix-sso-env.sh). DARK unless MATRIX_SSO_ENABLED=true AND a public URL, client secret and a
       # 32+ character signing key are given; then /bff/user/matrix-sso/* answers instead of 503.

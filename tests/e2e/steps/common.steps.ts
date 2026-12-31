@@ -235,6 +235,10 @@ Then('the element with test id {string} is not visible', async ({ page }, testId
  * scenario has to pick the action first, and this is the step that picks it.
  * check() also fails if the click did not leave the radio checked.
  */
+When('I fill the element with test id {string} with {string}', async ({ page }, testId: string, text: string) => {
+  await page.getByTestId(testId).fill(text);
+});
+
 When('I choose the radio labelled {string}', async ({ page }, name: string) => {
   await page.getByRole('radio', { name, exact: true }).check();
 });

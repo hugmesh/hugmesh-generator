@@ -38,4 +38,9 @@ check "a playlist posing as a recording cannot open files or addresses" \
   "grep -q -- '-protocol_whitelist http,tcp -format_whitelist matroska,webm,mov,mp4 -listen' '${HERE}/../../specs/cluster/manifests/owncast/owncast-ingest.sh'"
 check "viewers reach the stream before the page's own route takes the path" \
   "awk '/id: owncast-hls/{h=NR} /id: owncast-ui/{u=NR} END{exit !(h && h<u)}' '${HERE}/gateway-routes/fe/application-routes.yml'"
+check "the Matrix server gets this stack's own registration token, and no published secret" \
+  "grep -qF 'TUWUNEL_REGISTRATION_TOKEN: \${MATRIX_REGISTRATION_TOKEN:-}' '${HERE}/compose.real.yaml' && ! grep -qE '^ +TUWUNEL_(YES_I_AM|REGISTRATION_SHARED_SECRET)' '${HERE}/compose.real.yaml'"
+check "both BFFs and make pass the same registration token" \
+  "[ \$(grep -cE '^ +(APP_HS_TOKEN_)?MATRIX_REGISTRATION_TOKEN: [$][{]MATRIX_REGISTRATION_TOKEN:-[}]' '${HERE}/compose.local.yaml') -eq 2 ] && grep -q '^STACK_MEDIA_KEYS .*MATRIX_REGISTRATION_TOKEN' '${ROOT}/Makefile'"
+check "the token is made here and on Windows" "[ -n \"\$(bash '${gen}' --read MATRIX_REGISTRATION_TOKEN)\" ] && grep -q \"'MATRIX_REGISTRATION_TOKEN')\" '${ROOT}/scripts/stack-up.ps1'"
 exit "${fail}"

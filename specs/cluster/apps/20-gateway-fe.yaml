@@ -78,6 +78,9 @@ spec:
         # Password from its OWN ESO Secret (route-access-fe-gateway, key password);
         # k8s interpolates it into the R2DBC URL via $(VAR).
         extraEnv:
+          # A key this Casdoor application wrote (admin-bff's) is cleared directly only by a
+          # superadmin or by that application (decision 45b, hugmesh-admin-bff-api#45).
+          - { name: APP_REVOCATION_SERVICE_WRITERS, value: app-revocation }
           - name: ROUTE_ACCESS_DB_PASSWORD
             valueFrom:
               secretKeyRef:
@@ -219,7 +222,15 @@ spec:
           # character-studio-ui have no compose-stack equivalent to live-test
           # against, but share the identical architecture, so the fix is applied
           # here for consistency — NOT independently live-verified for those two.
-          # SPA DEEP-LINK FALLBACK — MUST STAY FIRST (SCG matches in list order).
+          # games-bff, the games service, BEFORE the deep-link route: the files of a published game live under
+          # /games/api/assets/**, and the Play screen opens one in a frame. That is a page request (Accept: text/html),
+          # so behind the deep-link route the frame got the shell, which refuses to be framed, and stayed empty.
+          - id: games-bff
+            uri: http://hugmesh-games.hugmesh-games.svc.cluster.local:8080
+            path: /games/api/**
+            filters:
+              - StripPrefix=1
+          # SPA DEEP-LINK FALLBACK — MUST STAY BEFORE EVERY REMOTE (SCG matches in list order).
           # Every remote below is mounted in the Angular host shell at the SAME
           # path this gateway proxies to the remote's own container, so a real
           # browser request for one of those URLs (refresh, bookmark, shared
@@ -368,7 +379,7 @@ spec:
           # /games/api/** (StripPrefix=1 -> /api/** on the BFF, the existing
           # hugmesh-games Service in the hugmesh-games namespace, :8080).
           # ORDER: games-bff (/games/api/**) BEFORE games-ui (/games/**) or the
-          # remote's nginx swallows every API call; both after the deep-link
+          # remote's nginx swallows every API call; games-ui after the deep-link
           # route above (its path list carries /games/**) so an HTML navigation
           # boots the shell while remoteEntry.json/chunks/fetch() fall through
           # here. Route-access rows (20-schema.sql): /games/api/admin/**
@@ -380,11 +391,7 @@ spec:
           # AUTH: this route forwards the SYSTEMS custody JWT. The cluster games BFF
           # accepts it alongside games-realm tokens (manifests/games/deployment.yaml
           # APP_TENANCY_ISSUERS); keep its role semantics in step with the rows above.
-          - id: games-bff
-            uri: http://hugmesh-games.hugmesh-games.svc.cluster.local:8080
-            path: /games/api/**
-            filters:
-              - StripPrefix=1
+          # games-bff (/games/api/**) stands before the deep-link route: see its comment there.
           - id: games-ui
             uri: http://hugmesh-games-ui.hugmesh-frontend.svc.cluster.local:8080
             path: /games/**
@@ -605,6 +612,15 @@ spec:
           - id: hugmesh-user-bff-api-provision
             uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/provision/**
+          # The theme saved for a domain, linked by the shell and sign-in pages
+          # (hugmesh-host-shell#294). admin-bff picks it by the browser's host, so this
+          # one path needs PreserveHostHeader (see domain-favicon below) and must sit
+          # above /bff/**. Pinned by tests/scripts/test-domain-favicon-route.sh.
+          - id: domain-theme-css
+            uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /bff/public/theme.css
+            filters:
+              - PreserveHostHeader
           - id: hugmesh-admin-bff-api
             uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/**
