@@ -403,10 +403,7 @@ def probe_cli(gen_dir: str, rec: dict, env: str) -> dict:
     builder = BUILDER[rec["platform"]]
     argv = ["bash", os.path.join(gen_dir, builder)] + cli_args(rec) + \
            ["--env", env, "--print-plan"]
-    # ENV=prod refuses to plan without a release to pin images to (#1601). The tag changes
-    # nothing this probe records, so any well-formed one will do.
-    res = subprocess.run(argv, cwd=gen_dir, capture_output=True, text=True,
-                         env={**os.environ, "RELEASE_TAG": os.environ.get("RELEASE_TAG") or "0.5.0-beta.1"})
+    res = subprocess.run(argv, cwd=gen_dir, capture_output=True, text=True)
     plan = dict(l.split("=", 1) for l in res.stdout.splitlines()
                 if l.startswith("PLAN_") and "=" in l)
     return {"rc": res.returncode, "plan": plan,
