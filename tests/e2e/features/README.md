@@ -306,10 +306,9 @@ actually gets through is what the driven `@env:docker` scenarios answer. Two
 honest facts beat one blended number.
 
 Verify with `bash ../scripts/test-e2e-func-media-games.sh` (starts nothing;
-eight mutations M1–M8, tree restored on exit; with no e2e credential on the box
-and a compose stack up, it seeds the stack's Casdoor personas itself and runs
-the `@env:docker` scenarios; `E2E_SELF_SEED=0` makes them skip instead — see
-its header).
+eight mutations M1–M8, tree restored on exit). It leaves a running mesh alone.
+With `E2E_LIVE_MESH=1` it signs in to that mesh, and creates the test accounts
+there when no saved password exists: never do that on a public site. See its header.
 
 ## 3. Steps
 
