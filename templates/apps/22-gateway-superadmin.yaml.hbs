@@ -95,6 +95,14 @@ spec:
           - id: superadmin-federation
             uri: https://{{BRAND}}-federation-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /api/federation/**
+          # The theme saved for a domain (hugmesh-host-shell#294), as on the fe gateway: admin-bff
+          # picks it by the browser's host, hence PreserveHostHeader. EXACT path, like the sign-in
+          # calls below. Pinned by tests/scripts/test-domain-favicon-route.sh.
+          - id: domain-theme-css
+            uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
+            path: /bff/public/theme.css
+            filters:
+              - PreserveHostHeader
           - id: login-ui
             uri: http://{{BRAND}}-login-ui.{{BRAND}}-frontend.svc.cluster.local:80
             path: /login/**
