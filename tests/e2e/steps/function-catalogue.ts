@@ -19,7 +19,7 @@
 //   * whether the function can be driven end-to-end on a default-seeded mesh, and
 //     when it cannot, the VERBATIM reason.
 //
-// THE THREE DRIVEABILITY VERDICTS, and why "no-audience" is not the same as
+// THE FOUR DRIVEABILITY VERDICTS, and why "no-audience" is not the same as
 // "absent":
 //   'ui'          a seeded persona really can drive it in a browser today.
 //   'no-audience' the surface EXISTS and is wired, but no persona in either e2e
@@ -27,6 +27,9 @@
 //                 and PENDING; the day a persona is seeded, seededAudience()
 //                 changes and the guard in media-games-function-matrix.feature
 //                 goes red, which is the prompt to un-pend it.
+//   'needs-setup' a seeded persona holds the role, but the function also needs
+//                 something no seeder makes: a live stream, a finished download, a
+//                 grant from an admin. The scenario is PENDING and names it.
 //   'absent'      nothing is mounted to drive at all — the code that would serve
 //                 this function is not in the mesh. A pending scenario here would
 //                 be waiting on a BUILD, not on a seed.
@@ -44,7 +47,7 @@ import { shellRoster, knownPersonas, service } from './dimensions';
 /** The two gateways whose route-access rows this domain's functions travel. */
 export type FunctionGateway = 'hugmesh-fe-gateway' | 'hugmesh-be-gateway';
 
-export type Driveability = 'ui' | 'no-audience' | 'absent';
+export type Driveability = 'ui' | 'no-audience' | 'needs-setup' | 'absent';
 
 export interface MeshFunction {
   /** The service id — MUST be a legal steps/dimensions.ts SERVICES id. */
@@ -61,7 +64,7 @@ export interface MeshFunction {
   gateRole: string;
   driveability: Driveability;
   /**
-   * For 'no-audience' / 'absent': the reason, verbatim, in the form a pending
+   * For anything but 'ui': the reason, verbatim, in the form a pending
    * scenario quotes. Empty for 'ui' — a drivable function needs no excuse.
    */
   blockedBy: string;
@@ -88,20 +91,13 @@ export const FUNCTIONS: MeshFunction[] = [
   {
     service: 'owncast', id: 'publish', name: 'create and edit my own stream',
     gateway: 'hugmesh-fe-gateway', pattern: '/bff/owncast/**', gateRole: 'ROLE_OWNCAST',
-    driveability: 'no-audience',
-    blockedBy: 'no persona in either e2e roster holds ROLE_OWNCAST, so nothing can reach '
-             + '/owncast/stream — the in-remote owncastStreamGuard is canStream() = '
-             + 'ROLE_OWNCAST ALONE and an admin is not a streamer. Seed e.g. '
-             + 'e2e-owncast:ROLE_OWNCAST,ROLE_USER:E2E_OWNCAST_PASSWORD in '
-             + 'tests/e2e-extra-personas.sh, then un-pend this scenario.',
+    driveability: 'ui', blockedBy: '',
     note: 'owncast-stream-title-input / owncast-stream-desc-input / owncast-stream-save.',
   },
   {
     service: 'owncast', id: 'visibility', name: 'flip my stream between internal and public',
     gateway: 'hugmesh-fe-gateway', pattern: '/bff/owncast/**', gateRole: 'ROLE_OWNCAST',
-    driveability: 'no-audience',
-    blockedBy: 'same missing ROLE_OWNCAST persona as owncast/publish; the visibility '
-             + 'fieldset lives INSIDE /owncast/stream, which nothing seeded can open.',
+    driveability: 'ui', blockedBy: '',
     note: 'owncast-stream-vis-internal / owncast-stream-vis-public / '
         + 'owncast-stream-public-disabled-help / owncast-stream-try-public. The public '
         + 'radio is the canonical disabled+helptext gate: it disables only alongside a '
@@ -110,11 +106,11 @@ export const FUNCTIONS: MeshFunction[] = [
   {
     service: 'owncast', id: 'watch', name: 'watch a stream in-platform',
     gateway: 'hugmesh-fe-gateway', pattern: '/bff/owncast/**', gateRole: 'ROLE_OWNCAST',
-    driveability: 'no-audience',
+    driveability: 'needs-setup',
     blockedBy: 'the only in-platform player in the owncast console is the OWNER preview '
-             + 'inside /owncast/stream (owncast-stream-video / owncast-stream-player), so '
-             + 'watching needs the same un-seeded ROLE_OWNCAST persona AND a live HLS '
-             + 'origin. There is no viewer-facing watch surface in the console at all.',
+             + 'inside /owncast/stream (owncast-stream-video / owncast-stream-player), and '
+             + 'it needs a live HLS origin, which nothing in this suite starts. There is no '
+             + 'viewer-facing watch surface in the console at all.',
     note: 'Recorded as a function so the absence of a VIEWER surface is counted, not '
         + 'quietly folded into publish.',
   },
@@ -157,22 +153,20 @@ export const FUNCTIONS: MeshFunction[] = [
   {
     service: 'tube', id: 'queue', name: 'enqueue a download and watch the queue drain',
     gateway: 'hugmesh-fe-gateway', pattern: '/bff/tube/**', gateRole: 'ROLE_TUBE',
-    driveability: 'no-audience',
-    blockedBy: 'no persona in either e2e roster holds ROLE_TUBE. An admin renders '
-             + '/tube/my through the admin-bypass, but the queue itself is per-PRINCIPAL '
-             + 'tube access: the bff answers access-not-granted and the view shows '
-             + 'tube-my-access-denied instead of a queue. Seed e.g. '
-             + 'e2e-tube:ROLE_TUBE,ROLE_USER:E2E_TUBE_PASSWORD, then un-pend.',
+    driveability: 'needs-setup',
+    blockedBy: 'ROLE_TUBE opens the page, but the queue needs a per-user grant from an admin, '
+             + 'which no seeder gives e2e-tube. Without one the view shows '
+             + 'tube-my-access-denied (driven with e2e-tube-ungranted). Queueing also '
+             + 'needs a channel imported from a connected Google account.',
     note: 'tube-enqueue / tube-queue-empty / tube-job-state-<id>.',
   },
   {
     service: 'tube', id: 'watch', name: 'watch a completed download in-platform',
     gateway: 'hugmesh-be-gateway', pattern: '/tube/content/**', gateRole: 'ROLE_TUBE',
-    driveability: 'no-audience',
-    blockedBy: 'needs the same un-seeded ROLE_TUBE persona AND a COMPLETED job: playback '
-             + 'is an HMAC-signed URL minted by GET /bff/tube/media/sign for a contentPath '
-             + 'that only exists once a download finished. Nothing in this suite can make '
-             + 'a real download complete.',
+    driveability: 'needs-setup',
+    blockedBy: 'needs a COMPLETED job: playback is an HMAC-signed URL minted by '
+             + 'GET /bff/tube/media/sign for a contentPath that only exists once a '
+             + 'download finished. Nothing in this suite can make a real download complete.',
     note: 'The media row is the ONE be-gateway surface in the tube function set. '
         + 'tube-watch-<id> / tube-watch-video-<id> / tube-watch-error-<id>.',
   },
@@ -241,7 +235,7 @@ export const FUNCTIONS: MeshFunction[] = [
     blockedBy: 'this is the games APP-STORE control plane (games-services: server '
              + 'instances offered per domain), a DIFFERENT surface from the games member '
              + 'catalog the `games` remote lists from /games/api/games. It has no UI '
-             + 'mounted in this mesh and no persona holds ROLE_GAMES_SERVICES. Nothing '
+             + 'mounted in this mesh. Nothing '
              + 'exists to list an app-store catalogue from.',
     note: 'The route-access row is real and seeded — the gate is ready, the surface is not.',
   },
