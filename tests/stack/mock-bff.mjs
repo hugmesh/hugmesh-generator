@@ -180,8 +180,8 @@ function usageFromMemory() {
 }
 
 // ── Real-service token brokering (tuwunel / Mastodon) ──────────────
-// Standard CS-API UIAA: register (m.login.dummy under the stack's open
-// registration) with password-login fallback — works against any Matrix
+// Standard CS-API UIAA: register (with the stack's registration token, or m.login.dummy
+// on an open server) with password-login fallback — works against any Matrix
 // homeserver; the compose stack runs tuwunel.
 const matrixUser = (handle) => (handle || 'user').split('@')[0].toLowerCase().replace(/[^a-z0-9._=\/-]/g, '');
 async function matrixToken(username) {
@@ -189,7 +189,9 @@ async function matrixToken(username) {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify(auth ? { username, password: SVC_PW, auth } : { username, password: SVC_PW }) });
   let r = await reg(null); let j = await r.json();
-  if (r.status === 401 && j.session) { r = await reg({ type: 'm.login.dummy', session: j.session }); j = await r.json(); }
+  if (r.status === 401 && j.session) { r = await reg(process.env.MATRIX_REGISTRATION_TOKEN
+    ? { type: 'm.login.registration_token', token: process.env.MATRIX_REGISTRATION_TOKEN, session: j.session }
+    : { type: 'm.login.dummy', session: j.session }); j = await r.json(); }
   if (j.access_token) return { access_token: j.access_token, user_id: j.user_id };
   // Already registered → password login.
   const lr = await fetch(`${SYNAPSE_URL}/_matrix/client/v3/login`, {

@@ -83,6 +83,8 @@ kill -TERM "$RUN"; wait "$RUN"; rc=$?; RUN=""
 want "stopping the container stops tuwunel and passes its exit code on" [ "$rc$(cat "$W/stopped")" = 7stopped ]
 want "the list outlives a restart" grep -q evil "$C"
 
+want "no registration token: registration is off, not open" sh -c "grep -qx TUWUNEL_ALLOW_REGISTRATION=false '$W/tuwunel-env' && ! grep -q '^TUWUNEL_REGISTRATION_TOKEN' '$W/tuwunel-env'"
+
 R="$HERE/compose.real.yaml"
 want "compose starts tuwunel through run.sh" grep -qF 'entrypoint: ["/hug/busybox", "sh", "/matrix-blocks/run.sh"]' "$R"
 want "compose, make and the key file use one name for the secret" sh -c "grep -qF '\${MATRIX_BLOCKS_CLIENT_SECRET:-}' '$R' && grep -q '^STACK_MEDIA_KEYS .*MATRIX_BLOCKS_CLIENT_SECRET' '$REPO/Makefile' && grep -q '^KEYS=.*MATRIX_BLOCKS_CLIENT_SECRET' '$HERE/gen-media-keys-env.sh'"

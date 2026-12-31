@@ -15,6 +15,10 @@ MATRIX_PORT="${MATRIX_PORT:-8401}"; MASTODON_PORT="${MASTODON_PORT:-8402}"; BFF_
 # UI-unit runs. (SYNAPSE_URL is the frozen Spring-BFF env-name contract; the
 # server behind it is tuwunel.)
 SYNAPSE_URL="${SYNAPSE_URL:-http://127.0.0.1:8008}"
+# A real tuwunel creates accounts only for its own registration token (compose.real.yaml).
+if [ "${REAL_MATRIX:-0}" = "1" ]; then
+  export MATRIX_REGISTRATION_TOKEN="${MATRIX_REGISTRATION_TOKEN:-$(bash "${HERE}/gen-media-keys-env.sh" --read MATRIX_REGISTRATION_TOKEN)}"
+fi
 if [ "${REAL_MATRIX:-0}" = "1" ]; then MATRIX_TARGET="${SYNAPSE_URL}"; else MATRIX_TARGET="http://127.0.0.1:${MATRIX_PORT}"; fi
 
 [ -f "${CERTS}/server.crt" ] || bash "${HERE}/gen-certs.sh" "${CERTS}"
