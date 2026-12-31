@@ -4,7 +4,7 @@
 #   npm run shots -- --persona member --door https://localhost:8488
 #
 # Writes tests/e2e/shots/<persona>-<NN>-<slug>.png, one file per row of
-# shot-harness/shots.json. The manual test plans reference those paths; no image is ever
+# shot-harness/shots.json. The 17 plans reference those paths; no image is ever
 # pasted into a GitHub issue body (a 65,536-character cap does not survive one).
 #
 # WHAT THIS SCRIPT IS FOR, beyond invoking playwright:
@@ -92,7 +92,7 @@ node "${HERE}/shot-table.mjs" validate >/dev/null || die "shots.sh: shots.json i
 
 if [ "${MODE}" = "capture" ] && [ -z "${PERSONA}" ]; then
   die "shots.sh: --persona is required (or pass --all)." \
-      "  npm run shots -- --list       to see the persona slugs"
+      "  npm run shots -- --list       to see the 17 persona slugs"
 fi
 
 # REFUSE OFFLINE when there is nothing to capture, rather than starting a

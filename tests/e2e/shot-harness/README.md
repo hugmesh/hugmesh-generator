@@ -1,6 +1,6 @@
 # Screenshot harness for the manual test plans
 
-Every web manual test plan (issues **#290–#314**, one per persona, and **#1800–#1809**, one per newer service) cites screenshots by
+Every manual test plan (issues **#290–#314**, one per persona) cites screenshots by
 **path**, never by pasted image — a GitHub issue body caps at 65,536 characters and
 one inline PNG does not survive that. This harness produces those files.
 
@@ -56,7 +56,7 @@ cd tests/e2e && npm run shots:validate
 
 | field | values |
 |---|---|
-| `persona` | one of the slugs `npm run shots -- --list` prints |
+| `persona` | one of the 17 slugs — `npm run shots -- --list` |
 | `step` | **two digits**, matching the plan's step number, so shots sort in plan order |
 | `slug` | lower-case kebab-case |
 | `auth` | `anon` (never signs in) · `signin-only` (stage 1, `helpers.registerOnly`) · `onboard` (full two-stage sign-in) |

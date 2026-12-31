@@ -72,9 +72,7 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  onboard, registerOnly, shot, SHOTS, apiContext, SUPERADMIN_USERNAME, SHELL_AFTER_PROVISION_MS,
-} from '../specs/helpers';
+import { onboard, registerOnly, shot, SHOTS, apiContext, SUPERADMIN_USERNAME } from '../specs/helpers';
 import { loginPassword } from '../specs/rbac-roles';
 import {
   waitForSettle, resumeFrozenAnimations, growToFullHeight, restoreViewport,
@@ -211,14 +209,7 @@ for (const row of ROWS) {
     test.skip(doorLost !== null, `door unreachable since an earlier row: ${doorLost}`);
     try {
       if (row.auth === 'onboard') await onboard(page, resolveLogin(row.login!));
-      else if (row.auth === 'signin-only') {
-        await registerOnly(page, resolveLogin(row.login!));
-        // registerOnly() returns right after the click. Opening the row's own page at once would
-        // cancel the sign-in request and shoot the sign-in page, so wait for its result first.
-        if (row.route) {
-          await page.getByTestId('complete-view').waitFor({ state: 'visible', timeout: SHELL_AFTER_PROVISION_MS });
-        }
-      }
+      else if (row.auth === 'signin-only') await registerOnly(page, resolveLogin(row.login!));
 
       if (row.route) await page.goto(row.route);
       await assertNotAnErrorPage(page);
