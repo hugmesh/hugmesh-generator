@@ -191,6 +191,15 @@ is "a pki node" "$(label pki | grep -c 'hugmesh.net/pki=true')" 1
 is "not another role" "$(label backend | grep -c 'hugmesh.net/pki=true')" 0
 [ "$(grep -rlE 'hugmesh\.net/pki: *"?true' "${REPO}/specs/cluster" | wc -l)" -gt 0 ] && ok "and manifests do select it" || bad "nothing selects hugmesh.net/pki any more"
 
+is "and the sample hook on every KEYS stick leaves the labels alone" "$(grep -c '^[^#]*kubectl.* label ' "${REPO}/keys-template/secrets/post-provision.sh")" 0
+
+echo "== a busy control plane keeps its controllers =="
+for f in specs/etc/kubernetes keys-template/kubernetes; do
+    is "${f}: both get a minute to renew their lease" "$(python3 -c 'import sys, yaml
+c = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d["kind"] == "ClusterConfiguration")
+print(*[{a["name"]: a["value"] for a in c[k]["extraArgs"]}["leader-elect-lease-duration"] for k in ("controllerManager", "scheduler")])' "${REPO}/${f}/kubeadm-config.yaml")" "60s 60s"
+done
+
 echo "== headscale starts without a sign-in secret =="
 sed -n '/^headscale_oidc_needs_secret() {/,/^}/p' "${PROV}" > "${W}/oidc.sh"
 oidc() { sed "s#/var/lib/headscale/oidc_client_secret#${W}/secret#" "${REPO}/keys-template/headscale/config.yaml" > "${W}/hs.yaml"; [ -z "${1:-}" ] || cat "$1" >> "${W}/hs.yaml"; cp "${W}/hs.yaml" "${W}/hs.before"
