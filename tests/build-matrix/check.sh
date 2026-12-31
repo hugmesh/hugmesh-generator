@@ -38,6 +38,9 @@
 #
 #   bash tests/build-matrix/check.sh        # or: make matrix-check
 set -u
+# ENV=prod refuses to plan without a release to pin images to (#1601). No check here depends
+# on which release it is, so give the prod cells a well-formed one.
+export RELEASE_TAG="${RELEASE_TAG:-0.5.0-beta.1}"
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${TEST_DIR}/../.." && pwd)"
