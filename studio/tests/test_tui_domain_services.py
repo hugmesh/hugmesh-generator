@@ -302,8 +302,5 @@ def test_a_walked_default_mesh_reaches_a_quiet_build_screen():
         j.feed("")
     assert j.slug == "build"
     assert j.cfg.cluster_domain in ds.reviewed_names(j.cfg)
-    # the pki LAN address (core/pki_lan.py) is refused by name until it is set; set it
-    # the way the Network step does, so only the domain gate is under test here
-    assert "PKI LAN Address is required" in "\n".join(j.lines())
-    j.cfg.pki_lan_ip, j.cfg.pki_lan_ip_fixed = "192.168.1.10", True
+    # the pki LAN address (core/pki_lan.py) is optional, so nothing else is refused
     assert "will refuse" not in "\n".join(j.lines())

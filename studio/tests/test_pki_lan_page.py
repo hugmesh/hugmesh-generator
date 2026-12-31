@@ -1,9 +1,9 @@
 """The PKI LAN Address row (core/pki_lan.py) on every face, as the operator meets it.
 
-Operator rule (2026-11-11): the Studio REQUIRES a static IP or a DHCP reservation for
-the pki node when configuring a mesh, validates it, says why, and uses no mDNS. A
-worker's first boot dials that address before go-live (keys-provision
-resolve_control_endpoint), so a mesh whose sticks lack it cannot join its workers.
+Operator rule (2026-12-31, replacing 2026-11-11's "required"): addresses may be dynamic
+and the machines find each other, so the row is OPTIONAL. The keys of a build that makes
+the pki stick are linked with private addresses (core/mesh_link.py). A build WITHOUT a pki
+node still needs it, and an address that is given must be fixed. No mDNS.
 
 What is pinned here:
   * the core rule (mesh only, a private IPv4, the "fixed" confirmation) and its words;
@@ -102,8 +102,9 @@ def test_the_rule_is_mesh_only_and_needs_the_fixed_confirmation():
     assert pki_lan.problem(ImageConfig(mode="standalone")) == ""
     assert pki_lan.problem(ImageConfig(mode="cloud")) == ""
     cfg = ImageConfig(mode="mesh")
-    assert pki_lan.problem(cfg).startswith(pki_lan.LABEL_IP + " is required")
-    assert pki_lan.WHY in pki_lan.problem(cfg)
+    assert pki_lan.problem(cfg) == ""                       # linked with private addresses
+    assert pki_lan.problem(cfg, has_pki=False).startswith(pki_lan.LABEL_IP + " is required")
+    assert pki_lan.WHY in pki_lan.problem(cfg, has_pki=False)
     cfg.pki_lan_ip = "192.168.1.10"
     assert "confirm it is fixed" in pki_lan.problem(cfg)
     cfg.pki_lan_ip_fixed = True
@@ -138,9 +139,12 @@ def _worklist(**base_kw):
                                               WorklistEntry(role="backend", platform="x86")])
 
 
-def test_mesh_preflight_refuses_without_it(tmp_path):
-    drv = WorklistDriver(GENERATOR_DIR, _worklist(output_dir=str(tmp_path)), host=HOST,
-                         backend="native")
+def test_mesh_preflight_needs_it_only_without_a_pki_node(tmp_path):
+    wl = _worklist(output_dir=str(tmp_path))
+    drv = WorklistDriver(GENERATOR_DIR, wl, host=HOST, backend="native")
+    assert not any(pki_lan.LABEL_IP in p for p in drv.preflight())
+    wl.entries = wl.entries[1:]
+    drv = WorklistDriver(GENERATOR_DIR, wl, host=HOST, backend="native")
     assert any(p.startswith(pki_lan.LABEL_IP) for p in drv.preflight())
     drv = WorklistDriver(GENERATOR_DIR, _worklist(output_dir=str(tmp_path),
                                                   pki_lan_ip="192.168.1.10"),
@@ -191,7 +195,9 @@ def test_the_keys_step_passes_pki_ip(tmp_path, monkeypatch):
 # ── the Fleet route ─────────────────────────────────────────────────────────────────
 def test_fleet_preflight_and_env():
     drv = FleetDriver(GENERATOR_DIR, HOST)
-    assert any(p.startswith(pki_lan.LABEL_IP) for p in drv.preflight(FleetConfig(), "native"))
+    assert not any(pki_lan.LABEL_IP in p for p in drv.preflight(FleetConfig(), "native"))
+    unconfirmed = FleetConfig(pki_lan_ip="192.168.1.10")
+    assert any(p.startswith(pki_lan.LABEL_IP) for p in drv.preflight(unconfirmed, "native"))
     assert not any(pki_lan.LABEL_IP in p
                    for p in drv.preflight(FleetConfig(skip_keys=True), "native"))
     ok = FleetConfig(pki_lan_ip="192.168.1.10", pki_lan_ip_fixed=True)
@@ -212,8 +218,7 @@ def test_the_row_shows_on_a_mesh_only(wiz):
 
 def test_missing_and_unconfirmed_say_so_but_do_not_stop_the_walk(wiz):
     page = net_page(wiz)
-    assert page.pki_lan_note.isVisible()
-    assert "required" in page.pki_lan_note.text()
+    assert not page.pki_lan_note.isVisible()                # empty is a valid answer
     assert page.validatePage()
     page.pki_lan_ip.setText("192.168.1.10")
     assert "Tick the box" in page.pki_lan_note.text()
@@ -260,7 +265,7 @@ def test_tui_network_step_sets_and_refuses_like_the_page():
     cfg = ImageConfig(mode="mesh", role="pki", platform="x86")
     lines = "\n".join(network_step.pki_lan_lines(cfg))
     assert pki_lan.LABEL_IP in lines and pki_lan.WHY in lines
-    assert "build will refuse" in lines
+    assert "optional" in lines and "build will refuse" not in lines
     assert "not changed" in network_step.pki_lan_feed(cfg, "ip pki.local")
     assert cfg.pki_lan_ip == ""
     network_step.pki_lan_feed(cfg, "ip 192.168.001.010")

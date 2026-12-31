@@ -37,7 +37,7 @@ def pki_lan_lines(cfg) -> list[str]:
     (core/pki_lan.py). The line under them is what the build will refuse, if anything."""
     if getattr(cfg, "mode", "") != "mesh":
         return []
-    ip = cfg.pki_lan_ip or "-"
+    ip = cfg.pki_lan_ip or "- (optional)"
     fixed = "yes" if cfg.pki_lan_ip_fixed else "no"
     out = ["", pki_lan.WHY,
            f"  {pki_lan.LABEL_IP}  {ip}",

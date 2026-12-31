@@ -739,6 +739,31 @@ fi
 # mistaken for a deliverable), and the orchestrator exits nonzero at the end
 # listing every role whose keys failed.
 KEYS_FAILED=()
+# The pki stick also carries the mesh's application secrets. The nodes give themselves
+# private addresses when they are linked (below), so its VPN certificate names that one.
+_identity() { # the same brand, site and organisation the images got, for the keys
+    local _c="" _b="" _d="" _o=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -C|--config) _c="${2:-}"; shift ;;           --config=*) _c="${1#*=}" ;;
+            --brand) _b="${2:-}"; shift ;;            --brand=*) _b="${1#*=}" ;;
+            --cluster-domain) _d="${2:-}"; shift ;;   --cluster-domain=*) _d="${1#*=}" ;;
+            --org) _o="${2:-}"; shift ;;              --org=*) _o="${1#*=}" ;;
+        esac
+        shift || break
+    done
+    if [ -n "${_c}" ] && [ -f "${_c}" ]; then
+        # shellcheck disable=SC1090
+        eval "$( set +eu; unset BRAND CLUSTER_DOMAIN ORG; . "${_c}" >/dev/null 2>&1
+                 for _v in BRAND CLUSTER_DOMAIN ORG; do [ -z "${!_v}" ] || printf 'export %s=%q\n' "${_v}" "${!_v}"; done )"
+    fi
+    [ -z "${_b}" ] || export BRAND="${_b}"
+    [ -z "${_d}" ] || export CLUSTER_DOMAIN="${_d}"
+    [ -z "${_o}" ] || export ORG="${_o}"
+}
+_identity "$@"
+_pki_args() { [ "$1" != pki ] || echo --cluster-secrets; }
+export HEADSCALE_TLS_SANS="${HEADSCALE_TLS_SANS:+${HEADSCALE_TLS_SANS} }10.213.77.10"
 # Mesh control over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md): every role's keys run
 # shares ONE control onion key directory (gen-provision-keys.sh reads these from the
 # env); its secret key goes onto the pki stick only and is removed here afterwards.
@@ -751,7 +776,7 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
     for role in "${RPI_ROLES[@]}"; do
         _kprof="$(hugmesh_role_keyprofile "$(hugmesh_role_canonicalize "${role}" || echo "${role}")" || echo host)"
         echo "==> Generating keys folder: ${WORK_DIR}/keys-${role} (profile ${_kprof})"
-        if ! "${GENKEYS}" --role "${_kprof}" --out "${WORK_DIR}/keys-${role}" --random; then
+        if ! "${GENKEYS}" --role "${_kprof}" --out "${WORK_DIR}/keys-${role}" --random $(_pki_args "${_kprof}"); then
             echo "!! keys generation FAILED for ${role} — removing partial ${WORK_DIR}/keys-${role}" >&2
             rm -rf "${WORK_DIR}/keys-${role}"
             KEYS_FAILED+=("${role}")
@@ -777,7 +802,7 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
         for role in "${JETSON_BUILD_ROLES[@]}"; do
             _jk_profile="$(hugmesh_role_keyprofile "$(hugmesh_role_canonicalize "${role}" || echo "${role}")" || echo host)"
             echo "==> Generating keys folder: ${WORK_DIR}/keys-jetson-${role} (${_jk_profile} profile)"
-            if ! "${GENKEYS}" --role "${_jk_profile}" --out "${WORK_DIR}/keys-jetson-${role}" --random; then
+            if ! "${GENKEYS}" --role "${_jk_profile}" --out "${WORK_DIR}/keys-jetson-${role}" --random $(_pki_args "${_jk_profile}"); then
                 echo "!! keys generation FAILED for jetson-${role} — removing partial ${WORK_DIR}/keys-jetson-${role}" >&2
                 rm -rf "${WORK_DIR}/keys-jetson-${role}"
                 KEYS_FAILED+=("jetson-${role}")
@@ -811,7 +836,7 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
             _crole="$(hugmesh_role_canonicalize "${role}")"
             _kprof="$(hugmesh_role_keyprofile "${_crole}")" || { KEYS_FAILED+=("${_opb}-${_crole}"); continue; }
             echo "==> Generating keys folder: ${WORK_DIR}/keys-${_opb}-${_crole} (profile ${_kprof})"
-            if ! "${GENKEYS}" --role "${_kprof}" --out "${WORK_DIR}/keys-${_opb}-${_crole}" --random; then
+            if ! "${GENKEYS}" --role "${_kprof}" --out "${WORK_DIR}/keys-${_opb}-${_crole}" --random $(_pki_args "${_kprof}"); then
                 echo "!! keys generation FAILED for ${_opb}-${_crole} — removing partial ${WORK_DIR}/keys-${_opb}-${_crole}" >&2
                 rm -rf "${WORK_DIR}/keys-${_opb}-${_crole}"
                 KEYS_FAILED+=("${_opb}-${_crole}")
@@ -879,6 +904,30 @@ if [ "${SKIP_KEYS:-0}" != "1" ]; then
             fi
         done
     fi
+    # ── One cluster ───────────────────────────────────────────────────────────
+    # The cluster nodes' folders get the join token, the control plane's CA hash and
+    # addresses that never change (the router's may). Client devices are not in it.
+    _pki_dirs=(); _worker_dirs=()
+    _kns=("${RPI_ROLES[@]/#/:}")          # only what THIS run made: a folder from before may be in use
+    if [ "${BUILD_JETSON_IMG}" = true ];       then _kns+=("${JETSON_BUILD_ROLES[@]/#/jetson-:}"); fi
+    if [ "${BUILD_ORANGEPI5_IMG}" = true ];    then _kns+=("${ORANGEPI5_BUILD_ROLES[@]/#/orangepi5-:}"); fi
+    if [ "${BUILD_ORANGEPI4LTS_IMG}" = true ]; then _kns+=("${ORANGEPI4LTS_BUILD_ROLES[@]/#/orangepi4-lts-:}"); fi
+    for _kn in "${_kns[@]}"; do
+        _crole="$(hugmesh_role_canonicalize "${_kn##*:}")" && hugmesh_role_is_node_role "${_crole}" || continue
+        _kd="${WORK_DIR}/keys-${_kn%%:*}${_kn##*:}"
+        [ -f "${_kd}/provision.json" ] || _kd="${WORK_DIR}/keys-${_kn%%:*}${_crole}"
+        [ -f "${_kd}/provision.json" ] || continue
+        case " ${_pki_dirs[*]} ${_worker_dirs[*]} " in *" ${_kd} "*) continue ;; esac
+        if [ "$(hugmesh_role_keyprofile "${_crole}")" = pki ]; then _pki_dirs+=("${_kd}"); else _worker_dirs+=("${_kd}"); fi
+    done
+    if [ "${#_pki_dirs[@]}" -eq 1 ] && [ "${#_worker_dirs[@]}" -gt 0 ]; then
+        _wargs=(); for _kd in "${_worker_dirs[@]}"; do _wargs+=(--worker "${_kd}"); done
+        "${SCRIPT_DIR}/link-mesh-keys.sh" --unique-names --pki "${_pki_dirs[0]}" "${_wargs[@]}" \
+            || { echo "!! the keys folders could NOT be linked into one cluster" >&2; KEYS_FAILED+=(cluster-link); }
+    elif [ "${#_worker_dirs[@]}" -gt 0 ]; then
+        echo "!! the workers' keys folders are not linked: that needs exactly one pki folder (found ${#_pki_dirs[@]})." >&2
+        echo "!! Link them with: scripts/link-mesh-keys.sh --pki DIR --worker DIR ..." >&2
+    fi
 fi
 
 # The control onion's SECRET key leaves this computer on the pki stick only: it is
@@ -913,6 +962,7 @@ ls -1 "${WORK_DIR}/"*.img 2>/dev/null | sed 's/^/   img:  /' || echo "   (no *.i
 ls -1 "${WORK_DIR}/"*.iso 2>/dev/null | sed 's/^/   iso:  /' || true
 ls -1d "${WORK_DIR}/"keys-* 2>/dev/null | sed 's/^/   keys: /' || true
 echo
+echo "When the main (pki) machine runs, plug its stick back in and run there once:  sudo hugmesh-vault-init"
 echo "Write a stick for a role with:  sudo ./scripts/make-keys-usb.sh /dev/sdX ${WORK_DIR}/keys-<role>"
 
 # ── Pen-test build OPTION (DEV / CI-pipeline only) ───────────────────────────
@@ -951,6 +1001,9 @@ if [ "${#KEYS_FAILED[@]}" -gt 0 ]; then
     echo "!! KEYS generation FAILED for: ${KEYS_FAILED[*]}" >&2
     echo "!! The partial keys folders were removed. Re-run gen-provision-keys.sh per role:" >&2
     for _r in "${KEYS_FAILED[@]}"; do
+        if [ "${_r}" = cluster-link ]; then
+            echo "!!   ${SCRIPT_DIR}/link-mesh-keys.sh --unique-names --pki DIR --worker DIR ..." >&2; continue
+        fi
         # Map the appliance names back to the key profile gen-provision-keys knows:
         # frite + jetson workers/desktop + orangepi5 + orangepizero2 +
         # orangepizero2w + orangepizero3 -> host; jetson 'full' (single-node CP) -> pki.

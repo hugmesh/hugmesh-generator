@@ -40,7 +40,7 @@ try:  # POSIX only — absent on Windows, where the MSI installs this same code.
 except ImportError:  # pragma: no cover - exercised on Windows, not in CI
     pwd = None  # type: ignore[assignment]
 
-from . import proc_text
+from . import mesh_link, proc_text
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
@@ -49,7 +49,7 @@ from .build_driver import (BuildDriver, disk_space_refusal, disk_space_warning,
 from . import domain_ca_keys
 from . import golive_tokens
 from . import page_editors
-from . import mesh_control, pki_lan
+from . import image_tester, mesh_control, pki_lan
 from . import roles
 from .config import (ImageConfig, User, brand_header_fields, image_class,
                      manifest_domain_rows)
@@ -179,6 +179,10 @@ class WorklistDriver:
         self._materialized: list[tuple[WorklistEntry, ImageConfig]] | None = None
         self.results: list[EntryResult] = [
             EntryResult(entry=e, index=i) for i, e in enumerate(worklist.entries)]
+        #: What came of linking the cluster nodes' KEYS folders ("" = nothing to link),
+        #: and whether it failed. Set at the end of run_all.
+        self.link_note = ""
+        self.link_failed = False
         # cancel plumbing (callbacks fire from the run thread; cancel(i)/cancel_all() from
         # the GUI thread) — a lock guards the live-driver handle map.
         self._cancel_all = threading.Event()
@@ -245,9 +249,18 @@ class WorklistDriver:
         # Blocking here, where the Review page and the dispatch refuse, and only when
         # this run makes sticks.
         if self.generate_keys and self._is_mesh():
-            pki_problem = pki_lan.problem(self.worklist.base)
+            pki_problem = pki_lan.problem(
+                self.worklist.base, has_pki="pki" in (node_key_profiles(self.worklist) or ()))
             if pki_problem:
                 problems.append(pki_problem)
+            tools = self._missing_key_tools()
+            if tools:
+                problems.append("The KEYS step needs these programs on this computer: "
+                                + ", ".join(tools) + ". Install them first (keytool comes with "
+                                "a Java JDK), or it fails after the images are built.")
+            admin_problem = image_tester.problem(self.worklist.base)
+            if admin_problem:
+                problems.append(admin_problem)
             problems += mesh_control.problems(self.worklist)
             # The keys step mints the control onion where it runs: on this computer
             # (needs tor here), or, on Windows, in the builder image, which has none.
@@ -535,6 +548,7 @@ class WorklistDriver:
 
         if self.generate_keys and self._is_mesh():
             self._hand_mesh_ca_on(on_line)
+            self._link_keys(on_line)
         # The control onion's secret key leaves this computer on the pki stick only: it
         # is removed here once a stick this run made holds an identical copy (a failed or
         # stopped pki keys step keeps it, for the re-run). The address stays.
@@ -543,6 +557,67 @@ class WorklistDriver:
                 self.worklist.base, self._output_dir(),
                 [r.keys_path for r in self.results if r.keys_ok and r.keys_path])
         return self.summary_exit_code()
+
+    def _missing_key_tools(self, osname: str | None = None) -> list[str]:
+        """The programs the key scripts need and this computer lacks. They run here, also
+        when the images build in Docker; only on native Windows does the container (which
+        carries them all) run them."""
+        if (osname or os.name) == "nt":
+            return []
+        profiles = node_key_profiles(self.worklist) or []
+        need = ["jq", "openssl", "ssh-keygen", "python3"] if profiles else []
+        if "pki" in profiles:
+            need.append("keytool")
+        return [t for t in need if not shutil.which(t)]
+
+    def _link_keys(self, on_line: Callable[[int, str], None] | None,
+                   osname: str | None = None) -> None:
+        """Make the cluster nodes' KEYS folders the sticks of one cluster
+        (core/mesh_link.py). A failure fails the run: such sticks never join."""
+        done = [(i, r) for i, r in enumerate(self.results) if r.keys_ok and r.keys_path]
+        try:
+            pki, workers, why = mesh_link.plan(
+                [(r.entry.role, key_profile(r.entry.role, r.entry.platform), r.keys_path)
+                 for _i, r in done])
+        except roles.RoleVocabularyError as e:
+            pki, workers, why = "", [], f"the keys are not linked into a cluster: {e}"
+        say = (lambda ln: on_line(done[0][0], ln)) if on_line and done else (lambda ln: None)
+        if why:
+            self.link_note = why
+            say("!! " + why)
+        if not pki:
+            return
+        image = (self.host.builder_image
+                 if (osname or os.name) == "nt" and self.backend == "docker" else "")
+        try:
+            proc = subprocess.Popen(
+                mesh_link.command(self.generator_dir, pki, workers, container_image=image),
+                cwd=self.generator_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1, **proc_text.TEXT_IO)
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                say(line.rstrip("\n"))
+            code = proc.wait()
+        except OSError as e:
+            say(f"!! {e}")
+            code = 1
+        self.link_failed = code != 0
+        if self.link_failed:
+            self.link_note = ("the keys could NOT be linked into one cluster (see the log): "
+                              "do not write these KEYS sticks")
+            say("!! " + self.link_note)
+        else:
+            self.link_note = (f"cluster: {len(workers) + 1} machines linked. " + mesh_link.VAULT_STEP)
+            say("== " + self.link_note)
+
+    def _keys_env(self) -> dict[str, str]:
+        """What the keys script takes from the environment: the site the images are built
+        for. Without it the sticks named <brand>.net, whatever the domain was."""
+        base = self.worklist.base
+        env = {"BRAND": base.brand, "CLUSTER_DOMAIN": base.cluster_domain, "ORG": base.org}
+        sans = os.environ.get("HEADSCALE_TLS_SANS", "")
+        env["HEADSCALE_TLS_SANS"] = f"{sans} {mesh_link.PKI_PRIVATE_IP}".strip()
+        return {k: v for k, v in env.items() if v}
 
     def _hand_mesh_ca_on(self, on_line: Callable[[int, str], None] | None) -> None:
         """Give every generated keys folder without one the pki stick's mesh CA CERTIFICATE.
@@ -623,8 +698,15 @@ class WorklistDriver:
             j = args.index("--mesh-control-onion-dir") + 1
             mounts += ["-v", f"{ntpath.abspath(args[j])}:{mesh_control.CONTAINER_ONION_DIR}"]
             args[j] = mesh_control.CONTAINER_ONION_DIR
+        if "--test-admin" in args:
+            # NAME:FILE, a public key anywhere on this computer
+            j = args.index("--test-admin") + 1
+            name, _, pub = args[j].partition(":")
+            mounts += ["-v", f"{ntpath.abspath(pub)}:/test-admin.pub:ro"]
+            args[j] = f"{name}:/test-admin.pub"
+        env = [x for k, v in {**self._keys_env(), "BRAND": brand}.items() for x in ("-e", f"{k}={v}")]
         return ["docker", "run", "--rm", "--init", *mounts,
-                "-e", f"BRAND={brand}", "-w", "/src", self.host.builder_image,
+                *env, "-w", "/src", self.host.builder_image,
                 "bash", "./" + GENKEYS_SCRIPT.replace(os.sep, "/"), *args]
 
     @staticmethod
@@ -734,10 +816,11 @@ class WorklistDriver:
                 "--out", keys_dir_, "--random",
                 "--superdomain", base.effective_superdomain(),
                 *pki_lan.genkeys_args(base),
+                *(["--cluster-secrets"] if profile == "pki" else []),
+                *image_tester.genkeys_args(base),
                 *mesh_control.genkeys_args(base, self._output_dir()), *ca_args], osname,
                 ca_dir=ca.root if ca is not None else None)
-            env = dict(os.environ)
-            env["BRAND"] = base.brand
+            env = {**os.environ, **self._keys_env()}
             proc = subprocess.Popen(cmd, cwd=self.generator_dir, env=env,
                                     stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, bufsize=1,
@@ -802,7 +885,7 @@ class WorklistDriver:
                 return 1
             if r.keys_ok is False:
                 return 1
-        return 0
+        return 1 if self.link_failed else 0
 
     # ---- cancel ------------------------------------------------------------
     def _stop_requested(self, i: int) -> bool:

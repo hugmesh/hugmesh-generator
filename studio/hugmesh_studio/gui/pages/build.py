@@ -64,6 +64,7 @@ from ...core import qemu_tests
 from ...core import root_size_floor
 from ...core import secret_files
 from ...core import secureboot_keys
+from ...core import image_tester
 from ...core import worklist as worklist_mod
 from ...core.build_driver import BuildDriver
 from ...core.config import (COMPRESS_LEVEL_CHOICES, COMPRESS_LEVEL_DEFAULT,
@@ -651,6 +652,21 @@ class BuildPage(QtWidgets.QWizardPage):
             "Generate node key-zips after each successful node build (mesh)")
         self.gen_keys.setChecked(True)
         wg.addWidget(self.gen_keys)
+        # core/image_tester.py: optional, test builds only (preflight says why it refuses)
+        self.test_admin_name = QtWidgets.QLineEdit()
+        self.test_admin_name.setPlaceholderText("optional: account name")
+        self.test_admin_name.setAccessibleName("Test administrator account name")
+        self.test_admin_name.setMaximumWidth(220)
+        self.test_admin_key = QtWidgets.QLineEdit()
+        self.test_admin_key.setPlaceholderText("its SSH public key file (.pub)")
+        self.test_admin_key.setAccessibleName("Test administrator public key file")
+        tr = QtWidgets.QHBoxLayout()
+        tr.addWidget(QtWidgets.QLabel(image_tester.LABEL + ":"))
+        tr.addWidget(self.test_admin_name)
+        tr.addWidget(self.test_admin_key, 1)
+        for w in (self.test_admin_name, self.test_admin_key):
+            w.setToolTip(image_tester.WHY)
+        wg.addLayout(tr)
         self.worklist_section = collapsible("Mesh worklist", self.worklist_group)
         # The qualifier the title used to carry as an em-dash tail. A section header is a
         # LABEL, not a sentence; the explanation belongs where a reader goes looking for
@@ -1426,6 +1442,9 @@ class BuildPage(QtWidgets.QWizardPage):
         self.build_subdir.setText(c.build_subdir)
         self.seed_url.setText(c.seed_url)
         self.pentest.setChecked(c.pentest)
+        _ta_name, _ta_key = image_tester.split(c.test_admin)
+        self.test_admin_name.setText(_ta_name)
+        self.test_admin_key.setText(_ta_key)
         self.qemu_device_tests.setChecked(c.qemu_device_tests)
         self._sync_qemu_device_tests_gate()
         # From here on this checkbox is the SOLE writer of cfg.qemu_device_tests.
@@ -1711,6 +1730,8 @@ class BuildPage(QtWidgets.QWizardPage):
         # Only a test-env build can carry the post-build device tests (see the gate);
         # collecting the raw checkbox would let a test->prod switch strand a True. A
         # native Windows Studio carries none on either env: the runner is a bash script.
+        c.test_admin = (image_tester.join(self.test_admin_name.text(), self.test_admin_key.text())
+                        if c.mode == "mesh" else c.test_admin)
         c.qemu_device_tests = (self.qemu_device_tests.isChecked()
                                and self.env.currentText() == "test"
                                and not qemu_tests.native_blocker())
