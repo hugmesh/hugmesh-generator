@@ -653,6 +653,7 @@ jobs:
             tests/scripts/test-portage-config-sync.sh
             tests/scripts/test-lowmem-package-env.sh
             tests/scripts/test-gawk-nls-all-platforms.sh
+            tests/scripts/test-gawk-host-nonls.sh
             tests/scripts/test-glib-utils-preseed.sh
             tests/scripts/test-heavy-apps-bin.sh
             tests/scripts/test-dial-shell.sh
@@ -682,6 +683,7 @@ jobs:
             tests/scripts/test-studio-launch.sh
             tests/scripts/test-sunshine-fence.sh
             tests/scripts/test-superadmin-bff-reachability.sh
+            tests/scripts/test-todo-census.sh
             tests/scripts/test-tools-path-lib.sh
             tests/scripts/test-tor-export-sync.sh
             tests/scripts/test-node-agent-logrotate.sh
@@ -851,6 +853,7 @@ jobs:
               tests/stack/test-anubis-flip-wiring.sh
               tests/stack/test-gen-route-access-env.sh
               tests/stack/test-gen-stack-db-env.sh
+              tests/stack/test-stack-owner.sh
               tests/stack/test-gen-media-keys-env.sh
               tests/stack/test-discord-bridge-stack.sh
               tests/stack/test-wiki-offline-stack.sh

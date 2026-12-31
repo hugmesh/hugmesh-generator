@@ -1094,9 +1094,15 @@ class LocalStackNode:
             env.pop("TOR_ONION_DOMAINS", None)
         from .domain_services import oauth_domain_methods_env
         methods = oauth_domain_methods_env(self.signin_methods)
+        from . import oauth_clients
+        for names in oauth_clients.ENV_NAMES.values():       # only what THIS mesh was given
+            for n in names:
+                env.pop(n, None)
         if methods:
             env["APP_BFF_OAUTH_DOMAIN_METHODS"] = methods
             env["APP_BFF_OAUTH_ENABLED"] = "true"
+            if write_overlays:          # only a real start reads a secret, never a preview
+                env.update(oauth_clients.env())
         else:                       # an inherited value must not light the sign-in up
             env.pop("APP_BFF_OAUTH_DOMAIN_METHODS", None)
             env.pop("APP_BFF_OAUTH_ENABLED", None)
