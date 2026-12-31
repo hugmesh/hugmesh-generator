@@ -2737,7 +2737,7 @@ stack-owner-check: ## refuse to drive the local stack from a tree that does not 
 stack-db-verify: stack-db-env ## check every tests/stack/.env DB password against the project's existing data
 	@bash tests/stack/gen-stack-db-env.sh --verify
 
-stack-build: stack-owner-check stack-java-libs-check stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
+stack-build: stack-java-libs-check stack-owner-check stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
 	$(STACK_BUILD_NET_GEN)
 	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
 
