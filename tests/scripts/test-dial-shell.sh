@@ -79,5 +79,12 @@ FAKE_UID=0 run "flatpak install -y org.example.App"
 { [ "${rc}" = 126 ] && ! grep -q . "${T}/log.flatpak" 2>/dev/null; } && ok "the wrapper refuses uid 0 (rc 126)" || bad "no uid-0 refusal: rc=${rc} out=${out}"
 [ -x "${W}" ] && ok "the wrapper is executable" || bad "wrapper not executable"
 
+# every node image has it: without the file the node refuses to install the dial key at all
+n=0
+for b in "$(dirname "${W}")"/../../../build-*-stage4.sh; do n=$((n+1))
+  grep -Fx 'install -Dm0755 "${SHARED_SPECS}/usr/sbin/hugmesh-dial-shell" "${SYSROOT}/usr/sbin/hugmesh-dial-shell"' "${b}" >/dev/null && ok "${b##*/} installs it" || bad "${b##*/} does not install it"
+done
+[ "${n}" -ge 10 ] && ok "all ${n} builders were checked" || bad "only ${n} builders found"
+
 echo "== done: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
