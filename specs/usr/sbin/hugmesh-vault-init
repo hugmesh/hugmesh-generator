@@ -50,7 +50,11 @@ save_to_stick() {
     mnt="$(mktemp -d)"
     if ! mount "${dev}" "${mnt}"; then rmdir "${mnt}"; die "could not mount the KEYS stick ${dev}"; fi
     local rc=0 name
-    mkdir -p "${mnt}/vault" || rc=1
+    if ! mkdir -p "${mnt}/vault" 2>/dev/null || ! touch "${mnt}/vault/.w" 2>/dev/null; then
+        umount "${mnt}"; rmdir "${mnt}" 2>/dev/null
+        die "the KEYS stick is write-protected, so the keys are NOT on it. They wait in ${STATE}. Unlock the stick and run: $0 save"
+    fi
+    rm -f "${mnt}/vault/.w"
     for name in unseal-key token; do
         # a stick of another site: never overwrite a real key it already has
         if [ -s "${mnt}/vault/${name}" ] && ! cmp -s "${STATE}/${name}" "${mnt}/vault/${name}" \

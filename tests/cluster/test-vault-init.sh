@@ -58,6 +58,12 @@ fresh; mkdir -p "${W}/stick/vault"; printf OTHER > "${W}/stick/vault/unseal-key"
 [ "$?" -ne 0 ] && ok "a stick with another site's key is refused" || bad "another site's stick was accepted"
 is "and its key is still there" "$(cat "${W}/stick/vault/unseal-key")" OTHER
 is "while the new keys stay on the disk" "$(cat "${W}/st/unseal-key")" UNSEAL-SECRET
+fresh; mkdir -p "${W}/stick/vault"; chmod 500 "${W}/stick/vault"; mv "${W}/out" "${W}/out1"; run; rc=$?; chmod 700 "${W}/stick/vault"
+if [ "$(id -u)" = 0 ]; then ok "a write-protected stick (skipped: root ignores permissions)"; else
+    is "a write-protected stick is named as the reason" "${rc} $(grep -c 'write-protected' "${W}/out")" "1 1"
+    is "and the keys wait on the disk" "$(cat "${W}/st/unseal-key" "${W}/st/token")" "UNSEAL-SECRETROOT-SECRET"
+fi
+cat "${W}/out1" >> "${W}/out"
 fresh; E=(S_PUT_FAIL=1); run; [ "$?" -ne 0 ] && ok "the cluster refusing a Secret is an error" || bad "a refused Secret went unnoticed"
 is "the keys survived it" "$(cat "${W}/st/unseal-key" "${W}/st/token")" "UNSEAL-SECRETROOT-SECRET"
 E=(A=1); run; is "and the next run finishes the job" "$(sec vault.vault-unseal)" UNSEAL-SECRET
