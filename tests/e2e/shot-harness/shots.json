@@ -19,7 +19,17 @@
     { "slug": "games-member", "issue": 310, "title": "the games member" },
     { "slug": "curtailed-member", "issue": 311, "title": "the curtailed member" },
     { "slug": "own-client", "issue": 313, "title": "the own-client user" },
-    { "slug": "fleet-owner", "issue": 314, "title": "the fleet owner" }
+    { "slug": "fleet-owner", "issue": 314, "title": "the fleet owner" },
+    { "slug": "tube-viewer", "issue": 1800, "title": "My Tube — subscriptions, downloads and storage" },
+    { "slug": "wiki-author", "issue": 1801, "title": "the wiki — read, write, attach, restrict" },
+    { "slug": "forum-member", "issue": 1802, "title": "the forum — topics, replies, stickers, moderation" },
+    { "slug": "fediverse-member", "issue": 1803, "title": "the fediverse — posting, media, lists, other apps" },
+    { "slug": "chat-member", "issue": 1804, "title": "Matrix chat — groups, media, calls, the 3D room, Discord" },
+    { "slug": "streamer", "issue": 1805, "title": "live streaming — go live from the browser" },
+    { "slug": "character-maker", "issue": 1806, "title": "Character Studio and Character Forge" },
+    { "slug": "assistant-user", "issue": 1807, "title": "the AI assistant — on the site and as its own app" },
+    { "slug": "front-doors", "issue": 1808, "title": "ways in — Tor, the bot check, joining the mesh, second factors" },
+    { "slug": "console-admin", "issue": 1809, "title": "the newer admin and superadmin pages" }
   ],
   "shots": [
     {
@@ -2524,6 +2534,457 @@
         { "action": "expect", "testid": "mfa-security-view" }
       ],
       "note": "Teardown evidence: mfa-security-empty is the restored stock shape."
+    },
+    {
+      "persona": "tube-viewer",
+      "step": "01",
+      "slug": "not-granted",
+      "auth": "onboard",
+      "login": "e2e-tube-ungranted",
+      "route": "/tube/my",
+      "do": [
+        { "action": "expect", "testid": "tube-my-access-denied" }
+      ]
+    },
+    {
+      "persona": "tube-viewer",
+      "step": "02",
+      "slug": "access-console",
+      "auth": "onboard",
+      "login": "e2e-tube-admin",
+      "route": "/tube/access",
+      "do": [
+        { "action": "expect", "testid": "tube-access-submit" }
+      ]
+    },
+    {
+      "persona": "tube-viewer",
+      "step": "03",
+      "slug": "budgets",
+      "auth": "onboard",
+      "login": "e2e-tube-admin",
+      "route": "/tube/budgets",
+      "do": [
+        { "action": "expect", "testid": "tube-budget-submit" }
+      ]
+    },
+    {
+      "persona": "tube-viewer",
+      "step": "04",
+      "slug": "my-tube",
+      "auth": "onboard",
+      "login": "e2e-tube",
+      "route": "/tube/my",
+      "do": [
+        { "action": "expect", "testid": "tube-usage" }
+      ]
+    },
+    {
+      "persona": "wiki-author",
+      "step": "01",
+      "slug": "mod-reads",
+      "auth": "onboard",
+      "login": "e2e-wiki-mod",
+      "route": "/wiki/pages",
+      "do": [
+        { "action": "expect", "testid": "wiki-nav-pages" }
+      ]
+    },
+    {
+      "persona": "wiki-author",
+      "step": "02",
+      "slug": "editor",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/wiki/new",
+      "do": [
+        { "action": "expect", "testid": "wiki-editor-save" }
+      ]
+    },
+    {
+      "persona": "wiki-author",
+      "step": "06",
+      "slug": "access",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/wiki/access",
+      "do": [
+        { "action": "expect", "testid": "wiki-access-submit" }
+      ]
+    },
+    {
+      "persona": "wiki-author",
+      "step": "07",
+      "slug": "manage",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/wiki/manage",
+      "do": [
+        { "action": "expect", "testid": "wiki-manage-history-submit" }
+      ]
+    },
+    {
+      "persona": "forum-member",
+      "step": "01",
+      "slug": "categories",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/social/forum/admin/categories",
+      "do": [
+        { "action": "expect", "testid": "cat-create" }
+      ]
+    },
+    {
+      "persona": "forum-member",
+      "step": "02",
+      "slug": "index",
+      "auth": "onboard",
+      "login": "e2e-forum",
+      "route": "/social/forum",
+      "do": [
+        { "action": "expect", "testid": "forum-new-topic" }
+      ]
+    },
+    {
+      "persona": "forum-member",
+      "step": "03",
+      "slug": "create-topic",
+      "auth": "onboard",
+      "login": "e2e-forum",
+      "route": "/social/forum/create-topic",
+      "do": [
+        { "action": "expect", "testid": "create-submit" }
+      ]
+    },
+    {
+      "persona": "forum-member",
+      "step": "08",
+      "slug": "moderation",
+      "auth": "onboard",
+      "login": "e2e-forum-mod",
+      "route": "/social/forum/moderation",
+      "do": [
+        { "action": "expect", "testid": "mod-queue-refresh" }
+      ]
+    },
+    {
+      "persona": "fediverse-member",
+      "step": "01",
+      "slug": "home",
+      "auth": "onboard",
+      "login": "e2e-mastodon",
+      "route": "/social/mastodon",
+      "do": [
+        { "action": "expect", "testid": "mastodon-post" }
+      ]
+    },
+    {
+      "persona": "fediverse-member",
+      "step": "06",
+      "slug": "lists",
+      "auth": "onboard",
+      "login": "e2e-mastodon",
+      "route": "/social/mastodon/lists",
+      "do": [
+        { "action": "expect", "testid": "lists-index" }
+      ]
+    },
+    {
+      "persona": "fediverse-member",
+      "step": "07",
+      "slug": "notifications",
+      "auth": "onboard",
+      "login": "e2e-mastodon",
+      "route": "/social/mastodon/notifications",
+      "do": [
+        { "action": "expect", "testid": "notifications-column" }
+      ]
+    },
+    {
+      "persona": "chat-member",
+      "step": "01",
+      "slug": "chat",
+      "auth": "onboard",
+      "login": "e2e-matrix",
+      "route": "/social/matrix",
+      "do": [
+        { "action": "expect", "testid": "matrix-view" }
+      ]
+    },
+    {
+      "persona": "chat-member",
+      "step": "09",
+      "slug": "discord-bridge",
+      "auth": "onboard",
+      "login": "e2e-matrix-mod",
+      "route": "/mod/discord-bridge",
+      "do": [
+        { "action": "expect", "testid": "discord-bridge-view" }
+      ]
+    },
+    {
+      "persona": "streamer",
+      "step": "01",
+      "slug": "grants",
+      "auth": "onboard",
+      "login": "e2e-owncast-admin",
+      "route": "/owncast/grants",
+      "do": [
+        { "action": "expect", "testid": "owncast-grants-submit" }
+      ]
+    },
+    {
+      "persona": "streamer",
+      "step": "02",
+      "slug": "my-stream",
+      "auth": "onboard",
+      "login": "e2e-owncast",
+      "route": "/owncast/stream",
+      "do": [
+        { "action": "expect", "testid": "owncast-stream-save" }
+      ]
+    },
+    {
+      "persona": "streamer",
+      "step": "03",
+      "slug": "go-live",
+      "auth": "onboard",
+      "login": "e2e-owncast",
+      "route": "/owncast/live",
+      "do": [
+        { "action": "expect", "testid": "go-live-start" }
+      ]
+    },
+    {
+      "persona": "streamer",
+      "step": "07",
+      "slug": "avatar-cam",
+      "auth": "onboard",
+      "login": "e2e-owncast",
+      "route": "/owncast/avatar-cam",
+      "do": [
+        { "action": "expect", "testid": "owncast-avatar-cam" }
+      ]
+    },
+    {
+      "persona": "streamer",
+      "step": "08",
+      "slug": "moderation",
+      "auth": "onboard",
+      "login": "e2e-owncast-admin",
+      "route": "/owncast/moderation",
+      "do": [
+        { "action": "expect", "testid": "owncast-moderation-title" }
+      ]
+    },
+    {
+      "persona": "character-maker",
+      "step": "01",
+      "slug": "studio",
+      "auth": "onboard",
+      "login": "e2e-user",
+      "route": "/character-studio",
+      "do": [
+        { "action": "expect", "testid": "cs-studio" }
+      ]
+    },
+    {
+      "persona": "character-maker",
+      "step": "07",
+      "slug": "forge",
+      "auth": "onboard",
+      "login": "e2e-user",
+      "route": "/character-forge",
+      "do": [
+        { "action": "expect", "testid": "cf-forge" }
+      ]
+    },
+    {
+      "persona": "assistant-user",
+      "step": "01",
+      "slug": "assistant",
+      "auth": "onboard",
+      "login": "e2e-user",
+      "route": "/user/assistant",
+      "do": [
+        { "action": "expect", "testid": "ai-chat" }
+      ]
+    },
+    {
+      "persona": "front-doors",
+      "step": "01",
+      "slug": "sign-in-methods",
+      "auth": "onboard",
+      "login": "e2e-user",
+      "route": "/user/sign-in-methods",
+      "do": [
+        { "action": "expect", "testid": "sign-in-methods-view" }
+      ]
+    },
+    {
+      "persona": "front-doors",
+      "step": "02",
+      "slug": "security",
+      "auth": "onboard",
+      "login": "e2e-user",
+      "route": "/login/security",
+      "do": [
+        { "action": "expect", "testid": "mfa-security-view" }
+      ]
+    },
+    {
+      "persona": "front-doors",
+      "step": "08",
+      "slug": "mesh-tokens",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/mesh-tokens",
+      "do": [
+        { "action": "expect", "testid": "mesh-tokens-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "01",
+      "slug": "member-defaults",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/member-defaults",
+      "do": [
+        { "action": "expect", "testid": "member-defaults-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "02",
+      "slug": "discord-servers",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/discord-servers",
+      "do": [
+        { "action": "expect", "testid": "discord-servers-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "03",
+      "slug": "network",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/network",
+      "do": [
+        { "action": "expect", "testid": "network-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "04",
+      "slug": "argocd",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/argocd",
+      "do": [
+        { "action": "expect", "testid": "argocd-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "05",
+      "slug": "usage",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/usage",
+      "do": [
+        { "action": "expect", "testid": "usage-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "08",
+      "slug": "cloud-backups",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/cloud-backups",
+      "do": [
+        { "action": "expect", "testid": "cloud-backups-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "09",
+      "slug": "domains",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/domains",
+      "do": [
+        { "action": "expect", "testid": "superadmin-domains-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "10",
+      "slug": "public-pages",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/pages",
+      "do": [
+        { "action": "expect", "testid": "public-pages-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "11",
+      "slug": "shell-options",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/shell-options",
+      "do": [
+        { "action": "expect", "testid": "so-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "12",
+      "slug": "app-settings",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/app-settings",
+      "do": [
+        { "action": "expect", "testid": "app-settings-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "13",
+      "slug": "go-live",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/go-live",
+      "do": [
+        { "action": "expect", "testid": "go-live-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "14",
+      "slug": "anubis",
+      "auth": "onboard",
+      "login": "mesh-operator",
+      "route": "/admin/superadmin/anubis",
+      "do": [
+        { "action": "expect", "testid": "anubis-admin-view" }
+      ]
+    },
+    {
+      "persona": "console-admin",
+      "step": "15",
+      "slug": "route-access",
+      "auth": "onboard",
+      "login": "e2e-admin",
+      "route": "/admin/route-access",
+      "do": [
+        { "action": "expect", "testid": "route-access-view" }
+      ]
     }
   ]
 }
