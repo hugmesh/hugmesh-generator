@@ -3623,24 +3623,6 @@ EOF
     log "Wrote ${cfg} (aescbc) — apiserver will encrypt etcd Secrets at rest"
 }
 
-# On an SELinux image `rc-service` re-executes through run_init, which asks for the password
-# of the person logged in, even when root calls it. The administrators a stick creates log in
-# by key and may have no password: every restart failed, three failures locked the account
-# (pam_faillock), and `kubeadm` run by hand could not start the kubelet. Root is already the
-# gate here (sudo decides who gets it), so let root through. The line ships commented out in
-# policycoreutils' own file; without that file there is nothing to do.
-provision_root_services() {
-    local f="${RUN_INIT_PAM:-/etc/pam.d/run_init}"
-    [ -f "${f}" ] || return 0
-    grep -Eq '^auth[[:space:]]+sufficient[[:space:]]+pam_rootok\.so' "${f}" && return 0
-    sed -i -E 's/^#[[:space:]]*(auth[[:space:]]+sufficient[[:space:]]+pam_rootok\.so.*)$/\1/' "${f}"
-    if grep -Eq '^auth[[:space:]]+sufficient[[:space:]]+pam_rootok\.so' "${f}"; then
-        log "Services: root restarts them without a password prompt (run_init)"
-    else
-        warn "Services: ${f} has no pam_rootok line to turn on; 'sudo rc-service' will ask for the administrator's password"
-    fi
-}
-
 provision_kubernetes() {
     local role bootstrap cfg
     role="$(jqm '.kubernetes.role // "none"')"
@@ -5665,7 +5647,6 @@ main() {
     provision_root_breakglass   # worker sticks: the break-glass root key ships with no users.json
     provision_dial_user         # BFF SSH dial account (unprivileged, no sudo) — the staged ssh/<dial_user>.authorized_keys has no owner without it
     provision_device_password   # superadmin client variant: set device password from KEYS hash
-    provision_root_services     # root restarts services without a password prompt no key-only admin can answer
     provision_network
     provision_node_network      # the stick's network/ (this node's Wi-Fi and VPN), before anything needs a link
     provision_files

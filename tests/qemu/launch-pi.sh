@@ -47,7 +47,7 @@ source "${REPO_DIR}/scripts/_roles-lib.sh"
 WORK_DIR="${WORK_DIR:-${REPO_DIR}/rpi5-stage4-build}"
 ROLE="${ROLE:-pki}"
 IMG=""                         # explicit .img (else autodetect)
-KERNEL=""                      # explicit kernel (else the image's own)
+KERNEL=""                      # explicit kernel (else autodetect)
 RUN_DIR=""                     # scratch dir for the overlay/pidfile/console
 KERNEL_IMG_NAME="kernel_2712.img"
 ROOT_PART="/dev/vda2"          # PARTUUID image: p1=firmware/boot, p2=ext4 root
@@ -109,8 +109,7 @@ Artifact selection (shared with flash-disk.sh / launch-x86.sh):
   -r, --role ROLE      Role to select (pki|backend|frontend|generic|desktop; the
                        old short spellings be/fe are accepted). Default: ${ROLE}
       --img FILE       Explicit golden .img (skips autodetect).
-      --kernel FILE    Explicit kernel Image. Default: the image's own kernel; the one
-                       in <work>/{sysroot,isoroot}/boot only if that cannot be read.
+      --kernel FILE    Explicit kernel Image (default: <work>/{sysroot,isoroot}/boot/${KERNEL_IMG_NAME}).
       --kernel-from-img  Extract ${KERNEL_IMG_NAME} from the image's FAT boot
                          partition with mtools, read straight out of the .img at
                          a byte offset. NO root, no loop device, no mount — so it
@@ -295,21 +294,13 @@ fi
 # The Pi build keeps its sysroot/isoroot under a per-arch subdir
 # (${WORK_DIR}/${PI_BUILD_SUBDIR:-snap-build-pi5}); the bare ${WORK_DIR}/sysroot
 # paths are kept as a fallback for trees built before the per-arch split.
-# Default: the image's OWN kernel. Its modules load only under the kernel they were built
-# with: lockdown=integrity refuses a module signed by another build's key, even when the
-# version string is the same. The kernel left in the build folder belongs to whichever
-# image was built LAST; booting a pki image with it left every module refused, kube-proxy
-# without its REJECT target and the cluster network dead, on an image that was fine.
-# The build folder is only the fallback for an image whose kernel cannot be read.
-KERNEL_FALLBACK=""
 if [ -z "${KERNEL}" ]; then
-    KERNEL="@from-img@"
     PI_BUILD_SUBDIR="${PI_BUILD_SUBDIR:-snap-build-pi5}"
     for c in "${WORK_DIR}/${PI_BUILD_SUBDIR}/sysroot/boot/${KERNEL_IMG_NAME}" \
              "${WORK_DIR}/${PI_BUILD_SUBDIR}/isoroot/boot/${KERNEL_IMG_NAME}" \
              "${WORK_DIR}/sysroot/boot/${KERNEL_IMG_NAME}" \
              "${WORK_DIR}/isoroot/boot/${KERNEL_IMG_NAME}"; do
-        [ -f "${c}" ] && { KERNEL_FALLBACK="${c}"; break; }
+        [ -f "${c}" ] && { KERNEL="${c}"; break; }
     done
 fi
 
@@ -447,7 +438,7 @@ extract_kernel_offset_mount() {
 
 if [ "${KERNEL}" = "@from-img@" ]; then
     mkdir -p "${RUN_DIR}"
-    command -v sfdisk >/dev/null || [ -n "${KERNEL_FALLBACK}" ] \
+    command -v sfdisk >/dev/null \
         || die "--kernel-from-img needs sfdisk (util-linux) to read ${IMG}'s partition table"
     step "Extracting ${KERNEL_IMG_NAME} from ${IMG} (mtools at a byte offset — no loop device, no root)"
     KERNEL=""
@@ -461,10 +452,6 @@ if [ "${KERNEL}" = "@from-img@" ]; then
         warn "no FAT partition held ${KERNEL_IMG_NAME}; trying the privileged offset mount (non-FAT /boot)"
         KERNEL="$(extract_kernel_offset_mount "${KERNEL_IMG_NAME}" || true)"
         FALLBACK_STATE="ran as root and also failed"
-    fi
-    if [ -z "${KERNEL}" ] && [ -n "${KERNEL_FALLBACK}" ]; then
-        KERNEL="${KERNEL_FALLBACK}"
-        warn "could not read the image's own kernel; booting ${KERNEL} instead. If it is from another build, NO kernel module will load in this guest (install mtools, or pass --kernel)"
     fi
     [ -n "${KERNEL}" ] || die "could not extract ${KERNEL_IMG_NAME} from ${IMG}.
   * the unprivileged mtools pass found no FAT partition holding ::${KERNEL_IMG_NAME}

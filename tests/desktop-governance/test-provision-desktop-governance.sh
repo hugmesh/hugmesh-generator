@@ -504,9 +504,7 @@ grep -Eq 'SVCS=\([^)]*cronie[^)]*display-manager' "${BUILDER}" \
 # polkit resolves it through the stock nsswitch `files` source. Pin that the
 # provisioning path never starts editing nsswitch.conf or /etc/pam.d — an edit
 # there would mean someone reached for an identity-provider integration again.
-# The one exception is run_init (provision_root_services): it names no user or provider, it
-# only stops `rc-service` asking root for a password on SELinux images.
-if grep -En 'nsswitch\.conf|/etc/pam\.d' "${SRC}" 2>/dev/null | grep -v '/etc/pam\.d/run_init'; then
+if grep -En 'nsswitch\.conf|/etc/pam\.d' "${SRC}" 2>/dev/null; then
     bad "provisioning touches nsswitch/PAM (the mapper needs neither — local group)"
 else
     ok "wiring pin: no nsswitch/PAM edits (membership is a local group via nss files)"

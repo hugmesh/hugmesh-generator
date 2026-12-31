@@ -201,25 +201,6 @@ if grep -q "WARNING:" "${WORK}/regstandalone/log"; then
     bad "standalone image: a registry warning although provision_device_registry never runs there"
 else ok "standalone image: no registry warning (registry enforcement is never installed)"; fi
 
-# ── root restarts services without a password prompt (run_init, SELinux images) ──
-stock='#%PAM-1.0
-# Uncomment the next line if you do not want to enter your passwd every time
-#auth       sufficient   pam_rootok.so
-auth       include	system-auth'
-ri() { RUN_INIT_PAM="$1" bash -c 'log(){ echo "$*"; }; warn(){ echo "WARNING: $*"; }
-'"$(extract_fn provision_root_services)"'
-provision_root_services' 2>&1; }
-f="${WORK}/run_init"; printf '%s\n' "${stock}" > "${f}"; ri "${f}" >/dev/null
-[ "$(grep -cE '^auth +sufficient +pam_rootok.so' "${f}")" = 1 ] \
-    && [ "$(grep -n pam_rootok "${f}" | cut -d: -f1)" -lt "$(grep -n system-auth "${f}" | cut -d: -f1)" ] \
-    && ok "run_init: root passes before the password rule" || bad "run_init: pam_rootok not turned on: $(cat "${f}")"
-sum="$(cksum < "${f}")"; ri "${f}" >/dev/null
-[ "${sum}" = "$(cksum < "${f}")" ] && ok "run_init: a second run changes nothing" || bad "run_init: second run edited the file"
-printf 'auth include system-auth\n' > "${f}"
-ri "${f}" | grep 'WARNING.*no pam_rootok' >/dev/null && ok "run_init: a file without the line is reported" || bad "run_init: missing line not reported"
-[ -z "$(ri "${WORK}/absent")" ] && [ ! -e "${WORK}/absent" ] && ok "run_init: no file (not an SELinux image) is left alone" || bad "run_init: created or reported a missing file"
-awk '/^    provision_root_services/{a=NR} /^        provision_kubernetes$/{b=NR} END{exit !(a&&b&&a<b)}' "${PROV}" \
-    && ok "run_init: main() does this before Kubernetes starts" || bad "run_init: step missing or after provision_kubernetes"
 echo "== a test_only account exists on test images and nowhere else =="
 TU='{"users":[{"name":"kept","sudo":true},{"name":"robot","test_only":true,"sudo":true,"sudo_nopasswd":true,"password_hash":"*"}]}'
 tonly() { # ENV-CONTENT|absent -> the names useradd was called with, and sudoers files written

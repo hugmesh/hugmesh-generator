@@ -33,14 +33,3 @@ depend() {
     need containerd net
     after firewall
 }
-
-# Pods that mount host file systems (the network plugin's /sys/fs/bpf, storage drivers) need
-# the host's mounts to be shared. systemd does that at boot; OpenRC leaves them private, and
-# containerd then refuses the pod: "is mounted on /sys but it is not a shared mount". Calico
-# never started, so no pod had a network.
-start_pre() {
-    mount --make-rshared / || {
-        eerror "could not share the host's mounts with pods; the network plugin will not start"
-        return 1
-    }
-}
