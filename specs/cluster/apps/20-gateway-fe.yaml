@@ -605,6 +605,15 @@ spec:
           - id: hugmesh-user-bff-api-provision
             uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/provision/**
+          # The theme saved for a domain, linked by the shell and sign-in pages
+          # (hugmesh-host-shell#294). admin-bff picks it by the browser's host, so this
+          # one path needs PreserveHostHeader (see domain-favicon below) and must sit
+          # above /bff/**. Pinned by tests/scripts/test-domain-favicon-route.sh.
+          - id: domain-theme-css
+            uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
+            path: /bff/public/theme.css
+            filters:
+              - PreserveHostHeader
           - id: hugmesh-admin-bff-api
             uri: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
             path: /bff/**

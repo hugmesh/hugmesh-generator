@@ -23,6 +23,9 @@
 #      would get the default icon;
 #   3. SetPath to the matching admin-bff public path.
 #
+# The theme saved for a domain (/bff/public/theme.css, linked by the shell and the sign-in
+# page) is chosen by the host too, so its route is held to rules 1 and 2.
+#
 # It also checks the access side: both paths are PUBLIC fe rows in the cluster
 # route-access seed, and both are reserved labels (a vanity handle may not take
 # them).
@@ -210,6 +213,20 @@ for name, (routes, admin_bff, domain) in tables.items():
                     bad(f"{where}: route {r['id']}: {', '.join(problems)} (filters {r['filters']})")
                 else:
                     ok(f"{where} -> {r['id']}")
+
+print("== the saved domain theme reaches admin-bff with the browser's Host (hugmesh-host-shell#294) ==")
+for name, (routes, admin_bff, domain) in tables.items():
+    for host in (domain, "brandb.example", f"alice.{domain}"):
+        where = f"{name}: GET /bff/public/theme.css Host={host}"
+        r = winner(routes, "GET", "/bff/public/theme.css", {"host": host, "accept": "text/css,*/*;q=0.1"})
+        if r is None or f"//{admin_bff}" not in r["uri"]:
+            bad(f"{where}: does not reach admin-bff ({r and r['id']})")
+        elif "PreserveHostHeader" not in r["filters"]:
+            bad(f"{where}: route {r['id']} drops the browser's Host, so every domain gets the mesh default")
+        elif any(f.startswith(("SetPath", "StripPrefix", "RewritePath")) for f in r["filters"]):
+            bad(f"{where}: route {r['id']} changes the path (filters {r['filters']})")
+        else:
+            ok(f"{where} -> {r['id']}")
 
 print("== access: PUBLIC fe rows and reserved labels ==")
 schema = open(SCHEMA).read()
