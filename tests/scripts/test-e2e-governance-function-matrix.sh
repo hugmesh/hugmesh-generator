@@ -504,7 +504,7 @@ else bad "M4 could not be applied"; fi
 if mutate "tests/e2e-extra-personas.sh" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-old = "rbac-plain@gmail.com:ROLE_USER:E2E_PASSWORD \\\n"
+old = "dragoneer:ROLE_USER:E2E_PASSWORD \\\n"
 assert old in s
 open(p, 'w').write(s.replace(old, old + "mutation-probe-persona:ROLE_ADMIN,ROLE_USER:E2E_PASSWORD \\\n", 1))
 PY

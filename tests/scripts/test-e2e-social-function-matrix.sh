@@ -446,7 +446,7 @@ PY
 cat > "${MUT}/m4.py" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p, encoding='utf-8').read()
-anchor = 'rbac-plain@gmail.com:ROLE_USER:E2E_PASSWORD \\\n'
+anchor = 'dragoneer:ROLE_USER:E2E_PASSWORD \\\n'
 assert s.count(anchor) == 1, 'anchor count %d' % s.count(anchor)
 open(p, 'w', encoding='utf-8').write(
     s.replace(anchor, anchor + 'e2e-guard-mutant:ROLE_USER:E2E_PASSWORD \\\n'))
