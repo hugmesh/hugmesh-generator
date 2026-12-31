@@ -21,18 +21,30 @@ harder:
 ## 1. Minting the token (an admin, on the generator host)
 
 ```bash
-# the KEYS folder for an extension node (KEYS only: worker join material + device registry)
+# on the running control-plane node: what one desktop needs to join, into an empty folder
+sudo hugmesh-extension-keys /mnt/usb/join-desk-7
+
+# where the mesh CA key is: the KEYS folder for an extension node (KEYS only)
 scripts/gen-provision-keys.sh -r mesh-extension -o keys-ext
 
 # seal it, choosing what this node may do
 scripts/seal-mesh-extension-keys.sh keys-ext sealed-ext <mesh-ca.crt> <mesh-ca.key> desk-7 \
+    --join /mnt/usb/join-desk-7 \
     --edge-ai --edge-ai-models llama3.2:3b,nomic-embed-text \
     --gpu all --gpu-share 30 --gpu-vram 6144 --cpus 6 --memory 16g
 ```
 
 This writes `sealed-ext/keys.hmkeys` (the token) and `sealed-ext/unlock.pem` (the only key
 that opens it). Hand them over **separately**. The bundle can travel anywhere. The unlock
-key goes to the desktop as a Docker secret. Then delete `keys-ext`.
+key goes to the desktop as a Docker secret. Then delete `keys-ext` and the join folder.
+
+`hugmesh-extension-keys` creates a cluster join token and a VPN key that works once, and
+reads the cluster address, the cluster CA's hash, the VPN control server and the sign-in
+address from the running cluster. Both secrets expire after 24 hours (`--hours N`, at most
+168) and are never printed. Collect a new folder for every desktop. It also prints the
+cluster's Kubernetes version, which decides the `KIND_NODE_IMAGE` (section 5). When it
+cannot tell an address, or the VPN server is set to one only the control plane reaches, it
+stops and asks for `--login-server` or `--issuer`.
 
 Sealing refuses:
 - a CA private key inside the folder;
@@ -149,9 +161,17 @@ and a desktop with an NVIDIA GPU:
 - the image's kubelet joining over the tailnet;
 - gocryptfs on the Docker volume;
 - MPS actually holding Ollama to the share (`nvidia-smi` under load);
-- the admin console's pool screen.
+- the admin console's pool screen;
+- the way from the desktop to the cluster API. The mesh policy lets a member reach the pod
+  and service networks only, while `kubeadm join` dials the control plane's own address on
+  port 6443, so a desktop that is not on the control plane's LAN may not get through;
+- pod traffic between the desktop and the other nodes: Calico sends it to the nodes' own
+  addresses (VXLAN), which that policy does not cover either;
+- the sign-in address: the node trusts only the mesh CA there, so a public address with a
+  public certificate is refused.
 
-Tests: `tests/scripts/test-mesh-extension-{keys-bundle,state-volume,role-gate,options,gpu-throttle,node,launcher,pool}.sh`.
+Tests: `tests/scripts/test-mesh-extension-{keys-bundle,state-volume,role-gate,options,gpu-throttle,node,launcher,pool}.sh`
+and `test-extension-keys.sh`.
 
 A kubelet may be at most three minor versions older than the mesh's control plane, and never
 newer. Build the image with the matching `KIND_NODE_IMAGE`; `kubeadm join`'s KubeletVersion

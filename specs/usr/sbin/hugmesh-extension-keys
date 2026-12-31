@@ -1,0 +1,96 @@
+#!/bin/bash
+# hugmesh-extension-keys: collect what ONE desktop needs to join this mesh
+# (docs/MESH-EXTENSION.md). Run it on the control-plane node.
+#
+#   hugmesh-extension-keys DIR [--hours N] [--login-server URL] [--issuer URL] [--client-id ID]
+#
+# DIR (new or empty, for example a folder on a USB stick) receives:
+#   join.json       the cluster address, a join token, the cluster CA's hash, the VPN
+#                   control server, where an admin signs in, and when it all expires
+#   authkey         a VPN key that works once
+#   cluster-ca.crt  the mesh CA certificate (never its key)
+#
+# Then, where the mesh CA key is:
+#   scripts/seal-mesh-extension-keys.sh KEYS OUT ca.crt ca.key NAME --join DIR [options]
+#
+# The token and the key let a machine ask to join until they expire (24 hours unless
+# --hours says otherwise): they are written for root only and never shown. Delete DIR
+# after sealing. Run it once per desktop.
+set -uo pipefail
+umask 077
+export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
+CA_CRT="${HUGMESH_MESH_CA:-/usr/local/share/ca-certificates/cluster-ca.crt}"
+K8S_CA="${HUGMESH_K8S_CA:-/etc/kubernetes/pki/ca.crt}"
+HS_CONF="${HUGMESH_HEADSCALE_CONF:-/etc/headscale/config.yaml}"
+ENROLL_CONF="${MESH_ENROLL_CONF:-/etc/conf.d/hugmesh-mesh-enroll}"
+die() { echo "ERROR: $*" >&2; exit 1; }
+usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; }
+
+OUT="" HOURS=24 LOGIN="" ISSUER="" CLIENT=hugmesh-desktop
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --hours|--login-server|--issuer|--client-id)
+            [ $# -ge 2 ] || die "$1 needs a value"
+            case "$1" in --hours) HOURS="$2" ;; --login-server) LOGIN="$2" ;; --issuer) ISSUER="$2" ;; *) CLIENT="$2" ;; esac
+            shift 2 ;;
+        -*) usage >&2; die "unknown option: $1" ;;
+        *) [ -z "${OUT}" ] || die "one folder only"; OUT="$1"; shift ;;
+    esac
+done
+[ -n "${OUT}" ] || { usage >&2; exit 2; }
+[[ "${HOURS}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "${HOURS}" -le 168 ] || die "--hours must be 1-168"
+[ "$(id -u)" = 0 ] || [ -n "${HUGMESH_MESH_CA:-}" ] || die "run this as root (sudo $0)"
+for t in jq openssl kubectl kubeadm headscale; do command -v "${t}" >/dev/null || die "missing ${t}: run this on the control-plane node"; done
+[ -r "${KUBECONFIG}" ] && [ -r "${K8S_CA}" ] || die "no ${KUBECONFIG}: run this on the control-plane node"
+openssl x509 -in "${CA_CRT}" -noout 2>/dev/null || die "no mesh CA certificate at ${CA_CRT}"
+[ ! -e "${OUT}" ] || { [ -d "${OUT}" ] && [ -z "$(ls -A "${OUT}")" ]; } || die "${OUT} is not an empty folder: nothing was replaced"
+
+# ── Everything that can be wrong is found before anything is created ─────────
+url_ok() { [[ "$1" =~ ^https?://[A-Za-z0-9.:_/-]+$|^https?://\[[0-9A-Fa-f:]+\](:[0-9]+)?$ ]]; }
+API="$(kubectl config view --raw --minify -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null)"
+API="${API#https://}"
+[[ "${API}" =~ ^[][A-Za-z0-9.:_-]+$ ]] || die "the cluster's address is not in ${KUBECONFIG}"
+K8S_VERSION="$(kubectl version -o json 2>/dev/null | jq -r '.serverVersion.gitVersion // empty')"
+[ -n "${K8S_VERSION}" ] || die "the cluster does not answer yet"
+if [ -z "${LOGIN}" ]; then
+    LOGIN="$(sed -n 's/^server_url:[[:space:]]*"\{0,1\}\([^"[:space:]]*\).*/\1/p' "${HS_CONF}" 2>/dev/null | head -1)"
+fi
+url_ok "${LOGIN}" || die "the VPN control server's address is not known; give --login-server URL"
+case "${LOGIN#*://}" in 127.*|localhost|localhost[:/]*|"[::1]"*) die "the VPN control server is set to ${LOGIN}, which only this machine can reach; give --login-server URL" ;; esac
+if [ -z "${ISSUER}" ]; then
+    ISSUER="$(kubectl -n hugmesh-pki get configmap -o json 2>/dev/null \
+        | jq -r '.items[] | select(.metadata.name | startswith("casdoor-app-conf")) | .data["app.conf.template"] // empty' 2>/dev/null \
+        | sed -n 's/^[[:space:]]*origin[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' | sort -u)"
+    [ "$(grep -c . <<<"${ISSUER}")" = 1 ] || die "this cluster has no single sign-in address; give --issuer URL"
+fi
+url_ok "${ISSUER}" || die "'${ISSUER}' is not a sign-in address"
+[[ "${CLIENT}" =~ ^[A-Za-z0-9_.-]+$ ]] || die "'${CLIENT}' is not a client id"
+HS_USER="$(sed -n 's/^MESH_USER="\(.*\)"$/\1/p' "${ENROLL_CONF}" 2>/dev/null | tail -1)"; HS_USER="${HS_USER:-hugmesh}"
+HASH="$(openssl x509 -in "${K8S_CA}" -noout -pubkey 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | openssl dgst -sha256 -r | cut -d' ' -f1)"
+[ "${#HASH}" = 64 ] && [ "${HASH}" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ] || die "cannot read ${K8S_CA}"
+
+# ── Make them, and leave nothing usable behind when a step fails ─────────────
+MADE_DIR=0 TOKEN=""
+undo() {
+    [ -z "${TOKEN}" ] || kubeadm token delete "${TOKEN%%.*}" >/dev/null 2>&1
+    rm -f "${OUT}/join.json" "${OUT}/authkey" "${OUT}/cluster-ca.crt"
+    [ "${MADE_DIR}" = 0 ] || rmdir "${OUT}" 2>/dev/null
+    die "$*. Nothing was kept"
+}
+[ -d "${OUT}" ] || { mkdir -p "${OUT}" && MADE_DIR=1; } || die "cannot create ${OUT}"
+EXPIRES=$(($(date +%s) + HOURS * 3600))
+TOKEN="$(kubeadm token create --ttl "${HOURS}h" --description "one mesh-extension desktop" 2>/dev/null | tail -1)"
+[[ "${TOKEN}" =~ ^[a-z0-9]{6}\.[a-z0-9]{16}$ ]] || { TOKEN=""; undo "the cluster gave no join token"; }
+TOKEN="${TOKEN}" jq -n --arg api "${API}" --arg hash "sha256:${HASH}" --arg login "${LOGIN}" --arg ver "${K8S_VERSION}" \
+    --arg iss "${ISSUER}" --arg cid "${CLIENT}" --argjson exp "${EXPIRES}" \
+    '{api_server: $api, token: env.TOKEN, ca_cert_hash: $hash, login_server: $login, kubernetes_version: $ver,
+      casdoor: {issuer: $iss, client_id: $cid}, expires: $exp}' > "${OUT}/join.json" || undo "could not write to ${OUT}"
+openssl x509 -in "${CA_CRT}" -out "${OUT}/cluster-ca.crt" || undo "could not write to ${OUT}"
+# last: a used-up slot in headscale cannot be taken back by name
+headscale preauthkeys create --user "${HS_USER}" --expiration "${HOURS}h" -o json 2>/dev/null | jq -j '.key // empty' > "${OUT}/authkey"
+[ -s "${OUT}/authkey" ] || undo "headscale gave no key for its user ${HS_USER}"
+sync
+echo "==> ${OUT} can let one desktop ask to join, until $(date -u -d "@${EXPIRES}" '+%Y-%m-%d %H:%M UTC')"
+echo "    cluster ${API} (${K8S_VERSION}), VPN ${LOGIN}, sign-in ${ISSUER}"
+echo "    Seal it where the mesh CA key is (seal-mesh-extension-keys.sh ... --join), then delete it."

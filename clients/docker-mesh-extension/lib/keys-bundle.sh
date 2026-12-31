@@ -35,6 +35,50 @@ HM_BUNDLE_REQUIRED=(provision.json tailscale/authkey certs/cluster-ca.crt state/
 
 _hm_bundle_fail() { printf 'keys-bundle: %s\n' "$*" >&2; return 1; }
 
+# hm_fill_join <join-dir> <keys-dir>
+#   Puts what hugmesh-extension-keys collected on the control-plane node (join.json,
+#   authkey, cluster-ca.crt) into a KEYS folder. Refuses expired details, and a KEYS
+#   folder that already trusts another mesh's CA.
+hm_fill_join() {
+    local join="${1:-}" keys="${2:-}" f a b
+    for f in join.json authkey cluster-ca.crt; do
+        [ -s "${join}/${f}" ] || { _hm_bundle_fail "${join} has no ${f}: collect it with 'sudo hugmesh-extension-keys' on the control-plane node"; return 1; }
+    done
+    [ -f "${keys}/provision.json" ] || { _hm_bundle_fail "the KEYS folder has no provision.json"; return 1; }
+    b="$(openssl x509 -in "${join}/cluster-ca.crt" -noout -fingerprint -sha256 2>/dev/null)"
+    [ -n "${b}" ] || { _hm_bundle_fail "${join}/cluster-ca.crt is not a certificate"; return 1; }
+    if [ -s "${keys}/certs/cluster-ca.crt" ]; then
+        a="$(openssl x509 -in "${keys}/certs/cluster-ca.crt" -noout -fingerprint -sha256 2>/dev/null)"
+        [ "${a}" = "${b}" ] || { _hm_bundle_fail "the KEYS folder and ${join} are from two different meshes (their cluster-ca.crt differ)"; return 1; }
+    fi
+    (umask 077 && python3 - "${join}/join.json" "${keys}" <<'PY') || { _hm_bundle_fail "the join details in ${join} cannot be used"; return 1; }
+import json, os, re, sys, time
+join, keys = sys.argv[1:3]
+try:
+    with open(join) as fh: j = json.load(fh)
+    want = {"api_server": r"[A-Za-z0-9.:_\[\]-]+", "token": r"[a-z0-9]{6}\.[a-z0-9]{16}",
+            "ca_cert_hash": r"sha256:[0-9a-f]{64}", "login_server": r"https?://\S+"}
+    for k, rx in want.items():
+        if not isinstance(j.get(k), str) or not re.fullmatch(rx, j[k]):
+            sys.exit("keys-bundle: join.json has no valid %s" % k)
+    c = j["casdoor"]
+    if not (c["issuer"] and c["client_id"]): raise KeyError("casdoor")
+    if j["expires"] <= time.time():
+        sys.exit("keys-bundle: these join details have expired; collect new ones on the control-plane node")
+except (ValueError, KeyError, TypeError) as e:
+    sys.exit("keys-bundle: join.json is not complete (%s)" % type(e).__name__)
+path = os.path.join(keys, "provision.json")
+with open(path) as fh: p = json.load(fh)
+p.setdefault("tailscale", {})["login_server"] = j["login_server"]
+p.setdefault("kubernetes", {}).setdefault("join", {}).update({k: j[k] for k in ("api_server", "token", "ca_cert_hash")})
+with open(path, "w") as fh: json.dump(p, fh, indent=2)
+with open(os.path.join(keys, "casdoor.json"), "w") as fh: json.dump(c, fh)
+PY
+    (umask 077 && mkdir -p "${keys}/tailscale" "${keys}/certs" \
+        && cp "${join}/authkey" "${keys}/tailscale/authkey" \
+        && cp "${join}/cluster-ca.crt" "${keys}/certs/cluster-ca.crt") || { _hm_bundle_fail "could not fill the KEYS folder"; return 1; }
+}
+
 # hm_seal_keys <keys-dir> <out-dir> <ca.crt> <ca.key> <node-name> [option flags]
 #   Writes <out-dir>/keys.hmkeys and <out-dir>/unlock.pem. <out-dir> must not exist
 #   yet or be empty, and must not sit inside <keys-dir>. <ca.crt>/<ca.key> are the mesh
