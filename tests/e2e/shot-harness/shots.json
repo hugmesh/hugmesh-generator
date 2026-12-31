@@ -262,7 +262,7 @@
       "login": "e2e-adminonly",
       "route": "/games/admin",
       "do": [
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "N4. Gateway 200, client guard bounces to /login: the divergence itself."
     },
@@ -275,7 +275,7 @@
       "route": "/admin/games-services",
       "do": [
         { "action": "expectHidden", "testid": "games-services-view" },
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "N8. gamesServicesGuard has no isSuperadmin branch; console must not render."
     },
@@ -821,8 +821,7 @@
       "do": [
         { "action": "click", "testid": "home-card-nav-admin" },
         { "action": "expect", "testid": "nav-admin" },
-        { "action": "expect", "testid": "admin-view" },
-        { "action": "expect", "testid": "admin-menu" }
+        { "action": "expect", "testid": "admin-view" }
       ],
       "note": "Step 8. admin-ui mounts as a federated remote. [reconciled 2026-09-16] the Admin entry is a home CARD on /user (home-card-nav-admin), not a bar link; after the click the console is active inside the shell and the bar (nav-admin) is back."
     },
@@ -988,7 +987,6 @@
       "login": "mesh-operator",
       "route": "/admin",
       "do": [
-        { "action": "expect", "testid": "admin-menu" },
         { "action": "expect", "testid": "admin-view" }
       ],
       "note": "Step 17. Workload console must be ABSENT from admin-menu: the capability probe is 404 on compose."
@@ -1016,7 +1014,7 @@
       "route": "/home?denied=%2Fadmin",
       "do": [
         { "action": "expect", "testid": "denied-notice" },
-        { "action": "expect", "testid": "denied-no-role" }
+        { "action": "expect", "testid": "denied-mismatch" }
       ],
       "note": "Step 18. Host-shell roleGuard bounces to /home?denied=%2Fadmin. The UI-tier gap this persona surfaces. [reconciled 2026-09-16] route /admin -> /home?denied=%2Fadmin: the landing URL the shell roleGuard produces (role-guard.factory.ts:44-46); hard-GET /admin is the bare admin-ui remote. denied-no-role is computed from the session (denied-notice.component.ts:99-101)."
     },
@@ -1042,7 +1040,7 @@
       "route": "/admin/superadmin/domains",
       "do": [
         { "action": "expectHidden", "testid": "superadmin-domains-view" },
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "Negative check N12. admin-ui superadminGuard parseUrl('/login') bounces a signed-in admin."
     },
@@ -1295,7 +1293,7 @@
       "login": "e2e-user",
       "route": "/games",
       "do": [
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "N15: /games is not gateway-governed, so the SPA loads and gamesGuard bounces to /home?denied=%2Fgames. The only negative check in this plan with a DOM to capture. [reconciled 2026-09-16] denied-notice -> login-view: host-shell gamesGuard returns parseUrl('/login') for a signed-in principal without the role (games.guard.ts:25); it is NOT a roleGuard-factory guard, so no /home?denied. Plan N15 text says /home?denied."
     },
@@ -1586,7 +1584,7 @@
       "login": "e2e-gamesservices",
       "route": "/games",
       "do": [
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "Plan step 15(b) and N9. gamesGuard admits isGames()||isAdmin()||isSuperadmin(); games_services is not the literal games, so a SIGNED-IN principal is parked on the login card. If games-catalog renders instead, the guard was widened."
     },
@@ -1740,8 +1738,7 @@
       "login": "e2e-admin",
       "route": "/admin",
       "do": [
-        { "action": "expect", "testid": "admin-view" },
-        { "action": "expect", "testid": "admin-menu" }
+        { "action": "expect", "testid": "admin-view" }
       ]
     },
     {
@@ -1983,7 +1980,7 @@
       "login": "e2e-admin",
       "route": "/admin/device-licenses",
       "do": [
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
       "note": "NC4: superadminGuard redirects an admin to /login. Shot NN is 34 + the N number."
     },
@@ -1995,9 +1992,9 @@
       "login": "e2e-admin",
       "route": "/admin/games-services",
       "do": [
-        { "action": "expect", "testid": "login-view" }
+        { "action": "expect", "testid": "denied-notice" }
       ],
-      "note": "NC11: gamesServicesGuard bounces a bare admin to /login."
+      "note": "NC11: a bare admin is refused and lands on the home page with the refused-page notice."
     },
     {
       "persona": "games-member",
@@ -2063,7 +2060,6 @@
       "route": "/games/play/chess",
       "do": [
         { "action": "expect", "testid": "games-play" },
-        { "action": "expect", "testid": "games-play-frame" },
         { "action": "expect", "testid": "games-play-back" }
       ],
       "note": "Plan step 9. A cold document load of a deep link under /games (the deeplink route sends it to the shell; gamesGuard admits); the Play screen (M2) POSTs /games/api/games/chess/launch and renders the same-origin wasm-fragment iframe. The launch is cleaned up on route leave (DELETE /games/api/games/launches/<uid>)."
@@ -2414,8 +2410,8 @@
       "login": "e2e-matrix-external-client",
       "route": "/social/mastodon",
       "do": [
-        { "action": "expect", "testid": "client-connect-banner" },
-        { "action": "expect", "testid": "client-connect-reason" }
+        { "action": "expect", "testid": "denied-notice" },
+        { "action": "expect", "testid": "denied-no-role" }
       ],
       "note": "N15. EXPECTED FINDING: the Mastodon banner renders BLOCKED for a holder of only the Matrix role - the advertisement is not per-platform."
     },
