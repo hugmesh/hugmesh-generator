@@ -761,6 +761,21 @@ desktop images that have a Login Password); see [`docs/STANDALONE-DESKTOP.md`](S
 - **Casdoor (the platform identity admin)**: seeded from `ADMIN_EMAILS`
   (`brand.conf`). That account is the Casdoor admin and is on the BFF allowlist.
   With no OAuth/SMTP it uses native user/pass + admin-approval registration.
+- **Superadmin console (Service Catalog), over the tailnet**: the superadmin
+  gateway answers only on the pki node's internal ingress, under the host name
+  `superadmin.<domain>`. No public DNS points there, so on the computer you use
+  add one hosts-file line naming the pki node's tailnet (or LAN) address:
+
+  ```
+  100.64.0.10  superadmin.mesh.example
+  ```
+
+  Then open `https://superadmin.mesh.example/`, sign in with a superadmin
+  account, and go to `/superadmin/service-catalog`. The page, the sign-in page and
+  the sign-in calls are the only things served to someone not yet signed in;
+  everything else there needs `ROLE_SUPERADMIN`. To open
+  the same console from the normal site instead, build the mesh with the
+  `catalogFrontDoor` optional service, which gives up the network lock.
 
 > The platform account model (superadmin → admin → mod → user, per-domain
 > scoping, MFA) is enforced at runtime by the Casdoor seed data and the

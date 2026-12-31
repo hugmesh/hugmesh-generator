@@ -65,6 +65,30 @@ spec:
       ports:
         - { protocol: TCP, port: 8080 }
 ---
+# ── superadmin-gateway (hugmesh-pki) -> user-bff-api (hugmesh-backend) ────────
+# hugmesh-generator#1658 plan B: apps/22-gateway-superadmin.yaml route
+# `superadmin-user-bff-sign-in` sends /bff/login, /bff/login-options, /bff/session
+# and /bff/sessionOut to user-bff, so a superadmin can sign in over the tailnet.
+# Same pinned peer as the two policies above; user-bff still demands the
+# gateway's cluster-CA client cert (client-auth=need).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superadmin-gateway-to-user-bff
+  namespace: hugmesh-backend
+  labels: { app: hugmesh-user-bff-api, app.kubernetes.io/part-of: hugmesh.net }
+spec:
+  podSelector:
+    matchLabels: { app: hugmesh-user-bff-api }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-pki } }
+          podSelector:
+            matchLabels: { app.kubernetes.io/instance: hugmesh-superadmin-gateway }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
 # ── fe-gateway (hugmesh-frontend) -> the homeserver mTLS proxies :4443 ────────
 # apps/20-gateway-fe.yaml carries four routes onto the homeserver proxies —
 # `matrix-cs-api` and `matrix-wellknown` to tuwunel-proxy:4443, `mastodon-client-api`
