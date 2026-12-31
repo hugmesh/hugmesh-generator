@@ -506,9 +506,6 @@ launch() { # launch RUN_SUBDIR LAUNCHER-ARGS...
     local rd="${RUN_DIR}/${sub}"
     rm -rf "${rd}"; mkdir -p "${rd}"
     QMP_SOCK="${rd}/qmp.sock"; SERIAL_SOCK="${rd}/serial.sock"; CONSOLE="${rd}/console.log"
-    # Only ssh is used here. The launcher's other forwards default to 8443/8080/6443/8081, which a
-    # host that already runs a stack owns ("Could not set up host forwarding rule"), so they ride
-    # on the ssh port instead: one free block of five ports is all the test needs.
     # set +e around the tee'd pipeline: under set -e a non-zero launcher would
     # kill THIS script on the pipeline itself, the die below would never run, and
     # the EXIT trap would delete emmc.raw + the KEYS stick before anyone read
@@ -517,8 +514,6 @@ launch() { # launch RUN_SUBDIR LAUNCHER-ARGS...
     set +e
     bash "${LAUNCHER}" --platform "${PLATFORM}" --board "${BOARD}" \
         --run-dir "${rd}" --keep --mem "${MEM}" --smp "${SMP}" --ssh-port "${SSH_PORT}" \
-        --ui-port "$((SSH_PORT + 1))" --http-port "$((SSH_PORT + 2))" \
-        --api-port "$((SSH_PORT + 3))" --hs-port "$((SSH_PORT + 4))" \
         --keys-img "${KEYS_IMG}" --gpu --qmp "${QMP_SOCK}" --serial-sock "${SERIAL_SOCK}" \
         --emmc "${EMMC}" --emmc-boot-size "${EMMC_BOOT_SIZE}" --emmc-rpmb-size "${EMMC_RPMB_SIZE}" \
         "$@" 2>&1 | tee "${rd}/launch.log"
