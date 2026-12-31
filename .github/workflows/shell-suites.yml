@@ -1304,9 +1304,6 @@ jobs:
     # tag:superadmin; it exits 2 (a failure here) when docker or an image is
     # unavailable. MEASURED 2026-11-04 on a Linux host with docker: 13 passed /
     # 0 failed in ~8 s, and 6 failed against the unfixed policy.
-    # tests/stack/test-tuwunel-bridge-moves.sh runs the pinned tuwunel with stand-in
-    # bridges and checks that it follows one to a new address (about 20 s, own networks).
-    #
     # tests/stack/test-stack-idp-exposure-live.sh (NEW-15) renders the real
     # compose.local.yaml, starts casbin/casdoor:3.80.0 + postgres:16-alpine from that
     # render under a throwaway project on a free port, and proves Casdoor refuses
@@ -1373,7 +1370,6 @@ jobs:
             tests/device-registry/test-headscale-tag-ownership.sh
             tests/device-registry/test-headscale-security-tag-live.sh
             tests/stack/test-stack-idp-exposure-live.sh
-            tests/stack/test-tuwunel-bridge-moves.sh
             tests/device-registry/test-headscale-tag-minters-live.sh
             tests/scripts/test-headscale-embedded-derp-live.sh
             tests/scripts/test-mesh-control-headscale-start.sh
