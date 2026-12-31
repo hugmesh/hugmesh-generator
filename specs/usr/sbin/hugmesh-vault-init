@@ -1,0 +1,123 @@
+#!/bin/bash
+# hugmesh-vault-init: set up a brand-new site's Vault, once, on the control-plane node.
+#
+#   hugmesh-vault-init         initialize Vault when it is new, hand its keys to the cluster,
+#                              and copy them to the KEYS stick when one is plugged in
+#   hugmesh-vault-init save    only copy the keys to the KEYS stick (plug it in first)
+#   hugmesh-vault-init status  say what is there; changes nothing
+#
+# This is the one-time `vault operator init` of keys-template/vault/README.md with the steps
+# after it. The unseal key and the root token open everything: they are never printed and
+# never passed as an argument. They end up in the cluster's Secrets and, as the lasting copy,
+# in vault/unseal-key and vault/token on the KEYS stick. Safe to run again.
+set -uo pipefail
+umask 077
+export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
+STATE="${HUGMESH_VAULT_STATE:-/var/lib/hugmesh/vault-init}"
+LABEL="${KEYS_LABEL:-KEYS}"
+TOKEN_NAMESPACES="external-secrets hugmesh-pki hugmesh-backend hugmesh-frontend devops"
+say() { echo "==> $*"; }
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+in_vault() { kubectl -n vault exec -i vault-0 -c vault -- sh -c "export VAULT_ADDR=https://127.0.0.1:8200 VAULT_CACERT=/vault/tls/ca.crt; $1"; }
+# "<initialized> <sealed>", or nothing while Vault does not answer. rc 2 = sealed but up.
+vault_state() { in_vault 'vault status -format=json' 2>/dev/null | jq -r 'select(has("initialized")) | "\(.initialized) \(.sealed)"' 2>/dev/null; }
+wait_vault() {
+    local i st
+    for i in $(seq 1 "${VAULT_WAIT_TRIES:-60}"); do
+        st="$(vault_state)"; [ -n "${st}" ] && { echo "${st}"; return 0; }
+        sleep "${VAULT_WAIT_STEP:-5}"
+    done
+    return 1
+}
+# put NAMESPACE SECRET KEY FILE: the value goes by file, never on a command line
+put() {
+    kubectl create namespace "$1" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1
+    kubectl -n "$1" create secret generic "$2" --from-file="$3=$4" --dry-run=client -o yaml | kubectl apply -f - >/dev/null \
+        || die "could not write the Secret $1/$2. The keys are safe in ${STATE}; run this again"
+}
+# fetch SECRET KEY FILE: from the cluster into FILE, when it is there
+fetch() { kubectl -n vault get secret "$1" -o json 2>/dev/null | jq -r --arg k "$2" '.data[$k] // empty' | base64 -d > "$3" 2>/dev/null; [ -s "$3" ]; }
+
+save_to_stick() {
+    local dev mnt=""
+    dev="$(blkid -L "${LABEL}" 2>/dev/null || true)"
+    if [ -z "${dev}" ]; then
+        echo "NOT SAVED YET: no KEYS stick is plugged in. If this node's disk is lost before the keys"
+        echo "are on the stick, everything in Vault is lost. Plug the stick in and run: $0 save"
+        return 3
+    fi
+    mnt="$(mktemp -d)"
+    if ! mount "${dev}" "${mnt}"; then rmdir "${mnt}"; die "could not mount the KEYS stick ${dev}"; fi
+    local rc=0 name
+    if ! mkdir -p "${mnt}/vault" 2>/dev/null || ! touch "${mnt}/vault/.w" 2>/dev/null; then
+        umount "${mnt}"; rmdir "${mnt}" 2>/dev/null
+        die "the KEYS stick is write-protected, so the keys are NOT on it. They wait in ${STATE}. Unlock the stick and run: $0 save"
+    fi
+    rm -f "${mnt}/vault/.w"
+    for name in unseal-key token; do
+        # a stick of another site: never overwrite a real key it already has
+        if [ -s "${mnt}/vault/${name}" ] && ! cmp -s "${STATE}/${name}" "${mnt}/vault/${name}" \
+           && ! grep -q '^PLACEHOLDER-' "${mnt}/vault/${name}"; then
+            echo "ERROR: the stick already has another vault/${name}; is it the stick of this site? Nothing was replaced" >&2
+            rc=1; break
+        fi
+    done
+    if [ "${rc}" = 0 ]; then
+        for name in unseal-key token; do cp "${STATE}/${name}" "${mnt}/vault/${name}" && cmp -s "${STATE}/${name}" "${mnt}/vault/${name}" || rc=1; done
+        sync
+    fi
+    umount "${mnt}" || rc=1
+    rmdir "${mnt}" 2>/dev/null
+    [ "${rc}" = 0 ] || die "the keys are NOT on the stick"
+    say "both keys are on the KEYS stick (vault/unseal-key, vault/token). Keep it somewhere safe"
+    rm -f "${STATE}/unseal-key" "${STATE}/token" "${STATE}/init.json"
+}
+
+main() {
+    [ "$(id -u)" = 0 ] || [ -n "${HUGMESH_VAULT_STATE:-}" ] || die "run this as root (sudo $0)"
+    [ -r "${KUBECONFIG}" ] || die "no ${KUBECONFIG}: run this on the control-plane node"
+    local cmd="${1:-init}" st
+    case "${cmd}" in init|save|status) ;; *) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
+    st="$(wait_vault)" || die "Vault does not answer yet. See: kubectl -n vault get pods"
+    if [ "${cmd}" = status ]; then
+        case "${st}" in "false "*) echo "Vault is new: run $0" ;; "true true") echo "Vault is set up and sealed" ;; *) echo "Vault is set up and open" ;; esac
+        [ ! -s "${STATE}/unseal-key" ] || echo "Its keys are not on the KEYS stick yet: run $0 save"
+        return 0
+    fi
+    mkdir -p "${STATE}" && chmod 700 "${STATE}" || die "cannot write ${STATE}"
+
+    if [ "${st% *}" = false ]; then
+        [ "${cmd}" = init ] || die "Vault is new, there is nothing to save yet. Run: $0"
+        say "setting up a new Vault"
+        # Straight to disk: these keys exist once, and nothing can produce them again.
+        in_vault 'vault operator init -key-shares=1 -key-threshold=1 -format=json' > "${STATE}/init.json" || die "vault operator init failed"
+        sync
+    fi
+    if [ -s "${STATE}/init.json" ]; then
+        jq -j '.unseal_keys_b64[0] // empty' "${STATE}/init.json" > "${STATE}/unseal-key"
+        jq -j '.root_token // empty' "${STATE}/init.json" > "${STATE}/token"
+    else
+        fetch vault-unseal unseal-key "${STATE}/unseal-key"; fetch vault-bootstrap token "${STATE}/token"
+    fi
+    [ -s "${STATE}/unseal-key" ] && [ -s "${STATE}/token" ] \
+        || { find "${STATE}" -type f -empty -delete; die "Vault is already set up, but its keys are not in this cluster. Use the ones on its KEYS stick (vault/unseal-key, vault/token)"; }
+
+    if [ "${cmd}" = init ]; then
+        st="$(vault_state)"
+        if [ "${st#* }" = true ]; then
+            say "opening it"
+            in_vault 'read -r k; vault operator unseal "$k"' < <(cat "${STATE}/unseal-key"; echo) >/dev/null || die "Vault did not accept the unseal key"
+        fi
+        say "handing the keys to the cluster"
+        put vault vault-unseal unseal-key "${STATE}/unseal-key"
+        put vault vault-bootstrap token "${STATE}/token"
+        local ns
+        for ns in ${TOKEN_NAMESPACES}; do put "${ns}" vault-token token "${STATE}/token"; done
+        # The certificate job started before there was a token: let it start over.
+        kubectl -n vault delete pod -l job-name=vault-pki-init --ignore-not-found --wait=false >/dev/null 2>&1
+        say "Vault is open. The gateways get their certificates in the next minutes"
+    fi
+    save_to_stick
+}
+main "$@"

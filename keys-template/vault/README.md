@@ -14,7 +14,7 @@ KEYS/vault/
 ├── secrets.json   the materialized k8s Secrets (namespace -> secretName -> key -> value)
 ├── token          a Vault token (or AppRole secret-id) for later online sync
 └── unseal-key     the Shamir unseal key for the persistent Vault (auto-unseal;
-                   you write it after `vault operator init`, the script does not)
+                   `hugmesh-vault-init` writes it, once Vault runs)
 ```
 
 - **`secrets.json`** is the *offline* path. It holds the exact k8s Secrets the
@@ -34,33 +34,22 @@ KEYS/vault/
 
 ## Persistent Vault: ONE-TIME `vault operator init`
 
-The persistent Vault uses **Raft and a Shamir seal**. Initialize it **once** to
-mint the unseal key and the root token. After that, auto-unseal needs no operator.
-For the single-control-plane offline model, use a single key share:
+The persistent Vault uses **Raft and a Shamir seal**. A new site's Vault is set up
+**once**, and until then nothing gets a certificate: no gateway and no sign-in starts.
+Put the KEYS stick of the control-plane node back in and run, on that node:
 
 ```bash
-# 1) After the Vault pod is Running (sealed, uninitialized), exec into it:
-kubectl -n vault exec -it vault-0 -c vault -- sh
-export VAULT_ADDR=https://127.0.0.1:8200 VAULT_CACERT=/vault/tls/ca.crt
-
-# 2) Initialize with a single unseal key share (offline-USB custody model):
-vault operator init -key-shares=1 -key-threshold=1
-#   -> prints "Unseal Key 1: <KEY>" and "Initial Root Token: <TOKEN>"
-
-# 3) Unseal once now (the sidecar auto-unseals on every later restart):
-vault operator unseal <KEY>
+sudo hugmesh-vault-init          # set up a new Vault and save its keys to the stick
+sudo hugmesh-vault-init save     # only save the keys (the stick was not plugged in)
+sudo hugmesh-vault-init status   # say what is there, change nothing
 ```
 
-Then **save both to the offline KEYS stick** so later provisioning is
-unattended. Also seed the live cluster Secrets, so the running pod survives a
-restart before the next re-provision:
-
-```bash
-printf '%s' '<KEY>'   > KEYS/vault/unseal-key
-printf '%s' '<TOKEN>' > KEYS/vault/token     # the bootstrap/root token
-kubectl -n vault create secret generic vault-unseal   --from-literal=unseal-key='<KEY>'   --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n vault create secret generic vault-bootstrap --from-literal=token='<TOKEN>'     --dry-run=client -o yaml | kubectl apply -f -
-```
+It mints the unseal key and the root token (one key share: the offline-stick custody
+model), opens Vault, writes the `vault-unseal`, `vault-bootstrap` and per-namespace
+`vault-token` Secrets, starts the `vault-pki-init` Job over, and saves both keys as
+`vault/unseal-key` and `vault/token` on the stick. It never prints them, and never
+replaces a real key a stick already has. **Do not skip the stick:** nothing can produce
+these keys again.
 
 After this, restarting the Vault pod is unattended. It reloads the Raft state from
 the LUKS-encrypted PVC, and the sidecar unseals it again from `vault/vault-unseal`.

@@ -37,6 +37,24 @@ apiServer:
       mountPath: /etc/kubernetes/encryption-config.yaml
       readOnly: true
       pathType: File
+# With the default 10 s to renew its lease, the controller manager of a busy Raspberry Pi
+# quits over and over, and no volume is bound and no pod is replaced meanwhile.
+controllerManager:
+  extraArgs:
+    - name: leader-elect-lease-duration
+      value: 60s
+    - name: leader-elect-renew-deadline
+      value: 45s
+    - name: leader-elect-retry-period
+      value: 5s
+scheduler:
+  extraArgs:
+    - name: leader-elect-lease-duration
+      value: 60s
+    - name: leader-elect-renew-deadline
+      value: 45s
+    - name: leader-elect-retry-period
+      value: 5s
 networking:
   podSubnet: "10.244.0.0/16"
   serviceSubnet: "10.96.0.0/12"

@@ -5043,7 +5043,7 @@ provision_vault() {
             warn "failed to create vault/vault-unseal (empty key or apply error)"
         fi
     else
-        log "No Vault unseal key on KEYS (vault/unseal-key) — run the one-time 'vault operator init' and seed vault/vault-unseal by hand"
+        log "No Vault unseal key on KEYS (vault/unseal-key) — once Vault runs, set it up with: hugmesh-vault-init (one time)"
     fi
     if [ -f "${tok_file}" ]; then
         local boot_tok; boot_tok="$(tr -d '[:space:]' < "${tok_file}" 2>/dev/null)"

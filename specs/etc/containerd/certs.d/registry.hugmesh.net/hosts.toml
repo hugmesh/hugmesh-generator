@@ -1,0 +1,10 @@
+# Where a node gets the site's own images. The mesh's registry (Harbor) is asked first.
+# When it has no copy, or is not running, the node takes the published image of the same
+# name from GitHub: Harbor needs an x86_64 node, so a mesh of Raspberry Pis has none.
+server = "https://registry.hugmesh.net"
+
+[host."https://registry.hugmesh.net"]
+  capabilities = ["pull", "resolve"]
+
+[host."https://ghcr.io"]
+  capabilities = ["pull", "resolve"]
