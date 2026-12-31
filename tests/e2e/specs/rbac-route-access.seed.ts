@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 215 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 133, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 23
-// Pattern shapes: literal 47, prefix-glob 164, segment-glob 4
+// Rows: 217 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 135, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 23
+// Pattern shapes: literal 49, prefix-glob 164, segment-glob 4
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -136,6 +136,8 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/api-docs/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/admin/**', role: 'ROLE_GAMES_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/admin/**', role: 'ROLE_GAMES_ADMIN', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/admin/games/upload', role: 'ROLE_GAMES_PUBLISHER', allow: true },
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/admin/games/upload', role: 'ROLE_GAMES_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/**', role: 'ROLE_GAMES', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/api/**', role: 'ROLE_ADMIN', allow: true },
   { gateway: 'hugmesh-fe-gateway', urlPattern: '/games/**', role: 'ROLE_GAMES', allow: true },

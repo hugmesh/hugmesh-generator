@@ -643,6 +643,10 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- these rows and must follow this seed. ⚠ gate_optional_services REMOVES these rows when the games slug
   -- is deselected (optional-services.yaml games.routeAccessRows).
   ('hugmesh-fe-gateway',  '/games/api/admin/**',   'ROLE_GAMES_ADMIN', true),  -- games BFF admin API via the browser door (games + (admin|mod) ONLY)
+  -- The one admin path a publisher needs: uploading a finished game (longest pattern
+  -- wins over the row above). The games BFF then checks that the game is theirs.
+  ('hugmesh-fe-gateway',  '/games/api/admin/games/upload', 'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/games/api/admin/games/upload', 'ROLE_GAMES_ADMIN', true),
   ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_GAMES',     true),  -- games BFF member API floor (games-access)
   ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_ADMIN',     true),  -- (admins superset)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_GAMES',     true),  -- games remote + member screens floor (games-access)

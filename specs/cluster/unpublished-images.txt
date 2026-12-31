@@ -1,0 +1,13 @@
+# Optional services whose container image is not public in the registry yet. A new cluster
+# can install them, but they cannot start (ImagePullBackOff). One slug per line, matching
+# optional-services.yaml. The Studio and build-all-roles.sh name the selected ones before
+# and after a build. Remove a line once `docker manifest inspect` works without a login.
+# (character-studio, owncast, akkoma, tuwunel, wiki and home are public, for Intel/AMD and ARM.)
+phpbb
+games
+tube
+character-forge
+edge-ai-analysis
+edge-ai-tts
+headwind
+attestation-server

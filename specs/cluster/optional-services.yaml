@@ -350,6 +350,7 @@ spec:
         # /games/api/admin/** ROLE_GAMES_ADMIN; /games/api/** and /games/**
         # ROLE_GAMES|ROLE_ADMIN (paired superset, see 20-schema.sql).
         - { gateway: hugmesh-fe-gateway, urlPattern: /games/api/admin/** }
+        - { gateway: hugmesh-fe-gateway, urlPattern: /games/api/admin/games/upload }
         - { gateway: hugmesh-fe-gateway, urlPattern: /games/api/** }
         - { gateway: hugmesh-fe-gateway, urlPattern: /games/** }
         # ── games-services control-plane rows (degrade with games) ──

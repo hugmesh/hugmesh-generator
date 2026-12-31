@@ -498,7 +498,7 @@ chk() {  # chk <label> <file> <fixed string>
 chk "ImageConfig has pki_lan_ip" "${S}/core/config.py" 'pki_lan_ip: str = ""'
 chk "ImageConfig has pki_lan_ip_fixed" "${S}/core/config.py" 'pki_lan_ip_fixed: bool = False'
 chk "the image route's keys step passes --pki-ip" "${S}/core/worklist_driver.py" '*pki_lan.genkeys_args(base)'
-chk "the image route's preflight refuses without it" "${S}/core/worklist_driver.py" 'pki_lan.problem(self.worklist.base)'
+chk "the image route's preflight refuses a build without a pki node and without it" "${S}/core/worklist_driver.py" 'pki_lan.problem(self.worklist.base, has_pki=has_pki)'
 chk "the Fleet route hands PKI_LAN_IP to build-all-roles.sh" "${S}/core/fleet.py" '("PKI_LAN_IP", pki_lan.canonical(self.pki_lan_ip))'
 chk "the Fleet preflight refuses without it" "${S}/core/fleet.py" 'pki_lan.problem(cfg)'
 chk "the GUI Network page has the row" "${S}/gui/pages/network.py" 'pki_lan.LABEL_IP, self.pki_lan_ip'
@@ -512,7 +512,8 @@ from hugmesh_studio.core import pki_lan
 from hugmesh_studio.core.config import ImageConfig
 from hugmesh_studio.core.fleet import FleetConfig
 m = ImageConfig(mode="mesh")
-assert pki_lan.problem(m).startswith("PKI LAN Address is required"), pki_lan.problem(m)
+assert pki_lan.problem(m) == "", pki_lan.problem(m)      # the pki node is in the build: linked by private addresses
+assert pki_lan.problem(m, has_pki=False).startswith("PKI LAN Address is required"), pki_lan.problem(m, has_pki=False)
 m.pki_lan_ip = "192.168.1.10"
 assert "confirm it is fixed" in pki_lan.problem(m), pki_lan.problem(m)
 m.pki_lan_ip_fixed = True
