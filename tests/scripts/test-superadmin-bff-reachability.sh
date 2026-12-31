@@ -1752,12 +1752,10 @@ def _first_match_h(routes, path, accept):
     return None
 
 HTML = "text/html,application/xhtml+xml,*/*;q=0.8"
-# /bff/public/theme.css: the stylesheet both pages link before sign-in (hugmesh-host-shell#294).
 ANON_ALLOWED = {"/", "/index.html", "/favicon.ico", "/importmap.json", "/remoteEntry.json",
                 "/*.js", "/*.css", "/assets/**", "/login/**", "/bff/login", "/bff/login-options",
                 # pre-existing device-facing rows (headwind / attestation), network-locked
-                "/hmdm/rest/**", "/attest/auditor/**", "/attest/api/status",
-                "/bff/public/theme.css"}
+                "/hmdm/rest/**", "/attest/auditor/**", "/attest/api/status"}
 
 def section16(values, routes, rows):
     findings = []
@@ -1772,8 +1770,6 @@ def section16(values, routes, rows):
         ("/bff/login", "application/json", "superadmin-user-bff-sign-in"),
         ("/bff/session", "application/json", "superadmin-user-bff-sign-in"),
         ("/bff/sessionOut", "application/json", "superadmin-user-bff-sign-in"),
-        ("/bff/public/theme.css", "text/css,*/*;q=0.1", "domain-theme-css"),
-        ("/bff/public/theme", "application/json", None),
         ("/bff/superadmin/service-store/builder", "application/json", "superadmin-bff"),
         ("/bff/user/notifications", "application/json", None),
         ("/bff/announcements/home", "application/json", None),
@@ -1789,7 +1785,6 @@ def section16(values, routes, rows):
     m = rows_to_map(rows)
     anon_cases = [("/", True), ("/main-3F2A.js", True), ("/assets/logo.svg", True),
                   ("/login/", True), ("/bff/login", True), ("/bff/login-options", True),
-                  ("/bff/public/theme.css", True),
                   ("/superadmin/service-catalog/remoteEntry.json", False),
                   ("/bff/superadmin/service-store/builder", False),
                   ("/api/federation/manifest", False), ("/bff/session", False)]
