@@ -139,6 +139,13 @@ rm -f "${W}/bin/rc-service" "${W}/bin/nm-online"
 is "every image builder installs it" "$(grep -lE '^install -Dm0755 "\$\{SHARED_SPECS\}/etc/NetworkManager/dispatcher.d/10-openrc-status"' "${REPO}"/build-*-stage4.sh | wc -l)" "$(ls "${REPO}"/build-*-stage4.sh | wc -l)"
 is "containerd counts as started once it answers" "$(sh -c 'ewaitfile() { echo "$2"; }; ewarn() { :; }; depend() { :; }; . "$1"; start_post' _ "${REPO}/specs/etc/init.d/containerd")" /run/containerd/containerd.sock
 
+echo "== the control plane carries the label its services select =="
+sed -n '/^_label_control_plane() {/,/^}/p' "${PROV}" > "${W}/label.sh"
+label() { S_ROLE="$1" bash -c 'jqm() { echo "${S_ROLE}"; }; log() { :; }; hostname() { echo n1; }; kubectl() { echo "$*"; }; . "${W}/label.sh"; _label_control_plane'; }
+is "a pki node" "$(label pki | grep -c 'hugmesh.net/pki=true')" 1
+is "not another role" "$(label backend | grep -c 'hugmesh.net/pki=true')" 0
+[ "$(grep -rlE 'hugmesh\.net/pki: *"?true' "${REPO}/specs/cluster" | wc -l)" -gt 0 ] && ok "and manifests do select it" || bad "nothing selects hugmesh.net/pki any more"
+
 echo "== headscale starts without a sign-in secret =="
 sed -n '/^headscale_oidc_needs_secret() {/,/^}/p' "${PROV}" > "${W}/oidc.sh"
 oidc() { sed "s#/var/lib/headscale/oidc_client_secret#${W}/secret#" "${REPO}/keys-template/headscale/config.yaml" > "${W}/hs.yaml"; [ -z "${1:-}" ] || cat "$1" >> "${W}/hs.yaml"; cp "${W}/hs.yaml" "${W}/hs.before"
