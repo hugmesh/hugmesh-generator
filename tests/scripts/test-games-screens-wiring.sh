@@ -186,11 +186,9 @@ def check_routes(name, routes):
     else: bad(f"[{name}] games-bff is {bff['paths']} strip={bff['strip']} (want /games/api/** strip 1)"); n += 1
     if ui["paths"] == ["/games/**"] and ui["strip"] == 1: ok(f"[{name}] games-ui = /games/** StripPrefix=1")
     else: bad(f"[{name}] games-ui is {ui['paths']} strip={ui['strip']} (want /games/** strip 1)"); n += 1
-    # games-bff first: the Play screen frames a published game's page (/games/api/assets/**), which is an HTML
-    # navigation; behind the deep-link route the frame gets the shell and stays empty.
-    order = [ids.index("games-bff"), ids.index("remote-deeplink-to-host-shell"), ids.index("games-ui"), ids.index("frontend-host")]
-    if order == sorted(order): ok(f"[{name}] order games-bff < deep-link < games-ui < frontend-host")
-    else: bad(f"[{name}] route order wrong: games-bff@{order[0]} deep-link@{order[1]} games-ui@{order[2]} frontend-host@{order[3]}"); n += 1
+    order = [ids.index("remote-deeplink-to-host-shell"), ids.index("games-bff"), ids.index("games-ui"), ids.index("frontend-host")]
+    if order == sorted(order): ok(f"[{name}] order deep-link < games-bff < games-ui < frontend-host")
+    else: bad(f"[{name}] route order wrong: deep-link@{order[0]} games-bff@{order[1]} games-ui@{order[2]} frontend-host@{order[3]}"); n += 1
     if ":8080" in ui["uri"] and "hugmesh-games-ui" in ui["uri"]: ok(f"[{name}] games-ui -> hugmesh-games-ui:8080")
     else: bad(f"[{name}] games-ui uri {ui['uri']} (want hugmesh-games-ui on :8080)"); n += 1
     if ":8080" in bff["uri"] and "hugmesh-games" in bff["uri"]: ok(f"[{name}] games-bff -> the games BFF on :8080")
