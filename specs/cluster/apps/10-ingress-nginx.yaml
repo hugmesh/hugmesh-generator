@@ -35,6 +35,13 @@ spec:
           # Pin the public edge to the backend node only (the router's target).
           nodeSelector:
             hugmesh.net/backend: "true"
+          # A node that only shares the backend's load (link-mesh-keys.sh) stays off the public path.
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - { key: hugmesh.net/backend-overflow, operator: NotIn, values: ["true"] }
           # arm64 + amd64 nodes both run here; the image is multi-arch.
           # Two ingress-nginx instances coexist (public here; internal on pki):
           # each needs a distinct class name, controllerValue, and election ID.

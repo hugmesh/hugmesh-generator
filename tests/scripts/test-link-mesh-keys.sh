@@ -90,6 +90,27 @@ is "and the file is listed once" "$(pj backend '[.files[]|select(.dest=="/etc/hu
 link >/dev/null || bad "linking with fixed addresses again refused"
 is "fixed LAN addresses: the pods' name servers are left alone" "$(find "${W}"/{pki,backend,frontend} -name pod-resolv.conf | wc -l) $(grep -c resolv-conf "${W}/backend/kubernetes/kubelet.confd") $(pj backend '[.files[]|select(.dest=="/etc/hugmesh/pod-resolv.conf")]|length')" "0 0 0"
 
+echo "== the frontend machine shares the backend's load =="
+labels() { pj "$1" '.hugmesh.node_labels // {} | to_entries | map("\(.key | sub("hugmesh.net/"; ""))=\(.value)") | sort | join(" ")'; }
+grep 'also runs backend services' <<<"$(link)" >/dev/null && ok "says so" || bad "does not say so"
+is "frontend: takes backend services, marked as sharing" "$(labels frontend)" "backend-overflow=true backend=true frontend=true"
+is "backend: unmarked, it stays the public edge" "$(labels backend)" "backend=true"
+grep 'also runs backend services' <<<"$(link --dedicated)" >/dev/null && bad "--dedicated still says it shares" || ok "--dedicated says nothing"
+is "--dedicated undoes it" "$(labels frontend)" "frontend=true"
+link >/dev/null || bad "linking again refused"
+for f in cluster/apps/10-ingress-nginx.yaml cluster/manifests/lan-dns/deployment.yaml cluster/manifests/coturn-public/deployment-hostnetwork.yaml; do
+    is "${f##*/}: stays off a sharing node" "$(python3 - "${REPO}/specs/${f}" <<'PY'
+import sys, yaml
+d = next(yaml.safe_load_all(open(sys.argv[1])))
+s = d["spec"]
+s = yaml.safe_load(s["source"]["helm"]["values"])["controller"] if d["kind"] == "Application" else s["template"]["spec"]
+t = s["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+print(t == [{"matchExpressions": [{"key": "hugmesh.net/backend-overflow", "operator": "NotIn", "values": ["true"]}]}])
+PY
+)" True
+done
+is "bootstrap: the LAN's ingress address is the real backend's" "$(grep -c "^BACKEND_IP=.*backend=true,hugmesh.net/backend-overflow!=true'" "${REPO}/specs/cluster/bootstrap/bootstrap.sh")" 1
+
 echo "== a worker waits for the control plane =="
 pf() { awk -v n="$1" '$0 ~ "^"n"\\(\\)"{f=1} f{print} f&&/^}/{exit}' "${REPO}/specs/etc/keys-provision/provision.sh"; }
 join() { # ANSWERS-AFTER-N-TRIES MAX-WAIT -> what happened, in order
