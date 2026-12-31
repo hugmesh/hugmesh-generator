@@ -64,6 +64,26 @@ is "same version as the emulator's image mirror" "$(sed -n 's/^CALICO_VERSION="\
 main="$(sed -n '/^main() {/,/^}/p' "${PROV}" | grep -oE '^ +provision_(calico|hugmesh|kubernetes)\b' | tr -d ' ' | tr '\n' ' ')"
 is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kubernetes provision_calico provision_hugmesh "
 
+echo "== volumes can be created =="
+lp() { python3 - "${REPO}/specs/cluster/manifests/local-path/local-path.yaml" "$1" <<'PY'
+import sys, yaml
+d = {(x["kind"], x["metadata"]["name"]): x for x in yaml.safe_load_all(open(sys.argv[1])) if x}
+n = "local-path-provisioner"; pod = d["DaemonSet", n]["spec"]["template"]["spec"]
+sa = pod["serviceAccountName"]
+if sys.argv[2] == "rights":   # in its own namespace, for the account the pod runs as
+    b, r = d["RoleBinding", n], d["Role", n]
+    assert b["roleRef"]["name"] == n and b["roleRef"]["kind"] == "Role"
+    assert b["subjects"] == [{"kind": "ServiceAccount", "name": sa, "namespace": b["metadata"]["namespace"]}]
+    assert {x["metadata"]["namespace"] for x in (b, r)} == {d["DaemonSet", n]["metadata"]["namespace"]}
+    print(" ".join(sorted(v for x in r["rules"] if x["resources"] == ["pods"] for v in x["verbs"])))
+else:
+    e = {x["name"]: x for x in pod["containers"][0]["env"]}
+    print(e["SERVICE_ACCOUNT_NAME"]["valueFrom"]["fieldRef"]["fieldPath"])
+PY
+}
+is "the storage service may make and remove its helper pods" "$(lp rights 2>&1 | tail -1)" "create delete"
+is "and they run as an account that exists" "$(lp account 2>&1 | tail -1)" "spec.serviceAccountName"
+
 echo "== provision_calico =="
 sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
 : > "${W}/admin.conf"
