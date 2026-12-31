@@ -129,6 +129,13 @@ pcs_unquiet_sendfile_noise() {
     return 0
 }
 
+# NOTE (usepkg): the host seeds below pass --usepkg=y --binpkg-respect-use=y. The builders wire the
+#   shared host-amd64-bdep leg (host PKGDIR + FEATURES=buildpkg) BEFORE these run, but buildpkg only WRITES
+#   binpkgs; without --usepkg every ARM target recompiled llvm+clang for dev-util/mesa_clc from source
+#   (~3 h each, measured jetson/orangepi5 2026-12-30) although the pool already held them. With the pool
+#   unwired the host PKGDIR is empty, so the flags are a no-op. --binpkg-respect-use still rejects any
+#   USE-mismatched binpkg.
+
 # pcs_seed_host_nullmail_acct — give the BUILD HOST the nullmail user/group so
 # mail-mta/nullmailer's pkg_postinst `chown nullmail:nullmail` can resolve it.
 #   WHY: under the cross builders' ROOT=<sysroot> merges (--with-bdeps=n) the
@@ -179,7 +186,7 @@ pcs_seed_host_selinux_base() {
     fi
     mkdir -p /etc/portage/package.accept_keywords
     printf '%s\n' 'sec-policy/* ~amd64' > /etc/portage/package.accept_keywords/hugmesh-host-sec-policy
-    if emerge --noreplace --quiet --oneshot sec-policy/selinux-base >/dev/null 2>&1; then
+    if emerge --noreplace --quiet --oneshot --usepkg=y --binpkg-respect-use=y sec-policy/selinux-base >/dev/null 2>&1; then
         echo "[portage-config] seeded host sec-policy/selinux-base (refpolicy headers for cross module compiles)" >&2
     else
         echo "[portage-config] WARN: could not seed host sec-policy/selinux-base — sec-policy module compiles under ROOT=<sysroot> will fail" >&2
@@ -194,7 +201,7 @@ pcs_seed_host_selinux_base() {
 pcs_seed_host_samba_bdeps() {
     command -v emerge >/dev/null 2>&1 || return 0
     perl -MParse::Yapp::Driver -e1 >/dev/null 2>&1 && return 0
-    if emerge --noreplace --quiet --oneshot dev-perl/Parse-Yapp >/dev/null 2>&1; then
+    if emerge --noreplace --quiet --oneshot --usepkg=y --binpkg-respect-use=y dev-perl/Parse-Yapp >/dev/null 2>&1; then
         echo "[portage-config] seeded host dev-perl/Parse-Yapp (samba configure)" >&2
     else
         echo "[portage-config] WARN: could not seed host dev-perl/Parse-Yapp — samba's configure will fail" >&2
@@ -215,7 +222,7 @@ pcs_seed_host_mesa_clc() {
     mkdir -p /etc/portage/package.use
     printf '%s\n' 'dev-util/mesa_clc video_cards_panfrost video_cards_asahi' > /etc/portage/package.use/hugmesh-host-mesa-clc
     [ -x /usr/bin/mesa_clc ] && return 0
-    if emerge --noreplace --quiet --oneshot dev-util/mesa_clc >/dev/null 2>&1; then
+    if emerge --noreplace --quiet --oneshot --usepkg=y --binpkg-respect-use=y dev-util/mesa_clc >/dev/null 2>&1; then
         echo "[portage-config] seeded host dev-util/mesa_clc (mesa cross build)" >&2
     else
         echo "[portage-config] WARN: could not seed host dev-util/mesa_clc — mesa/xorg-server may be masked" >&2
@@ -230,7 +237,7 @@ pcs_seed_host_mesa_clc() {
 pcs_seed_host_intltool() {
     command -v emerge >/dev/null 2>&1 || return 0
     command -v intltool-update >/dev/null 2>&1 && return 0
-    if emerge --noreplace --quiet --oneshot dev-util/intltool >/dev/null 2>&1; then
+    if emerge --noreplace --quiet --oneshot --usepkg=y --binpkg-respect-use=y dev-util/intltool >/dev/null 2>&1; then
         echo "[portage-config] seeded host dev-util/intltool (lxde-common configure)" >&2
     else
         echo "[portage-config] WARN: could not seed host dev-util/intltool — lxde-common's configure will fail" >&2
