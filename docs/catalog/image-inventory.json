@@ -3598,7 +3598,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/chromebook/full",
       "image_class": "desktop",
       "job_token": {
@@ -3651,7 +3651,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/chromebook/thin",
       "image_class": "desktop",
       "job_token": {
@@ -3706,7 +3706,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/desktop/full",
       "image_class": "desktop",
       "job_token": {
@@ -3764,7 +3764,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/desktop/thin",
       "image_class": "desktop",
       "job_token": {
@@ -3820,7 +3820,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/laptop/full",
       "image_class": "desktop",
       "job_token": {
@@ -3873,7 +3873,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --person-role user --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "cloud/x86/laptop/thin",
       "image_class": "desktop",
       "job_token": {
@@ -6349,7 +6349,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role backend --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role backend --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/backend",
       "image_class": "node",
       "job_token": {
@@ -6405,7 +6405,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role backend-gpu --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role backend-gpu --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/backend-gpu",
       "image_class": "node",
       "job_token": {
@@ -6465,7 +6465,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/chromebook/full",
       "image_class": "desktop",
       "job_token": {
@@ -6519,7 +6519,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role chromebook --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/chromebook/thin",
       "image_class": "desktop",
       "job_token": {
@@ -6575,7 +6575,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/desktop/full",
       "image_class": "desktop",
       "job_token": {
@@ -6633,7 +6633,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role desktop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/desktop/thin",
       "image_class": "desktop",
       "job_token": {
@@ -6685,7 +6685,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role edge-ai --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role edge-ai --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/edge-ai",
       "image_class": "node",
       "job_token": {
@@ -6741,7 +6741,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role frontend --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role frontend --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/frontend",
       "image_class": "node",
       "job_token": {
@@ -6801,7 +6801,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop full --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/laptop/full",
       "image_class": "desktop",
       "job_token": {
@@ -6855,7 +6855,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role laptop --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --person-role superadmin --desktop thin --snort --installer-ui all --cached --live-toram --no-bundle-source --compress --resume",
       "id": "mesh/x86/laptop/thin",
       "image_class": "desktop",
       "job_token": {
@@ -6909,7 +6909,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role omnibus --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role omnibus --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/omnibus",
       "image_class": "node",
       "job_token": {
@@ -6965,7 +6965,7 @@
         "prod"
       ],
       "flavor": "",
-      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role pki --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --bundle-source --compress --resume",
+      "gui_command": "sudo bash ./build-x86-host-stage4.sh -w <host> -j <host> --shared-assets <gen>/out/shared --role pki --env test --local-user <host> --with-tailscale --with-sso --superdomain hugmesh.internal --snort --installer-ui cli --cached --live-toram --compress --resume",
       "id": "mesh/x86/pki",
       "image_class": "node",
       "job_token": {
