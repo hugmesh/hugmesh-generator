@@ -27,6 +27,13 @@ spec:
       # resolver hands out is the IP where ingress-nginx already listens.
       nodeSelector:
         hugmesh.net/backend: "true"
+      # A node that only shares the backend's load (link-mesh-keys.sh) stays off the public path.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: hugmesh.net/backend-overflow, operator: NotIn, values: ["true"] }
       # Bind the node's :53 directly and resolve upstream via the host resolver.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet

@@ -132,9 +132,13 @@ edge_refusal() {
     have "${KUBECTL}" || { echo "kubectl is not installed here, so this node cannot be identified as the public edge"; return; }
     local node val
     node="${GLW_NODE_NAME:-$(hostname 2>/dev/null)}"
-    val="$(kc get node "${node}" -o "jsonpath={.metadata.labels.hugmesh\.net/backend}" 2>/dev/null)" \
+    val="$(kc get node "${node}" -o "jsonpath={.metadata.labels.hugmesh\.net/backend}|{.metadata.labels.hugmesh\.net/backend-overflow}" 2>/dev/null)" \
         || { echo "kubectl could not read node ${node} (cluster not up yet?)"; return; }
-    [ "${val}" = "true" ] || echo "node ${node} is not the public edge (no ${EDGE_LABEL}=true label); only the edge node goes live"
+    case "${val}" in
+        "true|true") echo "node ${node} only shares the backend's load; it is not the public edge" ;;
+        true*) ;;
+        *) echo "node ${node} is not the public edge (no ${EDGE_LABEL}=true label); only the edge node goes live" ;;
+    esac
 }
 
 # ── readiness ────────────────────────────────────────────────────────────────────

@@ -61,7 +61,7 @@ setup() {
     mkdir -p "${ETC}" "${STUB_DIR}"
     printf 'example.com\n' > "${ETC}/cluster-domain"
     printf 'internal\n' > "${ETC}/release-state"
-    printf 'true' > "${STUB_DIR}/edge"
+    printf 'true|' > "${STUB_DIR}/edge"
     printf '%s\n' "${READY_PODS}" > "${STUB_DIR}/pods"
     printf '200' > "${STUB_DIR}/code"
     LOG="${CASE}/agent.log"
@@ -87,6 +87,10 @@ agent 1000; agent 2000
 [ "$(st example.com status)" = not-edge ] && [ ! -e "${ETC}/go-live" ] \
     && grep -q 'not the public edge' "${STATE}/example.com.state" \
     && ok "(b) non-edge node: not-edge, never flips" || bad "(b) non-edge: status=$(st example.com status)"
+setup b2; printf 'example.com=byo-domain\n' > "${ETC}/domain-go-live"; printf 'true|true' > "${STUB_DIR}/edge"
+agent 1000; agent 2000
+[ "$(st example.com status)" = not-edge ] && [ ! -e "${ETC}/go-live" ] && grep -q "only shares the backend's load" "${STATE}/example.com.state" \
+    && ok "(b) a node sharing the backend's load never flips" || bad "(b) sharing node: status=$(st example.com status)"
 
 # (c) pods not ready
 setup c; printf 'example.com=byo-domain\n' > "${ETC}/domain-go-live"
