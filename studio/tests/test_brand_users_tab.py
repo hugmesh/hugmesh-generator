@@ -149,6 +149,9 @@ def test_docker_route_creates_an_account_on_the_running_mesh(qapp, tmp_path, stu
     url, journal = stub(admin_pw=ADMIN_PW)
     monkeypatch.setenv("CASDOOR_URL", url)
     monkeypatch.delenv("CASDOOR_ADMIN_PASS", raising=False)
+    # The page asks Docker whether the mesh runs and hides this box when it does not. The
+    # real answer depends on the machine and lands at any moment, so the test gives it.
+    monkeypatch.setattr("hugmesh_studio.core.saved_meshes._compose_running", lambda *_a, **_k: True)
     widget, tab, _state = _users_tab(qapp, "docker", _gen(tmp_path))
     # The Docker route plans people too now (made when the mesh starts, #1411), so the
     # planned list sits above the live accounts instead of a refusal.
