@@ -249,8 +249,8 @@ class WorklistDriver:
         # Blocking here, where the Review page and the dispatch refuse, and only when
         # this run makes sticks.
         if self.generate_keys and self._is_mesh():
-            pki_problem = pki_lan.problem(
-                self.worklist.base, has_pki="pki" in (node_key_profiles(self.worklist) or ()))
+            has_pki = "pki" in (node_key_profiles(self.worklist) or ())
+            pki_problem = pki_lan.problem(self.worklist.base, has_pki=has_pki)
             if pki_problem:
                 problems.append(pki_problem)
             tools = self._missing_key_tools()

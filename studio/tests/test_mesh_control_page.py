@@ -191,6 +191,7 @@ def test_windows_docker_keys_mount_the_onion_dir_instead_of_passing_a_host_path(
     import ntpath
     import types
     wl = types.SimpleNamespace(backend="docker", generator_dir=r"C:\src\hugmesh-generator",
+                               _keys_env=lambda: {"BRAND": "acme"},
                                host=types.SimpleNamespace(builder_image="hugmesh-builder"))
     out = r"C:\out\sessions\s1"
     cfg = ImageConfig(mode="mesh", mesh_control_transport="onion", mesh_control_onion_mint=True)

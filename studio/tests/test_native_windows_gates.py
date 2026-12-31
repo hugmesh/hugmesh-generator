@@ -198,6 +198,7 @@ def test_a_native_build_is_refused_even_with_windows_sudo(as_native_windows, tmp
 def _wl(backend):
     return types.SimpleNamespace(
         backend=backend, generator_dir=r"C:\src\hugmesh-generator",
+        _keys_env=lambda: {"BRAND": "acme", "CLUSTER_DOMAIN": "example.org"},
         host=types.SimpleNamespace(builder_image="hugmesh-builder"))
 
 
@@ -208,6 +209,7 @@ def test_windows_keys_run_in_the_builder_container():
                                           osname="nt")
     assert cmd[:4] == ["docker", "run", "--rm", "--init"]
     assert f"{ntpath.dirname(out)}:/keys" in cmd and "BRAND=acme" in cmd
+    assert "CLUSTER_DOMAIN=example.org" in cmd
     i = cmd.index("hugmesh-builder")
     assert cmd[i + 1:] == ["bash", "./" + GENKEYS_SCRIPT.replace(os.sep, "/"),
                            "--role", "host", "--out", "/keys/keys-node1", "--random",
