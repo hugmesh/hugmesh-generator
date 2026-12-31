@@ -97,7 +97,7 @@ spec:
   # consumer). The DB pods carry the `app` label (e.g. app: admin-bff-db), distinct
   # from the homeservers' `app.kubernetes.io/name`, so they need their own NotIn
   # term. Keep this list in sync with db-ingress.yaml.
-  # ALSO EXCLUDES wiki-kiwix (the offline wiki reader, hugmesh-wiki-bff-api#40). It has
+  # ALSO EXCLUDES wiki-kiwix (each brand's kiwix-serve, hugmesh-wiki-bff-api#40). It has
   # no sign-in, so only the fe-gateway, which applies the wiki's ROLE_WIKI rule first,
   # may reach it (manifests/wiki-kiwix/network-policy.yaml).
   # (character-forge-bff-db rides the OPTIONAL character-forge slug: excluding an

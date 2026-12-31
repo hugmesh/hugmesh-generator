@@ -63,7 +63,7 @@ from .local_services import (
 )
 from .egress_conf import validate_egress_conf
 from . import docker_people
-from . import discord_bridge, page_editors, wiki_offline
+from . import discord_bridge, page_editors
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -464,10 +464,6 @@ class LocalMeshBootstrapConfig:
     # ── the Discord bridge (hugmesh-generator#1669, core/discord_bridge.py): the path of the
     # file that holds the bot's token, never the token. Named = `make stack-up DISCORD=1`.
     discord_bot_token_file: str = ""
-    # ── the offline wiki reader (hugmesh-generator#1607, core/wiki_offline.py): on by default
-    # (operator decision 2026-12-30); off = `make stack-up WIKI_OFFLINE=0`. A record with no
-    # such key (every older one) loads as on.
-    wiki_offline: bool = True
 
     def is_prod(self) -> bool:
         return self.env == "prod"
@@ -657,7 +653,7 @@ class LocalMeshBootstrapConfig:
     _TUPLE_FIELDS = ("web_locales", "own_idp_domains", "domain_services_reviewed", "member_default_roles")
     #: tuples of JSON objects (the recorded domain rows, #494).
     _DICT_TUPLE_FIELDS = ("domains",)
-    _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale", "wiki_offline")
+    _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale")
     #: plain JSON objects (the superbrand block, #654).
     _DICT_FIELDS = ("superbrand", "login_look", "page_editors")
 
@@ -987,7 +983,6 @@ class LocalMeshBootstrap:
                               look_brands=self.look_brands(),
                               page_editors_setting=self.cfg.page_editors,
                               discord_bot_token_file=self.cfg.discord_bot_token_file,
-                              wiki_offline=self.cfg.wiki_offline,
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
@@ -1503,7 +1498,6 @@ class LocalMeshBootstrap:
             lines.append(page_editors.summary(c.page_editors))
         if c.discord_bot_token_file.strip():
             lines.append(discord_bridge.summary(c.discord_bot_token_file))
-        lines.append(wiki_offline.summary(c.wiki_offline))
         # I6.6: disclose the chosen IdP — and the honest external-mode limit
         # (the Makefile consumes all three vars, so token VALIDATION really
         # re-points at the external issuer/JWKS; the coupled login/MFA/role legs
@@ -2727,7 +2721,6 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         login_server=args.login_server, node_name=args.node_name,
         own_headscale=bool(getattr(args, "own_headscale", False)),
         discord_bot_token_file=getattr(args, "discord_bot_token_file", "") or "",
-        wiki_offline=not bool(getattr(args, "no_wiki_offline", False)),
         # --brand has no argparse default (None = not typed), so a typed 'hugmesh' can
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
@@ -3068,9 +3061,6 @@ def main(argv: list[str] | None = None) -> int:
                    help="run the Discord bridge (needs Matrix, --social): the full path of "
                         "the file that holds the Discord bot's token. The path is kept, "
                         "never the token. See docs/DISCORD-BRIDGE.md.")
-    p.add_argument("--no-wiki-offline", action="store_true",
-                   help="leave out the offline wiki reader (on by default): the nightly offline "
-                        "copy of each domain's published wiki pages, read at /wiki/offline/.")
     p.add_argument("--login-primary", default="",
                    help="web login-theme primary colour (#RRGGBB). Derives the full "
                         "palette (core/theme.py) into HUG_THEME_CSS; the "

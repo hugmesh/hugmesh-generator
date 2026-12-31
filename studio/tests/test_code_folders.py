@@ -183,9 +183,6 @@ def test_platform_rows_are_exactly_the_builds_own_context_list():
     # equality strict for everything else: a new profile-only build context fails
     # here until it gets a switch or is named too.
     switch_profiles = {s.profile for s in local_services.LOCAL_SERVICES if s.profile}
-    # The offline wiki reader (#1607) has its own switch, the Domain services step's "Offline
-    # wiki reader" box (core/wiki_offline.py), and builds from hugmesh-wiki-bff-api's snapshot/.
-    switch_profiles.add("wiki-offline")
     unswitched = {svc.context.rstrip("/").rsplit("/", 1)[-1]
                   for svc in cf.stack_services(GENERATOR_DIR)
                   if svc.profiles and svc.context

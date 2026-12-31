@@ -1,4 +1,4 @@
-# Only the fe-gateway may reach the offline reader. The gateway's route for
+# Only the fe-gateway may reach a brand's kiwix-serve. The gateway's route for
 # /wiki/offline/** applies the wiki's ROLE_WIKI rule (route-access 20-schema.sql, the
 # fe-gateway's /wiki/** row) before it forwards, and kiwix-serve has no sign-in of its
 # own, so any other caller would skip that rule. networkpolicy/tier-ingress.yaml leaves
