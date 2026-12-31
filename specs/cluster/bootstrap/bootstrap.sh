@@ -59,9 +59,11 @@ kubectl apply -k "${CLUSTER_DIR}/manifests/local-path" 2>/dev/null \
 echo "==> Installing ArgoCD (${ARGOCD_VERSION}) into namespace '${ARGOCD_NS}'"
 # Re-namespace the upstream install (it hardcodes 'argocd' in CRB subjects) and
 # apply into ${ARGOCD_NS} (devops).
-curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
+# Server-side: a plain apply copies each object into an annotation, and the
+# ApplicationSet CRD is larger than an annotation may be (262144 bytes).
+curl -fsSL --retry 5 --retry-connrefused "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
     | sed "s/namespace: argocd/namespace: ${ARGOCD_NS}/g" \
-    | kubectl apply -n "${ARGOCD_NS}" -f -
+    | kubectl apply --server-side --force-conflicts -n "${ARGOCD_NS}" -f -
 
 # ── Where ArgoCD runs ──────────────────────────────────────────────
 # On the x86_64 host when the cluster has one: a hard nodeSelector on every ArgoCD
@@ -87,6 +89,17 @@ case "${ARGOCD_NODE_ARCH}" in
     any) echo "==> No x86_64 node in this cluster: ArgoCD runs on the nodes there are" ;;
     *) echo "FATAL: ARGOCD_NODE_ARCH must be amd64 or any (got '${ARGOCD_NODE_ARCH}')" >&2; exit 1 ;;
 esac
+
+# ── Time for the first download of the GitOps repository ───────────
+# The repo-server kills a git fetch after 90 s and the controller stops waiting after 60 s.
+# A killed fetch starts again from nothing, so on a slow connection or a small machine no
+# application ever syncs ("DeadlineExceeded"). Same settings as bootstrap-kind.sh, which
+# explains why each one is set the way it is. ARGOCD_GIT_TIMEOUT overrides.
+echo "==> Giving ArgoCD ${ARGOCD_GIT_TIMEOUT:-15m} for the first download of the GitOps repository"
+kubectl -n "${ARGOCD_NS}" patch configmap argocd-cmd-params-cm --type merge \
+    -p "{\"data\":{\"controller.repo.server.timeout.seconds\":\"900\",\"reposerver.git.request.timeout\":\"${ARGOCD_GIT_TIMEOUT:-15m}\"}}" >/dev/null
+kubectl -n "${ARGOCD_NS}" set env deploy/argocd-repo-server "ARGOCD_EXEC_TIMEOUT=${ARGOCD_GIT_TIMEOUT:-15m}" >/dev/null
+kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller >/dev/null
 
 echo "==> Waiting for ArgoCD to be ready"
 kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-repo-server --timeout=300s || true

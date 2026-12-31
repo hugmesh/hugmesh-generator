@@ -501,6 +501,7 @@ jobs:
             tests/cloud-deploy/test-cloud-deploy-driver.sh
             tests/cluster/test-bootstrap-applies-baked-apps.sh
             tests/cluster/test-pi-bootstrap.sh
+            tests/cluster/test-mesh-enroll.sh
             tests/desktop-governance/test-desktop-sudo-mapper.sh
             tests/desktop-governance/test-gen-sso-session-start.sh
             tests/desktop-governance/test-provision-desktop-governance.sh

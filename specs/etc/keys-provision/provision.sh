@@ -55,6 +55,8 @@ KEYS_USERS_MARKER="${STATE_DIR}/keys-users.created"
 FIND_RETRIES="${KEYS_FIND_RETRIES:-15}"   # USB enumeration can be slow
 
 mkdir -p "${STATE_DIR}"
+# kubeadm prints its join token and certificate key: the log is for root only.
+( umask 077; : >> "${LOG}" ); chmod 0600 "${LOG}" 2>/dev/null || true
 exec > >(tee -a "${LOG}") 2>&1
 
 log()  { echo "[keys-provision $(date -u '+%Y-%m-%dT%H:%M:%SZ')] $*"; }
@@ -3751,6 +3753,47 @@ provision_kubernetes() {
     esac
 }
 
+# ── Mesh VPN membership for cluster workers without an auth key ─────
+# Only a running headscale can mint a key, so a new mesh's worker sticks carry none and
+# provision_tailscale leaves the client logged out. The cluster vouches for the node
+# instead: the worker files its PUBLIC registration key on its own Node object and the
+# control node registers it (/usr/sbin/hugmesh-mesh-enroll). Both sides keep running, so
+# the order the nodes start in does not matter.
+provision_mesh_enroll() {
+    local role mode="" login="" user="" up conf="${MESH_ENROLL_CONFD:-/etc/conf.d/hugmesh-mesh-enroll}" akf
+    [ -x "${MESH_ENROLL_BIN:-/usr/sbin/hugmesh-mesh-enroll}" ] || return 0
+    [ "$(jqm '.tailscale.enabled // false')" = "true" ] || return 0
+    [ "$(jqm '.kubernetes.bootstrap // false')" = "true" ] || return 0
+    role="$(jqm '.kubernetes.role // ""')"
+    up="$(jqm '.tailscale.up_args // ""')"; [ "${up}" != null ] || up=""
+    if [ "$(jqm '.headscale.enabled // false')" = "true" ]; then
+        mode=approve
+        user="$(jqm '.headscale.users[0] // "hugmesh"')"
+    else
+        case "${role}" in worker|node|agent) ;; *) return 0 ;; esac
+        akf="$(jqm '.tailscale.authkey_file // "tailscale/authkey"')"
+        [ ! -s "${BASE}/${akf}" ] || return 0      # it joined with its own key
+        mode=request
+        login="$(jqm '.tailscale.login_server // ""')"
+        if [ -z "${login}" ] || [ "${login}" = null ]; then login="$(resolve_control_endpoint)"; fi
+        [ -n "${login}" ] || { warn "mesh VPN: no control server is known, this node stays out of the VPN"; return 0; }
+        [ "$(jqm '.tailscale.ssh // true')" = false ] || [[ " ${up} " == *" --ssh "* ]] || up="${up:+${up} }--ssh"
+    fi
+    local safe='^[][A-Za-z0-9:/.,=_@ -]*$'
+    if ! [[ "${login}${user}${up}" =~ ${safe} ]]; then
+        warn "mesh VPN: a tailscale/headscale setting on the stick has unexpected characters, enrolment not set up"
+        return 0
+    fi
+    mkdir -p "$(dirname "${conf}")"
+    printf '# written by keys-provision\nMODE="%s"\nLOGIN="%s"\nMESH_USER="%s"\nUP_ARGS="%s"\n' \
+        "${mode}" "${login}" "${user}" "${up}" > "${conf}"
+    rc-update add hugmesh-mesh-enroll default 2>/dev/null || true
+    # OpenRC made this boot's list before the line above, and "after keys-provision" would
+    # wait for the very service that runs this: start it here, without its dependencies.
+    rc-service --nodeps hugmesh-mesh-enroll start 2>/dev/null || warn "mesh VPN: hugmesh-mesh-enroll did not start"
+    log "mesh VPN: cluster nodes join through the cluster (${mode})"
+}
+
 # ── Attached storage (M.2 / NVMe / USB) ────────────────────────────
 # Resolve a storage device from a match token: "nvme" | "usb" | /dev/path |
 # LABEL=x | UUID=x. For "usb" we skip the KEYS stick itself.
@@ -4773,7 +4816,15 @@ provision_hugmesh() {
     fi
 
     log "Bootstrapping ArgoCD + HugMesh app-of-apps"
-    ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" || warn "GitOps bootstrap returned non-zero"
+    # Runs on the first boot only, and downloads from the internet: one hiccup must not
+    # leave the cluster without its platform for good. Every step may be repeated.
+    local try
+    for try in 1 2 3; do
+        ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" && return 0
+        warn "GitOps bootstrap returned non-zero (attempt ${try} of 3)"
+        [ "${try}" = 3 ] || sleep "${GITOPS_RETRY_WAIT:-30}"
+    done
+    warn "GitOps bootstrap failed: the platform is NOT installed. Run ${bs} on this node with KUBECONFIG=/etc/kubernetes/admin.conf once the cause above is fixed"
 }
 
 # ── Image-baked Vault connection facts (--vault-addr at build time; issue #224) ──
@@ -5684,6 +5735,7 @@ main() {
         provision_node_report_credential   # #748: this device's own report client — after every node.env writer
         provision_node_storage      # NODE-STORAGE reconcile enable (pull twin of the registry sync; inert with no registered pool)
         provision_kubernetes
+        provision_mesh_enroll
         provision_backup
         provision_update     # OPT-IN binpkg auto-update plumbing (default-off; superadmin enables via ConfigMap; absence => off)
         provision_calico     # the pod network, before anything that runs as a pod

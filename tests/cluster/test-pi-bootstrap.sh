@@ -64,6 +64,38 @@ is "same version as the emulator's image mirror" "$(sed -n 's/^CALICO_VERSION="\
 main="$(sed -n '/^main() {/,/^}/p' "${PROV}" | grep -oE '^ +provision_(calico|hugmesh|kubernetes)\b' | tr -d ' ' | tr '\n' ' ')"
 is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kubernetes provision_calico provision_hugmesh "
 
+echo "== the platform gets installed =="
+boot ARGOCD_REPO_PUBLIC=1
+has "ArgoCD goes in server-side (its ApplicationSet CRD does not fit an annotation)" "apply --server-side --force-conflicts -n devops -f -" calls
+has "a slow connection gets time for the first download (the controller)" 'controller.repo.server.timeout.seconds":"900"' calls
+has "and the download itself" "set env deploy/argocd-repo-server ARGOCD_EXEC_TIMEOUT=15m" calls
+sed -n '/^    local try$/,/^}/p' "${PROV}" | sed '1i gitops() { local bs="${W}/bs.sh" argocd_repo_token=""' > "${W}/gitops.sh"
+gitops() { rm -f "${W}/n"; printf 'echo x >> "%s/n"; [ "$(wc -l < "%s/n")" -ge %s ]\n' "${W}" "${W}" "$1" > "${W}/bs.sh"
+    GITOPS_RETRY_WAIT=0 bash -c 'warn() { echo "WARN $*"; }; . "${W}/gitops.sh"; gitops' > "${W}/out" 2>&1; wc -l < "${W}/n"; }
+is "a good install runs once" "$(gitops 1)" 1
+is "a failed one is tried again" "$(gitops 2)" 2; no "and then it is fine" "NOT installed" out
+is "three times at most" "$(gitops 9)" 3; has "and then it says what is missing" "NOT installed" out
+
+echo "== volumes can be created =="
+lp() { python3 - "${REPO}/specs/cluster/manifests/local-path/local-path.yaml" "$1" <<'PY'
+import sys, yaml
+d = {(x["kind"], x["metadata"]["name"]): x for x in yaml.safe_load_all(open(sys.argv[1])) if x}
+n = "local-path-provisioner"; pod = d["DaemonSet", n]["spec"]["template"]["spec"]
+sa = pod["serviceAccountName"]
+if sys.argv[2] == "rights":   # in its own namespace, for the account the pod runs as
+    b, r = d["RoleBinding", n], d["Role", n]
+    assert b["roleRef"]["name"] == n and b["roleRef"]["kind"] == "Role"
+    assert b["subjects"] == [{"kind": "ServiceAccount", "name": sa, "namespace": b["metadata"]["namespace"]}]
+    assert {x["metadata"]["namespace"] for x in (b, r)} == {d["DaemonSet", n]["metadata"]["namespace"]}
+    print(" ".join(sorted(v for x in r["rules"] if x["resources"] == ["pods"] for v in x["verbs"])))
+else:
+    e = {x["name"]: x for x in pod["containers"][0]["env"]}
+    print(e["SERVICE_ACCOUNT_NAME"]["valueFrom"]["fieldRef"]["fieldPath"])
+PY
+}
+is "the storage service may make and remove its helper pods" "$(lp rights 2>&1 | tail -1)" "create delete"
+is "and they run as an account that exists" "$(lp account 2>&1 | tail -1)" "spec.serviceAccountName"
+
 echo "== provision_calico =="
 sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
 : > "${W}/admin.conf"
