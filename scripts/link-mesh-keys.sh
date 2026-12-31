@@ -9,6 +9,12 @@
 #     on the workers. A worker tree never receives a CA private key;
 #   * one bootstrap token, valid for --token-ttl after `kubeadm init`;
 #   * the nodes' real LAN addresses and names, on every tree;
+#   * the mesh CA certificate on every worker (the certificate, never its key): the
+#     control plane's VPN server is only trusted through it;
+#   * VPN options that leave the cluster's network alone. The nodes share a LAN and reach
+#     each other's pods over it. A node that also takes the pod and service ranges from the
+#     VPN loses its OWN pods and every service, so only the control plane offers them, for
+#     machines outside the cluster, and no node accepts them;
 #   * frontend workers may also run backend services. The backend's reserve about 10 GB
 #     together, more than one 8 GB machine has, and pods that do not fit never start. The
 #     public ingress, LAN DNS, public TURN and go-live stay on the real backend node.
@@ -24,7 +30,8 @@
 # own, and keeping them fixed (static or reserved) is up to you.
 #
 # It does not mint a mesh (headscale) auth key: only a running headscale can. Nodes join
-# the cluster over the LAN without one. It prints no secret.
+# the cluster over the LAN, and the cluster then lets them into the VPN
+# (hugmesh-mesh-enroll). It prints no secret.
 set -euo pipefail
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -140,6 +147,8 @@ if [ -f "${PKI_DIR}/headscale/tls.crt" ] \
    && ! openssl x509 -noout -checkip "${PKI_IP}" -in "${PKI_DIR}/headscale/tls.crt" | grep 'does match' >/dev/null; then
     die "${PKI_DIR}/headscale/tls.crt does not cover ${PKI_IP}: make that tree again with --pki-ip ${PKI_IP}"
 fi
+MESH_CA="${PKI_DIR}/certs/cluster-ca.crt"
+[ ! -f "${MESH_CA}" ] || openssl x509 -noout -in "${MESH_CA}" 2>/dev/null || die "${MESH_CA} is not a certificate"
 KCFG="${PKI_DIR}/kubernetes/kubeadm-config.yaml"
 [ -f "${KCFG}" ] || die "${KCFG} is missing"
 CA="${PKI_DIR}/kubernetes/pki/ca"
@@ -244,6 +253,9 @@ edit() { # DIR JQ-FILTER: the common edits, then the role's own
         | .files = ([.files[]? | select(.dest != "/etc/conf.d/kubelet" and .dest != "/etc/hugmesh/pod-resolv.conf")]
                     + [{src: "kubernetes/kubelet.confd", dest: "/etc/conf.d/kubelet", mode: "0644", owner: "root:root"}]
                     + (if $private then [{src: "kubernetes/pod-resolv.conf", dest: "/etc/hugmesh/pod-resolv.conf", mode: "0644", owner: "root:root"}] else [] end))
+        | if .tailscale.up_args then .tailscale.up_args |= (split(" ")
+              | map(select(. != "" and . != "--accept-routes" and . != "--accept-routes=true" and . != "--snat-subnet-routes=false"))
+              | join(" ")) else . end
         | '"$2" "${pj}" > "${tmp}"
     mv -f "${tmp}" "${pj}"      # 0600 (umask): it holds the join token
 }
@@ -251,7 +263,11 @@ own_address "${PKI_DIR}" "${PKI_IP}"
 edit "${PKI_DIR}" '.kubernetes.first = true | .kubernetes.config_file = "kubernetes/kubeadm-config.yaml" | .kubernetes.pki_dir = "kubernetes/pki"'
 for w in "${WORKERS[@]}"; do
     own_address "${w%=*}" "${w##*=}"
-    edit "${w%=*}" '.kubernetes.join = {api_server: ($ip + ":6443"), token: env.TOKEN, ca_cert_hash: env.HASH}
+    # Re-encoded: only the certificate, whatever else the file holds.
+    [ ! -f "${MESH_CA}" ] || { mkdir -p "${w%=*}/certs"; openssl x509 -in "${MESH_CA}" -out "${w%=*}/certs/cluster-ca.crt"; }
+    edit "${w%=*}" 'if .tailscale.up_args then .tailscale.up_args |= (split(" ")
+              | map(select(startswith("--advertise-routes") | not)) | join(" ")) else . end
+        | .kubernetes.join = {api_server: ($ip + ":6443"), token: env.TOKEN, ca_cert_hash: env.HASH}
         | if .hugmesh.node_labels["hugmesh.net/backend-overflow"] then
               .hugmesh.node_labels |= del(.["hugmesh.net/backend", "hugmesh.net/backend-overflow"]) else . end
         | if $share and .hugmesh.role == "frontend" and .hugmesh.node_labels["hugmesh.net/backend"] == null then
@@ -267,6 +283,7 @@ if ${PRIVATE}; then
 else
     echo "    Give these machines exactly these addresses (static, or reserved in the router)."
 fi
+[ -f "${MESH_CA}" ] || echo "    NOTE: ${MESH_CA} is missing, so the workers cannot trust the VPN server and stay out of the VPN."
 ! ${SHARED} || echo "    The frontend machine also runs backend services (--dedicated turns that off)."
 echo "    Switch them on within 15 minutes of each other, in any order. A worker made later can"
 echo "    join for ${TTL}h after the control plane is up."
