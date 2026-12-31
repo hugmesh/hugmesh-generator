@@ -795,8 +795,8 @@ class NetworkPage(QtWidgets.QWizardPage):
         cp.addWidget(self.superdomain_row)
         self.superdomain_error = _refusal_label("superdomain_error")
         cp.addWidget(self.superdomain_error)
-        # The pki node's LAN address (core/pki_lan.py) — MESH ONLY. Every other node
-        # dials it before go-live, so a mesh build refuses without it (the Review page /
+        # The pki node's LAN address (core/pki_lan.py) — MESH ONLY, and optional: only a
+        # build with no PKI node refuses without it (the Review page /
         # WorklistDriver.preflight); this row says why, takes the address, and asks
         # for the "it is fixed" confirmation. A malformed address is refused right here,
         # inline (no dialog — a modal in page logic hangs the headless tests).
@@ -806,7 +806,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         self.pki_lan_why = _hint(pki_lan.WHY)
         pl.addWidget(self.pki_lan_why)
         self.pki_lan_ip = QtWidgets.QLineEdit()
-        self.pki_lan_ip.setPlaceholderText("e.g. 192.168.1.10  (the PKI node's fixed LAN IPv4)")
+        self.pki_lan_ip.setPlaceholderText("optional, e.g. 192.168.1.10  (the PKI node's fixed LAN IPv4)")
         self.pki_lan_ip_row = _row(pki_lan.LABEL_IP, self.pki_lan_ip)
         pl.addWidget(self.pki_lan_ip_row)
         self.pki_lan_fixed = QtWidgets.QCheckBox(pki_lan.LABEL_FIXED)
@@ -2169,10 +2169,7 @@ class NetworkPage(QtWidgets.QWizardPage):
         err = pki_lan.ip_error(ip_text)
         if err:
             msg = f"{pki_lan.LABEL_IP}: {err}."
-        elif not ip_text:
-            msg = (f"{pki_lan.LABEL_IP} is required for a mesh: the build will refuse "
-                   "until it is set and confirmed fixed.")
-        elif not self.pki_lan_fixed.isChecked():
+        elif ip_text and not self.pki_lan_fixed.isChecked():
             msg = ("Tick the box once the address is a static IP or a DHCP reservation: "
                    "the build will refuse until it is confirmed fixed.")
         else:

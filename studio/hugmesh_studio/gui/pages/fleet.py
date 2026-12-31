@@ -493,7 +493,7 @@ class FleetPage(QtWidgets.QWidget):
         self.pki_lan_why.setStyleSheet("color: gray;")
         sl.addWidget(self.pki_lan_why)
         self.pki_lan_ip = QtWidgets.QLineEdit()
-        self.pki_lan_ip.setPlaceholderText("e.g. 192.168.1.10  (PKI_LAN_IP — the PKI node's fixed LAN IPv4)")
+        self.pki_lan_ip.setPlaceholderText("optional, e.g. 192.168.1.10  (PKI_LAN_IP — the PKI node's fixed LAN IPv4)")
         sl.addWidget(_row(pki_lan.LABEL_IP, self.pki_lan_ip))
         self.pki_lan_fixed = QtWidgets.QCheckBox(pki_lan.LABEL_FIXED)
         sl.addWidget(self.pki_lan_fixed)

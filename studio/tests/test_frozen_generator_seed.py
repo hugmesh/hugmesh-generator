@@ -32,6 +32,28 @@ def test_a_frozen_bundle_looks_inside_itself_for_the_seed(monkeypatch, tmp_path)
     assert managed_generator.seed_dir() == inside
 
 
+def test_a_git_that_stalls_ends_with_a_reason(monkeypatch, tmp_path):
+    """#1797's Windows check stood still in here until the job was cancelled."""
+    import subprocess
+    import pytest
+    sys.path.insert(0, os.path.join(STUDIO, "packaging"))
+    try:
+        import make_generator_seed as seed
+    finally:
+        sys.path.pop(0)
+    real = subprocess.Popen
+
+    def stalled(argv, **kw):
+        if "archive" in argv:
+            argv = [sys.executable, "-c", "import time; time.sleep(60)"]
+        return real(argv, **kw)
+
+    monkeypatch.setattr(seed.subprocess, "Popen", stalled)
+    monkeypatch.setattr(seed, "ARCHIVE_LIMIT", 1)
+    with pytest.raises(seed.SeedError, match="did not finish within 1 seconds"):
+        seed.make(str(tmp_path / "out"), repo=os.path.dirname(STUDIO), force=True)
+
+
 def test_an_unfrozen_run_does_not_look_in_a_meipass(monkeypatch, tmp_path):
     monkeypatch.delenv(managed_generator.SEED_ENV, raising=False)
     monkeypatch.delattr(sys, "frozen", raising=False)

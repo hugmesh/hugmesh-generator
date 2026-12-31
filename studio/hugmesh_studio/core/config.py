@@ -1657,6 +1657,9 @@ NON_ARGV_FIELDS = ("headscale_url", "pentest", "hw_profile",
                    # confirmation (core/pki_lan.py): the KEYS channel
                    # (gen-provision-keys.sh --pki-ip), never a builder argv.
                    "pki_lan_ip", "pki_lan_ip_fixed",
+                   # the extra administrator of test images (core/image_tester.py): the
+                   # KEYS channel (gen-provision-keys.sh --test-admin).
+                   "test_admin",
                    # mesh control over Tor: the consent to mint the control onion key
                    # here (KEYS channel: gen-provision-keys.sh --mesh-control-onion-mint).
                    "mesh_control_onion_mint")
@@ -3981,12 +3984,14 @@ class ImageConfig:
     tailscale: bool | str = ""         # --with-tailscale / --no-tailscale ('' | True/'on' | False/'off')
     sso: bool | str = ""               # --with-sso / --no-sso ('' | True/'on' | False/'off')
     headscale_url: str = ""            # brand mesh control-server URL — NOT a builder flag; env passthrough in build_driver (G2)
-    # The pki node's LAN address (core/pki_lan.py). A worker dials it before go-live,
-    # so a mesh REQUIRES it, with a static IP or a DHCP reservation behind it
+    # The pki node's LAN address (core/pki_lan.py), OPTIONAL when the run also makes the
+    # pki stick. When set it has a static IP or a DHCP reservation behind it
     # (pki_lan_ip_fixed). KEYS channel only: gen-provision-keys.sh --pki-ip stamps it
     # on every stick — NOT a builder flag, no image byte changes.
     pki_lan_ip: str = ""
     pki_lan_ip_fixed: bool = False
+    # NAME:PUBLIC_KEY_FILE of an extra administrator for --env test images. KEYS channel.
+    test_admin: str = ""
     headscale_version: str = ""        # --headscale-version pin (all)
     tailscale_version: str = ""        # --tailscale-version pin (all)
     skip_tailscale: bool = False       # --skip-tailscale: headscale-only posture, distinct from --skip-mesh (all)

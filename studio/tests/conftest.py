@@ -129,6 +129,16 @@ def _roomy_build_disk(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _key_tools_present(monkeypatch, request):
+    """A mesh build is refused when jq, keytool, ... are missing on this computer. Tests
+    that fake the builds must not depend on that; test_mesh_link.py tests the check."""
+    if request.module.__name__.rpartition(".")[2] == "test_mesh_link":
+        return
+    from hugmesh_studio.core.worklist_driver import WorklistDriver
+    monkeypatch.setattr(WorklistDriver, "_missing_key_tools", lambda self, osname=None: [])
+
+
+@pytest.fixture(autouse=True)
 def _no_node_image_meshes_up(monkeypatch):
     """Answer "no hugmesh-img-* mesh is up" for the checkout's own `stack-clean` on
     ANY test host (PR #937 round 4). LocalStackNode.clean of hugmesh-local asks

@@ -166,6 +166,11 @@ def _vocab() -> dict:
 
 # ── public surface ──────────────────────────────────────────────────────────────
 
+def node_roles() -> tuple[str, ...]:
+    """The roles that are members of the Kubernetes cluster (HUGMESH_ROLES_NODE)."""
+    return tuple(_scalar(_lib_text(), "HUGMESH_ROLES_NODE").split())
+
+
 def canonical_roles() -> tuple[str, ...]:
     """The 13 canonical role tokens, declaration order."""
     return _vocab()["canonical"]
