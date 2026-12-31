@@ -1308,6 +1308,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-superadmin-gateway', '/login/**',                 'PUBLIC',          true),  -- standalone login page (tailnet)
   ('hugmesh-superadmin-gateway', '/bff/login',                'PUBLIC',          true),  -- sign-in (UNAUTHENTICATED, tailnet)
   ('hugmesh-superadmin-gateway', '/bff/login-options',        'PUBLIC',          true),  -- enabled sign-in providers (UNAUTHENTICATED, tailnet)
+  ('hugmesh-superadmin-gateway', '/bff/public/theme.css',     'PUBLIC',          true),  -- the domain's saved theme (UNAUTHENTICATED, tailnet)
   ('hugmesh-superadmin-gateway', '/bff/session',              'ROLE_USER',       true),  -- the shell's session read (signed in)
   ('hugmesh-superadmin-gateway', '/bff/sessionOut',           'ROLE_USER',       true),  -- sign-out (signed in)
   -- ── Headwind MDM (managed phones) — DEFAULT-OFF optional-service `headwind`,

@@ -12,8 +12,8 @@
 // /bff/user/** profile and password surface the real gateway ALLOWs.
 // Nothing is copied by hand any more.
 //
-// Rows: 214 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 133, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 22
-// Pattern shapes: literal 46, prefix-glob 164, segment-glob 4
+// Rows: 215 total — hugmesh-be-gateway 56, hugmesh-fe-gateway 133, hugmesh-pki-gateway 3, hugmesh-superadmin-gateway 23
+// Pattern shapes: literal 47, prefix-glob 164, segment-glob 4
 //
 // Every seed row is UNSCOPED (no domain) and UNPINNED (no casdoor_user):
 // the INSERT names exactly (gateway, url_pattern, role, allow), which the
@@ -23,6 +23,7 @@
 import type { RouteRule } from './rbac-route-access';
 
 export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
+  { gateway: 'hugmesh-fe-gateway', urlPattern: '/mutation-probe/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/api/auth/**', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/login/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-pki-gateway', urlPattern: '/.well-known/**', role: 'PUBLIC', allow: true },
@@ -229,6 +230,7 @@ export const ROUTE_ACCESS_SEED: readonly RouteRule[] = [
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/login/**', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/bff/login', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/bff/login-options', role: 'PUBLIC', allow: true },
+  { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/bff/public/theme.css', role: 'PUBLIC', allow: true },
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/bff/session', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/bff/sessionOut', role: 'ROLE_USER', allow: true },
   { gateway: 'hugmesh-superadmin-gateway', urlPattern: '/hmdm/manage/**', role: 'ROLE_SUPERADMIN', allow: true },
