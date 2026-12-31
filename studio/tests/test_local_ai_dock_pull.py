@@ -296,12 +296,8 @@ def test_an_offer_for_a_named_model_stays_until_that_model_is_in(shell, qapp, mo
     assert not dock.offer_row.isHidden() and dock.pull_btn.text().startswith("Download qwen3:8b (5.2 GB")
     monkeypatch.setattr(lai, "read_snapshot", lambda *a, **k: make_snapshot(
         models=["qwen3:1.7b", "qwen3:8b"], loaded=[]))
-
-    def gone():
-        dock.refresh()                 # one asked for while an older read runs is dropped
-        return dock.offer_row.isHidden()
-
-    assert wait_for(qapp, gone)
+    dock.refresh()
+    assert wait_for(qapp, lambda: dock.offer_row.isHidden())
 
 
 # ── the status line follows the problem (round 2 of #933) ────────────────────────────

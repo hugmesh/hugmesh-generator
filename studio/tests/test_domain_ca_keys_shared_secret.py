@@ -67,13 +67,12 @@ def _refused(fn, *needles):
 
 
 def _same_modulus_other_exponent(root_key):
-    """The refuter's key: the root's p and q (so its n) under another exponent."""
+    """The refuter's key: the root's p and q (so its n) under e' = 65539."""
     pn = root_key.private_numbers()
     p, q = pn.p, pn.q
     n = pn.public_numbers.n
+    e = 65539
     lam = (p - 1) * (q - 1) // __import__("math").gcd(p - 1, q - 1)
-    # about one random key in 30,000 has a p-1 or q-1 that 65539 divides
-    e = next(x for x in (65539, 65543, 65551, 65557) if lam % x)
     d = pow(e, -1, lam)
     k = rsa.RSAPrivateNumbers(p=p, q=q, d=d, dmp1=d % (p - 1), dmq1=d % (q - 1),
                               iqmp=pow(q, -1, p),
