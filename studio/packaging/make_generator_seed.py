@@ -40,13 +40,11 @@ import re
 import subprocess
 import sys
 import tarfile
-import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_REPO = os.path.dirname(os.path.dirname(HERE))
 
 ARCHIVE = "generator-seed.tar.gz"
-ARCHIVE_LIMIT = 300                              # seconds; it takes a few
 META = "generator-seed.json"
 
 #: Top-level paths left out of the seed, deliberately. Empty: see the module docstring.
@@ -136,12 +134,6 @@ def make(out: str, repo: str = DEFAULT_REPO, ref: str = "HEAD", force: bool = Fa
     proc = subprocess.Popen(["git", "-C", repo, "archive", "--format=tar", ref,
                              *(["--", *pathspecs] if pathspecs else [])],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    # A stalled git must fail with a reason, not hold a release build until its job is
-    # cancelled (the Windows check of #1797 stood still here for 18 minutes).
-    late = threading.Event()
-    timer = threading.Timer(ARCHIVE_LIMIT, lambda: (late.set(), proc.kill()))
-    timer.daemon = True
-    timer.start()
     try:
         with open(partial, "wb") as raw_out, \
                 gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0,
@@ -165,9 +157,6 @@ def make(out: str, repo: str = DEFAULT_REPO, ref: str = "HEAD", force: bool = Fa
     finally:
         stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
         rc = proc.wait()
-        timer.cancel()
-        if late.is_set():
-            raise SeedError(f"git archive did not finish within {ARCHIVE_LIMIT} seconds")
     if rc != 0:
         os.unlink(partial)
         raise SeedError(f"git archive failed: {stderr.strip()}")

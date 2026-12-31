@@ -1,11 +1,5 @@
 """The pki node's LAN address: the one rule every face and every mesh route uses.
 
-OPTIONAL since 2026-12-31 (the operator: the machines must find each other whatever
-address the router gives them). Left empty, the cluster's machines give themselves
-private addresses when their keys are linked (core/mesh_link.py). It is still needed when
-a run makes no pki stick (its workers must be told where the existing pki is), and useful
-for devices outside the cluster that join before go-live. What follows is that case.
-
 WHY THIS EXISTS. A worker's first boot happens before go-live, when no public name
 answers. Its KEYS stick told it to dial the baked public HEADSCALE_URL first, so on a
 LAN-first mesh with no public DNS, IP or port-forward the worker never reached the
@@ -14,7 +8,7 @@ control plane. keys-provision now dials the pki node on the LAN until go-live
 ``provision.json .mesh.pki_lan_ip``, which ``scripts/gen-provision-keys.sh --pki-ip``
 stamps on every stick. The template's pki row (10.0.0.10) is example data.
 
-That address must not move, so the Studio asks for it with a static IP or a DHCP
+That address must not move, so the Studio requires it with a static IP or a DHCP
 reservation behind it, and says why. No mDNS: a ``.local`` name resolves only where
 multicast DNS works on that LAN, and a worker that cannot resolve it at first boot has
 no other way to find the control plane.
@@ -31,13 +25,11 @@ LABEL_IP = "PKI LAN Address"
 LABEL_FIXED = "This address is fixed (a static IP or a DHCP reservation on the router)"
 
 #: Shown under the row on both faces and in every refusal.
-WHY = ("You can leave this empty when the PKI node is built together with the other "
-       "nodes: they give themselves private addresses that never change, so the router "
-       "needs no setup. Plug them all into the same router or switch. Enter an address "
-       "only so that other devices (desktops, small boards) can join before go-live, or "
-       "to add nodes to a PKI node that already runs. Then give it a static IP, or "
-       "reserve its address in your router's DHCP settings: it is written onto every "
-       "KEYS stick, and must not change later. A .local "
+WHY = ("Before go-live there is no public address, so every other node joins the "
+       "mesh by dialling the PKI node on your local network. Give the PKI node a "
+       "static IP, or reserve its address in your router's DHCP settings, and enter "
+       "that address here. It is written onto every node's KEYS stick, so if it "
+       "changes later the nodes can no longer find the control plane. A .local "
        "(mDNS) name is not accepted: it does not resolve on every network at first "
        "boot.")
 
@@ -78,18 +70,14 @@ def canonical(value: str) -> str:
     return ".".join(str(int(p)) for p in v.split("."))
 
 
-def problem(cfg, has_pki: bool = True) -> str:
+def problem(cfg) -> str:
     """"" when ``cfg`` may make KEYS sticks; otherwise the refusal. Applies to a mesh
-    only (``cfg.mode == "mesh"``): an image that joins no mesh has no pki to dial.
-    ``has_pki``: the same run makes the pki stick, so its workers can be linked to it."""
+    only (``cfg.mode == "mesh"``): an image that joins no mesh has no pki to dial."""
     if getattr(cfg, "mode", "") != "mesh":
         return ""
     ip = (getattr(cfg, "pki_lan_ip", "") or "").strip()
     if not ip:
-        if has_pki:
-            return ""
-        return (f"{LABEL_IP} is required: this build has no PKI node, so its nodes must be "
-                "told where the existing one is. " + WHY)
+        return (f"{LABEL_IP} is required for a mesh. " + WHY)
     err = ip_error(ip)
     if err:
         return f"{LABEL_IP}: {err}."

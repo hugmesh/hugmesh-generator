@@ -1844,7 +1844,7 @@ def test_non_argv_fields_set():
         "domain_services_reviewed",
         # the pki node's LAN address + its "fixed" confirmation: the KEYS channel
         # (gen-provision-keys.sh --pki-ip), never a builder argv.
-        "pki_lan_ip", "pki_lan_ip_fixed", "test_admin",
+        "pki_lan_ip", "pki_lan_ip_fixed",
         # mesh control over Tor: the consent to mint the control onion key on this
         # computer (KEYS channel: gen-provision-keys.sh --mesh-control-onion-mint).
         "mesh_control_onion_mint"}

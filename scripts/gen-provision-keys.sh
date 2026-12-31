@@ -78,7 +78,6 @@ GEN_ROOT_PASSWORD="${GEN_ROOT_PASSWORD:-false}"
 # path lands, that flow likewise grants the building ADMIN host-scoped sudo
 # (same users.json .sudo=true mechanism, scoped to the admin's domain).
 SUDO_NOPASSWD="${SUDO_NOPASSWD:-false}"
-CLUSTER_SECRETS="${CLUSTER_SECRETS:-false}"   # --cluster-secrets: mint this mesh's application secrets onto the pki stick
 TEST_ADMIN="${TEST_ADMIN:-}"            # NAME:PUBKEY_FILE (--test-admin): key-only admin for test images
 
 # ── Optional mail + OAuth creds (ABSENT BY DEFAULT) ─────────────────
@@ -227,11 +226,6 @@ Options:
                       (env: REGISTRY_PUB / REGISTRY_PUB_FILE)
       --random        Generate random passwords instead of prompting (hashes are
                       written to the key-USB config; NOT echoed in plaintext).
-      --cluster-secrets
-                      pki only: ALSO make this mesh's application secrets (sign-in,
-                      databases) and put them on this stick as vault/secrets.json.
-                      Without it they come from keys-out/vault, if you made them there
-                      with gen-cluster-secrets.sh. (env: CLUSTER_SECRETS=true)
       --test-admin NAME:PUBKEY_FILE
                       ALSO write a second administrator that logs in by this SSH
                       public key only (no password; sudo without one), on any role.
@@ -348,7 +342,6 @@ while [[ $# -gt 0 ]]; do
         -t|--template) TEMPLATE="$2"; shift 2 ;;
         -u|--admin)    ADMIN="$2"; shift 2 ;;
         --test-admin)  TEST_ADMIN="$2"; shift 2 ;;
-        --cluster-secrets) CLUSTER_SECRETS=true; shift ;;
         -r|--role)     ROLE="$2"; shift 2 ;;
         --random)      RANDOM_PW=true; shift ;;
         --root-password) GEN_ROOT_PASSWORD=true; shift ;;
@@ -1303,20 +1296,6 @@ PY
 # exactly the pre-existing (now-explicit-instead-of-silent) failure mode.
 provision_headscale_oidc_secret() {
     local vault_json="${REPO_DIR}/keys-out/vault/secrets.json"
-    if [ "${CLUSTER_SECRETS}" = true ]; then
-        # Made for THIS stick and only here: keys-out/ belongs to the mesh that runs from
-        # this checkout, and a live Vault (VAULT_ADDR) is never written. Its output holds
-        # a password, so none of it is shown. The Vault token file is a placeholder.
-        vault_json="${OUT_DIR}/vault/secrets.json"
-        echo "==> Cluster secrets: making this mesh's own -> ${vault_json}"
-        if ! ( umask 077
-               KEYS_FILE="${KEYS_FILE:-${OUT_DIR}/secrets/cluster-creds.json}" BRAND="${KEYS_BRAND}" \
-                   env -u VAULT_ADDR -u VAULT_TOKEN bash "${SCRIPT_DIR}/gen-cluster-secrets.sh" --out "${OUT_DIR}/vault" ) >/dev/null \
-           || [ ! -s "${vault_json}" ]; then
-            echo "ERROR: could not make the cluster secrets" >&2; exit 1
-        fi
-        rm -f "${OUT_DIR}/vault/token"
-    fi
     if [ ! -f "${vault_json}" ]; then
         echo "==> Headscale OIDC secret: SKIPPED — ${vault_json} not found (run gen-cluster-secrets.sh first; headscale's Casdoor app will be un-provisioned without this)" >&2
         return 0

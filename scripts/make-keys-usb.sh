@@ -34,7 +34,6 @@ Arguments:
 Options:
   --no-format     Don't repartition/format; copy onto an existing KEYS
                   partition (the device's first partition).
-  --no-confirm    Skip typing the device path (the caller has already asked)
   --label NAME    Volume label to use/expect. Default: KEYS
   -h, --help      Show this help.
 
@@ -49,7 +48,6 @@ exit "${1:-0}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-format) DO_FORMAT=false; shift ;;
-        --no-confirm) export DL_NO_CONFIRM=1; shift ;;
         --label)     LABEL="$2"; shift 2 ;;
         -h|--help)   usage 0 ;;
         -*)          echo "Unknown option: $1" >&2; usage 1 ;;
@@ -92,11 +90,9 @@ assert_keys_source() {
     # Unresolved REPLACE_WITH_ placeholders in the LIVE deliverable files mean the
     # dir was never finished (the examples/ and *.example* reference files are not
     # consulted by provisioning and legitimately keep placeholders, so skip them).
-    # vault/secrets.json keeps them for the sign-in services nobody set up (Google,
-    # Discord): the cluster skips a service whose value is still a placeholder.
     local ph
     ph="$(grep -rl 'REPLACE_WITH_' "${d}" 2>/dev/null \
-            | grep -v '/examples/' | grep -v '\.example' | grep -vFx "${d}/vault/secrets.json" || true)"
+            | grep -v '/examples/' | grep -v '\.example' || true)"
     if [ -n "${ph}" ]; then
         echo "ERROR: keys source ${d} still contains REPLACE_WITH_ placeholders in live files:" >&2
         printf '         %s\n' "${ph}" >&2

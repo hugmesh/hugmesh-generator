@@ -173,8 +173,7 @@ def test_an_untouched_step_leaves_every_call_byte_identical(tmp_path, monkeypatc
         assert cmd == [os.path.join(str(tmp_path), wd.GENKEYS_SCRIPT), "--role",
                        wd.key_profile(e.role, e.platform), "--out",
                        wd.keys_dir(str(tmp_path / "out"), e.id), "--random",
-                       "--superdomain", wl.base.effective_superdomain(),
-                       *(["--cluster-secrets"] if e.role == "pki" else [])]
+                       "--superdomain", wl.base.effective_superdomain()]
 
 
 def test_a_misplaced_key_fails_the_keys_step(tmp_path, monkeypatch):
