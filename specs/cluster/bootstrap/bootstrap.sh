@@ -414,8 +414,7 @@ fi
 echo "==> lan-dns wildcard resolver (ingress node IP; gated on RELEASE_STATE)"
 RELEASE_STATE="internal"
 [ -r /etc/hugmesh/release-state ] && RELEASE_STATE="$(cat /etc/hugmesh/release-state 2>/dev/null || echo internal)"
-# Not a node that only shares the backend's load: the public ingress never runs there.
-BACKEND_IP="$(kubectl get node -l 'hugmesh.net/backend=true,hugmesh.net/backend-overflow!=true' -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
+BACKEND_IP="$(kubectl get node -l hugmesh.net/backend=true -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
 [ -n "${BACKEND_IP}" ] || BACKEND_IP="$(kubectl get node "$(hostname)" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
 if [ "${RELEASE_STATE}" = "public" ]; then
     NODE_KIND="backend"
