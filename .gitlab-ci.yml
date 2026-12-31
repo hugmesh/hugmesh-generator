@@ -4165,6 +4165,7 @@ orphan-guards-verify:
         tests/scripts/test-lowmem-package-env.sh
         tests/scripts/test-gawk-nls-all-platforms.sh
         tests/scripts/test-gawk-host-nonls.sh
+        tests/scripts/test-host-seed-usepkg.sh
         tests/scripts/test-glib-utils-preseed.sh
         tests/scripts/test-heavy-apps-bin.sh
         tests/scripts/test-python-targets-seed.sh
