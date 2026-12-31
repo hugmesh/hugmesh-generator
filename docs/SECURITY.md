@@ -200,9 +200,9 @@ category-isolated volumes.
   ingest-only machine role) and `svc-mod-delegate` (`ROLE_MOD_DELEGATE`, mod-bff's ban and
   domain-lock writes to admin-bff, acting for a verified moderator). The `casdoor-init` job also creates client-credentials
   machine apps for `user-bff` (`ROLE_API`), `matrix` / `mastodon` / `fragment-sync`
-  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `revocation` (`ROLE_ADMIN`, admin-bff's writes to the gateway's revocation list), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. Casdoor gives a
+  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. Casdoor gives a
   client-credentials token no roles from role membership, so the machine-only apps
-  (`signup-gate`, `instance-block`, `test-ingest`, `mod-delegate`, `revocation`) name their role in the token
+  (`signup-gate`, `instance-block`, `test-ingest`, `mod-delegate`) name their role in the token
   themselves and have no other grant (`MACHINE_ONLY` in the job). The users and roles shown for the other
   rows (`svc-gateway-superadmin`, `svc-federation`, `svc-mod-bff`, `svc-user-bff`,
   `svc-forum-bff`, `svc-wiki-bff`, `svc-service-catalog-ui`,

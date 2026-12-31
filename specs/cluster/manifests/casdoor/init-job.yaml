@@ -151,11 +151,6 @@ data:
         # admin-bff admits it on /bff/internal/moderation-delegate/** only, and refuses any target
         # who holds ADMIN, SUPERADMIN or MOD), NOT to ROLE_ADMIN or ROLE_SERVICE.
         "mod-delegate": "ROLE_MOD_DELEGATE",
-        # client-credentials machine app admin-bff writes the gateway's revocation list with
-        # (hugmesh-admin-bff-api#45, operator decision 45a: one application per brand; this is the
-        # platform brand's). The gateway's /api/gateway/revocations requires ROLE_ADMIN and stamps
-        # each row with the token's issuer. Its secret is mounted into admin-bff only.
-        "revocation": "ROLE_ADMIN",
         # client-credentials machine app the homeserver/forum admin-sync Jobs use to READ
         # Casdoor role membership (akkoma-admin-sync, akkoma-domainlock-sync, tuwunel-admin-sync,
         # forum-admin-sync). They used to mount casdoor-app-secrets, which holds one secret PER
@@ -545,7 +540,7 @@ data:
     # token no roles at all: it is issued for the APPLICATION, so the svc-* user's membership in init_data.json never
     # reaches it (measured on 3.80.0, tests/casdoor/test-jwt-custom-token.sh). The app names its role itself instead.
     # Only with the client_credentials grant: with any other, a person signing in here would get the role too.
-    MACHINE_ONLY = {"signup-gate", "instance-block", "test-ingest", "mod-delegate", "revocation"}
+    MACHINE_ONLY = {"signup-gate", "instance-block", "test-ingest", "mod-delegate"}
 
     def reconcile_app(name, role):
         secret = open(f"{SECRETS}/apps/{name}").read().strip()
