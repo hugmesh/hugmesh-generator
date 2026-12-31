@@ -533,13 +533,6 @@ jobs:
     # minimum-macOS floor the bundle is tested on does not move silently. No Docker on
     # either (hosted macOS runners have no nested virtualisation), so a Mac BUILD of an
     # image is not proven here; the Studio says so (EXPERIMENTAL) in its preflight.
-    #
-    # OPTIONAL (operator, 2026-12-31): GitHub often has no Mac free, and a job that never
-    # got one is reported as a failure. So a pull request runs this only when it carries
-    # the `macos` label at the time of a push, and here a failure never fails the run.
-    # studio-release.yml still builds and checks both .dmg files on real Macs.
-    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos') }}
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
