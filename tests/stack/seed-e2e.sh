@@ -1155,8 +1155,9 @@ matrix_register() { # <user>
   local first out err
   # Public CS-API UIAA registration (the same flow the BFF's Matrix-account
   # mint uses): POST /register without auth -> 401 carrying a UIAA session
-  # advertising m.login.dummy (the tuwunel service enables open registration —
-  # compose.real.yaml), then complete the dummy stage. Registered users are
+  # advertising m.login.registration_token, answered with this stack's own token
+  # (gen-media-keys-env.sh; compose.real.yaml gives tuwunel the same one). An older
+  # open server advertises m.login.dummy instead. Registered users are
   # PLAIN users (the tuwunel service sets grant_admin_to_first_user=false, so
   # nobody is silently promoted to server admin). M_USER_IN_USE is the
   # idempotent no-op.
@@ -1176,9 +1177,13 @@ matrix_register() { # <user>
   session="$(echo "${first}" | jq -r '.session // empty' 2>/dev/null || true)"
   [ -n "${session}" ] \
     || die "could not register Matrix user $1: ${first} (does the tuwunel service enable registration? see compose.real.yaml's TUWUNEL_ALLOW_REGISTRATION env)"
-  out="$(curl -s "${SYNAPSE_URL}/_matrix/client/v3/register" -X POST \
-    -H 'content-type: application/json' \
-    -d "{\"username\":\"$1\",\"password\":\"${E2E_PASSWORD}\",\"auth\":{\"type\":\"m.login.dummy\",\"session\":\"${session}\"}}" || true)"
+  local auth="\"type\":\"m.login.dummy\""
+  if echo "${first}" | jq -e '[.flows[]?.stages[]?] | index("m.login.registration_token")' >/dev/null; then
+    auth="\"type\":\"m.login.registration_token\",\"token\":\"${MATRIX_REGISTRATION_TOKEN:-$(bash "${HERE}/gen-media-keys-env.sh" --read MATRIX_REGISTRATION_TOKEN 2>/dev/null || true)}\""
+  fi
+  # the body goes in on stdin: argv is readable by every local user
+  out="$(printf '%s' "{\"username\":\"$1\",\"password\":\"${E2E_PASSWORD}\",\"auth\":{${auth},\"session\":\"${session}\"}}" \
+    | curl -s "${SYNAPSE_URL}/_matrix/client/v3/register" -X POST -H 'content-type: application/json' -d @- || true)"
   if echo "${out}" | jq -e '.user_id // empty | length > 0' >/dev/null; then
     log "matrix user $1 registered"
   elif echo "${out}" | jq -e '.errcode == "M_USER_IN_USE"' >/dev/null; then

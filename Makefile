@@ -2396,7 +2396,7 @@ STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/s
 # My Tube reads YouTube through the Google app members sign in with, unless TUBE_GOOGLE_CLIENT_ID/_SECRET
 # name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
 # so a Google token is never sealed with the sample key compose.local.yaml spells.
-STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET
+STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET MATRIX_REGISTRATION_TOKEN
 STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-$$(bash tests/stack/gen-media-keys-env.sh --google-app ID)}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-$$(bash tests/stack/gen-media-keys-env.sh --google-app SECRET)}}" 
 STACK_DISCORD_KEYS := DISCORD_BOT_TOKEN DISCORD_BRIDGE_AS_TOKEN DISCORD_BRIDGE_HS_TOKEN DISCORD_BRIDGE_ADMIN_TOKEN
 STACK_DISCORD_ENV := $(if $(strip $(DISCORD)),$(foreach k,$(STACK_DISCORD_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-discord-bridge-env.sh --read $(k))}" )DISCORD_BRIDGE_BASE_URL="$${DISCORD_BRIDGE_BASE_URL:-http://hugmesh-discord-bridge:8080}" ,)
