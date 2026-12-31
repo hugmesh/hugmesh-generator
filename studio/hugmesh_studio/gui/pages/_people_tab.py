@@ -358,10 +358,9 @@ class PeopleTab(QtWidgets.QWidget):
         self.sso_box.setVisible(offered)
         self.sso_note.setVisible(offered and stopped)
         self.sso_note.setText(
-            "The mesh is not running, so Google and Discord sign-in cannot be switched on yet. "
-            "Plan who signs in with them above (Signs in with); once the mesh runs, enter the "
-            "provider's app id and secret here and they go straight to its sign-in service, "
-            "never into this plan." if stopped else "")
+            "The mesh is not running. Plan who signs in with Google or Discord above; save the "
+            "provider's app id and secret in the Vault box below to have the web login offer "
+            "it from the next start, never in this plan." if stopped else "")
         if not offered:
             return
         if stopped:
