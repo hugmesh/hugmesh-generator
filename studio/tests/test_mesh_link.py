@@ -141,10 +141,12 @@ def test_services_that_cannot_start_yet_are_named(tmp_path):
 def test_missing_tools_are_named_before_anything_is_built(tmp_path, monkeypatch):
     drv = driver(tmp_path, [("pki", "rpi5"), ("backend", "rpi5")])
     monkeypatch.setattr(wd.shutil, "which", lambda t: None if t in ("jq", "keytool") else "/bin/" + t)
-    assert drv._missing_key_tools(osname="posix") == ["jq", "keytool"]
+    assert drv._missing_key_tools(osname="posix") == ["keytool", "jq"]
     assert drv._missing_key_tools(osname="nt") == []                 # the container has them
     workers = driver(tmp_path, [("backend", "rpi5")])
-    assert workers._missing_key_tools(osname="posix") == ["jq"]      # no keystores to make
+    assert workers._missing_key_tools(osname="posix") == []      # nothing is linked here
+    alone = driver(tmp_path, [("pki", "rpi5")])
+    assert alone._missing_key_tools(osname="posix") == ["keytool"]
 
 
 def test_windows_runs_it_in_the_builder_image():

@@ -315,7 +315,11 @@ def test_look_the_pki_lan_row_is_drawn_whole(qapp, style, pt):
             settle(qapp)
             assert (w.width(), w.height()) == DEFAULT_WINDOW
             sa = getattr(page, "_content_scroll", None)
-            # the "missing" state: hint, field, tick-box and the red line under them
+            # an address not yet ticked as fixed: hint, field, tick-box and the red line
+            # under them (an EMPTY row is a valid answer and shows no line)
+            assert not page.pki_lan_note.isVisible()
+            page.pki_lan_ip.setText("192.168.1.10")
+            settle(qapp)
             if sa is not None:
                 sa.ensureWidgetVisible(page.pki_lan_note)
             settle(qapp)
@@ -331,7 +335,7 @@ def test_look_the_pki_lan_row_is_drawn_whole(qapp, style, pt):
                 page.pki_lan_why, page.pki_lan_ip, page.pki_lan_fixed, page.pki_lan_note))
             assert hint[1] <= field[0] + 1 and field[1] <= tick[0] + 1 \
                 and tick[1] <= note[0] + 1, (hint, field, tick, note)
-            snap(w, "pki-lan-missing", style, pt)
+            snap(w, "pki-lan-unconfirmed", style, pt)
             # a malformed address: the same line says why, the page stays put
             page.pki_lan_ip.setText("pki.local")
             assert page.validatePage() is False

@@ -565,9 +565,12 @@ class WorklistDriver:
         if (osname or os.name) == "nt":
             return []
         profiles = node_key_profiles(self.worklist) or []
-        need = ["jq", "openssl", "ssh-keygen", "python3"] if profiles else []
+        need = ["openssl", "ssh-keygen", "python3"] if profiles else []
         if "pki" in profiles:
-            need.append("keytool")
+            need.append("keytool")                      # gen-keystores.sh, the pki stick only
+        # jq is link-mesh-keys.sh's own, which runs only for a pki node with workers
+        if "pki" in profiles and any(p != "pki" for p in profiles):
+            need.append("jq")
         return [t for t in need if not shutil.which(t)]
 
     def _link_keys(self, on_line: Callable[[int, str], None] | None,
