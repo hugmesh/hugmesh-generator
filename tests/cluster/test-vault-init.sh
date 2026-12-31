@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# test-vault-init.sh: hugmesh-vault-init sets a new Vault up once, never shows or loses its
+# keys, and never replaces a key a KEYS stick already has. Offline: kubectl, blkid and mount
+# are stubs; Secrets and the stick are folders.
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TOOL="${REPO}/specs/usr/sbin/hugmesh-vault-init"
+P=0; F=0
+ok()  { echo "  PASS $*"; P=$((P+1)); }
+bad() { echo "  FAIL $*"; F=$((F+1)); }
+is()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', expected '$3'"; fi; }
+W="$(mktemp -d)"; trap 'rm -rf "${W}"' EXIT; export W
+mkdir -p "${W}/bin"
+cat > "${W}/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${W}/calls"
+case "$*" in
+    *"vault status"*) [ -n "${S_DOWN:-}" ] && exit 1; [ -f "${W}/up" ] && echo "{\"initialized\": $(cat "${W}/up"), \"sealed\": $(cat "${W}/sealed")}"; exit 2 ;;
+    *"operator init"*) [ -z "${S_INIT_FAIL:-}" ] || exit 1; echo true > "${W}/up"; echo '{"unseal_keys_b64":["UNSEAL-SECRET"],"root_token":"ROOT-SECRET"}' ;;
+    *"operator unseal"*) read -r k; [ "$k" = UNSEAL-SECRET ] || exit 1; echo false > "${W}/sealed" ;;
+    *"create namespace"*) echo NS ;;
+    *"create secret generic"*) set -- "$@"; ns="$2"; name="$6"; f="${7#--from-file=}"; echo "SECRET $ns $name ${f%%=*} $(base64 -w0 < "${f#*=}")" ;;
+    "apply -f -") while read -r a ns n k v; do [ "$a" = SECRET ] || continue; [ -z "${S_PUT_FAIL:-}" ] || exit 1; echo "{\"data\":{\"$k\":\"$v\"}}" > "${W}/s/$ns.$n"; done ;;
+    *"get secret"*) cat "${W}/s/$2.$5" 2>/dev/null ;;
+esac
+STUB
+printf '#!/bin/sh\n[ -d "$W/stick" ] && echo /dev/stick\n' > "${W}/bin/blkid"
+printf '#!/bin/sh\nrmdir "$2" && ln -s "$W/stick" "$2"\n' > "${W}/bin/mount"
+printf '#!/bin/sh\nrm "$1" && mkdir "$1"\n' > "${W}/bin/umount"
+chmod +x "${W}/bin/"*; echo x > "${W}/kc"
+fresh() { rm -rf "${W}/s" "${W}/st" "${W}/stick" "${W}/calls"; mkdir -p "${W}/s"; echo false > "${W}/up"; echo true > "${W}/sealed"; }
+run() { env "${E[@]}" PATH="${W}/bin:${PATH}" KUBECONFIG="${W}/kc" HUGMESH_VAULT_STATE="${W}/st" VAULT_WAIT_TRIES=1 VAULT_WAIT_STEP=0 bash "${TOOL}" "$@" >> "${W}/out" 2>&1; }
+E=(A=1); : > "${W}/out"
+sec() { jq -r '.data[]' "${W}/s/$1" 2>/dev/null | base64 -d; }
+
+echo "== a new Vault, the stick plugged in =="
+fresh; mkdir -p "${W}/stick/vault"; echo "PLACEHOLDER-abc" > "${W}/stick/vault/token"
+run; is "it works" "$?" 0
+is "Vault is open" "$(cat "${W}/sealed")" false
+is "the unseal key is in the cluster" "$(sec vault.vault-unseal)" UNSEAL-SECRET
+is "the token is in the cluster" "$(sec vault.vault-bootstrap)" ROOT-SECRET
+is "every namespace that asks for certificates has the token" "$(for n in external-secrets hugmesh-pki hugmesh-backend hugmesh-frontend devops; do sec "$n.vault-token"; done)" "ROOT-SECRETROOT-SECRETROOT-SECRETROOT-SECRETROOT-SECRET"
+is "both are on the stick; the generator's placeholder gave way" "$(cat "${W}/stick/vault/unseal-key" "${W}/stick/vault/token")" "UNSEAL-SECRETROOT-SECRET"
+is "and no longer on the disk" "$(find "${W}/st" -type f | wc -l)" 0
+is "the certificate job starts over" "$(grep -c 'delete pod -l job-name=vault-pki-init' "${W}/calls")" 1
+rm -f "${W}/calls"; run; is "a second run is harmless" "$?" 0
+is "and does not set Vault up again" "$(grep -c 'operator init' "${W}/calls")" 0
+
+echo "== no stick =="
+fresh; run; is "it says the keys are not saved yet" "$?" 3
+is "Vault works meanwhile" "$(cat "${W}/sealed")" false
+is "the keys wait on the disk, for root only" "$(stat -c %a "${W}/st" "${W}/st/unseal-key" "${W}/st/token" | xargs)" "700 600 600"
+mkdir -p "${W}/stick"; run save; is "save puts them on the stick later" "$?" 0
+is "both of them" "$(cat "${W}/stick/vault/unseal-key" "${W}/stick/vault/token")" "UNSEAL-SECRETROOT-SECRET"
+
+echo "== nothing gets lost or replaced =="
+fresh; mkdir -p "${W}/stick/vault"; printf OTHER > "${W}/stick/vault/unseal-key"; run
+[ "$?" -ne 0 ] && ok "a stick with another site's key is refused" || bad "another site's stick was accepted"
+is "and its key is still there" "$(cat "${W}/stick/vault/unseal-key")" OTHER
+is "while the new keys stay on the disk" "$(cat "${W}/st/unseal-key")" UNSEAL-SECRET
+fresh; E=(S_PUT_FAIL=1); run; [ "$?" -ne 0 ] && ok "the cluster refusing a Secret is an error" || bad "a refused Secret went unnoticed"
+is "the keys survived it" "$(cat "${W}/st/unseal-key" "${W}/st/token")" "UNSEAL-SECRETROOT-SECRET"
+E=(A=1); run; is "and the next run finishes the job" "$(sec vault.vault-unseal)" UNSEAL-SECRET
+fresh; E=(S_INIT_FAIL=1); run; [ "$?" -ne 0 ] && ok "a failed setup is an error" || bad "a failed setup went unnoticed"
+E=(A=1); run; is "and can be tried again" "$(sec vault.vault-unseal)" UNSEAL-SECRET
+fresh; echo true > "${W}/up"; run; [ "$?" -ne 0 ] && ok "a Vault someone else set up is left alone" || bad "it went on without the keys"
+is "no empty key was handed out" "$(find "${W}/s" -type f | wc -l)" 0
+fresh; E=(S_DOWN=1); run; [ "$?" -ne 0 ] && ok "a Vault that does not answer is an error" || bad "it went on without Vault"
+E=(A=1); fresh; run status; is "status changes nothing" "$(grep -cE 'operator|apply' "${W}/calls")" 0
+
+echo "== the keys are never shown =="
+is "not in any output" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET' "${W}/out")" 0
+fresh; run; is "not in any command line" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET' "${W}/calls")" 0
+
+echo "== every image that can run Vault has the command =="
+for b in $(cd "${REPO}" && grep -l '/usr/sbin/hugmesh-mesh-enroll"' build-*-stage4.sh); do
+    if grep -F 'usr/sbin/hugmesh-vault-init" "${SYSROOT}/usr/sbin/hugmesh-vault-init"' "${REPO}/${b}" >/dev/null; then ok "${b}"; else bad "${b} does not install it"; fi
+done
+
+echo "== test-vault-init: ${P} passed, ${F} failed =="
+[ "${F}" -eq 0 ]
