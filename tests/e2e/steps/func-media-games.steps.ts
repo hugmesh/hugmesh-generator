@@ -101,9 +101,8 @@ Then(
 
 /** The catalogue's own verdict, pinned in the Gherkin so the two cannot drift
  *  apart quietly. 'ui' = a seeded persona can drive it today; 'no-audience' = the
- *  surface is wired but nobody is seeded who can reach it; 'needs-setup' = somebody
- *  can, but it needs a stream, a download or a grant no seeder makes; 'absent' =
- *  there is nothing mounted to drive at all. The difference decides whether a pending
+ *  surface is wired but nobody is seeded who can reach it; 'absent' = there is
+ *  nothing mounted to drive at all. The difference decides whether a pending
  *  scenario is waiting on a SEED or on a BUILD, and stating it out loud is what
  *  stops "pending" from becoming a shrug. */
 Then(
@@ -111,7 +110,7 @@ Then(
   async ({ dimensions }, functionId: string, verdict: string) => {
     const serviceId = requireDimension(dimensions, 'service');
     const fn = meshFunction(serviceId, functionId);
-    const legal = ['ui', 'no-audience', 'needs-setup', 'absent'];
+    const legal = ['ui', 'no-audience', 'absent'];
     expect(
       legal,
       `'${verdict}' is not a driveability verdict. Legal: ${legal.join(' | ')}.`,

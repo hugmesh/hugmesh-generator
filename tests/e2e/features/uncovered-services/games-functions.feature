@@ -121,18 +121,21 @@ Feature: What the games mounts really offer, and the four app-store functions wi
 
   # ── the four APP-STORE functions with no client ───────────────────────────
   #
-  # No @role: tag on any of them: each waits on a client that is not built, so there
-  # is nothing for a persona to open yet.
+  # No @role: tag on any of them, deliberately: the roles these need
+  # (ROLE_GAMES_SERVICES, ROLE_GAMES_SERVICES_ADMIN, ROLE_GAMES_SERVICES_RUNNER)
+  # are minted by no seeder, and steps/dimensions.ts validates @role: in the
+  # Before hook — before a PENDING step could skip — so naming a fictional handle
+  # would turn an honest pending into a hard error.
   @function:catalogue
   Scenario: a games-services member lists the server instances offered to their domain @function:catalogue @service:games @layer:ui
-    Given this scenario is PENDING because "the games app-store control plane has a seeded route-access row (/bff/games-services/catalog/** = ROLE_GAMES_SERVICES on the be gateway) and NO client: the `games` remote mounted at /games lists the games MEMBER catalog from /games/api/games, not the app-store's per-domain server offers. This is waiting on a BUILD (an app-store client), not on a seeder line"
+    Given this scenario is PENDING because "the games app-store control plane has a seeded route-access row (/bff/games-services/catalog/** = ROLE_GAMES_SERVICES on the be gateway) and NO client: the `games` remote mounted at /games lists the games MEMBER catalog from /games/api/games, not the app-store's per-domain server offers, and no persona holds ROLE_GAMES_SERVICES. This is waiting on a BUILD (an app-store client), not on a seeder line"
     And I am signed in as the persona for this scenario
     When I open the path "/admin/games-services"
     Then the element with test id "games-services-catalog" is visible
 
   @function:launch
   Scenario: a games-services admin creates, runs and stops a game server instance @function:launch @service:games @layer:ui
-    Given this scenario is PENDING because "the instance lifecycle is a control-plane API (/bff/games-services/instances/** = ROLE_GAMES_SERVICES_ADMIN | ROLE_GAMES_SERVICES_RUNNER, be gateway) with no mounted client, and a sync job derives both roles, so no seeded persona holds them directly. A games MEMBER launching a title in the `games` remote (POST /games/api/games/<slug>/launch, games-console.feature) is a different function on a different row. The RUNNER half is the mod-delegated run/stop tier and needs its own scenario once a client exists"
+    Given this scenario is PENDING because "the instance lifecycle is a control-plane API (/bff/games-services/instances/** = ROLE_GAMES_SERVICES_ADMIN | ROLE_GAMES_SERVICES_RUNNER, be gateway) with no mounted client, and neither role is minted by any seeder. A games MEMBER launching a title in the `games` remote (POST /games/api/games/<slug>/launch, games-console.feature) is a different function on a different row. The RUNNER half is the mod-delegated run/stop tier and needs its own scenario once a client exists"
     And I am signed in as the persona for this scenario
     When I open the path "/admin/games-services"
     Then the element with test id "games-instance-create" is visible
