@@ -1438,7 +1438,7 @@ class DomainServicesBody:
     def _show_app_settings(self, name: str) -> None:
         """Fill the settings group for ``name`` with the apps its checkboxes now say it provides."""
         apps = [s for s, b in self._boxes.items() if b.isChecked()]
-        self.app_box.show_for(apps, self._app_attrs.get(name, {}))
+        self.app_box.show_for(app_attributes.editable_apps(apps), self._app_attrs.get(name, {}), name)
 
     def _on_services_toggled(self, _checked: bool = False) -> None:
         name = self.current_domain()

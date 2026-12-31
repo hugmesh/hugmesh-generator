@@ -661,8 +661,9 @@ class DomainServicesScreen:
             # the apps' editable settings: Domain.app_attributes, through the one command layer the
             # GUI group's rules come from. The ORIGINAL line, so typed values keep their case.
             d.app_attributes, j.status = app_attributes.apply_command(
-                dict(getattr(d, "app_attributes", None) or {}), list(getattr(d, "optional_services", None) or []),
-                line.partition(" ")[2])
+                dict(getattr(d, "app_attributes", None) or {}),
+                app_attributes.editable_apps(getattr(d, "optional_services", None)),
+                line.partition(" ")[2], str(d.name))
             return
         if verb == GREETER_COMMAND:
             # the public greeter: Domain.public_greeter (the own domain's: cluster_public_greeter,

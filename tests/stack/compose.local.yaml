@@ -1793,6 +1793,9 @@ services:
       CASDOOR_ISSUER: ${CASDOOR_ISSUER_URI:-http://localhost:8000}
       MATRIX_URL: ${MATRIX_URL:-http://localhost:8008}
       MASTODON_URL: ${MASTODON_URL:-http://localhost:3000}
+      # Where pages load the sign-in part from (app setting shell.login_remote). Empty = the
+      # usual /login/remoteEntry.json (hugmesh-host-shell 45-hug-login-remote.sh).
+      HUG_LOGIN_REMOTE_ENTRY: ${HUG_ATTR_SHELL_LOGIN_REMOTE:-}
       SOCIAL_UI_BASE: /social
 
   hugmesh-admin-ui:
