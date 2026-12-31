@@ -8,6 +8,6 @@
   "engines": { "node": ">=20" },
   "dependencies": {
     "handlebars": "4.7.10",
-    "js-yaml": "4.3.3"
+    "js-yaml": "4.3.2"
   }
 }
