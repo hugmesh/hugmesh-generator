@@ -49,7 +49,7 @@ from .build_driver import (BuildDriver, disk_space_refusal, disk_space_warning,
 from . import domain_ca_keys
 from . import golive_tokens
 from . import page_editors
-from . import image_tester, mesh_control, pki_lan
+from . import image_tester, mesh_control, pki_lan, unpublished
 from . import roles
 from .config import (ImageConfig, User, brand_header_fields, image_class,
                      manifest_domain_rows)
@@ -609,6 +609,9 @@ class WorklistDriver:
         else:
             self.link_note = (f"cluster: {len(workers) + 1} machines linked. " + mesh_link.VAULT_STEP)
             say("== " + self.link_note)
+            missing = unpublished.note(self.worklist.base, self.generator_dir)
+            if missing:
+                say("== " + missing)
 
     def _keys_env(self) -> dict[str, str]:
         """What the keys script takes from the environment: the site the images are built

@@ -899,6 +899,9 @@ class ProgressPage(QtWidgets.QWizardPage):
         # ── post-build "Flash to a device" group (hidden until an all-ok run finishes) ──
         self.flash_group = QtWidgets.QGroupBox("Flash to a device")
         fg = QtWidgets.QVBoxLayout(self.flash_group)
+        # Three rows since the KEYS one; the finished page must still fit 1040x780.
+        fg.setSpacing(2)
+        fg.setContentsMargins(9, 4, 9, 4)
         # ── row 1: WHICH IMAGE (#415) ─────────────────────────────────────────────
         # Before #415 this group held a device dropdown and nothing else: the image was
         # chosen FOR the operator by flash-disk.sh's newest-.img-else-newest-.iso glob,

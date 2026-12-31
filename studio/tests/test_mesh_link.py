@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from hugmesh_studio.core import image_tester, mesh_link
+from hugmesh_studio.core import image_tester, mesh_link, unpublished
 from hugmesh_studio.core import worklist_driver as wd
 from hugmesh_studio.core.config import ImageConfig
 from hugmesh_studio.core.platform_info import HostInfo
@@ -121,6 +121,21 @@ def test_a_failed_link_fails_the_run_and_says_so(tmp_path, monkeypatch):
     drv._link_keys(lambda i, ln: lines.append(ln))                   # empty trees: refused
     assert drv.link_failed and drv.summary_exit_code() == 1
     assert "do not write" in drv.link_note and "!! " + drv.link_note in lines
+
+
+def test_services_that_cannot_start_yet_are_named(tmp_path):
+    def names(**kw):
+        return set(unpublished.selected(ImageConfig(mode="mesh", **kw), GEN))
+    assert names() == {"phpbb"}                                      # on by default
+    assert names(optional_services=["akkoma", "games"]) == {"games"}
+    assert names(exclude_services=["phpbb"]) == set()
+    assert names(optional_services=["none"]) == set()
+    assert {"phpbb", "games", "tube"} <= names(optional_services=["all"])
+    assert "phpbb" in unpublished.note(ImageConfig(mode="mesh"), GEN)
+    assert unpublished.note(ImageConfig(mode="mesh"), str(tmp_path)) == ""   # an older tree
+    with open(os.path.join(GEN, "specs", "cluster", "optional-services.yaml"), encoding="utf-8") as f:
+        known = {ln.split("slug:")[1].strip() for ln in f if ln.strip().startswith("- slug:")}
+    assert set(unpublished.slugs(GEN)) <= known
 
 
 def test_missing_tools_are_named_before_anything_is_built(tmp_path, monkeypatch):

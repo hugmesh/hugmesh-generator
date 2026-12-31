@@ -64,7 +64,7 @@ from ...core import qemu_tests
 from ...core import root_size_floor
 from ...core import secret_files
 from ...core import secureboot_keys
-from ...core import image_tester
+from ...core import image_tester, unpublished
 from ...core import worklist as worklist_mod
 from ...core.build_driver import BuildDriver
 from ...core.config import (COMPRESS_LEVEL_CHOICES, COMPRESS_LEVEL_DEFAULT,
@@ -1838,6 +1838,10 @@ class BuildPage(QtWidgets.QWizardPage):
             f"With: {backend} backend, --env {self.env.currentText()}, "
             f"{self.jobs.value()} parallel jobs",
         ]
+        if c.mode == "mesh":
+            missing = unpublished.note(c, self.wiz.generator_dir)
+            if missing:
+                lines.append(missing)
         # The artifact set, named rather than implied by the boxes. Reads _flag_value,
         # not the tri-state accessor this summary was first written against: ask 13 made
         # these boxes two-state, so '' is no longer reachable and every box now

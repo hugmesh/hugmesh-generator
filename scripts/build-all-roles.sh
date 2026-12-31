@@ -963,6 +963,7 @@ ls -1 "${WORK_DIR}/"*.iso 2>/dev/null | sed 's/^/   iso:  /' || true
 ls -1d "${WORK_DIR}/"keys-* 2>/dev/null | sed 's/^/   keys: /' || true
 echo
 echo "When the main (pki) machine runs, plug its stick back in and run there once:  sudo hugmesh-vault-init"
+echo "Apps whose images are not published yet do not start (the forum, phpbb, is on by default): $(sed '/^#/d' "${SCRIPT_DIR}/../specs/cluster/unpublished-images.txt" 2>/dev/null | xargs)"
 echo "Write a stick for a role with:  sudo ./scripts/make-keys-usb.sh /dev/sdX ${WORK_DIR}/keys-<role>"
 
 # ── Pen-test build OPTION (DEV / CI-pipeline only) ───────────────────────────
