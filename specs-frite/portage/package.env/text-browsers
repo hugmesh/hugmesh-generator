@@ -1,0 +1,3 @@
+# www-client/w3m cross-compile fixup — see env/text-browsers-cross.conf (its build-time helper
+# runs under qemu-user and needs QEMU_LD_PREFIX to find the sysroot).
+www-client/w3m text-browsers-cross.conf
