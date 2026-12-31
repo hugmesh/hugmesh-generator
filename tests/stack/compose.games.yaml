@@ -148,6 +148,8 @@ services:
       CASSANDRA_KEYSPACE: threewizards
       CASSANDRA_LOCAL_DC: datacenter1
       SPRING_PROFILES_ACTIVE: prod
+      # tls-front, then the fe-gateway: the proxies whose X-Forwarded-For entries the limit may count.
+      APP_RATE_LIMIT_PROXIES_IN_FRONT: "2"
       APP_UPLOADS_GAMES_DIR: /var/hugmesh/games
     volumes:
       - games-bff-uploads:/var/hugmesh/games
