@@ -1569,7 +1569,7 @@ if [ "${ROLE}" = "pki" ]; then
         printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
             "${_hs_sans}" > "${_hs_tmp}/ext"
         if ( umask 077
-             openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=headscale" \
+             openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -subj "/CN=headscale" \
                  -keyout "${OUT_DIR}/headscale/tls.key" -out "${_hs_tmp}/tls.csr" \
              && openssl x509 -req -in "${_hs_tmp}/tls.csr" -CA "${CA_CERT}" -CAkey "${CA_KEY}" \
                  ${CA_KEY_PASS:+-passin env:CA_KEY_PASS} -set_serial "0x$(openssl rand -hex 16)" -days 825 -sha256 \

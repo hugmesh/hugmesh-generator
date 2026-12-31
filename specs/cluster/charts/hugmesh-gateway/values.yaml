@@ -310,14 +310,13 @@ keystore:
   # application.properties. Set to "TLSv1.3,TLSv1.2" only if a legacy peer
   # cannot negotiate 1.3.
   tlsProtocols: "TLSv1.3"
-  # POST-QUANTUM HYBRID KEY EXCHANGE (documented migration path, gated OFF).
-  # When the deployed JVM/proxy advertises a hybrid PQC group (e.g.
-  # X25519MLKEM768 — ML-KEM-768 + X25519, the IETF/NIST-aligned default landing
-  # in JDK 24+/BoringSSL/OpenSSL 3.5+), set pqcGroups to it and the initContainer
-  # appends jdk.tls.namedGroups so the handshake negotiates it where BOTH peers
-  # support it, falling back to classical X25519/secp384r1 otherwise. Empty =
-  # classical groups only (no PQC forced onto a JVM that can't do it).
-  pqcGroups: ""
+  # TLS key-exchange groups, in preference order (-Djdk.tls.namedGroups, set through
+  # JAVA_TOOL_OPTIONS, so it covers outbound calls too). Post-quantum hybrid first, then
+  # P-384/P-521. x25519 is last, for a peer that has nothing else; P-256 is not offered.
+  # Temurin 25.0.5.1 negotiates the hybrid; a JDK that does not know it (25.0.3) ignores the
+  # name and uses P-384. Applies with or without `enabled`. Empty = the JDK's own defaults.
+  # docs/CRYPTO-AUDIT.md row 7.
+  namedGroups: "X25519MLKEM768,secp384r1,secp521r1,x25519"
   # TRUST TIER — multi-tenancy PR5 (NARROW/WIDE; default NARROW).
   # Controls which CA certs are imported into the JRE truststore at pod startup.
   #

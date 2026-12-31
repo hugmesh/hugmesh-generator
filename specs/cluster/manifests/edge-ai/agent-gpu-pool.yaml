@@ -25,6 +25,9 @@ data:
     server {
         listen 8443 ssl;
         ssl_protocols TLSv1.3;
+        # Post-quantum hybrid key exchange, P-384 as the only classical fallback (NIST: P-256 and
+        # X25519 alone are deprecated). Needs nginx >= 1.29: older OpenSSL refuses to start on it.
+        ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:secp384r1;
         ssl_certificate         /tls/node.crt;
         ssl_certificate_key     /tls/node.key;
         ssl_client_certificate  /tls/cluster-ca.crt;
@@ -67,7 +70,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: proxy
-          image: nginxinc/nginx-unprivileged:1.27-alpine
+          image: nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
           env:
             - name: HOST_IP
               valueFrom: { fieldRef: { fieldPath: status.hostIP } }

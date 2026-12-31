@@ -267,7 +267,7 @@ grep -i 'COPY.*\(jks\|keystore\|properties\)' build.Dockerfile   # must be empty
 | `README.md` | This file — what this is, maintenance burden, full runbook |
 | `patches.md` | Exact file:line source patches vs. upstream GrapheneOS/Auditor |
 | `build.Dockerfile` | Multi-stage build: clone at a pinned commit, apply patches, `assembleRelease` -> UNSIGNED APK. No keystore anywhere. |
-| `gen-auditor-signing-key.sh` | One-time, offline: generate the EC secp256r1 release signing key; print its SHA-256-of-DER-cert digest |
+| `gen-auditor-signing-key.sh` | One-time, offline: generate the EC secp384r1 release signing key; print its SHA-256-of-DER-cert digest |
 | `sign-and-digest.sh` | Sign the unsigned APK with the offline keystore; print + cross-check the signer digest |
 | `COUPLING.md` | The exact checklist + file to edit to wire this fork's release-cert digest into the self-hosted AttestationServer |
 

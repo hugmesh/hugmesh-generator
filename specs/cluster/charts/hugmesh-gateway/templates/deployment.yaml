@@ -123,13 +123,6 @@ spec:
               # prerequisite for PQC hybrid key exchange). See docs/CRYPTO-AUDIT.md.
               server.ssl.enabled-protocols={{ .Values.keystore.tlsProtocols | default "TLSv1.3" }}
               EOF
-              {{- if .Values.keystore.pqcGroups }}
-              # POST-QUANTUM HYBRID KEY EXCHANGE (gated; only when pqcGroups set and
-              # the JVM supports the group). Prepend the hybrid group, keep classical
-              # fallbacks so a peer that can't do PQC still negotiates X25519/secp384r1.
-              echo "server.ssl.protocol=TLS" >> /stores/application.properties
-              echo "hugmesh.tls.named-groups={{ .Values.keystore.pqcGroups }},x25519,secp384r1,secp256r1" >> /stores/application.properties
-              {{- end }}
               echo "keystore + truststore + application.properties built"
           volumeMounts:
             - { name: pki, mountPath: /pki, readOnly: true }
@@ -148,6 +141,11 @@ spec:
               value: {{ .Values.instance.name | quote }}
             - name: PORT
               value: {{ .Values.service.port | quote }}
+            {{- with .Values.keystore.namedGroups }}
+            # TLS key-exchange groups for every connection this JVM makes or serves.
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ printf "-Djdk.tls.namedGroups=%s" . | quote }}
+            {{- end }}
             - name: SPRING_CONFIG_ADDITIONAL_LOCATION
               value: {{ if .Values.keystore.enabled }}"file:/config/,file:/stores/"{{ else }}"file:/config/"{{ end }}
             # Spring only auto-loads a profile-named doc (application-{name}.yml)
