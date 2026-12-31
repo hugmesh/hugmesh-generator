@@ -73,6 +73,9 @@ include:
   # Second-brand Casdoor (`--profile brandb`): a real brand-B identity tier for
   # cross-tenant (brand-wall) work. Enable with `make stack-up BRAND_B=1`.
   - path: compose.brand-b.yaml
+  # The offline wiki reader (`--profile wiki-offline`, #1607): ON BY DEFAULT, the Makefile
+  # adds the profile unless `make stack-up WIKI_OFFLINE=0`.
+  - path: compose.wiki-offline.yaml
   # edge-ai-tts (Piper TTS + visemes, the VN voice backend) behind its own
   # DEFAULT-OFF profile — built from specs/cluster/manifests/edge-ai-tts/image
   # (the in-mesh registry image is unreachable off-cluster). `make stack-up TTS=1`.

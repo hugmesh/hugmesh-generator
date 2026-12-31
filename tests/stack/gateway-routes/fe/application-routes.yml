@@ -48,7 +48,20 @@ spring:
           # is appended-to via $proxy_add_x_forwarded_for, exactly as on the be tier.
           trusted-proxies: "172\\..*|127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1"
           routes:
-            # ── SPA DEEP-LINK FALLBACK — MUST BE THE FIRST ROUTE ──────────────
+            # ── THE OFFLINE WIKI READER (#1607) — AHEAD OF THE DEEP-LINK ROUTE ──
+            # /wiki/offline/** is the reader's own pages (kiwix-serve), never a shell
+            # deep link, so it must win over the /wiki/** rows below. The /wiki route-
+            # access row (ROLE_WIKI) applies to it like any other wiki path. The reader
+            # (tests/stack/compose.wiki-offline.yaml) picks the brand's snapshot by Host,
+            # so the Host goes through unchanged. With WIKI_OFFLINE=0 the reader is not
+            # running and this path answers 503.
+            - id: wiki-offline
+              uri: http://wiki-offline:8080
+              predicates:
+                - Path=/wiki/offline/**
+              filters:
+                - PreserveHostHeader
+            # ── SPA DEEP-LINK FALLBACK — FIRST ROUTE AFTER THE OFFLINE WIKI ─────
             # Every remote below is mounted in the Angular host shell at the SAME
             # path the gateway proxies to the remote's own container
             # (app.routes.ts: 'character-studio', 'wiki', 'social/matrix', …).

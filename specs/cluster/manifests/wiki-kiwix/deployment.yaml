@@ -1,20 +1,27 @@
-# kiwix-serve for one brand (see kustomization.yaml). The ApplicationSet names each copy
-# wiki-kiwix-<slug>, labels it hugmesh.net/domain=<slug> and points the subPath at the
-# brand's folder.
+# The offline wiki reader for every brand (see kustomization.yaml).
 #
-# READ ONLY. The snapshots volume is mounted readOnly and only the brand's own folder is
-# visible. The pod has no database login, no Secret, no service account token and a
-# read-only root filesystem; it can only serve the ZIM the wiki-snapshot CronJob wrote.
+# READ ONLY. The snapshots volume is mounted readOnly. The pod has no database login, no
+# Secret, no service account token and read-only root filesystems; it can only serve the ZIM
+# files the wiki-snapshot CronJob wrote.
 #
-# A NEW SNAPSHOT. kiwix-serve opens the file once at start. The CronJob swaps the
-# current.zim link (a relative link inside the brand's folder) after each good build, so
-# the liveness check compares the link with the one this container started on and fails
-# when they differ: the kubelet restarts the container, and it serves the new snapshot.
-# Before the first snapshot exists the container waits for current.zim instead of
-# crash-looping, and is not ready, so the gateway gets no answer from it.
+# TWO CONTAINERS, ONE SCRIPT (serve.sh, from the wiki-kiwix-serve ConfigMap):
+#   kiwix  WIKI_OFFLINE_ROLE=kiwix: one kiwix-serve per brand on 127.0.0.1:9100+, each opened
+#          on only that brand's current.zim. Every 30 s it looks at each brand's link: a brand
+#          whose link appeared or changed (the CronJob swapped in a new snapshot) gets its
+#          kiwix-serve started again on the new file. No pod restart is needed.
+#   door   WIKI_OFFLINE_ROLE=door: nginx on :8080, the only port. It picks the brand from the
+#          request's Host and sends it to that brand's kiwix-serve; a brand with no snapshot yet
+#          answers 503, and only /wiki/offline/ is served.
 #
-# SAME NODE AS THE WRITER. wiki-snapshots is ReadWriteOnce, which lets every pod on ONE
-# node mount it. This pod uses the CronJob's nodeSelector so they share that node.
+# WHICH BRAND. APP_TENANCY_HOSTS ("host=brand,host=brand"), the same map the gateways use for
+# sign-in: a listed Host reads that brand's snapshot, every other Host reads "default". This
+# cluster's wiki-bff is single-issuer (its deployment.yaml), so every page is stamped "default"
+# and the empty value below is right. Whatever writes the gateways' and wiki-bff's tenancy
+# maps for a second brand must write the same pairs here, in BOTH containers, or that brand's
+# members read the default brand's copy.
+#
+# SAME NODE AS THE WRITER. wiki-snapshots is ReadWriteOnce, which lets every pod on ONE node
+# mount it. This pod uses the CronJob's nodeSelector so they share that node.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,25 +49,13 @@ spec:
           type: container_t
           level: "s0:c98"           # the wiki-snapshot CronJob's category: they share the volume
       containers:
-        - name: kiwix-serve
+        - name: kiwix
           image: ghcr.io/kiwix/kiwix-serve
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              until [ -e /data/current.zim ]; do sleep 30; done
-              readlink /data/current.zim > /tmp/served
-              exec kiwix-serve --port=8080 --urlRootLocation=/wiki/offline /data/current.zim
-          ports:
-            - { name: http, containerPort: 8080, protocol: TCP }
-          readinessProbe:
-            httpGet: { path: /wiki/offline/, port: http }
-            periodSeconds: 10
-            failureThreshold: 3
-          livenessProbe:
-            exec:
-              command: ["/bin/sh", "-c", "[ ! -s /tmp/served ] || [ \"$(readlink /data/current.zim)\" = \"$(cat /tmp/served)\" ]"]
-            periodSeconds: 60
-            failureThreshold: 1
+          command: ["/bin/sh", "/opt/wiki-offline/serve.sh"]
+          env:
+            - { name: WIKI_OFFLINE_ROLE, value: "kiwix" }
+            - { name: WIKI_OFFLINE_SNAPSHOTS, value: "/snapshots" }
+            - { name: APP_TENANCY_HOSTS, value: "" }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -69,14 +64,43 @@ spec:
             requests: { cpu: 50m,  memory: 64Mi }
             limits:   { cpu: 500m, memory: 512Mi }
           volumeMounts:
-            # subPath is set per brand by apps/34e-wiki-kiwix.yaml. The placeholder below
-            # names no real brand folder, so an unpatched copy serves nothing.
-            - { name: snapshots, mountPath: /data, subPath: __BRAND_DOMAIN__, readOnly: true }
-            - { name: tmp, mountPath: /tmp }
+            - { name: snapshots, mountPath: /snapshots, readOnly: true }
+            - { name: serve, mountPath: /opt/wiki-offline, readOnly: true }
+            - { name: kiwix-tmp, mountPath: /tmp }
+        - name: door
+          image: nginx
+          command: ["/bin/sh", "/opt/wiki-offline/serve.sh"]
+          env:
+            - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: APP_TENANCY_HOSTS, value: "" }
+          ports:
+            - { name: http, containerPort: 8080, protocol: TCP }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 10m,  memory: 16Mi }
+            limits:   { cpu: 200m, memory: 64Mi }
+          volumeMounts:
+            - { name: serve, mountPath: /opt/wiki-offline, readOnly: true }
+            - { name: door-tmp, mountPath: /tmp }
       volumes:
         - name: snapshots
           persistentVolumeClaim: { claimName: wiki-snapshots, readOnly: true }
-        - name: tmp
+        - name: serve
+          configMap: { name: wiki-kiwix-serve, defaultMode: 0444 }
+        - name: kiwix-tmp
+          emptyDir: { sizeLimit: 16Mi }
+        - name: door-tmp
           emptyDir: { sizeLimit: 16Mi }
 ---
 apiVersion: v1

@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
 # test-wiki-kiwix.sh — static gate for the offline wiki's read path, Tier 3
-# (hugmesh-wiki-bff-api#40): one kiwix-serve per brand.
+# (hugmesh-wiki-bff-api#40), in the shape chosen on hugmesh-generator#1607 (2026-12-30): ONE pod
+# for every brand, with one kiwix-serve per brand inside it.
 #
-# kiwix-serve has no sign-in, and the wiki-snapshots volume holds every brand's
-# published pages. What keeps one brand's readers out of another brand's pages is
-# that each server can see only its own brand's folder, and that only the fe-gateway,
-# after the wiki's ROLE_WIKI rule, can reach a server at all. Each check below pins
-# one half of that:
-#   [base]      manifests/wiki-kiwix: the snapshots volume read-only, a subPath that is
-#               patched per brand, no database login or Secret, no service account
-#               token, a read-only root, a pinned image, and the snapshot job's node
-#               and SELinux category (the volume is ReadWriteOnce and not relabelled).
-#   [reload]    the liveness check restarts the container when current.zim moves.
-#   [netpol]    only the fe-gateway may reach it, and tier-ingress.yaml does not
-#               re-admit the whole namespace to it.
-#   [appset]    apps/34e-wiki-kiwix.yaml: zero elements in git, both roots carry its
-#               ignoreDifferences, and the template points each brand's subPath at its
-#               domain and puts the brand label on the Deployment's and the Service's
-#               selectors (never commonLabels, which would rewrite the NetworkPolicy's
-#               fe-gateway selector).
-#   [isolation] two brands rendered the way the template patches them: each Service
-#               selects only its own brand's pods, and each mounts only its own folder.
-#   [gate]      the fe-gateway's /wiki/** route-access row requires ROLE_WIKI, and no
-#               row opens /wiki/offline/** wider.
+# kiwix-serve has no sign-in, and the wiki-snapshots volume holds every brand's published
+# pages. What keeps one brand's readers out of another brand's pages: each kiwix-serve is
+# opened on only its own brand's file (serve.sh), the nginx in front picks the brand from the
+# Host by the gateways' own tenancy map, and only the fe-gateway, after the wiki's ROLE_WIKI
+# rule, can reach the pod at all. Each check below pins one part of that:
+#   [base]      manifests/wiki-kiwix: the snapshots volume read-only, no database login or
+#               Secret, no service account token, read-only roots, pinned images, and the
+#               snapshot job's node and SELinux category (the volume is ReadWriteOnce and not
+#               relabelled).
+#   [roles]     the kiwix container runs serve.sh as WIKI_OFFLINE_ROLE=kiwix, the nginx one as
+#               door, both from the generated ConfigMap, both with the same APP_TENANCY_HOSTS;
+#               only the door has a port, and the Service points at it.
+#   [script]    serve.sh here is byte-equal to tests/stack/wiki-offline/serve.sh, which
+#               tests/stack/test-wiki-offline-stack.sh runs (host map, one server per brand,
+#               a swapped snapshot picked up).
+#   [wiki]      the reader comes with the wiki: manifests/wiki-bff-api lists ../wiki-kiwix, and
+#               no per-brand ApplicationSet or its ignoreDifferences is left.
+#   [netpol]    only the fe-gateway may reach it, and tier-ingress.yaml does not re-admit the
+#               whole namespace to it.
+#   [gate]      the fe-gateway's /wiki/** route-access row requires ROLE_WIKI, and no row opens
+#               /wiki/offline/** wider.
 # Each check is re-run against a corrupted copy and must go red.
 #
 # Offline: bash + python3 + PyYAML. No cluster, no kubectl, no helm, no network.
@@ -59,36 +60,57 @@ except Exception as e:
 cron = next(d for d in load("specs/cluster/manifests/wiki-bff-api/wiki-snapshot-cronjob.yaml") if d["kind"] == "CronJob")
 cpod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 pod = dep["spec"]["template"]["spec"]
-c = pod["containers"][0]
-
+cs = {c["name"]: c for c in pod["containers"]}
 vols = {v["name"]: v for v in pod.get("volumes", [])}
-snap = [m for m in c.get("volumeMounts", []) if vols.get(m["name"], {}).get("persistentVolumeClaim", {}).get("claimName") == "wiki-snapshots"]
-res("base-readonly", len(snap) == 1 and snap[0].get("readOnly") is True
-    and vols[snap[0]["name"]]["persistentVolumeClaim"].get("readOnly") is True,
-    "the wiki-snapshots mount and claim must both be readOnly")
-res("base-subpath", len(snap) == 1 and snap[0].get("subPath") == "__BRAND_DOMAIN__",
-    "the base subPath must be the placeholder the ApplicationSet replaces")
-envs = c.get("env", []) or []
-res("base-no-secret", not c.get("envFrom") and not any("valueFrom" in e for e in envs)
-    and not any("secret" in v or "projected" in v for v in vols.values()),
-    "no Secret may reach the pod")
+
+snap = [(c["name"], m) for c in cs.values() for m in c.get("volumeMounts", [])
+        if vols.get(m["name"], {}).get("persistentVolumeClaim", {}).get("claimName") == "wiki-snapshots"]
+res("base-readonly", [n for n, _ in snap] == ["kiwix"] and all(m.get("readOnly") is True and not m.get("subPath") for _, m in snap)
+    and all(v["persistentVolumeClaim"].get("readOnly") is True for v in vols.values() if "persistentVolumeClaim" in v),
+    "only the kiwix container mounts wiki-snapshots, whole and readOnly, from a readOnly claim")
+res("base-no-secret", not any(c.get("envFrom") or any("valueFrom" in e for e in c.get("env", []) or []) for c in cs.values())
+    and not any("secret" in v or "projected" in v for v in vols.values()), "no Secret may reach the pod")
 res("base-no-token", pod.get("automountServiceAccountToken") is False)
-sc = c.get("securityContext", {})
-res("base-hardened", sc.get("readOnlyRootFilesystem") is True and sc.get("allowPrivilegeEscalation") is False
-    and pod.get("securityContext", {}).get("runAsNonRoot") is True)
-img = [i for i in kz.get("images", []) if i.get("name") == c["image"]]
-res("base-pin", len(img) == 1 and re.fullmatch(r"sha256:[0-9a-f]{64}", img[0].get("digest", "") or "") is not None
-    and img[0].get("newTag") not in (None, "", "latest"))
+res("base-hardened", pod.get("securityContext", {}).get("runAsNonRoot") is True and all(
+    c.get("securityContext", {}).get("readOnlyRootFilesystem") is True
+    and c.get("securityContext", {}).get("allowPrivilegeEscalation") is False
+    and c.get("securityContext", {}).get("capabilities", {}).get("drop") == ["ALL"] for c in cs.values()))
+pins = {i.get("name"): i for i in kz.get("images", [])}
+res("base-pin", all(c["image"] in pins and re.fullmatch(r"sha256:[0-9a-f]{64}", pins[c["image"]].get("digest", "") or "")
+    and pins[c["image"]].get("newTag") not in (None, "", "latest") for c in cs.values()))
 res("base-node", pod.get("nodeSelector") == cpod.get("nodeSelector"),
     "same nodeSelector as the snapshot CronJob (ReadWriteOnce volume)")
 res("base-mcs", pod.get("securityContext", {}).get("seLinuxOptions", {}).get("level")
     == cpod.get("securityContext", {}).get("seLinuxOptions", {}).get("level"),
     "same SELinux category as the snapshot CronJob (the local-path PV is not relabelled)")
-probe = " ".join(c.get("livenessProbe", {}).get("exec", {}).get("command", []))
-args = " ".join(c.get("args", []) + c.get("command", []))
-res("reload", "readlink /data/current.zim" in probe and "/tmp/served" in probe
-    and "readlink /data/current.zim > /tmp/served" in args and "exec kiwix-serve" in args
-    and "--urlRootLocation=/wiki/offline" in args)
+
+def env(c): return {e["name"]: e.get("value") for e in c.get("env", []) or []}
+gen = [g for g in kz.get("configMapGenerator", []) if g.get("name") == "wiki-kiwix-serve"]
+serve_vol = [n for n, v in vols.items() if v.get("configMap", {}).get("name") == "wiki-kiwix-serve"]
+def runs_script(c): return (c.get("command") == ["/bin/sh", "/opt/wiki-offline/serve.sh"]
+                            and any(m["name"] in serve_vol and m["mountPath"] == "/opt/wiki-offline" for m in c.get("volumeMounts", [])))
+res("roles", set(cs) == {"kiwix", "door"} and gen and gen[0].get("files") == ["serve.sh"]
+    and cs["kiwix"]["image"] == "ghcr.io/kiwix/kiwix-serve" and cs["door"]["image"] == "nginx"
+    and env(cs["kiwix"]).get("WIKI_OFFLINE_ROLE") == "kiwix" and env(cs["door"]).get("WIKI_OFFLINE_ROLE") == "door"
+    and all(runs_script(c) for c in cs.values()))
+res("roles-same-hosts", "APP_TENANCY_HOSTS" in env(cs["kiwix"]) and env(cs["kiwix"]).get("APP_TENANCY_HOSTS") == env(cs["door"]).get("APP_TENANCY_HOSTS"),
+    "both containers must read the same host map, or nginx sends a brand to a server that was never started")
+res("roles-one-port", not cs["kiwix"].get("ports") and [p_["containerPort"] for p_ in cs["door"].get("ports", [])] == [8080]
+    and svc["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": "http", "protocol": "TCP"}]
+    and cs["door"].get("readinessProbe", {}).get("httpGet", {}).get("path") == "/healthz")
+docker = os.path.join(root, "tests/stack/wiki-offline/serve.sh")
+here = os.path.join(root, base, "serve.sh")
+res("script-same", os.path.isfile(docker) and os.path.isfile(here) and open(docker, "rb").read() == open(here, "rb").read(),
+    "serve.sh must be byte-equal to the Docker mesh's copy")
+
+wkz = load("specs/cluster/manifests/wiki-bff-api/kustomization.yaml")[0]
+res("wiki-brings-it", "../wiki-kiwix" in wkz.get("resources", []))
+leftover = []
+for rootf in ("specs/cluster/app-of-apps.yaml", "specs/cluster/apps/00-app-of-apps-waved.yaml"):
+    r = load(rootf)[0]["spec"]
+    leftover += [x for x in r.get("ignoreDifferences", []) if x.get("name") == "wiki-kiwix"]
+res("wiki-no-appset", not os.path.exists(os.path.join(root, "specs/cluster/apps/34e-wiki-kiwix.yaml")) and leftover == [],
+    repr(leftover))
 
 fe = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-frontend"}},
       "podSelector": {"matchLabels": {"app.kubernetes.io/instance": "hugmesh-fe-gateway"}}}
@@ -102,60 +124,6 @@ for d in tier:
         if e.get("key") == "app" and e.get("operator") == "NotIn":
             excl |= set(e.get("values") or [])
 res("netpol-tier", "wiki-kiwix" in excl, "tier-ingress must leave app=wiki-kiwix out")
-
-aset = load("specs/cluster/apps/34e-wiki-kiwix.yaml")[0]
-res("appset-scaffold", aset["spec"]["generators"][0]["list"].get("elements") == [])
-for rootf in ("specs/cluster/app-of-apps.yaml", "specs/cluster/apps/00-app-of-apps-waved.yaml"):
-    r = load(rootf)[0]["spec"]
-    has = any(x.get("kind") == "ApplicationSet" and x.get("name") == "wiki-kiwix"
-              and "/spec/generators/0/list/elements" in (x.get("jsonPointers") or []) for x in r.get("ignoreDifferences", []))
-    res("appset-keystone:" + os.path.basename(rootf), has and "RespectIgnoreDifferences=true" in r.get("syncPolicy", {}).get("syncOptions", []))
-tpl = aset["spec"]["template"]["spec"]["source"]
-res("appset-path", tpl.get("path") == base and tpl.get("repoURL") == "https://github.com/hugmesh/hugmesh-generator.git"
-    and tpl.get("targetRevision") == "main")
-kus = tpl.get("kustomize", {})
-res("appset-no-commonlabels", "commonLabels" not in kus and "labels" not in kus)
-
-# [isolation] apply the template's patches for two brands, the way ArgoCD would
-def render(slug, domain):
-    def sub(x): return x.replace("{{ .slug }}", slug).replace("{{ .domain }}", domain)
-    objs = copy.deepcopy(docs)
-    for p in kus.get("patches", []):
-        t = p["target"]
-        for o in objs:
-            if o["kind"] != t.get("kind") or o["metadata"]["name"] != t.get("name"):
-                continue
-            for op in yaml.safe_load(sub(p["patch"])):
-                parts = [s.replace("~1", "/").replace("~0", "~") for s in op["path"].split("/")[1:]]
-                cur = o
-                for k in parts[:-1]:
-                    cur = cur[int(k)] if isinstance(cur, list) else cur.setdefault(k, {})
-                last = parts[-1]
-                if isinstance(cur, list): cur[int(last)] = op["value"]
-                else: cur[last] = op["value"]
-    sfx = sub(kus.get("nameSuffix", ""))
-    for o in objs: o["metadata"]["name"] += sfx
-    return objs
-try:
-    A = render("alpha", "alpha.example"); B = render("beta", "beta.example")
-    def pods(objs):
-        d = next(o for o in objs if o["kind"] == "Deployment")
-        return d["spec"]["template"]["metadata"]["labels"], d
-    def sel(objs): return next(o for o in objs if o["kind"] == "Service")["spec"]["selector"]
-    def selects(s, labels): return all(labels.get(k) == v for k, v in s.items())
-    la, da = pods(A); lb, db = pods(B)
-    sa, sb = sel(A), sel(B)
-    res("isolation-service", selects(sa, la) and not selects(sa, lb) and selects(sb, lb) and not selects(sb, la),
-        "each brand's Service must select its own pods and never the other brand's")
-    dsa = da["spec"]["selector"]["matchLabels"]; dsb = db["spec"]["selector"]["matchLabels"]
-    res("isolation-deployment", selects(dsa, la) and not selects(dsa, lb) and selects(dsb, lb) and not selects(dsb, la))
-    ma = da["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][0]
-    mb = db["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][0]
-    res("isolation-folder", ma.get("subPath") == "alpha.example" and mb.get("subPath") == "beta.example"
-        and ma.get("readOnly") is True and mb.get("readOnly") is True)
-    res("isolation-names", next(o for o in A if o["kind"] == "Service")["metadata"]["name"] == "wiki-kiwix-alpha")
-except Exception as e:
-    res("isolation", False, repr(e))
 
 # [gate] route access: /wiki/** on the fe-gateway is ROLE_WIKI, nothing opens /wiki/offline wider
 sql = open(os.path.join(root, "specs/cluster/manifests/route-access/initdb/20-schema.sql")).read()
@@ -180,7 +148,7 @@ report "$(check "${REPO}")"
 
 # ── controls: each corruption must turn its check red ──
 echo "== controls: each corruption turns its check red =="
-FILES="specs/cluster/manifests/wiki-kiwix specs/cluster/manifests/wiki-bff-api specs/cluster/manifests/networkpolicy specs/cluster/apps/34e-wiki-kiwix.yaml specs/cluster/app-of-apps.yaml specs/cluster/apps/00-app-of-apps-waved.yaml specs/cluster/manifests/route-access/initdb/20-schema.sql"
+FILES="specs/cluster/manifests/wiki-kiwix specs/cluster/manifests/wiki-bff-api specs/cluster/manifests/networkpolicy specs/cluster/app-of-apps.yaml specs/cluster/apps/00-app-of-apps-waved.yaml specs/cluster/manifests/route-access/initdb/20-schema.sql tests/stack/wiki-offline/serve.sh"
 control() {   # control CHECK FILE OLD NEW
     local want="$1" rel="$2" old="$3" new="$4" st="${WORK}/c$((P+F))"
     mkdir -p "${st}"
@@ -194,21 +162,19 @@ open(p, "w").write(s.replace(old, new))
 PY
     if check "${st}" | grep "^${want}|bad|" >/dev/null; then ok "control ${want} bites"; else bad "control ${want} stayed green"; fi
 }
-control base-readonly specs/cluster/manifests/wiki-kiwix/deployment.yaml "subPath: __BRAND_DOMAIN__, readOnly: true" "subPath: __BRAND_DOMAIN__"
+control base-readonly specs/cluster/manifests/wiki-kiwix/deployment.yaml "mountPath: /snapshots, readOnly: true" "mountPath: /snapshots"
 control base-no-token specs/cluster/manifests/wiki-kiwix/deployment.yaml "automountServiceAccountToken: false" "automountServiceAccountToken: true"
 control base-mcs specs/cluster/manifests/wiki-kiwix/deployment.yaml 'level: "s0:c98"' 'level: "s0:c99"'
-control reload specs/cluster/manifests/wiki-kiwix/deployment.yaml "readlink /data/current.zim > /tmp/served" "true"
+control base-pin specs/cluster/manifests/wiki-kiwix/kustomization.yaml 'newTag: "1.27-alpine", digest: sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 }' 'newTag: "1.27-alpine" }'
+control roles specs/cluster/manifests/wiki-kiwix/deployment.yaml '{ name: WIKI_OFFLINE_ROLE, value: "door" }' '{ name: WIKI_OFFLINE_ROLE, value: "all" }'
+control roles-same-hosts specs/cluster/manifests/wiki-kiwix/deployment.yaml '            - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: APP_TENANCY_HOSTS, value: "" }' '            - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: APP_TENANCY_HOSTS, value: "b.example=b" }'
+control script-same specs/cluster/manifests/wiki-kiwix/serve.sh 'port_of() { # the loopback port of brand number $1 (0-based)' 'port_of() { # changed'
+control wiki-brings-it specs/cluster/manifests/wiki-bff-api/kustomization.yaml "  - ../wiki-kiwix" "  - wiki-snapshot-pvc.yaml"
 control netpol specs/cluster/manifests/wiki-kiwix/network-policy.yaml "app.kubernetes.io/instance: hugmesh-fe-gateway" "app.kubernetes.io/instance: hugmesh-be-gateway"
 control netpol-tier specs/cluster/manifests/networkpolicy/tier-ingress.yaml ", home-bff-db, wiki-kiwix]" ", home-bff-db]"
-control appset-scaffold specs/cluster/apps/34e-wiki-kiwix.yaml "elements: []" "elements: [{slug: a, domain: a.example}]"
-control isolation-service specs/cluster/apps/34e-wiki-kiwix.yaml "path: /spec/selector/hugmesh.net~1domain" "path: /metadata/labels/hugmesh.net~1domain"
-control isolation-folder specs/cluster/apps/34e-wiki-kiwix.yaml 'value: "{{ .domain }}"
-                - op: add
-                  path: /spec/selector/matchLabels' 'value: "shared"
-                - op: add
-                  path: /spec/selector/matchLabels'
 control gate-wiki-row specs/cluster/manifests/route-access/initdb/20-schema.sql "'/wiki/**',              'ROLE_WIKI'" "'/wiki/**',              'PUBLIC'"
-
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]
