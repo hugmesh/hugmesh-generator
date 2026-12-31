@@ -61,6 +61,15 @@ spring:
                 - Path=/wiki/offline/**
               filters:
                 - PreserveHostHeader
+            # games-bff, the games service, BEFORE the deep-link route: the files of a published game live under
+            # /games/api/assets/**, and the Play screen opens one in a frame. That is a page request (Accept: text/html),
+            # so behind the deep-link route the frame got the shell, which refuses to be framed, and stayed empty.
+            - id: games-bff
+              uri: http://hugmesh-games-bff:8080
+              predicates:
+                - Path=/games/api/**
+              filters:
+                - StripPrefix=1
             # ── SPA DEEP-LINK FALLBACK — FIRST ROUTE AFTER THE OFFLINE WIKI ─────
             # Every remote below is mounted in the Angular host shell at the SAME
             # path the gateway proxies to the remote's own container
@@ -407,6 +416,14 @@ spring:
               uri: http://hugmesh-tube-bff-api:8080
               predicates:
                 - Path=/bff/tube/**
+            # The theme saved for a domain (hugmesh-host-shell#294): admin-bff picks it by the browser's host, so this
+            # path keeps the Host header and sits above /bff/**.
+            - id: domain-theme-css
+              uri: http://hugmesh-admin-bff-api:8080
+              predicates:
+                - Path=/bff/public/theme.css
+              filters:
+                - PreserveHostHeader
             # Same-origin BFF: everything else under /bff/** -> the admin BFF (route-DB role
             # rules apply). Includes /bff/internal/**, /bff/public/**, and the admin surfaces.
             - id: hugmesh-admin-bff-api
@@ -460,7 +477,7 @@ spring:
             #
             # ORDER MATTERS, twice. games-bff (/games/api/**) must precede
             # games-ui (/games/**) or the remote's nginx would swallow every API
-            # call; and both sit after remote-deeplink-to-host-shell (whose Path
+            # call; and games-ui sits after remote-deeplink-to-host-shell (whose Path
             # list carries /games/**) so an HTML navigation to /games/... boots
             # the SHELL (which then mounts the remote's routes), while
             # remoteEntry.json, chunks and fetch() calls — no Accept: text/html
@@ -477,12 +494,7 @@ spring:
             # only the admin HTML path. The id MUST stay `games-ui`:
             # tests/scripts/test-deeplink-remote-coverage.sh derives the
             # deep-link contract from `*-ui` route ids.
-            - id: games-bff
-              uri: http://hugmesh-games-bff:8080
-              predicates:
-                - Path=/games/api/**
-              filters:
-                - StripPrefix=1
+            # games-bff (/games/api/**) stands before the deep-link route: see its comment there.
             - id: games-ui
               uri: http://hugmesh-games-ui:8080
               predicates:

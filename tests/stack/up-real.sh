@@ -38,18 +38,12 @@
 #                         homeserver config. PINNED into tuwunel's RocksDB at
 #                         first boot — changing it later needs a volume wipe
 #                         (down-real.sh).
-#   MATRIX_REG_SECRET     (default hugmesh-reg-secret) tuwunel
-#                         registration_shared_secret — powers the
-#                         Synapse-compatible /_synapse/admin/v1/register HMAC
-#                         admin mint (ops tooling parity; the seed itself uses
-#                         the public registration flow).
 #   COMPOSE                (default "docker compose")  e.g. "podman compose"
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${HERE}/compose.real.yaml"
 COMPOSE="${COMPOSE:-docker compose} -f ${COMPOSE_FILE} --profile social"   # mastodon-init sits behind that profile
 export MATRIX_SERVER_NAME="${MATRIX_SERVER_NAME:-localhost}"
-export MATRIX_REG_SECRET="${MATRIX_REG_SECRET:-hugmesh-reg-secret}"
 MASTODON_ENV="${HERE}/.mastodon.env"
 
 echo "==> Real integration stack (compose.real.yaml)"
@@ -68,6 +62,9 @@ MASTODON_ENV="${MASTODON_ENV}" bash "${HERE}/gen-mastodon-env.sh"
 # gitignored tests/stack/.env, which gen-stack-db-env.sh fills (create-if-missing,
 # never rotate; an existing hugmesh-real volume's value is ADOPTED, not replaced).
 STACK_DB_PROJECT=hugmesh-real bash "${HERE}/gen-stack-db-env.sh"
+# The Matrix registration token (and the other free-standing keys), from the same file.
+bash "${HERE}/gen-media-keys-env.sh"
+export MATRIX_REGISTRATION_TOKEN="${MATRIX_REGISTRATION_TOKEN:-$(bash "${HERE}/gen-media-keys-env.sh" --read MATRIX_REGISTRATION_TOKEN)}"
 
 # (The homeserver has no first-run step: tuwunel's whole config is TUWUNEL_*
 # env on the service itself — see compose.real.yaml.)
