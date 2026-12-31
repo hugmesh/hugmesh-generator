@@ -238,25 +238,6 @@ pcs_seed_host_intltool() {
     return 0
 }
 
-# pcs_seed_host_gawk_nonls — build sys-apps/gawk WITHOUT NLS on the BUILD HOST too.
-#   WHY: gawk's translations are built with `gmsgfmt -c`, which rejects the freshly merged tr.po
-#   ("found 1 fatal error", make[3]: tr.gmo) and fails the compile phase. package.use/gawk
-#   (-nls) in every specs-*/portage covers the TARGET sysroot, but the cross emerge also
-#   rebuilds gawk on the HOST (ROOT=/, --host=x86_64-pc-linux-gnu), whose USE flags come from
-#   the container's own /etc/portage, not from the specs. Measured: rpi-backend and jetson
-#   (2026-12-30) both lost the host gawk in phase 1. Disposable builder container only; the
-#   directory is overridable for tests. Never fatal.
-pcs_seed_host_gawk_nonls() {
-    local d="${PCS_HOST_PORTAGE_DIR:-/etc/portage}/package.use"
-    mkdir -p "${d}" 2>/dev/null || { echo "[portage-config] WARN: could not create ${d} — host gawk may fail on tr.po" >&2; return 0; }
-    if printf '%s\n' 'sys-apps/gawk -nls' > "${d}/hugmesh-host-gawk" 2>/dev/null; then
-        echo "[portage-config] seeded host sys-apps/gawk -nls (gmsgfmt tr.po)" >&2
-    else
-        echo "[portage-config] WARN: could not seed host gawk -nls — host gawk may fail on tr.po" >&2
-    fi
-    return 0
-}
-
 # pcs_keep_portage_logs DEST — copy the build container's failed-build logs next to the
 # image logs. The container is --rm, so without this a failed package's compile output
 # (the only record of WHY) is lost with it. Never fatal.
