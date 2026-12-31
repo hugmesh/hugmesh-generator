@@ -392,6 +392,37 @@ out="$(STUB_NODES=2 run_driver run-short)"; rc=$?
 [ "${rc}" -ne 0 ] && ok "driver: a missing registration fails the run" || bad "MUTATION missed: 2/3 nodes did not fail the driver"
 echo "${out}" | grep -q 'node-count:2' && ok "driver: NAMES the node-count shortfall" || bad "driver: node-count shortfall not named"
 
+echo "== [kubeadm] the config API is one the images' kubeadm still reads (1.37 dropped v1beta3) =="
+REPO_K="$(cd "${HERE}/../.." && pwd)"
+for kc in "${REPO_K}/specs/etc/kubernetes/kubeadm-config.yaml" "${REPO_K}/keys-template/kubernetes/kubeadm-config.yaml" "${cfg}"; do
+    kn="${kc#"${REPO_K}/"}"; kn="${kn#"${work}/"}"
+    grep -q 'kubeadm.k8s.io/v1beta4' "${kc}" && ! grep -q 'kubeadm.k8s.io/v1beta3' "${kc}" \
+        && ok "kubeadm: ${kn} is v1beta4" || bad "kubeadm: ${kn} is not v1beta4 (kubeadm init refuses it)"
+    # v1beta4 takes extraArgs as a list, and every one of these files must turn on the
+    # etcd Secret encryption: a stick's file replaces the baked one whole.
+    grep -A1 '^  extraArgs:' "${kc}" | grep -q -- '- name: encryption-provider-config' \
+        && grep -q 'mountPath: /etc/kubernetes/encryption-config.yaml' "${kc}" \
+        && ok "kubeadm: ${kn} turns on etcd Secret encryption" || bad "kubeadm: ${kn} leaves etcd Secrets unencrypted"
+done
+
+echo "== [driver] --nodes N: the control plane alone, and never fewer than asked (issue #512) =="
+: > "${work}/run-one.calls"
+out="$(STUB_NODES=1 run_driver run-one --nodes 1)"; rc=$?
+[ "${rc}" -eq 0 ] && ok "nodes: --nodes 1 passes with 1 registered node" \
+    || { bad "nodes: --nodes 1 exited ${rc}"; echo "${out}" | tail -10 | sed 's/^/    | /' >&2; }
+[ "$(grep -c . "${work}/run-one.calls")" -eq 1 ] && ok "nodes: --nodes 1 launches exactly one guest" \
+    || bad "nodes: --nodes 1 launched more than the control plane"
+[ ! -e "${work}/run-one/node2-worker" ] && ok "nodes: --nodes 1 writes no joiner payload" \
+    || bad "nodes: --nodes 1 built a joiner payload"
+: > "${work}/run-two.calls"
+out="$(STUB_NODES=1 run_driver run-two --nodes 2)"; rc=$?
+[ "${rc}" -ne 0 ] && echo "${out}" | grep -q 'node-count:1' \
+    && ok "nodes: --nodes 2 with 1 registered node fails and names it" || bad "nodes: --nodes 2 accepted 1 node"
+for bad_n in 0 4 x ""; do
+    bash "${HERE}/mesh-cluster.sh" --dry-run --nodes "${bad_n}" >/dev/null 2>&1 \
+        && bad "nodes: --nodes '${bad_n}' was accepted" || ok "nodes: --nodes '${bad_n}' is refused"
+done
+
 echo "== [ready-gate] MESH_CLUSTER_GATE_READY=1 gates Ready; the default only reports it (issue #516) =="
 # Default (gate unset): registered-but-not-Ready is still today's PASS, and says
 # it did not gate.

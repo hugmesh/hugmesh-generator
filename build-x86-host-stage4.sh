@@ -5425,6 +5425,9 @@ cp "${SHARED_SPECS}/etc/init.d/hugmesh-update"      "${SYSROOT}/etc/init.d/hugme
 fi   # ! UNAFFILIATED (headscale/keys-provision/backup/update platform tools)
 # UNAFFILIATED keeps only growroot (first-boot .img root expansion — generic).
 if ${UNAFFILIATED}; then _base_svcs="growroot"; else _base_svcs="containerd kubelet headscale tailscaled keys-provision growroot"; fi
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in ${_base_svcs}; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"; chmod +x "${SYSROOT}/etc/init.d/${svc}"
 done
@@ -6924,6 +6927,25 @@ emerge --oneshot --update --newuse dev-util/intltool \
     || echo "[build-x86] WARN: intltool pre-seed failed — lxde-base/lxde-common may die at configure and strand lxde-base/lxsession"'
         ;;
 esac
+# ── glib-utils BUILD-HOST PRE-SEED (xfce-base/xfce4-session) ─────────────────
+# xfce-base/xfce4-session-4.20.4-r1's configure runs gdbus-codegen on the BUILD
+# host, but the ebuild declares dev-util/glib-utils nowhere the host phase sees:
+# it only lands in the target root (286/753 in a measured unaffiliated build), so
+#     configure: error: could not find gdbus-codegen
+# killed xfce4-session (2026-12-30, x86-standalone-unaffiliated) and --keep-going
+# then dropped everything that needs it. Merging glib-utils into the build host
+# here makes gdbus-codegen present before any payload package configures.
+# Gated on the payload carrying an xfce-base atom; non-fatal by design.
+# Heredoc-safe: single-quoted here (no host expansion).
+GLIBUTILS_PRESEED=""
+case " ${PKGS} " in
+    *" xfce-base/"*)
+        GLIBUTILS_PRESEED='
+echo "[build-x86] Pre-seeding dev-util/glib-utils: xfce-base/xfce4-session needs gdbus-codegen on the build host."
+emerge --oneshot --update --newuse dev-util/glib-utils \
+    || echo "[build-x86] WARN: glib-utils pre-seed failed — xfce-base/xfce4-session may die at configure (gdbus-codegen)"'
+        ;;
+esac
 STEAM_OVERLAY_SETUP=""
 if ${STEAM_NATIVE}; then
     STEAM_OVERLAY_SETUP='
@@ -7359,6 +7381,7 @@ emerge --oneshot --update --newuse sys-apps/baselayout || true
 emerge --oneshot --update "<sys-devel/gettext-0.23" \
     || echo "[build-x86] WARN: gettext downgrade to <0.23 unavailable; relying on INSTALL_MASK"
 ${INTLTOOL_PRESEED}
+${GLIBUTILS_PRESEED}
 ${STEAM_OVERLAY_SETUP}
 # ── PAYLOAD PRE-FETCH, BEFORE EVERY PAYLOAD MERGE (issue #322 slice 2) ───────
 # Decision 24 on #347, operator 2026-09-16: "A: fetch everything first" — one
@@ -7865,6 +7888,12 @@ kernel_cache_try_restore() {
     entry="$(kc_lookup "${KERNEL_CACHE_ROOT}" "x86" "${KCACHE_KEY}" \
                 "${KCACHE_KVER}" "${KCACHE_CFG}" "${KCACHE_FP}" || true)"
     [ -n "${entry}" ] || return 1
+    # A cluster node needs the kernel's config in its module tree (kernel_config_preserve);
+    # an entry stored before the config was cached cannot supply it, so compile again.
+    if ! ${ROLE_CLIENT:-false} && ! grep -q '^file config ' "${entry}/manifest" 2>/dev/null; then
+        kc_prune "${entry}" "stored before the kernel config was cached (a cluster node needs it)"
+        return 1
+    fi
     rm -rf "${KCACHE_TMP}"; mkdir -p "${KCACHE_TMP}" || return 1
     if ! kc_restore "${entry}" "boot.tar=${KCACHE_TMP}/boot.tar" "modules.tar=${KCACHE_TMP}/modules.tar"; then
         kc_prune "${entry}" "payload could not be read back"; return 1
@@ -7952,7 +7981,8 @@ kernel_reconfig_reset() {
 }
 
 # kernel_config_preserve — after the kernel phase (hit or miss): keep the final .config
-# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot (never in an artifact).
+# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot. A cluster node role also gets
+# a root-only copy in its module tree (kubeadm needs it); a client image never does.
 kernel_config_preserve() {
     local kver src=""
     kver="$(ls -1 "${SYSROOT}/lib/modules" 2>/dev/null | sort -V | tail -1 || true)"
@@ -7966,6 +7996,13 @@ kernel_config_preserve() {
     if [ -n "${src}" ] && [ -s "${src}" ]; then
         cp -f "${src}" "${KRC_DIR}/config-${kver}"
         info "Kernel config kept for reconfiguration: ${KRC_DIR}/config-${kver}"
+        # A cluster node also carries it, root-only: kubeadm's preflight reads the kernel's
+        # config and refuses to start without it, and the running kernel does not publish
+        # it (IKCONFIG is off, hardening).
+        if ! ${ROLE_CLIENT:-false}; then
+            install -m 0600 "${src}" "${SYSROOT}/lib/modules/${kver}/config" \
+                || { err "cannot install the kernel config into the module tree (kubeadm init would refuse to start)"; exit 1; }
+        fi
     else
         warn "kernel reconfiguration: this kernel came from a cache entry stored before the"
         warn "config was cached — the Studio's \"Kernel config…\" will refuse this image until it"

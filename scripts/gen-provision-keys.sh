@@ -78,6 +78,7 @@ GEN_ROOT_PASSWORD="${GEN_ROOT_PASSWORD:-false}"
 # path lands, that flow likewise grants the building ADMIN host-scoped sudo
 # (same users.json .sudo=true mechanism, scoped to the admin's domain).
 SUDO_NOPASSWD="${SUDO_NOPASSWD:-false}"
+TEST_ADMIN="${TEST_ADMIN:-}"            # NAME:PUBKEY_FILE (--test-admin): key-only admin for test images
 
 # ── Optional mail + OAuth creds (ABSENT BY DEFAULT) ─────────────────
 # Source, in order: an existing keys USB (KEYS/secrets/mail.json + an optional
@@ -210,8 +211,8 @@ Options:
                       (backend-gpu->backend, omnibus->pki, edge-ai->host, generic->
                       host, and every old spelling of those) — one vocabulary, see
                       scripts/_roles-lib.sh. The six profile names above always mean
-                      the PROFILE: `-r host` is still the plain worker profile, never
-                      the backend-gpu role that spells itself `host` on the CLI.
+                      the PROFILE: "-r host" is still the plain worker profile, never
+                      the backend-gpu role that spells itself "host" on the CLI.
                       (control-plane-additional = a 2nd/3rd HA control-plane that
                        kubeadm join --control-plane's the existing cluster)
                       (mesh-extension = an ADMIN-owned Layer-B registry-ENFORCED
@@ -225,6 +226,11 @@ Options:
                       (env: REGISTRY_PUB / REGISTRY_PUB_FILE)
       --random        Generate random passwords instead of prompting (hashes are
                       written to the key-USB config; NOT echoed in plaintext).
+      --test-admin NAME:PUBKEY_FILE
+                      ALSO write a second administrator that logs in by this SSH
+                      public key only (no password; sudo without one), on any role.
+                      For automated testing: only images built with --env test
+                      create it, a prod image refuses. (env: TEST_ADMIN)
       --root-password Generate a ROOT password too (default: NO root password —
                       root login is LOCKED on the image). When set, the root
                       password is stored SALTED+HASHED in users.json (key-USB),
@@ -335,6 +341,7 @@ while [[ $# -gt 0 ]]; do
         -o|--out)      OUT_DIR="$2"; shift 2 ;;
         -t|--template) TEMPLATE="$2"; shift 2 ;;
         -u|--admin)    ADMIN="$2"; shift 2 ;;
+        --test-admin)  TEST_ADMIN="$2"; shift 2 ;;
         -r|--role)     ROLE="$2"; shift 2 ;;
         --random)      RANDOM_PW=true; shift ;;
         --root-password) GEN_ROOT_PASSWORD=true; shift ;;
@@ -392,6 +399,16 @@ case "${HEADSCALE_PUBLIC_DERP}" in
     false|0|no|off|"") HEADSCALE_PUBLIC_DERP=false ;;
     *) echo "ERROR: HEADSCALE_PUBLIC_DERP must be true or false (got '${HEADSCALE_PUBLIC_DERP}')" >&2; exit 1 ;;
 esac
+
+# --test-admin: checked BEFORE anything is built. A private key must never land on a stick here.
+if [ -n "${TEST_ADMIN}" ]; then
+    if ! [[ "${TEST_ADMIN}" =~ ^[a-z_][a-z0-9_-]{0,31}:.+$ ]] || [ "${TEST_ADMIN%%:*}" = root ] || [ "${TEST_ADMIN%%:*}" = "${ADMIN}" ]; then
+        echo "ERROR: --test-admin wants NAME:PUBKEY_FILE, with a NAME that is not root or the admin '${ADMIN}'" >&2; exit 1
+    fi
+    if [ "$(grep -c . "${TEST_ADMIN#*:}" 2>/dev/null)" != 1 ] || ! grep -qE '^(ssh-|ecdsa-|sk-)[^ ]+ [A-Za-z0-9+/=]+' "${TEST_ADMIN#*:}"; then
+        echo "ERROR: --test-admin: '${TEST_ADMIN#*:}' is not a file with one SSH PUBLIC key" >&2; exit 1
+    fi
+fi
 
 # --mesh-control-*: checked BEFORE anything is built.
 case "${MESH_CONTROL_TRANSPORT}" in
@@ -572,6 +589,13 @@ rm -rf "${OUT_DIR}/examples"
 # mesh-extension role (which repopulates it below) so SUPERADMIN/primary keys-out
 # carry NO device-registry material at all.
 [ "${ROLE}" = "mesh-extension" ] || rm -rf "${OUT_DIR}/device-registry"
+# The desktop sign-in templates make a node a governed DESKTOP: sudo then comes only from an
+# SSO group claim, and keys-provision drops every sudo grant in users.json. A cluster node
+# has no desktop session to carry that claim, so with them nobody could administer it.
+# (A desktop image brings its own copy, whatever stick it boots from.)
+case "${ROLE}" in
+    pki|backend|frontend|control-plane-additional) rm -rf "${OUT_DIR}/desktop-governance" ;;
+esac
 
 # ── Orchestration superdomain -> generated KEYS bundle (KEYS channel, design §2.7) ──
 # EVERY role's node joins the SAME orchestration superdomain, so stamp the effective
@@ -626,10 +650,71 @@ PY
     echo "    permanently internal — never go-live-flipped (distinct from cluster_domain)"
 fi
 
+# ── Brand, public domain and organization -> generated KEYS bundle ─────────────
+# The image is rebranded at build time (rebrand_sysroot: namespaces <brand>-*, the public
+# domain, the Casdoor organization), and what is on the stick REPLACES the image's own
+# config at first boot. With the template's names left in, a branded node renamed itself
+# hugmesh-*, headscale's sign-in dialled a namespace that is not there, and the facade
+# name in /etc/hosts was another site's. Only values that still are the template default
+# change, so an operator's own template keeps its values. The frozen names stay as they
+# are: tag:hugmesh, the headscale user "hugmesh", and the provision.json .hugmesh key.
+KEYS_BRAND="${BRAND:-hugmesh}"; KEYS_DOMAIN="${CLUSTER_DOMAIN:-hugmesh.net}"; KEYS_ORG="${ORG:-hugmesh}"
+if [ -f "${PROV}" ] && [ "${KEYS_BRAND} ${KEYS_DOMAIN} ${KEYS_ORG}" != "hugmesh hugmesh.net hugmesh" ]; then
+    KEYS_BRAND="${KEYS_BRAND}" KEYS_DOMAIN="${KEYS_DOMAIN}" KEYS_ORG="${KEYS_ORG}" python3 - "${OUT_DIR}" <<'PY'
+import json, os, re, sys
+out = sys.argv[1]
+brand, dom, org = (os.environ[k] for k in ("KEYS_BRAND", "KEYS_DOMAIN", "KEYS_ORG"))
+label = r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
+for name, value, rule in (("BRAND", brand, label), ("ORG", org, r"[A-Za-z0-9][A-Za-z0-9._-]*"),
+                          ("CLUSTER_DOMAIN", dom, label + r"(\." + label + r")+")):
+    if not re.fullmatch(rule, value):
+        sys.exit(f"ERROR: {name}={value!r} is not a plain name; refusing to write it into the KEYS bundle")
+
+def named(v):
+    return re.sub(r"^hugmesh-", lambda _: brand + "-", v) if isinstance(v, str) else v
+
+path = os.path.join(out, "provision.json")
+d = json.load(open(path))
+def swap(block, key, old, new):
+    b = d.get(block)
+    if isinstance(b, dict) and b.get(key) == old:
+        b[key] = new
+d["hostname"] = named(d.get("hostname", ""))
+for n in d.get("nodes") or []:
+    n["name"] = named(n.get("name", ""))
+swap("hugmesh", "cluster_domain", "hugmesh.net", dom)
+swap("hugmesh", "facade_host", "scale.hugmesh.net", "scale." + dom)
+swap("vault", "address", "https://vault.hugmesh.net", "https://vault." + dom)
+swap("vault", "base_path", "hugmesh", brand)          # gen-cluster-secrets.sh writes under the brand
+for pg in (d.get("backup") or {}).get("postgres") or []:
+    pg["namespace"] = named(pg.get("namespace", ""))
+with open(path, "w") as fh:
+    json.dump(d, fh, indent=2)
+    fh.write("\n")
+
+def lines(rel, rules):
+    p = os.path.join(out, rel)
+    if not os.path.isfile(p):
+        return
+    t = open(p).read()
+    for old, new in rules:
+        t = re.sub(old, lambda m, new=new: m.group(1) + new, t, flags=re.M)
+    open(p, "w").write(t)
+lines("kubernetes/kubeadm-config.yaml", [(r"^(\s*- )hugmesh-(?=pki(\.|\s*$))", brand + "-")])
+lines("headscale/config.yaml", [
+    (r"^(server_url: https://scale\.)hugmesh\.net(?=\s*$)", dom),
+    (r'^(\s+issuer: "http://casdoor\.)hugmesh-(?=pki\.svc)', brand + "-"),
+    (r"^(\s+domain_hint: )hugmesh\.net(?=\s*$)", dom),
+    (r"^(\s+- )hugmesh(?=/headscale\s*$)", org),
+])
+PY
+    echo "==> Brand ${KEYS_BRAND}, domain ${KEYS_DOMAIN}, organization ${KEYS_ORG} -> ${PROV}, headscale/ and kubernetes/ config"
+fi
+
 # ── The pki node's LAN address -> provision.json (every stick) ─────────────────
 if [ -f "${PROV}" ]; then
     if [ -n "${PKI_LAN_IP}" ]; then
-        PKI_IP="${PKI_LAN_IP}" python3 - "${PROV}" <<'PY'
+        PKI_IP="${PKI_LAN_IP}" KEYS_BRAND="${KEYS_BRAND}" python3 - "${PROV}" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 ip = os.environ["PKI_IP"]
@@ -640,7 +725,7 @@ if not isinstance(nodes, list):
     nodes = d["nodes"] = []
 row = next((n for n in nodes if isinstance(n, dict) and n.get("role") == "pki"), None)
 if row is None:
-    nodes.insert(0, {"name": "hugmesh-pki", "ip": ip, "role": "pki"})
+    nodes.insert(0, {"name": os.environ["KEYS_BRAND"] + "-pki", "ip": ip, "role": "pki"})
 else:
     row["ip"] = ip
 json.dump(d, open(p, "w"), indent=2)
@@ -1370,6 +1455,24 @@ else
     echo "  Add: kubernetes/pki/ca.crt, kubernetes join token, tailscale/authkey, certs/cluster-ca.crt"
 fi
 
+# ── Optional test-image administrator (any role) ───────────────────
+if [ -n "${TEST_ADMIN}" ]; then
+    python3 - "${OUT_DIR}/users.json" "${TEST_ADMIN%%:*}" "${TEST_ADMIN#*:}" <<'PY'
+import json, os, sys
+f, name, keyfile = sys.argv[1:4]
+d = json.load(open(f)) if os.path.exists(f) else {}
+# "*" = no password can ever match, yet the account is not locked, so sshd takes the key.
+d.setdefault("users", []).append({
+    "name": name, "comment": "Test-image administrator (key only)",
+    "groups": ["wheel"], "shell": "/bin/bash", "sudo": True, "sudo_nopasswd": True,
+    "password_hash": "*", "test_only": True,
+    "ssh_authorized_keys": [open(keyfile).read().strip()]})
+json.dump(d, open(f, "w"), indent=2)
+PY
+    chmod 0600 "${OUT_DIR}/users.json"
+    echo "  test administrator '${TEST_ADMIN%%:*}': key only; created on --env test images, refused on prod"
+fi
+
 # ── Per-API JKS keystores + cluster truststore ─────────────────────
 # The cluster CA + per-service mTLS keystores + the Java truststore are
 # generated on the pki/config node. Workers receive only the CA cert +
@@ -1423,7 +1526,7 @@ if [ "${ROLE}" = "pki" ]; then
     if [ ! -f "${OUT_DIR}/certs/cluster-ca.key" ] && [ -n "${CA_CERT}" ] && [ -n "${CA_KEY}" ]; then
         _hs_sans="$(
             {
-                printf '%s\n' 127.0.0.1 ::1 localhost headscale.hugmesh-pki.svc.cluster.local headscale.hugmesh-pki.svc
+                printf '%s\n' 127.0.0.1 ::1 localhost "headscale.${KEYS_BRAND}-pki.svc.cluster.local" "headscale.${KEYS_BRAND}-pki.svc"
                 [ -f "${PROV}" ] && jq -r '[.headscale.server_url, .mesh.endpoint] | .[] | strings' "${PROV}" 2>/dev/null
                 # In a Tor mode every node, the pki too, dials https://<control name>:<port>
                 # (keys-provision's server_url), so the certificate must name it.

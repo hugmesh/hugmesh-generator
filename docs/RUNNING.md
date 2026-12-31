@@ -773,7 +773,7 @@ desktop images that have a Login Password); see [`docs/STANDALONE-DESKTOP.md`](S
   Then open `https://superadmin.mesh.example/`, sign in with a superadmin
   account, and go to `/superadmin/service-catalog`. The page, the sign-in page and
   the sign-in calls are the only things served to someone not yet signed in;
-  everything else there needs `ROLE_SUPERADMIN` (hugmesh-generator#1658). To open
+  everything else there needs `ROLE_SUPERADMIN`. To open
   the same console from the normal site instead, build the mesh with the
   `catalogFrontDoor` optional service, which gives up the network lock.
 

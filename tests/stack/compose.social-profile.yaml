@@ -13,6 +13,9 @@
 name: hugmesh-local
 
 services:
+  tuwunel-tools:
+    restart: "no"
+    profiles: ["social"]
   tuwunel:
     restart: unless-stopped
     profiles: ["social"]

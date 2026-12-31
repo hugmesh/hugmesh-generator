@@ -500,6 +500,7 @@ jobs:
             tests/build-package-completeness.sh
             tests/cloud-deploy/test-cloud-deploy-driver.sh
             tests/cluster/test-bootstrap-applies-baked-apps.sh
+            tests/cluster/test-pi-bootstrap.sh
             tests/desktop-governance/test-desktop-sudo-mapper.sh
             tests/desktop-governance/test-gen-sso-session-start.sh
             tests/desktop-governance/test-provision-desktop-governance.sh
@@ -591,6 +592,7 @@ jobs:
             tests/scripts/test-fetch-retry-hardening.sh
             tests/scripts/test-frite-builder-input-validation.sh
             tests/scripts/test-frite-installer.sh
+            tests/scripts/test-frite-medium-fstab.sh
             tests/scripts/test-frite-install-layout.sh
             tests/scripts/test-github-auth-lib.sh
             tests/scripts/test-frite-kernel-emulation-symbols.sh
@@ -610,6 +612,7 @@ jobs:
             tests/scripts/test-kernel-artifact-cache.sh
             tests/scripts/test-kernel-reconfig-x86.sh
             tests/scripts/test-keys-breakglass-root-key.sh
+            tests/scripts/test-link-mesh-keys.sh
             tests/scripts/test-kind-addon-channel.sh
             tests/scripts/test-kind-argocd-git-timeouts.sh
             tests/scripts/test-kind-bootstrap-honesty.sh
@@ -647,6 +650,8 @@ jobs:
             tests/scripts/test-platform-key-spelling.sh
             tests/scripts/test-portage-config-sync.sh
             tests/scripts/test-lowmem-package-env.sh
+            tests/scripts/test-gawk-nls-all-platforms.sh
+            tests/scripts/test-glib-utils-preseed.sh
             tests/scripts/test-heavy-apps-bin.sh
             tests/scripts/test-dial-shell.sh
             tests/scripts/test-provision-manifest-injection.sh
@@ -701,6 +706,7 @@ jobs:
             tests/stack/test-derive-games-admin.sh
             tests/stack/test-front-door-client-surface.sh
             tests/stack/test-mastodon-front.sh
+            tests/stack/test-matrix-blocks.sh
             tests/stack/test-matrix-sso-env.sh
             tests/stack/test-no-store-posture.sh
             tests/stack/test-optional-services-exclude.sh
@@ -844,6 +850,7 @@ jobs:
               tests/stack/test-gen-route-access-env.sh
               tests/stack/test-gen-stack-db-env.sh
               tests/stack/test-gen-media-keys-env.sh
+              tests/stack/test-discord-bridge-stack.sh
               tests/stack/test-headscale-local.sh
               tests/stack/test-mfa-flip-wiring.sh
               tests/stack/test-patch-stack-src.sh

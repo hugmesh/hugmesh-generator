@@ -177,6 +177,10 @@ spec:
             # explanation, for all three BFFs. tests/scripts/test-service-env-contract.sh
             # fails the build if this stops matching what casdoor-init registers.
             - { name: CASDOOR_ORG, value: "hugmesh" }
+            # The Discord bridge's admin API (page /admin/discord-servers). No Secret (no Matrix chat, or no Vault
+            # entry yet) means "not set up".
+            - { name: DISCORD_BRIDGE_BASE_URL, value: "http://hugmesh-discord-bridge.hugmesh-backend.svc.cluster.local:8080" }
+            - { name: DISCORD_BRIDGE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: discord-bridge, key: adminToken, optional: true } } }
             # casdoor.gateway-base — the pki-tier gateway this BFF reaches Casdoor
             # through for ordinary JWT traffic, and broker.gateway-url — the base
             # GatewayRevocationClient POSTs coarse ban keys to. BOTH default to the
@@ -540,6 +544,15 @@ spec:
             # the scheme the fe-gateway routes already use for this peer.
             - name: EXTERNAL_FORUM_BASE_URL
               value: "https://hugmesh-forum-bff-api.hugmesh-backend.svc.cluster.local:8080"
+            # ── Offline wiki controls (hugmesh-generator#1607) ──────────────────────
+            # The admin console's Offline wiki page calls wiki-bff's
+            # /bff/wiki/admin/offline/** through admin-bff with the admin's own token,
+            # over the outbound mTLS client above (wiki-bff runs client-auth=need). On a
+            # mesh without the optional wiki slug the host does not resolve, and the
+            # console says the wiki is not installed.
+            - { name: APP_WIKI_OFFLINE_ENABLED, value: "true" }
+            - name: APP_WIKI_OFFLINE_BASE_URL
+              value: "https://hugmesh-wiki-bff-api.hugmesh-backend.svc.cluster.local:8080"
             # ── The rest of finding #14's family in this service ──────────────────
             # Everything below defaulted to a host or namespace this cluster does not
             # have. They were not found by reading the manifest; they are what

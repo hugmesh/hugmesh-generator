@@ -1962,6 +1962,9 @@ JETSON_SVCS=(growroot headscale tailscaled keys-provision)
 if [ "${ROLE_K8S}" != "none" ]; then
     JETSON_SVCS+=(containerd kubelet)
 fi
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in "${JETSON_SVCS[@]}"; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"
     chmod +x "${SYSROOT}/etc/init.d/${svc}"
@@ -2580,6 +2583,10 @@ else
         JETSON_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" -j"${JOBS}" Image modules dtbs
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" INSTALL_MOD_PATH="${SYSROOT}" modules_install
+        # kubeadm's preflight reads the kernel's config and refuses to start without it.
+        # The running kernel does not publish it (IKCONFIG is off, hardening), so ship it
+        # root-only at a path kubeadm looks in.
+        install -m 0600 .config "${SYSROOT}/lib/modules/${JETSON_KVER}/config"
         mkdir -p "${SYSROOT}/boot/dtb/nvidia"
         cp arch/arm64/boot/Image "${SYSROOT}/boot/${JETSON_KERNEL_IMG}"
         # Ship the FULL nvidia DTB dir (the board DTB is selected by extlinux's

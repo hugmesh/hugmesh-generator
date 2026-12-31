@@ -78,6 +78,25 @@ flowchart TB
 ./scripts/gen-provision-keys.sh --role control-plane-additional -o keys-pki-02  # HA CP
 ```
 
+With a brand (`brand.conf`, or `BRAND`, `CLUSTER_DOMAIN` and `ORG` in the environment) the
+host names, site domain, Vault path and sign-in settings on the stick follow it, as they do
+in the image.
+
+Trees made this way do not know each other yet. Link them before writing the sticks:
+
+```bash
+./scripts/link-mesh-keys.sh --pki keys-pki --worker keys-backend --worker keys-frontend
+```
+
+This gives the set one Kubernetes CA, one join token and the nodes' real addresses, and
+turns on the cluster setup at first boot. The router needs no setup: each node keeps the
+router's changing address for everything outside and adds a private, fixed one for the
+cluster, so plug all of them into the same router or switch. To use fixed LAN addresses
+instead, write `keys-pki=192.168.77.10` and so on. Switch the nodes on in any order,
+within 15 minutes of each other (a worker waits that long for the pki node). Workers can
+join for 24 hours after the pki node is up (`--token-ttl`). It does not add a mesh auth key (`tailscale/authkey`),
+which only a running headscale can create.
+
 `--role` takes one of six KEYS profiles: `pki`, `backend`, `frontend`, `host`,
 `control-plane-additional` or `mesh-extension` (an admin-owned, registry-enforced
 node; see `device-registry/README.md`). A node role such as `omnibus` or `edge-ai`
@@ -141,7 +160,9 @@ KEYS/                                 (FAT32, volume label "KEYS")
 > `gen-provision-keys.sh --vpn-src DIR [--vpn-domain D]` (copies verbatim; these are
 > **secrets**, never committed). See `keys-template/vpn/README.md`.
 
-> `desktop-governance/` is **OPTIONAL and absent by default**. It holds the desktop
+> `desktop-governance/` is **OPTIONAL and absent by default**. `gen-provision-keys.sh`
+> leaves it off cluster-node sticks (pki, backend, frontend, additional control planes): with it,
+> sudo comes only from single sign-on and the sudo settings in `users.json` are ignored. It holds the desktop
 > app-governance config TEMPLATES for client desktops (laptop / chromebook / desktop).
 > `provision_desktop_governance()` uses them only if the image did not bake them at
 > `/etc/hugmesh/desktop-governance/`. It renders them (substituting the node's domain)
@@ -313,6 +334,7 @@ Each entry under `users[]`:
 | `password` | Plaintext fallback (hashed by the system on apply — avoid committing). |
 | `sudo` | Add a sudoers entry. |
 | `sudo_nopasswd` | Make that entry `NOPASSWD`. |
+| `test_only` | Create the account only on an image built with `--env test`. A prod image refuses it. `gen-provision-keys.sh --test-admin NAME:PUBKEY_FILE` writes such an account. |
 | `ssh_authorized_keys[]` | Public keys → `~/.ssh/authorized_keys`. |
 | `ssh_authorized_keys_file` | Path on KEYS to an authorized_keys file. |
 

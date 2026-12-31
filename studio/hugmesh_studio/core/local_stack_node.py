@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from . import devops_tools, e2e_catalogue, own_casdoor, platform_info, proc_group, proc_text
 from . import probe_cancel
-from . import brand_look, look_serving, page_editors, resource_limits, stack_limits
+from . import brand_look, discord_bridge, look_serving, page_editors, resource_limits, stack_limits
 from .domain_services import TOR_SLUG_RE as _TOR_SLUG_RE_SHARED
 from .local_services import (KIND_ADDONS_ENV, KIND_ADDONS_NONE, federation_env,
                              kind_addon_default_selection, kind_addon_env,
@@ -375,6 +375,7 @@ class LocalStackNode:
                  own_menu="",
                  look_brands=None,
                  page_editors_setting=None,
+                 discord_bot_token_file: str = "",
                  project: str = _COMPOSE_PROJECT,
                  host_ports: dict | None = None,
                  headscale: bool = False):
@@ -563,6 +564,8 @@ class LocalStackNode:
         self.own_greeter = own_greeter is True
         self.own_menu = str(own_menu or "")
         self.look_brands = None if look_brands is None else tuple(look_brands)
+        #: the Discord bridge's bot token file ("" = no bridge; core/discord_bridge.py)
+        self.discord_bot_token_file = discord_bot_token_file
         # The page editors' GitHub connection (#1609, core/page_editors.py). At bring-up it
         # becomes tests/stack/.compose.page-editors.yaml, or removes it when off. None (the
         # default: the stack tray, the pod views and every caller that knows nothing about
@@ -1066,6 +1069,7 @@ class LocalStackNode:
             env["PATH"] = tools + os.pathsep + env.get("PATH", "")
         env["ENV"] = self.env
         env["SOCIAL"] = "1" if self.social else ""
+        discord_bridge.set_env(env, self.discord_bot_token_file, self.social)
         # TOR=1 -> the Makefile's STACK_TOR_PROFILE adds `--profile tor` and the
         # hugmesh-tor service comes up. Set explicitly (""=off) so an inherited
         # TOR=1 in the operator's shell can't silently flip it, exactly like SOCIAL —

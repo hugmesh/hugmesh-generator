@@ -468,6 +468,29 @@ for b in "${X86}" "${RPI}"; do
     [ -z "${miss}" ] && ok "K ${n} carries the full kernel-cache wiring" \
         || bad "K ${n} is MISSING:${miss}"
 done
+# Every builder that makes a cluster node ships the kernel's config, root-only, where
+# kubeadm's preflight looks (IKCONFIG is off, so there is no other copy on the node).
+for n in rpi5 jetson orangepi5 orangepi4-lts x86-host; do
+    grep -qE 'install -m 0600 .*"\$\{SYSROOT\}/lib/modules/\$\{[A-Za-z0-9_]+\}/config"' "${REPO}/build-${n}-stage4.sh" \
+        && ok "K build-${n}: the node carries its kernel config (kubeadm init needs it)" \
+        || bad "K build-${n}: no kernel config in the module tree (kubeadm init refuses to start)"
+done
+# The Pi's cache: an entry without the config is dropped, one with it is used.
+awk '/^kernel_cache_try_restore\(\) \{/{f=1} f{print} f&&/^}/{exit}' "${RPI}" > "${TMP}/rpi-restore.sh"
+for have in no yes; do
+    s="${TMP}/kcfg-${have}"; mkdir -p "${s}/boot" "${s}/lib/modules/6.1.0-t"; echo k > "${s}/boot/kernel.img"
+    [ "${have}" = no ] || echo CONFIG_X=y > "${s}/lib/modules/6.1.0-t/config"
+    out="$(SYSROOT="${s}" bash -c 'set -u; source "$1"
+        kc_lookup(){ echo /e; }; kc_restore(){ :; }; kc_unpack(){ :; }; kc_prune(){ echo "PRUNE $2"; }
+        KCACHE_KEY=k KCACHE_KVER=v KCACHE_CFG=c KCACHE_FP=f KERNEL_CACHE_ROOT=/r BOARD=rpi5
+        KCACHE_TMP="${SYSROOT}/t" RPI_KERNEL_IMG=kernel.img RPI_KVER=""
+        kernel_cache_try_restore; echo "rc=$? hit=${KCACHE_HIT}"' _ "${TMP}/rpi-restore.sh" 2>&1)"
+    case "${have}:${out}" in
+        no:*"PRUNE stored before"*"rc=1 hit=false"*) ok "K rpi5: a cached kernel with no config is dropped and rebuilt" ;;
+        yes:"rc=0 hit=true") ok "K rpi5: a cached kernel with its config is used" ;;
+        *) bad "K rpi5: cached kernel, config=${have}: ${out}" ;;
+    esac
+done
 # --print-plan must actually emit the key, on both channels, on and off.
 for b in "${X86}" "${RPI}"; do
     n="$(basename "${b}")"

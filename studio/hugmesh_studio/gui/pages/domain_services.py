@@ -138,6 +138,7 @@ from types import SimpleNamespace
 from ..qt import Qt, QtCore, QtGui, QtWidgets
 from ..styles import MUTED, WARN, muted
 from ._app_settings_box import AppSettingsBox
+from ._discord_bridge_box import DiscordBridgeBox
 from ._page_editors_box import PageEditorsBox
 from ._scroll import scrollable
 from ._widgets import NoWheelComboBox, _file_picker
@@ -596,6 +597,11 @@ class DomainServicesBody:
         self.page_editors_box = PageEditorsBox(lane or "docker")
         self.page_editors_box.setVisible(bool(lane))
         lay.addWidget(self.page_editors_box)
+        # ── the Discord bridge: one for the whole mesh. The Docker route names the bot's
+        # token file; an image build is only told where the token goes on the cluster.
+        self.discord_bridge_box = DiscordBridgeBox(lane or "docker")
+        self.discord_bridge_box.setVisible(bool(lane))
+        lay.addWidget(self.discord_bridge_box)
         # ── the apps' editable settings, for the apps THIS domain provides ─────────────────
         self.app_box = AppSettingsBox()
         self.app_box.changed.connect(self._on_app_settings_changed)
@@ -1765,6 +1771,7 @@ class DomainServicesPage(QtWidgets.QWizardPage, DomainServicesBody):
         service."""
         mesh = (getattr(cfg, "mode", "") or "") == "mesh"
         self.page_editors_box.setVisible(mesh)
+        self.discord_bridge_box.setVisible(mesh)
         if mesh:
             self.page_editors_box.set_value(getattr(cfg, "page_editors", None) or {})
         #: the config the box was filled from: only that one is written back, so a

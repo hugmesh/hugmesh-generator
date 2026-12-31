@@ -68,7 +68,9 @@
 #      when absent>, "domains": {"<slug>": <content of /var/lib/hugmesh/tor/<slug>.hostname>},
 #      "device": {"domain": <slug>, "onion": <onion>} — this device's own onion and the
 #      domain it is registered to (/var/lib/hugmesh/tor/device/{domain,hostname},
-#      hugmesh-generator#1642 part c), omitted when the device has none}
+#      hugmesh-generator#1642 part c), omitted when the device has none,
+#      "health": the newest result of the health step below (hugmesh-generator#1575),
+#      omitted when it is off or has not run}
 # Only a v3 onion ([a-z2-7]{56}.onion) under a valid slug is reported (anything else is
 # logged and skipped, so one stray file cannot get the whole report refused); at most 64
 # domains. A 422 (or any non-2xx) is LOGGED with the answer and never aborts the agent.
@@ -109,6 +111,14 @@ EXPORT_DIR="${R}/var/lib/hugmesh/tor"
 RECONCILE="${HUGMESH_TOR_RECONCILE:-/usr/sbin/hugmesh-tor-reconcile}"
 LOG_TAG="hugmesh-tor-export-sync"
 MAX_DOMAINS=64
+# THE HEALTH STEP (hugmesh-generator#1575): the node's own Tor checks, for the admin
+# Network page. HUGMESH_TOR_HEALTH=off skips it; the checks run at most every
+# HUGMESH_TOR_HEALTH_EVERY seconds (default 300) and the newest result rides on every
+# report in between. HUGMESH_TOR_SOCKS is the SocksPort the torrc renders.
+HEALTH_FILE="${CACHE_DIR}/health.json"
+HEALTH_MODE="${HUGMESH_TOR_HEALTH:-on}"
+HEALTH_EVERY="${HUGMESH_TOR_HEALTH_EVERY:-300}"
+TOR_SOCKS="${HUGMESH_TOR_SOCKS:-127.0.0.1:9050}"
 
 # The SAME validators as hugmesh-tor-reconcile (the contract test pins the lines equal).
 _UPSTREAM_RE='^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}$'
@@ -376,9 +386,78 @@ export_step() {
     return 0
 }
 
+# ── the health step: this node's own Tor checks (hugmesh-generator#1575) ─────────────
+# Is the Tor client answering on its SocksPort, and does a request to each onion this
+# node exports get an answer over Tor? "An answer" is any HTTP status: the onion
+# published and the rendezvous worked (the upstream's own health is not Tor's). The
+# certificate is not checked (-k): it is the cluster domain's, with no onion name, and
+# nothing is sent but a HEAD-sized GET whose body is discarded. All onions are checked
+# at once, each for at most 30 s. The result goes to ${HEALTH_FILE}
+#     {"socksUp": bool, "checkedAt": "<RFC 3339 UTC>", "onions": {"@primary"|slug: "up"|"down"}}
+# and report_step sends the newest one. With the SocksPort shut, nothing is probed and
+# every onion is down. Never fatal.
+socks_up() {
+    if [ -n "${HUGMESH_TOR_SOCKS_PROBE:-}" ]; then "${HUGMESH_TOR_SOCKS_PROBE}"; return; fi
+    local host port
+    host="${TOR_SOCKS%:*}"; port="${TOR_SOCKS##*:}"
+    timeout 3 bash -c ": < /dev/tcp/${host}/${port}" 2>/dev/null
+}
+health_due() {
+    [ "${HEALTH_MODE}" = off ] && return 1
+    [ -s "${HEALTH_FILE}" ] || return 0
+    local now mtime
+    now="$(date +%s)"; mtime="$(stat -c %Y "${HEALTH_FILE}" 2>/dev/null)" || return 0
+    # 30 s of slack, so a check due on the minute is not pushed to the next one.
+    [ $((now - mtime + 30)) -ge "${HEALTH_EVERY}" ]
+}
+health_step() {
+    health_due || return 0
+    local f slug v key keys onions socks tmpd i code pairs out
+    keys=(); onions=()
+    if [ -s "${EXPORT_DIR}/hostname" ]; then
+        v="$(tr -d '[:space:]' < "${EXPORT_DIR}/hostname" 2>/dev/null)"
+        [[ "${v}" =~ ${_ONION_RE} ]] && { keys+=("@primary"); onions+=("${v}"); }
+    fi
+    for f in "${EXPORT_DIR}"/*.hostname; do
+        [ -e "${f}" ] || continue
+        slug="$(basename "${f}" .hostname)"
+        [[ "${slug}" =~ ${_SLUG_RE} ]] || continue
+        v="$(tr -d '[:space:]' < "${f}" 2>/dev/null)"
+        [[ "${v}" =~ ${_ONION_RE} ]] || continue
+        [ "${#keys[@]}" -gt "${MAX_DOMAINS}" ] && break
+        keys+=("${slug}"); onions+=("${v}")
+    done
+    mkdir -p "${CACHE_DIR}" 2>/dev/null || true
+    tmpd="$(mktemp -d "${CACHE_DIR}/health.XXXXXX" 2>/dev/null)" || { warn "mktemp failed — health check skipped"; return 0; }
+    socks=false
+    if socks_up; then
+        socks=true
+        for i in "${!onions[@]}"; do
+            ( code="$(curl -sS -k -m 30 --socks5-hostname "${TOR_SOCKS}" -o /dev/null -w '%{http_code}' \
+                  "https://${onions[$i]}/" 2>/dev/null)" || true
+              printf '%s' "${code:-000}" > "${tmpd}/${i}" ) &
+        done
+        wait
+    fi
+    pairs=()
+    for i in "${!keys[@]}"; do
+        code="$(cat "${tmpd}/${i}" 2>/dev/null)"
+        case "${code}" in ''|000) pairs+=("${keys[$i]}	down") ;; *) pairs+=("${keys[$i]}	up") ;; esac
+    done
+    rm -rf "${tmpd}" 2>/dev/null
+    out="$(printf '%s\n' "${pairs[@]+"${pairs[@]}"}" \
+        | jq -R -s --argjson socks "${socks}" --arg at "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            '{socksUp: $socks, checkedAt: $at,
+              onions: (split("\n") | map(select(length > 0) | split("\t")) | map({key: .[0], value: .[1]}) | from_entries)}' \
+        2>/dev/null)" || { warn "could not build the health result — kept the previous one"; return 0; }
+    printf '%s\n' "${out}" > "${HEALTH_FILE}.new" 2>/dev/null && mv -f "${HEALTH_FILE}.new" "${HEALTH_FILE}" 2>/dev/null
+    log "health: socks=$(${socks} && echo up || echo down) onions checked=${#keys[@]} down=$(printf '%s\n' "${pairs[@]+"${pairs[@]}"}" | grep -c 'down$')"
+    return 0
+}
+
 # ── the report step: POST this node's exported onions (telemetry, best-effort) ──────
 report_step() {
-    local primary f slug v pairs n dom_json body bodyf resp hdr code tok_file tok url dev_dom dev_onion
+    local primary f slug v pairs n dom_json body bodyf resp hdr code tok_file tok url dev_dom dev_onion health_json
     primary=""
     if [ -s "${EXPORT_DIR}/hostname" ]; then
         primary="$(tr -d '[:space:]' < "${EXPORT_DIR}/hostname" 2>/dev/null)"
@@ -410,10 +489,18 @@ report_step() {
     dom_json="$(printf '%s\n' "${pairs[@]+"${pairs[@]}"}" \
         | jq -R -s 'split("\n") | map(select(length > 0) | split("\t")) | map({key: .[0], value: .[1]}) | from_entries' 2>/dev/null)" || dom_json='{}'
     [ -n "${dom_json}" ] || dom_json='{}'
+    # The newest health result (hugmesh-generator#1575), when the health step is on and
+    # has run; a result that is not a JSON object is left out, never sent half-read.
+    health_json='null'
+    if [ "${HEALTH_MODE}" != off ] && [ -s "${HEALTH_FILE}" ]; then
+        health_json="$(jq -c 'if type == "object" then . else null end' "${HEALTH_FILE}" 2>/dev/null)" || health_json='null'
+        [ -n "${health_json}" ] || health_json='null'
+    fi
     body="$(jq -nc --arg fp "${FP}" --arg primary "${primary}" --argjson domains "${dom_json}" \
-        --arg ddom "${dev_dom}" --arg donion "${dev_onion}" \
+        --arg ddom "${dev_dom}" --arg donion "${dev_onion}" --argjson health "${health_json}" \
         '{machineKeyFp: $fp} + (if $primary != "" then {primary: $primary} else {} end) + {domains: $domains}
-         + (if $donion != "" then {device: {domain: $ddom, onion: $donion}} else {} end)' 2>/dev/null)" \
+         + (if $donion != "" then {device: {domain: $ddom, onion: $donion}} else {} end)
+         + (if $health != null then {health: $health} else {} end)' 2>/dev/null)" \
         || { warn "could not build the onion report body — report skipped"; return 0; }
 
     mkdir -p "${CACHE_DIR}" 2>/dev/null || true
@@ -480,9 +567,13 @@ sweep_stale_temps() {
              "${ROTATIONS_FILE}".hugmesh.?????? "${LAST_GOOD}".hugmesh.?????? \
              "${CACHE_DIR}"/export.fetch.?????? "${CACHE_DIR}"/cand.?????? \
              "${CACHE_DIR}"/report.?????? "${CACHE_DIR}"/report.??????.resp \
-             "${CACHE_DIR}"/report.??????.hdr; do
+             "${CACHE_DIR}"/report.??????.hdr "${HEALTH_FILE}.new"; do
         [ -f "${f}" ] || continue
         rm -f "${f}" 2>/dev/null && n=$((n + 1))
+    done
+    for f in "${CACHE_DIR}"/health.??????; do
+        [ -d "${f}" ] || continue
+        rm -rf "${f}" 2>/dev/null && n=$((n + 1))
     done
     [ "${n}" -eq 0 ] || log "removed ${n} temp file(s) left by an interrupted run"
     return 0
@@ -523,6 +614,7 @@ main() {
     take_lock -n || { log "another sync is still running — skipped this cycle"; exit 0; }
     sweep_stale_temps
     export_step
+    health_step
     report_step
     log "sync complete (export: ${EXPORT_RESULT})"
     exit 0

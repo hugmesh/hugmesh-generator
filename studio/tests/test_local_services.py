@@ -23,6 +23,7 @@ import re
 
 from hugmesh_studio.core import local_services as ls
 from hugmesh_studio.core.config import SERVICE_DESCRIPTIONS, SERVICE_GROUPS
+from hugmesh_studio.core.local_mesh_bootstrap import LocalMeshBootstrapConfig
 
 STUDIO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GENERATOR_DIR = os.path.dirname(STUDIO_ROOT)
@@ -291,6 +292,18 @@ def test_the_social_profile_default_deviates_from_the_registry_deliberately():
     assert ls.by_slug("tuwunel").default_on is False
 
 
+def test_phpbb_is_on_by_default_here_as_in_the_cluster():
+    """hugmesh-generator#1645: without phpBB the forum can hold nothing. A new mesh starts
+    with it ticked and plain `make stack-up` starts it; a saved choice, and a mesh that
+    recorded none, stay as they are."""
+    assert _registry()["phpbb"]["default_on"] is True
+    assert re.search(r"^PHPBB\s+\?= 1$", _read(MAKEFILE), re.M)
+    cfg = LocalMeshBootstrapConfig
+    assert cfg(services=None).effective_phpbb() is False
+    assert cfg(services=()).effective_phpbb() is False
+    assert cfg(services=ls.default_selection()).effective_phpbb() is True
+
+
 def test_descriptions_are_reused_from_the_shared_catalogue():
     for slug in ls.catalogue_slugs():
         shared = SERVICE_DESCRIPTIONS.get(slug)
@@ -325,10 +338,10 @@ def test_grouping_follows_the_shared_group_order():
 
 
 # ── 3. defaults: an untouched picker changes nothing ────────────────────────────
-def test_shipped_defaults_are_all_off():
-    """Every local row is off in the shipped stack: the two profiles are opt-in, and
-    the federation rows this mesh can reach are all DEFAULT-OFF in the registry."""
-    assert ls.default_selection() == ()
+def test_only_phpbb_ships_on():
+    """The other profiles are opt-in, and the federation rows this mesh can reach are all
+    DEFAULT-OFF in the registry."""
+    assert ls.default_selection() == ("phpbb",)
 
 
 def test_federation_env_is_empty_for_untouched_and_for_the_shipped_selection():
