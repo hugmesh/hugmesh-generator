@@ -116,7 +116,8 @@ Useful overrides:
 
 ```bash
 make stack-up SOCIAL=1                       # also bring up tuwunel + Mastodon
-make stack-up PHPBB=1                        # also bring up phpBB (alt forum)
+make stack-up PHPBB=                         # leave phpBB out (the forum can then hold no posts)
+make stack-up WIKI_OFFLINE=0                 # leave the offline wiki reader out
 make stack-up AKKOMA=1                       # also bring up Akkoma (alt fediverse)
 make stack-up SOCIAL=1 AKKOMA=1              # Mastodon AND Akkoma side by side
 make stack-up STACK_NO_CLONE=1               # build .stack-src AS-IS (see below)
@@ -313,7 +314,7 @@ ships only dev placeholders, so nothing secret is committed.
 | http://localhost:8008 | tuwunel / Matrix (only with `SOCIAL=1`). Loopback only |
 | http://localhost:3000 | Mastodon web (only with `SOCIAL=1`). Loopback only |
 | http://localhost:4000 | Mastodon streaming (only with `SOCIAL=1`). Loopback only |
-| http://localhost:8081 | phpBB (only with `PHPBB=1`) — alternative forum. Loopback only |
+| http://localhost:8081 | phpBB (on by default; `PHPBB=` leaves it out) — holds the forum's categories, topics and posts. Loopback only |
 | http://localhost:4001 | Akkoma (only with `AKKOMA=1`) — alternative fediverse server. Loopback only |
 | (not published) | Cassandra (gateway revocation list + URL registry) — reachable only inside the compose network as `cassandra:9042` |
 
@@ -460,17 +461,45 @@ header comment:
   CPU/GPU with the backend and AI pools. `HS_HOST` needs its own Cloudflare tunnel hostname
   (`No TLS Verify`, `https://127.0.0.1:8443`) added by the operator.
 
-## Alternative social backends — `PHPBB=1` / `AKKOMA=1`
+## Blocked Matrix servers
 
-Two third-party servers are **options** alongside the first-party
-stack. Each sits behind its own compose profile in
-`tests/stack/compose.alt-social.yaml`. Both are **DEFAULT-OFF** (the
-tube/owncast precedent) and independent of `SOCIAL`, so a plain `make stack-up`
-is unaffected:
+With `SOCIAL=1`, tuwunel applies the server blocks set on the console's Federation page, and the
+blocks moderators asked for and an admin approved, within about a minute and without a restart
+(`tests/stack/matrix-blocks/run.sh`). A service that is down lifts nothing: the last known list stays.
+Approved blocks need the machine sign-in `make stack-seed` creates; on a stack seeded before it
+existed, run `make stack-seed` once. Watch it with `docker compose logs tuwunel | grep matrix-blocks`.
+
+## The offline wiki reader — `WIKI_OFFLINE`
+
+**On by default** (hugmesh-generator#1607). Each domain's published wiki pages are packed into
+an offline copy, and members with the wiki role read it at **`/wiki/offline/`** at the front
+door, also while the wiki's own services are down. `make stack-up WIKI_OFFLINE=0` leaves it out;
+in the Studio it is the "Offline wiki reader" box on the Domain services step. It is the Docker
+twin of the cluster's wiki-snapshot CronJob and reader pod (`manifests/wiki-kiwix`, the same `serve.sh`), three containers in
+`tests/stack/compose.wiki-offline.yaml`:
+
+| Container | What it does |
+|---|---|
+| `wiki-snapshot-init` | At every start: waits for the wiki's tables, gives the job its read-only database login (the cluster Job's SQL, `tests/stack/wiki-offline/db-role.sql`) with a new password, and hands the snapshots volume to the job. |
+| `wiki-snapshot` | The snapshot job (`hugmesh-wiki-bff-api/snapshot`), every ten minutes on the clock. Each run asks the wiki database which domains are due: the nightly hour (03:00 UTC unless the admin console changes it), Rebuild now, a roll-back, or "after N publishes". |
+| `wiki-offline` | One kiwix-serve per domain, each given only that domain's snapshot, behind nginx. A request's Host picks the domain, from the same `APP_TENANCY_HOSTS` map the gateways use; every other Host reads the mesh's own domain. It publishes no port: the fe-gateway's `/wiki/offline/**` route checks the wiki role first. |
+
+The admin console's **Offline wiki** page shows the last build and the kept snapshots, and has
+Rebuild now, the schedule and roll-back. Rebuild now starts within ten minutes. Before a domain's
+first build, `/wiki/offline/` answers 503 for it, and so does every domain with `WIKI_OFFLINE=0`.
+The job reads the in-stack `wiki-bff-db`: with `MANAGED_WIKI_BFF_R2DBC_URL` set it finds no pages.
+
+## Alternative social backends — `PHPBB` / `AKKOMA`
+
+Two third-party servers sit alongside the first-party stack, each behind its own
+compose profile in `tests/stack/compose.alt-social.yaml` and independent of
+`SOCIAL`. **phpBB is on by default**: the first-party forum keeps its categories,
+topics and posts there. `make stack-up PHPBB=` leaves it out. Studio starts a new
+mesh with it ticked; a saved mesh keeps what it recorded. **Akkoma is off by default**:
 
 | Knob | Service | Alternative to | Port |
 |---|---|---|---|
-| `PHPBB=1` | phpBB 3.3 + the `hugmesh/forumapi` extension | the first-party `hugmesh-forum-ui` + `hugmesh-forum-bff-api` | 8081, **and `/social/phpbb/` at the front door** |
+| `PHPBB=1` (default) | phpBB 3.3 + the `hugmesh/forumapi` extension | the first-party `hugmesh-forum-ui` + `hugmesh-forum-bff-api` | 8081, **and `/social/phpbb/` at the front door** |
 | `AKKOMA=1` | Akkoma v3.20.0 | Mastodon (Akkoma is a Pleroma fork with the same ActivityPub + Mastodon-client API surface) | 4001 |
 
 The fe-gateway also mounts phpBB at **`/social/phpbb/`**, a sibling of the
@@ -486,9 +515,9 @@ Mastodon-compatible API answers directly, e.g.
 `curl http://localhost:4001/api/v1/instance`.
 
 ```bash
-make stack-up PHPBB=1                 # core platform + phpBB
+make stack-up                         # core platform + phpBB
+make stack-up PHPBB=                  # core platform without it
 make stack-up SOCIAL=1 AKKOMA=1       # Mastodon AND Akkoma together
-make stack-up SOCIAL=1 PHPBB=1 AKKOMA=1
 ```
 
 Each gets its **own Postgres** rather than sharing `mastodon-db`. Akkoma needs

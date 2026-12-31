@@ -1976,13 +1976,18 @@ GIT_BASE        ?= https://github.com/hugmesh
 GIT_REF         ?= main
 SOCIAL          ?=
 # ALTERNATIVE third-party social backends (tests/stack/compose.alt-social.yaml),
-# each DEFAULT-OFF behind its own compose profile and independent of SOCIAL:
+# each behind its own compose profile and independent of SOCIAL. phpBB is on by default
+# (the forum keeps its categories, topics and posts there; PHPBB= turns it off), Akkoma off:
 #   PHPBB=1   phpBB       — alternative FORUM to the first-party forum-ui/-bff
 #   AKKOMA=1  Akkoma      — alternative FEDIVERSE server to Mastodon
 # They compose with each other and with SOCIAL, e.g.
 #   make stack-up SOCIAL=1 AKKOMA=1     (Mastodon AND Akkoma side by side)
-PHPBB           ?=
+PHPBB           ?= 1
 AKKOMA          ?=
+# WIKI_OFFLINE — the offline wiki reader (tests/stack/compose.wiki-offline.yaml, #1607): the
+# snapshot job and kiwix-serve, read at /wiki/offline/. ON by default (operator decision
+# 2026-12-30); WIKI_OFFLINE=0 (or empty) leaves its three containers out.
+WIKI_OFFLINE    ?= 1
 # ANUBIS=1 — the Techaro Anubis proof-of-work anti-scraper gate in front of the
 # web routes (compose.local.yaml's `anubis` profile; the cluster's
 # specs/cluster/manifests/anubis). The gate publishes on ANUBIS_HOST_PORT (8923)
@@ -2385,9 +2390,11 @@ STACK_DB_READ_ENV := $(foreach k,$(STACK_DB_KEYS),$(k)="$${$(k):-$$(bash tests/s
 # My Tube reads YouTube through the Google app members sign in with, unless TUBE_GOOGLE_CLIENT_ID/_SECRET
 # name another one. The app id travels only with this stack's own keys (tests/stack/gen-media-keys-env.sh),
 # so a Google token is never sealed with the sample key compose.local.yaml spells.
-STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD
-STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-}}" 
-STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
+STACK_MEDIA_KEYS := TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET
+STACK_MEDIA_ENV := $(foreach k,$(STACK_MEDIA_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-media-keys-env.sh --read $(k))}" )TUBE_GOOGLE_CLIENT_ID="$${TUBE_GOOGLE_CLIENT_ID:-$${OAUTH_GOOGLE_CLIENT_ID:-$$(bash tests/stack/gen-media-keys-env.sh --google-app ID)}}" TUBE_GOOGLE_CLIENT_SECRET="$${TUBE_GOOGLE_CLIENT_SECRET:-$${OAUTH_GOOGLE_CLIENT_SECRET:-$$(bash tests/stack/gen-media-keys-env.sh --google-app SECRET)}}" 
+STACK_DISCORD_KEYS := DISCORD_BOT_TOKEN DISCORD_BRIDGE_AS_TOKEN DISCORD_BRIDGE_HS_TOKEN DISCORD_BRIDGE_ADMIN_TOKEN
+STACK_DISCORD_ENV := $(if $(strip $(DISCORD)),$(foreach k,$(STACK_DISCORD_KEYS),$(k)="$${$(k):-$$(bash tests/stack/gen-discord-bridge-env.sh --read $(k))}" )DISCORD_BRIDGE_BASE_URL="$${DISCORD_BRIDGE_BASE_URL:-http://hugmesh-discord-bridge:8080}" ,)
+STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_DISCORD_ENV)$(STACK_BRAND_B_ENV)$(STACK_POISONER_ENV)$(STACK_OIDC_ENV)$(STACK_THEME_ENV)$(STACK_TOR_DOMAINS_ENV)$(STACK_HEADSCALE_ENV) \
              STACK_SRC='$(STACK_SRC)' CASDOOR_ISSUER_URI='$(CASDOOR_ISSUER)' \
              PUBLIC_HOST_PORT='$(PUBLIC_HOST_PORT)' \
              PUBLIC_HTTPS_PORT='$(PUBLIC_HTTPS_PORT)' \
@@ -2420,7 +2427,12 @@ STACK_BRAND_B_PROFILE := $(if $(strip $(BRAND_B)),--profile brandb,) $(if $(stri
 # Builds from the SIBLING ../hugmesh-games clone (GAMES_SRC overrides) — NOT
 # cloned by stack-clone. Threaded everywhere STACK_PROFILE is (see the
 # STACK_ALT_PROFILE note above for why a missed `down` strands containers).
-STACK_GAMES_PROFILE := $(if $(strip $(GAMES)),--profile games,)
+# DISCORD=1 adds the Discord bridge (needs SOCIAL=1 and a bot token: DISCORD_BOT_TOKEN_FILE=<path>). The stack makes
+# the bridge's other keys and registers it with tuwunel (compose.discord.yaml), unless DISCORD_BRIDGE_AS_TOKEN is
+# set already: then the bridge was registered by hand and its values are used as they are.
+STACK_DISCORD_FLAGS := $(if $(strip $(DISCORD)),$(if $(strip $(DISCORD_BRIDGE_AS_TOKEN)),,-f tests/stack/compose.discord.yaml) --profile discord,)
+STACK_WIKI_OFFLINE_PROFILE := $(if $(filter-out 0,$(strip $(WIKI_OFFLINE))),--profile wiki-offline,)
+STACK_GAMES_PROFILE := $(if $(strip $(GAMES)),--profile games,) $(STACK_DISCORD_FLAGS) $(STACK_WIKI_OFFLINE_PROFILE)
 # Per-domain OWN Casdoor (issue #47): the Studio writes the (gitignored)
 # $(STACK_OWN_CASDOOR_COMPOSE) overlay — one Casdoor (+ postgres) per Domains-table
 # row whose sign-in says 'own', mirroring the proven compose.brand-b.yaml wiring on
@@ -2450,6 +2462,14 @@ STACK_OWN_CASDOOR_DOWN_FLAGS := $(if $(wildcard $(STACK_OWN_CASDOOR_COMPOSE)),-f
 # a machine-specific core count.
 STACK_LIMITS_COMPOSE := tests/stack/.compose.limits.yaml
 STACK_LIMITS_FLAGS := $(if $(wildcard $(STACK_LIMITS_COMPOSE)),-f $(STACK_LIMITS_COMPOSE),)
+# The page editors' GitHub connection (hugmesh-generator#1609): GENERATED by the Studio
+# (hugmesh_studio/core/page_editors.py) on every bring-up from the operator's page editors
+# setting, and DELETED when it is off. It turns the admin console's page and app settings
+# editors on (pull requests to the operator's repositories) and mounts the operator's own
+# token file as a compose secret; no token is ever in it. Included through $(wildcard) like
+# the limits overlay, so with no file the compose invocation is byte-identical. Gitignored.
+STACK_PAGE_EDITORS_COMPOSE := tests/stack/.compose.page-editors.yaml
+STACK_PAGE_EDITORS_FLAGS := $(if $(wildcard $(STACK_PAGE_EDITORS_COMPOSE)),-f $(STACK_PAGE_EDITORS_COMPOSE),)
 # A domain's own look, served by Host at the HTTPS front door. The Studio writes
 # tests/stack/.looks/ (gitignored: per-domain hug-theme.css folders, a by-host/
 # folder per domain with its own look, and the extra `make view` rows) when it
@@ -2557,7 +2577,7 @@ STACK_SOCIAL_DEP := $(if $(strip $(SOCIAL)),stack-mastodon-env,)
 # name lookups inside builds). Compose only has a per-service build.network, so
 # tests/stack/gen-build-network.sh writes the gitignored overlay for exactly this run's file list.
 STACK_BUILD_NET_FLAGS := $(if $(strip $(BUILD_NETWORK)),-f tests/stack/.compose.build-network.yaml,)
-STACK_BUILD_NET_GEN = $(if $(strip $(BUILD_NETWORK)),BUILD_NETWORK='$(BUILD_NETWORK)' bash tests/stack/gen-build-network.sh tests/stack/.compose.build-network.yaml -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS)$(STACK_TOR_DOMAINS_FLAGS),@:)
+STACK_BUILD_NET_GEN = $(if $(strip $(BUILD_NETWORK)),BUILD_NETWORK='$(BUILD_NETWORK)' bash tests/stack/gen-build-network.sh tests/stack/.compose.build-network.yaml -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS)$(STACK_TOR_DOMAINS_FLAGS),@:)
 STACK_GAMES_DEP := $(if $(strip $(GAMES)),stack-games-src-check,)
 .PHONY: stack-games-src-check
 stack-games-src-check: ## refuse GAMES=1 early when no hugmesh-games checkout exists (sibling or GAMES_SRC); stack-up runs it first
@@ -2679,12 +2699,16 @@ stack-db-env: ## ensure tests/stack/.env holds the local stack's per-role DB pas
 	@bash tests/stack/gen-stack-db-env.sh
 
 .PHONY: stack-media-env
+stack-discord-env: ## DISCORD=1: check the bot token and make the Discord bridge's own keys (create-if-missing)
+	$(if $(strip $(DISCORD)),@SOCIAL='$(SOCIAL)' bash tests/stack/gen-discord-bridge-env.sh,@:)
+.PHONY: stack-discord-env
+
 stack-media-env: ## ensure tests/stack/.env holds this stack's own keys for My Tube and the streaming server (create-if-missing; stack-up runs it first)
 	@bash tests/stack/gen-media-keys-env.sh
 
 stack-build: stack-java-libs-check stack-db-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## build every service from its cloned repo (no run)
 	$(STACK_BUILD_NET_GEN)
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
 
 # stack-up's LAST step reconciles gateway_route_access (the line right after
 # `up -d`, see stack-route-access-reconcile below): the volume's initdb seeds the
@@ -2697,11 +2721,11 @@ stack-build: stack-java-libs-check stack-db-env stack-clone stack-certs stack-ph
 # would otherwise send the seed to that server and leave this table stale.
 # stack-halt -> stack-up is the resume path, so this covers it (and the Studio,
 # which shells out to `make stack-up`). Guard: tests/stack/test-route-access-reconcile.sh.
-stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-media-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_GAMES_DEP) $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
+stack-up: stack-lan-bind-check stack-route-access-env stack-db-env stack-media-env stack-discord-env stack-clone stack-certs stack-phpbb-config stack-m2-check $(STACK_GAMES_DEP) $(STACK_SOCIAL_DEP) $(STACK_HEADSCALE_DEP) ## clone -> build -> run the FULL stack (ENV=test|prod; SOCIAL=1 adds matrix/mastodon)
 	@echo "==> Local stack: ENV=$(ENV), issuer=$(CASDOOR_ISSUER), host port=$(PUBLIC_HOST_PORT), social=$(if $(strip $(SOCIAL)),on,off)$(if $(strip $(MFA)), mfa=ON(explicit),)$(if $(strip $(MFA_FLOOR)), mfa-floor=ON,)$(if $(wildcard $(STACK_M2_ENV)), m2-registry=on,)"
 	$(STACK_BUILD_NET_GEN)
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE)$(STACK_TOR_DOMAINS_FLAGS) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) up -d
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) build
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_M2_FLAGS) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE)$(STACK_TOR_DOMAINS_FLAGS) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_BUILD_NET_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) up -d
 	$(STACK_ENV) POSTGRES_HOST= ROUTE_ACCESS_CONTAINER= COMPOSE_CMD='$(COMPOSE_CMD)' STACK_COMPOSE='$(STACK_COMPOSE)' bash tests/stack/route-access-reconcile.sh
 	@echo "==> Up. Front door: http://localhost:$(PUBLIC_HOST_PORT)  |  https://localhost:$(PUBLIC_HTTPS_PORT)  | Casdoor: http://localhost:8000"
 	@echo "    (Casdoor, tuwunel and Mastodon listen on $${STACK_BIND_ADDR:-127.0.0.1} only; Casdoor's admin password is CASDOOR_ADMIN_PASSWORD in tests/stack/.env once make stack-seed has run)"
@@ -2755,14 +2779,14 @@ stack-halt: stack-db-env  ## stop the local stack but KEEP its data (identity, r
 	# whole mesh, so restarting left them unable to log in, post, or open the
 	# forum until a full re-seed. Containers and images still go; only the data
 	# survives, so `make stack-up` brings the same mesh back.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down
 
 stack-down: stack-db-env  ## stop the local stack and DROP ITS VOLUMES (destroys identity/rooms/accounts — use stack-halt to keep them)
 	# Every profile is listed UNCONDITIONALLY (not via the PHPBB=1/AKKOMA=1
 	# knobs): `down` must reap containers started by an EARLIER `up` whose knobs
 	# this invocation does not repeat, or `make stack-down` leaves the phpbb/
 	# akkoma containers and volumes orphaned while reporting success.
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v
 	bash tests/stack/gen-route-access-env.sh --remove
 	bash tests/stack/gen-stack-db-env.sh --remove
 
@@ -2784,7 +2808,7 @@ STACK_CLEAN_KEEP_M2_ON = $(filter 1 true yes TRUE YES True Yes,$(strip $(STACK_C
 stack-clean: stack-db-env  ## stop the local stack AND remove the images it built + the m2 registry/cache
 	@echo "==> Removing the local stack: containers, volumes, and the images IT built."
 	@echo "    Pulled base images (postgres/cassandra/mastodon/...) are KEPT."
-	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
+	$(STACK_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) -f $(STACK_EGRESS_COMPOSE) -f $(STACK_TOR_DOMAINS_COMPOSE) --profile social --profile discord --profile tor --profile anubis --profile phpbb --profile akkoma --profile games --profile wiki-offline --profile brandb --profile edge-ai-tts --profile media-poisoner --profile egress-vpn --profile headscale $(STACK_OWN_CASDOOR_DOWN_FLAGS) down -v --rmi local --remove-orphans
 	bash tests/stack/gen-route-access-env.sh --remove
 	bash tests/stack/gen-stack-db-env.sh --remove
 	$(if $(STACK_CLEAN_KEEP_M2_ON),@echo "==> The private-maven registry $(M2_REGISTRY_NAME) is KEPT (STACK_CLEAN_KEEP_M2: another mesh shares it).",@docker rm -f $(M2_REGISTRY_NAME) >/dev/null 2>&1 || true)
@@ -2959,10 +2983,10 @@ stack-tor-mechanism-check: ## OPT-IN, needs the public Tor network + a host tor 
 	HUGMESH_TOR_E2E=1 bash tests/stack/test-tor-onion-mechanism.sh
 
 stack-logs: ## tail logs from the running local stack
-	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) logs -f --tail=100
+	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) logs -f --tail=100
 
 stack-ps: ## list the local stack's containers + status
-	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) ps
+	$(STACK_READ_ENV) $(COMPOSE_CMD) -f $(STACK_COMPOSE) $(STACK_PROFILE) $(STACK_ALT_PROFILE) $(STACK_TOR_PROFILE) $(STACK_GAMES_PROFILE) $(STACK_BRAND_B_PROFILE)$(STACK_HEADSCALE_PROFILE)$(STACK_HEADSCALE_FLAGS) $(STACK_OWN_CASDOOR_FLAGS) $(STACK_PAGE_EDITORS_FLAGS) $(STACK_LIMITS_FLAGS) $(STACK_LOOKS_FLAGS) $(STACK_EGRESS_FLAGS) ps
 
 # Re-apply the canonical route-access seed (specs/cluster/manifests/route-access/
 # initdb/20-schema.sql) to the RUNNING stack's route-access-db, in one transaction

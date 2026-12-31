@@ -15,7 +15,8 @@
 # WHAT IT DOES (idempotent; fail-soft — every error logs and exits 0):
 #   1. reads the onions THIS node exports — /var/lib/hugmesh/tor/hostname (the primary)
 #      and every /var/lib/hugmesh/tor/<slug>.hostname (decision 68 = A per-domain onions),
-#      both written by hugmesh-tor-reconcile — and keeps only valid v3 names
+#      then this device's own onion, /var/lib/hugmesh/tor/device/hostname (#1642 part c),
+#      all written by hugmesh-tor-reconcile — and keeps only valid v3 names
 #      (^[a-z2-7]{56}\.onion$; anything else is refused, it would reach a kubectl patch);
 #   2. reads the fe-gateway ArgoCD Application (its name + namespace come from the BAKED
 #      /var/lib/hugmesh/cluster/apps/20-gateway-fe.yaml, because a non-default brand
@@ -116,7 +117,7 @@ read_onion() {
 }
 
 # own_onions — this node's exported onions as a JSON array: the primary first, then the
-# per-domain exports in slug order, de-duplicated.
+# per-domain exports in slug order, then this device's own onion, de-duplicated.
 own_onions() {
     local _list=() _o _f _k _dup
     if _o="$(read_onion "${R}${EXPORT_DIR}/hostname")"; then _list+=("${_o}"); fi
@@ -127,6 +128,11 @@ own_onions() {
         for _k in "${_list[@]+"${_list[@]}"}"; do [ "${_k}" = "${_o}" ] && _dup=true; done
         ${_dup} || _list+=("${_o}")
     done
+    if _o="$(read_onion "${R}${EXPORT_DIR}/device/hostname")"; then
+        _dup=false
+        for _k in "${_list[@]+"${_list[@]}"}"; do [ "${_k}" = "${_o}" ] && _dup=true; done
+        ${_dup} || _list+=("${_o}")
+    fi
     if [ "${#_list[@]}" -eq 0 ]; then printf '[]'; return 0; fi
     printf '%s\n' "${_list[@]}" | jq -R . | jq -cs .
 }

@@ -46,3 +46,50 @@ spec:
             matchLabels: { app.kubernetes.io/instance: hugmesh-superadmin-gateway }
       ports:
         - { protocol: TCP, port: 8080 }
+---
+# hugmesh-generator#1658 plan B: the superadmin gateway now also serves the HOST SHELL
+# (the page a superadmin signs in on and that mounts the console) and the standalone
+# LOGIN PAGE over the tailnet. Same reason and the same pinned peer shape as the policy
+# above: the hugmesh-frontend tier from-set does not admit hugmesh-pki, and widening it
+# would admit every pki pod to every frontend pod. Ports are the PODS' listeners
+# (NetworkPolicy matches the destination pod port, not the Service port): the shell's
+# nginx-unprivileged listens on 8080, login-ui's nginx on 80.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superadmin-gateway-to-host-shell
+  namespace: hugmesh-frontend
+  labels:
+    app: hugmesh-host-shell
+    app.kubernetes.io/part-of: hugmesh.net
+spec:
+  podSelector:
+    matchLabels: { app: hugmesh-host-shell }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-pki } }
+          podSelector:
+            matchLabels: { app.kubernetes.io/instance: hugmesh-superadmin-gateway }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superadmin-gateway-to-login-ui
+  namespace: hugmesh-frontend
+  labels:
+    app: hugmesh-login-ui
+    app.kubernetes.io/part-of: hugmesh.net
+spec:
+  podSelector:
+    matchLabels: { app: hugmesh-login-ui }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-pki } }
+          podSelector:
+            matchLabels: { app.kubernetes.io/instance: hugmesh-superadmin-gateway }
+      ports:
+        - { protocol: TCP, port: 80 }

@@ -83,6 +83,7 @@ Z64="0000000000000000000000000000000000000000000000000000000000000000"
 R64="9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 AK=specs/cluster/manifests/akkoma/akkoma.yaml
 AS=specs/cluster/manifests/akkoma/admin-sync-job.yaml
+AT=specs/cluster/manifests/akkoma/admin-token-job.yaml
 DL=specs/cluster/manifests/akkoma/domainlock-sync-job.yaml
 PEER=specs/cluster/manifests/test-runner/akkoma-peer.yaml
 WF=.github/workflows
@@ -105,7 +106,7 @@ esac
 # controls that start from it then turn exactly ONE source back on.
 prepublish() {
   local f
-  for f in "${AK}" "${AS}" "${DL}" "${PEER}"; do
+  for f in "${AK}" "${AS}" "${AT}" "${DL}" "${PEER}"; do
     edit "${f}" "s.replace('${PIN}', 'ghcr.io/hugmesh/hugmesh-akkoma@sha256:${Z64}   # PLACEHOLDER digest: control')" || return 1
   done
   edit scripts/_optional-services-lib.sh "s.replace('_OPT_BUILTIN_DEFAULT_SERVICES=\"akkoma tuwunel phpbb\"', '_OPT_BUILTIN_DEFAULT_SERVICES=\"tuwunel phpbb\"', 1)" || return 1
@@ -287,12 +288,12 @@ brand_case() { # builder-file label -> prints PASS/FAIL detail on stdout, rc 0 =
   rm -rf "${sr}"
   d="${sr}/var/lib/hugmesh/cluster/manifests"
   mkdir -p "${d}/akkoma" "${d}/test-runner" "${d}/probe"
-  cp "${REPO}/${AK}" "${REPO}/${AS}" "${REPO}/${DL}" "${d}/akkoma/"
+  cp "${REPO}/${AK}" "${REPO}/${AS}" "${REPO}/${AT}" "${REPO}/${DL}" "${d}/akkoma/"
   cp "${REPO}/${PEER}" "${d}/test-runner/"
   printf 'image: ghcr.io/hugmesh/hugmesh-mesh-node:main\n' > "${d}/probe/neighbour.yaml"
   rebrand_run "${b}" "${sr}" >/dev/null 2>&1
   local want got neighbour leak
-  want="$(cd "${REPO}" && grep -h 'ghcr\.io/hugmesh/hugmesh-akkoma' "${AK}" "${AS}" "${DL}" "${PEER}" | sort)"
+  want="$(cd "${REPO}" && grep -h 'ghcr\.io/hugmesh/hugmesh-akkoma' "${AK}" "${AS}" "${AT}" "${DL}" "${PEER}" | sort)"
   got="$(grep -rh 'ghcr\.io/hugmesh/hugmesh-akkoma' "${d}/akkoma" "${d}/test-runner" | sort)"
   neighbour="$(cat "${d}/probe/neighbour.yaml")"
   leak="$(grep -rl '@@SDSYS' "${sr}" || true)"

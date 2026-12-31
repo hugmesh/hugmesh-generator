@@ -57,8 +57,14 @@ pod = spec["jobTemplate"]["spec"]["template"]["spec"]
 c = pod["containers"][0]
 env = env_of(c)
 chk(len((spec.get("schedule") or "").split()) == 5, "CronJob schedule has five fields")
+# hugmesh-generator#1607: the job looks for due brands every ten minutes; the no-plan
+# fallback (run_snapshots.fallback_due) relies on exactly one run starting in each hour's
+# first ten minutes.
+chk(spec.get("schedule") == "*/10 * * * *", "CronJob starts every ten minutes (got %r)" % spec.get("schedule"))
+fb = (env.get("WIKI_SNAPSHOT_FALLBACK_HOUR") or {}).get("value", "")
+chk(fb.isdigit() and 0 <= int(fb) <= 23, "WIKI_SNAPSHOT_FALLBACK_HOUR is an hour, 0 to 23 (got %r)" % fb)
 chk(spec.get("concurrencyPolicy") == "Forbid", "CronJob never runs two snapshots at once (Forbid)")
-chk(spec["jobTemplate"]["spec"].get("backoffLimit") == 0, "a failed run waits for the next night (backoffLimit 0)")
+chk(spec["jobTemplate"]["spec"].get("backoffLimit") == 0, "a failed run is not retried at once (backoffLimit 0)")
 
 # The image is the one hugmesh-wiki-bff-api's CI pushes, and it can be pulled.
 imgs = {i["name"]: i for i in kz.get("images") or []}
@@ -105,9 +111,32 @@ sql = "\n".join(jc.get("args") or [])
 roles = set(re.findall(r"\b(?:CREATE|ALTER) ROLE (\w+)", sql))
 chk(roles == {user}, "role Job creates the role the CronJob logs in as (%s)" % sorted(roles))
 grants = re.findall(r"GRANT\s+(.+?)\s+ON\s+TABLE\s+(.+?)\s+TO\s+(\w+)", sql)
-chk(grants == [("SELECT", "public.wiki_page, public.wiki_attachment", user)],
-    "the role gets SELECT on wiki_page and wiki_attachment only (got %r)" % grants)
-chk(not re.search(r"GRANT\s+(?:ALL|INSERT|UPDATE|DELETE|TRUNCATE)", sql, re.I), "the role gets no write grant")
+content = [g for g in grants if g[1] != "public.wiki_snapshot_state"]
+chk(content == [("SELECT", "public.wiki_page, public.wiki_attachment", user)],
+    "on the wiki's content the role gets SELECT on wiki_page and wiki_attachment only (got %r)" % content)
+# hugmesh-generator#1607: the job writes its own results into wiki_snapshot_state, and
+# nothing else anywhere. Column grants only; never the schedule or retention an admin sets.
+state = [g for g in grants if g[1] == "public.wiki_snapshot_state"]
+chk(all(g[2] == user for g in state), "wiki_snapshot_state grants go to the snapshot role")
+verbs = {re.match(r"(\w+)", g[0]).group(1): g[0] for g in state}
+chk(sorted(verbs) == ["INSERT", "SELECT", "UPDATE"] and len(state) == 3,
+    "on wiki_snapshot_state the role gets SELECT, and INSERT and UPDATE by column (got %r)" % sorted(verbs))
+def cols(v):
+    m = re.match(r"\w+\s*\(([^)]*)\)", verbs.get(v, ""))
+    return {c.strip() for c in m.group(1).split(",")} if m else None
+admin_cols = {"nightly", "nightly_hour_utc", "after_publishes", "keep_snapshots"}
+for v in ("INSERT", "UPDATE"):
+    c = cols(v)
+    chk(c is not None and not (c & admin_cols),
+        "the role's %s on wiki_snapshot_state is by column and leaves out the schedule (%r)" % (v, sorted(c or [])))
+chk(cols("UPDATE") is not None and {"rebuild_requested_at", "rollback_requested_file"} <= cols("UPDATE"),
+    "the role may clear the Rebuild now and roll-back requests it acted on")
+chk(re.search(r"to_regclass\('public\.wiki_snapshot_state'\) IS NULL THEN.*?RETURN;", sql, re.S) is not None,
+    "the wiki_snapshot_state grants wait for the table (an older wiki-bff has none)")
+writes = re.findall(r"GRANT\s+(?:ALL|INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*?ON\s+TABLE\s+(\S+)", sql, re.I)
+chk(writes and set(writes) == {"public.wiki_snapshot_state"},
+    "the role's only write grants are on wiki_snapshot_state (got %r)" % writes)
+chk(not re.search(r"GRANT\s+(?:ALL|DELETE|TRUNCATE)", sql, re.I), "the role can never delete or truncate")
 chk("default_transaction_read_only = on" in sql, "the role's transactions are read-only by default")
 chk(not re.search(r"(?<!NO)(?:SUPERUSER|CREATEROLE|CREATEDB|BYPASSRLS)\b", sql), "the role gets no superuser, createrole, createdb or bypassrls")
 jsec = secret_of(jenv.get("WIKIBFF_SNAPSHOT_PASSWORD"))

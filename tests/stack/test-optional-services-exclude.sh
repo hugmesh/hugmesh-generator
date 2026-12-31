@@ -395,7 +395,7 @@ seed_tree() {
   cp "${SRC}/apps/20-gateway-be.yaml" "${tree}/apps/" 2>/dev/null || :
   cp "${SRC}/apps/20-gateway-fe.yaml" "${tree}/apps/" 2>/dev/null || :
   # owned ESO halves
-  for e in akkoma-externalsecrets tuwunel-externalsecrets tube-externalsecrets; do
+  for e in akkoma-externalsecrets tuwunel-externalsecrets; do
     [ -f "${SRC}/manifests/external-secrets/${e}.yaml" ] && \
       cp "${SRC}/manifests/external-secrets/${e}.yaml" "${tree}/manifests/external-secrets/"
   done
@@ -459,6 +459,38 @@ grep -q "'/social/forum/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.
 # both homeservers gone => shared social-ui pruned.
 [ ! -f "${TREE}/apps/45-social-ui.yaml" ] && ok "shared 45-social-ui pruned when BOTH homeservers excluded" || bad "social-ui survived with both homeservers gone"
 
+# catalogFrontDoor (hugmesh-generator#1658): the DEFAULT-OFF front-door switch for
+# the Service Catalog console. Off, the fe-gateway route AND its fe row go, while the
+# tailnet superadmin-gateway row of the same path stays (the console is always
+# deployed there). On, both fe halves survive. The route and the row are asserted
+# together because a route without its row is NO_RULE, which the gateway forwards.
+SC_ROW_FE="('hugmesh-fe-gateway',  '/superadmin/service-catalog/\*\*'"
+SC_ROW_SA="('hugmesh-superadmin-gateway', '/superadmin/service-catalog/\*\*'"
+seed_tree "sc-off"
+OPTIONAL_SERVICES="akkoma tuwunel phpbb"
+gate_optional_services
+grep -q -- '- id: superadmin-service-catalog-ui$' "${TREE}/apps/20-gateway-fe.yaml" \
+  && bad "catalogFrontDoor OFF: the fe-gateway route to the console survived" \
+  || ok  "catalogFrontDoor OFF: the fe-gateway route to the console is removed"
+grep -qF "${SC_ROW_FE//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && bad "catalogFrontDoor OFF: the fe route-access row survived (the path would be ungoverned if the route came back)" \
+  || ok  "catalogFrontDoor OFF: the fe route-access row is removed with the route"
+grep -qF "${SC_ROW_SA//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && ok  "catalogFrontDoor OFF: the tailnet superadmin-gateway row is KEPT (the console stays reachable there)" \
+  || bad "catalogFrontDoor OFF: the tailnet superadmin-gateway row was dropped too"
+grep -q -- '/superadmin/service-catalog/\*\*' "${TREE}/apps/20-gateway-fe.yaml" \
+  && ok  "catalogFrontDoor OFF: the deep-link list still sends HTML navigations to the shell (harmless with no remote route)" \
+  || bad "catalogFrontDoor OFF: the deep-link entry vanished"
+seed_tree "sc-on"
+OPTIONAL_SERVICES="akkoma tuwunel phpbb catalogFrontDoor"
+gate_optional_services
+grep -q -- '- id: superadmin-service-catalog-ui$' "${TREE}/apps/20-gateway-fe.yaml" \
+  && ok  "catalogFrontDoor ON: the fe-gateway route to the console is kept" \
+  || bad "catalogFrontDoor ON: the fe-gateway route was pruned although the slug is selected"
+grep -qF "${SC_ROW_FE//\\/}" "${TREE}/manifests/route-access/initdb/20-schema.sql" \
+  && ok  "catalogFrontDoor ON: the fe ROLE_SUPERADMIN row is kept" \
+  || bad "catalogFrontDoor ON: the fe row was pruned although the slug is selected"
+
 # ── every drop must cover EVERY gateway that carries the path ─────────────────
 # The spot-checks above ask "did this one row go?". They cannot ask "did the row
 # go EVERYWHERE it exists", and 20-schema.sql grants several paths on more than
@@ -486,9 +518,15 @@ if command -v python3 >/dev/null; then
     # carries two VACUITY GUARDS (rc 3 / rc 4) so a sweep that strips nothing or
     # matches nothing can no longer report "clean". Guarded on its own by
     # tests/scripts/test-route-access-coverage-scanner.sh.
+    # ONE deliberate keep: catalogFrontDoor drops only the front-door
+    # (hugmesh-fe-gateway) row of the Service Catalog console; the tailnet
+    # superadmin-gateway row of the same path must survive, because the console
+    # itself stays deployed there (hugmesh-generator#1658). The scanner fails if
+    # this keep goes stale.
     python3 "${REPO}/tests/scripts/route_access_coverage.py" \
         "${WORK}/gate-$(basename "${_b}").sh" \
-        "${REPO}/specs/cluster/manifests/route-access/initdb/20-schema.sql"
+        "${REPO}/specs/cluster/manifests/route-access/initdb/20-schema.sql" \
+        --keep '/superadmin/service-catalog/**@hugmesh-superadmin-gateway'
     _rc=$?
     _bn="${_b##*/}"
     case "${_rc}" in
@@ -509,7 +547,8 @@ gate_optional_services
 grep -q "'/bff/owncast/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "owncast row survived" || ok "owncast: /bff/owncast route-access row removed"
 grep -q "'/bff/tube/\*\*'"   "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube row survived"    || ok "tube: /bff/tube route-access row removed"
 grep -q "'/tube/content/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "tube media row survived" || ok "tube: /tube/content route-access row removed"
-[ ! -f "${TREE}/manifests/external-secrets/tube-externalsecrets.yaml" ] && ok "tube: per-service ESO file pruned" || bad "tube ESO survived exclusion"
+[ ! -d "${TREE}/manifests/tube" ] && [ ! -d "${TREE}/manifests/owncast" ] && ok "owncast + tube: manifests (database and keys included) removed" || bad "owncast or tube manifests survived exclusion"
+grep -qE 'hugmesh-(owncast|tube)\.svc' "${TREE}/apps/20-gateway-fe.yaml" && bad "an owncast or tube gateway route survived" || ok "owncast + tube: every fe-gateway route removed"
 # character-studio excluded (default-off): its ONE fe-gateway route + route-access row removed.
 grep -q 'id: character-studio-ui' "${TREE}/apps/20-gateway-fe.yaml" && bad "character-studio gateway route survived" || ok "character-studio: fe-gateway character-studio-ui route removed"
 grep -q "'/character-studio/\*\*'" "${TREE}/manifests/route-access/initdb/20-schema.sql" && bad "character-studio row survived" || ok "character-studio: /character-studio route-access row removed"
@@ -1992,14 +2031,19 @@ analysis|akkoma tuwunel games edge-ai edge-ai-analysis|kept
 AICASES
 fi
 
-# ── home: Home Assistant is reachable from the building BFF only, and holds no API token ──
+# ── home: Home Assistant is reachable from the building BFF and its connect job only, and
+# holds no API token ──
 # With an empty /config it serves its first-run setup without a login, so any other pod that
-# can open :8123 could create the owner account.
-if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" 2>&1 <<'PY'
+# can open :8123 could create the owner account. Since #1727 the job home-assistant-connect
+# (manifests/home-bff-api/connect-job.yaml) makes that account itself, so the rule admits it
+# too; the second half checks that the label it is admitted by is worn by that Job's pods alone.
+if _home="$(python3 - "${REPO}/specs/cluster/manifests/home" "${REPO}/specs/cluster/manifests/home-bff-api" 2>&1 <<'PY'
 import os, sys, yaml
+def load(d):
+    return [x for f in yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))["resources"]
+            for x in yaml.safe_load_all(open(os.path.join(d, f))) if x]
 d = sys.argv[1]
-docs = [x for f in yaml.safe_load(open(os.path.join(d, "kustomization.yaml")))["resources"]
-        for x in yaml.safe_load_all(open(os.path.join(d, f))) if x]
+docs = load(d)
 pod = next(x for x in docs if x["kind"] == "Deployment")["spec"]["template"]
 if pod["spec"].get("automountServiceAccountToken") is not False:
     sys.exit("the pod mounts a service account token")
@@ -2007,14 +2051,22 @@ labels = pod["metadata"]["labels"].items()
 rules = [r for x in docs if x["kind"] == "NetworkPolicy" and "Ingress" in x["spec"].get("policyTypes", [])
          and x["spec"]["podSelector"].get("matchLabels", {}).items() <= labels
          for r in x["spec"].get("ingress") or [None]]
-want = {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
-                  "podSelector": {"matchLabels": {"app": "hugmesh-home-bff-api"}}}],
+peer = lambda app: {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugmesh-backend"}},
+                    "podSelector": {"matchLabels": {"app": app}}}
+want = {"from": [peer("hugmesh-home-bff-api"), peer("home-assistant-connect")],
         "ports": [{"protocol": "TCP", "port": 8123}]}
 if rules != [want]:
-    sys.exit("ingress rules selecting the pod are %r, expected only the BFF on 8123" % rules)
+    sys.exit("ingress rules selecting the pod are %r, expected only the BFF and the connect job on 8123"
+             % rules)
+# the connect job's label is worn by one Job's pods in hugmesh-backend, and by nothing else there
+wearers = [(x["kind"], x["metadata"]["name"]) for x in load(sys.argv[2])
+           if x.get("spec", {}).get("template", {}).get("metadata", {}).get("labels", {}).get("app")
+           == "home-assistant-connect"]
+if wearers != [("Job", "home-assistant-connect")]:
+    sys.exit("the pods admitted as home-assistant-connect are %r, expected only the Job" % wearers)
 PY
 )"; then
-  ok "home: only the building BFF may reach Home Assistant, and its pod mounts no API token"
+  ok "home: only the building BFF and its connect job may reach Home Assistant, and its pod mounts no API token"
 else
   bad "home: ${_home}"
 fi

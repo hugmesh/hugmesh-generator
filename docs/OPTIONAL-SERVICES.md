@@ -53,13 +53,13 @@ The platform has two tiers:
   so the console greys it while the homeserver is off. When off, nothing references it,
   byte-identical to mainline. See [`docs/MESHTASTIC-BRIDGE.md`](MESHTASTIC-BRIDGE.md).
 
-**Registry census.** `specs/cluster/optional-services.yaml` lists 25 slugs:
+**Registry census.** `specs/cluster/optional-services.yaml` lists 26 slugs:
 
 | Group | Slugs | Default |
 |---|---|---|
 | user-level, build-time gate | `akkoma`, `tuwunel`, `phpbb` | on |
 | user-level, build-time gate | `games`, `owncast`, `tube`, `character-studio`, `character-forge` | off |
-| infra, build-time gate | `edge-ai`, `edge-ai-analysis`, `edge-ai-tts`, `assistant`, `workloadConsole`, `headwind`, `attestation-server` | off |
+| infra, build-time gate | `edge-ai`, `edge-ai-analysis`, `edge-ai-tts`, `assistant`, `workloadConsole`, `catalogFrontDoor`, `headwind`, `attestation-server` | off |
 | infra, node-scoped | `egress-vpn`, `tor` | off |
 | infra, runtime gate | `coturn`, `meshbridge` (no build gate), `anubis` | off |
 | infra, no gate (always deployed) | `metrics-server`, `keda`, `kyverno`, `service-catalog-builder`, `optional-services-operator` (on); `observability` (off) | as listed |
@@ -87,7 +87,7 @@ registry is that missing list). Each service entry carries:
 
 | field | meaning |
 |---|---|
-| `slug` | one of the 25 slugs in the census above |
+| `slug` | one of the 26 slugs in the census above |
 | `namespace` | the k8s namespace it lands in |
 | `apps` | the ArgoCD Application YAMLs it **owns** (pruned on removal) |
 | `sharedApps` | apps shared with another slug (e.g. `45-social-ui.yaml`); pruned only when **all** owners are deselected |
@@ -253,7 +253,7 @@ drifted). It prunes, **for each unselected slug**:
   tube → `53-tube.yaml`**);
 - its `manifests/<dir>` (games also drops `manifests/casdoor-games` +
   `manifests/games-instances`; **owncast → `manifests/owncast`; tube →
-  `manifests/tube` + its standalone `tube-externalsecrets.yaml`**);
+  `manifests/tube`, each with its own database and keys inside**);
 - its **per-service ESO file** (`akkoma-externalsecrets.yaml` /
   `tuwunel-externalsecrets.yaml`) **and** that line in the external-secrets
   `kustomization.yaml`;

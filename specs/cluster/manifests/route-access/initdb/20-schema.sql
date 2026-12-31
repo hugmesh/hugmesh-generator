@@ -582,6 +582,17 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- Self-service user micro-frontend UI (hugmesh-user-ui at /user/**). The
   -- authenticated floor — any logged-in principal reaches their own profile/prefs.
   ('hugmesh-fe-gateway',  '/user/**',              'ROLE_USER',      true),  -- user self-service UI
+  -- Superadmin Service Catalog console bundle at the normal front door
+  -- (hugmesh-superadmin-service-catalog-ui at /superadmin/service-catalog/**,
+  -- hugmesh-generator#1658 plan A). ROLE_SUPERADMIN only. Static bundle, no data:
+  -- every call the console makes is /bff/superadmin/** or /bff/admin/**, whose fe
+  -- rows are already mfa_required=true (blanket flip below), so step-up sign-in
+  -- rides the data path. The tailnet twin is the hugmesh-superadmin-gateway row of
+  -- the same pattern further down.
+  -- ⚠ gate_optional_services REMOVES this row, together with the fe route of the
+  -- same path, unless the DEFAULT-OFF catalogFrontDoor slug is selected. The two
+  -- go together: a route with no row is NO_RULE and would be forwarded.
+  ('hugmesh-fe-gateway',  '/superadmin/service-catalog/**', 'ROLE_SUPERADMIN', true),  -- Service Catalog console bundle (catalogFrontDoor slug)
   -- Character Studio (VN) micro-frontend UI (hugmesh-character-studio-ui at
   -- /character-studio/**). Authenticated floor — any logged-in principal reaches it.
   -- ⚠ gate_optional_services REMOVES this row when the character-studio slug is
@@ -1278,6 +1289,27 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-superadmin-gateway', '/bff/superadmin/**',        'ROLE_SUPERADMIN', true),  -- App-Store BFF control plane (tailnet)
   ('hugmesh-superadmin-gateway', '/superadmin/service-catalog/**', 'ROLE_SUPERADMIN', true),  -- service-catalog-ui federated remote (tailnet)
   ('hugmesh-superadmin-gateway', '/api/federation/**',        'ROLE_SUPERADMIN', true),  -- federation manifest/bundles for the superadmin shell (tailnet)
+  -- ── Sign-in and the shell on the tailnet (hugmesh-generator#1658, plan B) ──
+  -- apps/22-gateway-superadmin.yaml now serves the host shell, the login page and
+  -- user-bff's sign-in/session calls, so a superadmin can sign in over the tailnet.
+  -- PUBLIC only for what must answer before a session exists: the shell's own
+  -- static files and the anonymous sign-in calls, the same set the fe-gateway
+  -- serves anonymously (and the same paths as hugmesh-gateway's PUBLIC_PATHS).
+  -- Every row is network-locked: this gateway is tailnet-only. The console, its
+  -- BFF and the federation manifest above stay ROLE_SUPERADMIN.
+  ('hugmesh-superadmin-gateway', '/',                         'PUBLIC',          true),  -- host shell document (tailnet)
+  ('hugmesh-superadmin-gateway', '/index.html',               'PUBLIC',          true),  -- host shell document (tailnet)
+  ('hugmesh-superadmin-gateway', '/favicon.ico',              'PUBLIC',          true),  -- host shell icon (tailnet)
+  ('hugmesh-superadmin-gateway', '/importmap.json',           'PUBLIC',          true),  -- host shell import map (tailnet)
+  ('hugmesh-superadmin-gateway', '/remoteEntry.json',         'PUBLIC',          true),  -- host shell federation entry (tailnet)
+  ('hugmesh-superadmin-gateway', '/*.js',                     'PUBLIC',          true),  -- host shell bundles (tailnet)
+  ('hugmesh-superadmin-gateway', '/*.css',                    'PUBLIC',          true),  -- host shell styles (tailnet)
+  ('hugmesh-superadmin-gateway', '/assets/**',                'PUBLIC',          true),  -- host shell assets (tailnet)
+  ('hugmesh-superadmin-gateway', '/login/**',                 'PUBLIC',          true),  -- standalone login page (tailnet)
+  ('hugmesh-superadmin-gateway', '/bff/login',                'PUBLIC',          true),  -- sign-in (UNAUTHENTICATED, tailnet)
+  ('hugmesh-superadmin-gateway', '/bff/login-options',        'PUBLIC',          true),  -- enabled sign-in providers (UNAUTHENTICATED, tailnet)
+  ('hugmesh-superadmin-gateway', '/bff/session',              'ROLE_USER',       true),  -- the shell's session read (signed in)
+  ('hugmesh-superadmin-gateway', '/bff/sessionOut',           'ROLE_USER',       true),  -- sign-out (signed in)
   -- ── Headwind MDM (managed phones) — DEFAULT-OFF optional-service `headwind`,
   -- rides the EXISTING tailnet superadmin-gateway (no gatewayHost of its own).
   -- Console = human JSP UI, gated ROLE_SUPERADMIN like every other row on this

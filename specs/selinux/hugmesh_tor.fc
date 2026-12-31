@@ -30,6 +30,13 @@
 /usr/sbin/hugmesh-tor-export-sync    --    gen_context(system_u:object_r:bin_t,s0)
 /usr/bin/hugmesh-tor-export-sync    --    gen_context(system_u:object_r:bin_t,s0)
 
+# The person-facing "new address for one domain" command (hugmesh-generator#1642) reads
+# /etc/hugmesh/tor and /var/lib/hugmesh/tor, then execs hugmesh-tor-reconcile --rotate,
+# which enters the reconcile domain exactly as the export sync's call does; and it runs
+# the two helpers above. A plain bin_t helper like them.
+/usr/sbin/hugmesh-tor-rotate    --    gen_context(system_u:object_r:bin_t,s0)
+/usr/bin/hugmesh-tor-rotate    --    gen_context(system_u:object_r:bin_t,s0)
+
 /etc/hugmesh/tor(/.*)?                   gen_context(system_u:object_r:hugmesh_tor_etc_t,s0)
 
 /var/lib/hugmesh/tor(/.*)?               gen_context(system_u:object_r:hugmesh_tor_var_lib_t,s0)

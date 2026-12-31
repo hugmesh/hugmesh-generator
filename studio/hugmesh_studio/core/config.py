@@ -39,7 +39,7 @@ from typing import Any, NamedTuple
 
 import sys
 
-from . import app_attributes, json_files, menu_placement, public_pages, roles
+from . import app_attributes, favicon, json_files, menu_placement, page_editors, public_pages, roles
 from .branding_themes import PREMADE_THEMES, is_valid_theme
 from .host_resources import default_jobs
 from .validate import (
@@ -546,7 +546,7 @@ OPTIONAL_SERVICES_CHOICES = ("akkoma", "tuwunel", "phpbb", "games", "owncast", "
 # listing tor here changes nothing tor emits on x86. (x86's --egress-vpn FILE is a
 # DIFFERENT thing — a desktop node's own VPN profile — not the cluster egress-vpn
 # service this slug selects.) frite/jetson/opi5/opz2 parse no --optional-services.
-INFRA_SERVICES_CHOICES = ("tor", "egress-vpn", "workloadConsole", "anubis")
+INFRA_SERVICES_CHOICES = ("tor", "egress-vpn", "workloadConsole", "anubis", "catalogFrontDoor")
 
 # Which optional-service slugs each builder's --optional-services accepts. Only x86 and
 # rpi5 parse --optional-services/--exclude-services/--enable-games at all — the other
@@ -586,13 +586,13 @@ OPTIONAL_SERVICES_BY_PLATFORM = {
 REGISTRY_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "coturn",
-    "meshbridge", "egress-vpn", "tor", "workloadConsole", "headwind",
+    "meshbridge", "egress-vpn", "tor", "workloadConsole", "catalogFrontDoor", "headwind",
     "attestation-server", "anubis", "metrics-server", "keda", "kyverno",
     "observability", "service-catalog-builder", "optional-services-operator")
 BUILDER_SELECTABLE_SERVICES = (
     "akkoma", "tuwunel", "phpbb", "games", "tube", "owncast", "character-studio",
     "character-forge", "home", "edge-ai", "edge-ai-analysis", "edge-ai-tts", "assistant", "egress-vpn",
-    "tor", "workloadConsole", "headwind", "attestation-server", "anubis")
+    "tor", "workloadConsole", "catalogFrontDoor", "headwind", "attestation-server", "anubis")
 BUILDER_DESELECTABLE_SERVICES = ("anubis",)
 
 # --optional-services sentinels (mirror build-menu.sh's OPT_SERVICES + the builders):
@@ -797,6 +797,13 @@ SERVICE_DESCRIPTIONS: dict[str, str] = {
     "egress-vpn": "Routes this node's outbound traffic through a provided VPN profile.",
     "workloadConsole": "In-cluster workload console — inspect and restart mesh workloads "
                        "from the browser.",
+    # hugmesh-generator#1658: the one lock this switch gives up is named, in plain
+    # words, because that is the whole decision the operator is making.
+    "catalogFrontDoor": "Service Catalog on the normal site — superadmins can open it "
+                         "from anywhere the site is reachable. Off, it opens only over "
+                         "the private tailnet. On gives up that network lock; the "
+                         "superadmin role check stays, and its data asks for a fresh "
+                         "second factor once MFA is turned on.",
     # ISSUE #226 ASK 7. Worded in the order _opt_anubis_installed actually decides
     # in (scripts/_optional-services-lib.sh:478-482): it tests _opt_selected FIRST
     # and only falls through to the ENV split when the operator said nothing, so a
@@ -820,7 +827,7 @@ SERVICE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Media & Play", ("owncast", "tube", "games")),
     ("Characters & Avatars", ("character-studio", "character-forge", "edge-ai-tts")),
     ("Home & Buildings", ("home",)),
-    ("Network & Access", ("egress-vpn", "workloadConsole")),
+    ("Network & Access", ("egress-vpn", "workloadConsole", "catalogFrontDoor")),
     # All three of these are here because PRIVACY is what they are FOR, which is the
     # axis the operator reads. `tor` and `anubis` sat under "Network & Access" only
     # because they are also network-level, which is the implementation detail, not
@@ -3318,6 +3325,12 @@ class Domain:
     # ``{app: {key: value}}``, ONLY values that differ from the app's default, secrets by
     # reference (a secret's NAME, never its value). OMIT-WHEN-EMPTY.
     app_attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The domain's browser tab icon (hugmesh-generator#1587, phase 4): a ``data:`` URI of a
+    # PNG, ICO, GIF or WebP the admin service would accept (core/favicon.py owns the rules,
+    # which are admin-bff's FaviconSniffer's). "" = none of its own: the platform's Mochi.
+    # It rides the mesh manifest's domains[] so the admin service can start with it.
+    # OMIT-WHEN-EMPTY, so a config, record and manifest that never pick one keep their bytes.
+    favicon: str = ""
 
 
 #: Every field a brand row carries, in declaration order — THE key list every copy
@@ -3330,7 +3343,7 @@ DOMAIN_FIELDS: tuple[str, ...] = tuple(Domain.__dataclass_fields__)
 DOMAIN_OMIT_WHEN_EMPTY: tuple[str, ...] = ("id", "tor", "look", "ways", "issuer_port",
                                            "github_org", "idp_settings",
                                            "signin_methods", "go_live", "public_greeter", "menu_placement", "pages",
-                                           "app_attributes")
+                                           "app_attributes", "favicon")
 
 
 # ── per-domain identity-provider settings (2026-10-21) ──────────────────────────────
@@ -3700,6 +3713,8 @@ def domain_from_record_row(rec: dict[str, Any]) -> Domain:
             kw[k] = v is True
         elif k == "menu_placement":
             kw[k] = menu_placement.clean(v)
+        elif k == "favicon":
+            kw[k] = favicon.clean(v)
         elif k == "pages":
             kw[k] = public_pages.clean(v)
         elif k == "app_attributes":
@@ -4075,6 +4090,15 @@ class ImageConfig:
     # (False / "") in to_dict and both manifests, so nothing that never met them changes a byte.
     cluster_public_greeter: bool = False
     cluster_menu_placement: str = ""
+    # The tab icon of the MESH'S OWN domain (``Domain.favicon`` for the implicit own domain,
+    # hugmesh-generator#1587 — the cluster_pages precedent). The same rules (core/favicon.py).
+    # OMIT-WHEN-EMPTY in to_dict and both manifests.
+    cluster_favicon: str = ""
+    # The page editors' GitHub connection (hugmesh-generator#1609, core/page_editors.py): the org
+    # and the pages and settings repository names, set once. A mesh NODE image hands them to the
+    # admin service (--page-editors), so the admin console's editors come up on instead of dark.
+    # Never a token (the cluster's admin-bff-contentedit-token secret holds it). OMIT-WHEN-EMPTY.
+    page_editors: dict = field(default_factory=dict)
     # ── hardware ──
     gpu_driver: str = "auto"           # one of GPU_DRIVER_CHOICES ("auto" = the builder picks per role)
     nvidia_cuda: bool = False          # --nvidia-cuda (CUDA bake for GPU/edge-AI images; x86)
@@ -4363,6 +4387,10 @@ class ImageConfig:
             d.pop("cluster_public_greeter", None)
         if not d.get("cluster_menu_placement"):
             d.pop("cluster_menu_placement", None)
+        if not d.get("cluster_favicon"):
+            d.pop("cluster_favicon", None)
+        if not d.get("page_editors"):
+            d.pop("page_editors", None)
         # the Desktop step's spec is OMIT-WHEN-EMPTY too (core/desktop_spec.py), and its
         # secret twin never appears unless a caller asked for secrets AND one was typed
         if not d.get("desktop_spec"):
@@ -4432,6 +4460,12 @@ class ImageConfig:
         if why:
             raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
         kw["menu_placement"] = menu_placement.clean(kw.get("menu_placement"))
+        # The tab icon (#1587): unset, or an icon the admin service would accept; junk fails
+        # loudly at load with the reason in words, never silently dropped.
+        why = favicon.problem(kw.get("favicon"))
+        if why:
+            raise ValueError(f"domain {kw.get('name', '')!r}: {why}")
+        kw["favicon"] = kw.get("favicon") or ""
         # The public pages: a list of {slug, title, html}; junk fails loudly at load, with the
         # reason in words (public_pages.pages_problems), never silently dropped.
         pgs = public_pages.clean(kw.get("pages"))
@@ -4644,6 +4678,19 @@ class ImageConfig:
             if why:
                 raise ValueError(f"cluster_menu_placement: {why}")
             d["cluster_menu_placement"] = menu_placement.clean(d["cluster_menu_placement"])
+        # The own domain's tab icon (#1587): the per-domain rule — absent/null is none, junk fails loudly.
+        if "cluster_favicon" in d:
+            why = favicon.problem(d["cluster_favicon"])
+            if why:
+                raise ValueError(f"cluster_{why}")
+            d["cluster_favicon"] = d["cluster_favicon"] or ""
+        # The page editors' repositories (#1609): absent/null/{} is off; junk fails loudly, and an
+        # image config never takes a token path (the cluster's secret holds the token).
+        if "page_editors" in d:
+            why = page_editors.problems(d["page_editors"], page_editors.IMAGE_KEYS)
+            if why:
+                raise ValueError(f"page_editors: {why[0]}")
+            d["page_editors"] = page_editors.clean(d["page_editors"], page_editors.IMAGE_KEYS)
         # MIGRATE the pre-2026-08-26 spelling of the post-build device-test opt-in.
         # from_dict filters unknown keys, so without this a config saved under the old
         # name would load with the opt-in silently OFF — the `games` precedent above:
@@ -5255,6 +5302,132 @@ class ImageConfig:
             a += ["--domain-idp", spec]
         return a
 
+    def favicon_domains(self) -> list[tuple[str, str]]:
+        """``[(domain, data URI), ...]`` for every domain with its own tab icon (#1587):
+        the mesh's own domain first (``cluster_favicon``), then each ``domains`` row with a
+        ``favicon``, in order, each name once. Only values the admin service would accept
+        (``favicon.clean``), so a hand-edited record never reaches the builder."""
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        own = (self.cluster_domain or "").strip()
+        icon = favicon.clean(getattr(self, "cluster_favicon", "") or "")
+        if own and icon:
+            out.append((own, icon))
+            seen.add(own)
+        for d in self.domains or []:
+            name = (getattr(d, "name", "") or "").strip()
+            icon = favicon.clean(getattr(d, "favicon", "") or "")
+            if name and icon and name not in seen:
+                out.append((name, icon))
+                seen.add(name)
+        return out
+
+    def _domain_favicon_args(self) -> list[str]:
+        """``--domain-favicon <domain>=<data URI>`` per domain with a tab icon (#1587,
+        operator choice 2026-12-26: "every domain, once"), for the same images as
+        ``_domain_idp_args``: mesh NODE images of the four builders that bake a cluster
+        tree (scripts/_domain-favicon-lib.sh). The builder hands them to the admin-bff,
+        which puts each on its domain once, when that domain is first registered. The
+        value is the stored shape itself, so no file has to reach the build container.
+        Nothing when no domain has an icon, so every existing command line keeps its
+        bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        else:
+            return []
+        a: list[str] = []
+        for name, icon in self.favicon_domains():
+            a += ["--domain-favicon", f"{name}={icon}"]
+        return a
+
+    def _page_editors_args(self) -> list[str]:
+        """``--page-editors <org>/<pages>[,<org>/<settings>]`` (#1609, core/page_editors.py), for
+        the same images as ``_domain_favicon_args``: mesh NODE images of the four builders that
+        bake a cluster tree (scripts/_page-editors-lib.sh), which hand the repositories to the
+        admin service. Nothing when the setting is off or wrong, so every existing command line
+        keeps its bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        else:
+            return []
+        value = page_editors.builder_value(self.page_editors)
+        return ["--page-editors", value] if value else []
+
+    def _tor_domain_args(self) -> list[str]:
+        """``--tor-domain <slug>`` per domain with its own Tor front door (#582, the
+        node-image half; decision 68 = A), in Domains-table order: the key directory
+        name ``core/domain_services.tor_domain_entries`` gives it (the same one the local
+        docker mesh mints under), never the mesh's own domain (its front door is the
+        primary onion), never a name with no valid slug or a second name with the same
+        slug. The builder bakes the list into the node's /etc/hugmesh/tor/domains, which
+        hugmesh-tor-reconcile turns into one onion per domain at first boot.
+
+        Only for an image that RUNS Tor on a cluster node: mesh mode, a node role of one
+        of the five builders that bake the Tor node agent (x86, rpi5, jetson, orangepi5,
+        orangepi4-lts), and tor on for this image (mesh-wide, or folded in from a
+        worklist row). Anywhere else the file would do nothing, so nothing is emitted
+        and every existing command line keeps its bytes."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh":
+            return []
+        if plat in ("x86", "rpi5"):
+            if client_class_role(self.role, plat):
+                return []
+        elif plat in _OPI_NODE_PLATFORMS:
+            if self.role not in _ORANGEPI_NODE_ROLE_IDS:
+                return []
+        elif plat == "jetson":
+            if roles.builder_role(self.role, "jetson") == "desktop":
+                return []
+        else:
+            return []
+        # Lazy: domain_services imports this module.
+        from .domain_services import image_service_state, tor_domain_entries
+        if not image_service_state(self, "tor").startswith("on"):
+            return []
+        # A worklist row on an ARM board has ``domains`` blanked (an x86-only field);
+        # materialize keeps its rows as ``_mesh_domains`` for exactly this (#582).
+        rows = self.domains or getattr(self, "_mesh_domains", None) or []
+        a: list[str] = []
+        for _name, slug, _tenant in tor_domain_entries(rows, own_name=self.cluster_domain or ""):
+            a += ["--tor-domain", slug]
+        return a
+
+    def home_domain_for_build(self) -> str:
+        """The one domain home and building management is for (#1643), on the images
+        that take ``--home-domain``: mesh NODE images of x86 and rpi5, the two builders
+        whose build gate offers the ``home`` service. "" everywhere else, and when no
+        domain, or more than one, ticks ``home`` (``domain_services.gate_reason``
+        refuses the second case by name before a build starts)."""
+        plat = self.platform or "x86"
+        if self.mode != "mesh" or plat not in ("x86", "rpi5"):
+            return ""
+        if client_class_role(self.role, plat):
+            return ""
+        # Lazy: domain_services imports this module.
+        from .domain_services import home_domain
+        return home_domain(self)
+
+    def _home_domain_args(self) -> list[str]:
+        """``--home-domain <domain>`` when one domain's services page ticks ``home``
+        (#1643). Nothing otherwise, so every existing command line keeps its bytes."""
+        d = self.home_domain_for_build()
+        return ["--home-domain", d] if d else []
+
     def _identity_args(self) -> list[str]:
         """Baked host identity every builder parses (-H/-T/-u). '' = the builder's own
         role-derived hostname / UTC / default account."""
@@ -5374,6 +5547,10 @@ class ImageConfig:
         a: list[str] = []
         svcs = list(self.optional_services or [])
         excl = list(self.exclude_services or [])
+        # #1643: a domain that ticks ``home`` switches the service on for the build
+        # (--home-domain names that domain). ``all`` already holds it.
+        if self.home_domain_for_build() and SERVICES_ALL not in svcs:
+            svcs = with_service_slug(svcs, "home")
         mode = self._anubis_mode(self.anubis)
         if mode == "on":
             svcs = [s for s in svcs if s not in (ANUBIS_OFF_TOKEN, "no-anubis")]
@@ -5682,6 +5859,10 @@ class ImageConfig:
             a += ["--release-state", self.release_state]
         a += self._domain_go_live_args()      # #1201, node roles only
         a += self._domain_idp_args()          # #266, node roles only
+        a += self._domain_favicon_args()      # #1587, the same images
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
+        a += self._page_editors_args()        # #1609, the same images
+        a += self._home_domain_args()         # #1643, node roles only
         # --release-tag: the tag the builder's ENV=prod gate pins first-party :dev
         # images to (scripts/_prod-gate-lib.sh), the same flag x86 takes.
         if self.release_tag:
@@ -5856,6 +6037,9 @@ class ImageConfig:
         a += self._idp_args()
         a += self._vault_args()
         a += self._domain_idp_args()          # #266, own-Casdoor domains of the mesh
+        a += self._domain_favicon_args()      # #1587, the same images
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
+        a += self._page_editors_args()        # #1609, the same images
         return a
 
     def _orangepi4lts_args(self) -> list[str]:
@@ -5962,6 +6146,7 @@ class ImageConfig:
         if self.image_only:
             a += ["--image-only"]
         a += self._jetson_tor_args()
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
         return a
 
     def _jetson_tor_args(self) -> list[str]:
@@ -6119,6 +6304,9 @@ class ImageConfig:
                 a += ["--release-state", self.release_state]
             a += self._domain_go_live_args()  # #1201, node roles only
             a += self._domain_idp_args()      # #266, node roles only
+            a += self._domain_favicon_args()      # #1587, the same images
+            a += self._page_editors_args()        # #1609, the same images
+            a += self._home_domain_args()         # #1643, node roles only
             if self.role not in X86_NODE_ROLES:
                 domnames = [d.name for d in self.domains if getattr(d, "name", "")]
                 if domnames:
@@ -6258,6 +6446,7 @@ class ImageConfig:
             a += ["--with-tor"]
         elif tor == "off":
             a += ["--no-tor"]
+        a += self._tor_domain_args()          # #582, a Tor node's per-domain onions
 
         # Character Studio (VN) frontend remote — OPTIONAL, DEFAULT-OFF (admin gate).
         # Folds 'character-studio' into OPTIONAL_SERVICES. Meaningful only for a
@@ -6441,6 +6630,11 @@ class ImageConfig:
             **({"cluster_public_greeter": True} if self.cluster_public_greeter else {}),
             **({"cluster_menu_placement": menu_placement.clean(self.cluster_menu_placement)}
                if menu_placement.clean(self.cluster_menu_placement) else {}),
+            # the own domain's tab icon (#1587) — OMIT-WHEN-EMPTY
+            **({"cluster_favicon": self.cluster_favicon} if self.cluster_favicon else {}),
+            # the page editors' repositories (#1609) — OMIT-WHEN-EMPTY, never a token
+            **({"page_editors": page_editors.clean(self.page_editors, page_editors.IMAGE_KEYS)}
+               if page_editors.clean(self.page_editors, page_editors.IMAGE_KEYS) else {}),
         }
 
     def write_mesh_manifest(self, output_dir: str) -> str:

@@ -34,6 +34,20 @@ data:
               trusted-proxies: {{ . | quote }}
               {{- end }}
               routes:
+              {{- /* THE OFFLINE WIKI READER (hugmesh-wiki-bff-api#40, hugmesh-generator#1607).
+                     .Values.wikiOffline (the fe-gateway sets it) sends /wiki/offline/** to the
+                     one reader pod (manifests/wiki-kiwix), which picks the brand from the
+                     Host, so the Host goes through unchanged. Rendered FIRST, so it wins over
+                     the deep-link route that sends a /wiki/** navigation to the host shell.
+                     Unset (the be/pki gateways) => nothing renders. */}}
+              {{- if .Values.wikiOffline }}
+                - id: wiki-offline
+                  uri: http://wiki-kiwix.hugmesh-backend.svc.cluster.local:8080
+                  predicates:
+                    - Path=/wiki/offline/**
+                  filters:
+                    - PreserveHostHeader
+              {{- end }}
               {{- range .Values.routes }}
                 - id: {{ .id }}
                   uri: {{ .uri }}

@@ -284,6 +284,11 @@ for path, dep in deployments:
         m = re.match(r"r2dbc:postgresql://(?:[^@/]*@)?([^:/?]+)", url)
         host = m.group(1).split(".")[0]
         db_dir = os.path.join(MAN, host)
+        # An optional app may keep its database (db.yaml + initdb/) in its own directory.
+        own = os.path.dirname(path)
+        if not os.path.isdir(db_dir) and os.path.isfile(os.path.join(own, "db.yaml")) \
+                and re.search(r"(?m)^  name: %s$" % re.escape(host), open(os.path.join(own, "db.yaml")).read()):
+            db_dir = own
         if not os.path.isdir(db_dir):
             bad("%s: database host %r has no manifests/%s directory to read limits from" % (label, host, host)); continue
 

@@ -132,6 +132,12 @@ spec:
     # Matrix single sign-on: the homeserver's own token + userinfo + discovery calls go to the
     # platform's provider (user-bff, same namespace) on its pod port. Without this the sign-in
     # redirect answers 500 "error sending request .../matrix-sso/openid-configuration".
+    # Room events pushed to the Discord bridge (manifests/tuwunel/discord-bridge.yaml).
+    - to:
+        - podSelector:
+            matchLabels: { app: hugmesh-discord-bridge }
+      ports:
+        - { protocol: TCP, port: 8080 }
     - to:
         - podSelector:
             matchLabels: { app: hugmesh-user-bff-api }

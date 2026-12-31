@@ -1,0 +1,21 @@
+# Only the fe-gateway may reach the offline reader. The gateway's route for
+# /wiki/offline/** applies the wiki's ROLE_WIKI rule (route-access 20-schema.sql, the
+# fe-gateway's /wiki/** row) before it forwards, and kiwix-serve has no sign-in of its
+# own, so any other caller would skip that rule. networkpolicy/tier-ingress.yaml leaves
+# app=wiki-kiwix out of its broad hugmesh-backend admittance for the same reason.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wiki-kiwix
+  namespace: hugmesh-backend
+  labels: { app: wiki-kiwix }
+spec:
+  podSelector:
+    matchLabels: { app: wiki-kiwix }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-frontend } }
+          podSelector: { matchLabels: { app.kubernetes.io/instance: hugmesh-fe-gateway } }
+      ports:
+        - { protocol: TCP, port: 8080 }

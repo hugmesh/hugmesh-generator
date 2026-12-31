@@ -137,7 +137,8 @@ from ...core.egress_conf import validate_egress_conf
 from ...core.local_mesh import LocalMeshConfig, LocalMeshNode
 from ...core.local_mesh_bootstrap import (
     LocalMeshBootstrap, LocalMeshBootstrapConfig, _parse_web_locales,
-    MEMBER_DEFAULT_SERVICES, member_role_missing)
+    MEMBER_DEFAULT_SERVICES, member_role_missing, saved_mesh_choice_text)
+from ...core.saved_meshes import restart_refusal, restart_sentence
 from ...core.local_mesh_stages import verb_phases
 from ...core.local_stack_node import (
     LocalStackNode,
@@ -166,6 +167,7 @@ from ._start_mesh_dialog import StartChoice, StartMeshDialog
 from ...core import docker_golive
 from ...core import mesh_token
 from .domain_services import DomainServicesWidget
+from ._page_editors_box import CHECK_TITLE, PageEditorsCheckBox
 from .domains import DomainsTableWidget, InternalDomainEntry
 from ._mesh_monitor_widget import (MeshDomainWorker, start_unit_action, MeshMonitorProbe,
                                    MeshMonitorWidget, MeshScaleWorker,
@@ -883,6 +885,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "idp": self._build_idp_section(),
             "overlay": self._build_overlay_section(),
             "review": self._build_review_section(),
+            "restart": self._build_restart_section(),
             "bringup": self._build_bringup_section(),
         }
         for _sec in self.sections.values():
@@ -2195,6 +2198,121 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         lay.addWidget(self.saved_section)
         return w
 
+    def _build_restart_section(self) -> QtWidgets.QWidget:
+        """RESTART A MESH MADE BEFORE (the operator, 2026-12-28): the earlier meshes as
+        one list, each with what a Restart does NOW, and one Restart button. Built
+        after the review section on purpose: the rows ARE the saved-mesh records and
+        their plans (``self.saved_meshes``), never a second scan or a second probe."""
+        w = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        intro = QtWidgets.QLabel(
+            "The meshes this machine saved, newest first. A mesh you start with 'Start "
+            "a mesh…' is saved here once it is up, so it can be restarted later. Each "
+            "line says what Restart does right now.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.restart_list = QtWidgets.QListWidget()
+        self.restart_list.setObjectName("localmesh_restart_list")
+        self.restart_list.setWordWrap(True)
+        self.restart_list.setMinimumHeight(160)
+        self.restart_list.currentRowChanged.connect(self._sync_restart_button)
+        self.restart_list.itemActivated.connect(lambda _it: self._restart_selected())
+        lay.addWidget(self.restart_list, 1)
+        self.restart_empty = QtWidgets.QLabel(
+            "No mesh made before is saved on this machine yet. Use 'Generate a new "
+            "mesh' (Back): once it is up it is saved here, and the next time this "
+            "list offers its Restart.")
+        self.restart_empty.setWordWrap(True)
+        self.restart_empty.setStyleSheet("color: gray;")
+        lay.addWidget(self.restart_empty)
+        row = QtWidgets.QHBoxLayout()
+        self.restart_btn = QtWidgets.QPushButton("Restart")
+        self.restart_btn.setObjectName("localmesh_restart")
+        self.restart_btn.clicked.connect(self._restart_selected)
+        row.addWidget(self.restart_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.saved_meshes.plans_changed.connect(self._refresh_restart_list)
+        self._refresh_restart_list()
+        return w
+
+    def _refresh_restart_list(self) -> None:
+        """Re-render the Restart step's rows from the saved-mesh records and their
+        current plans, keeping the selection by record id."""
+        lst = getattr(self, "restart_list", None)
+        if lst is None:
+            return
+        cur = lst.currentItem()
+        keep = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None
+        records = saved_meshes.records_for_checkout(self.generator_dir) or []
+        known = {r.id for r in self.saved_meshes.records()}
+        # this checkout's own records first, in records_for_checkout's order (the ones
+        # that ran first, newest first), then any other record the table lists
+        ordered = [r for r in records if r.id in known]
+        ordered += [r for r in self.saved_meshes.records()
+                    if r.id not in {x.id for x in ordered}]
+        lst.blockSignals(True)
+        lst.clear()
+        select = 0
+        for i, rec in enumerate(ordered):
+            plan = self.saved_meshes.plan_of(rec.id)
+            item = QtWidgets.QListWidgetItem(
+                f"{saved_mesh_choice_text(rec)}\n    {restart_sentence(plan)}")
+            item.setData(Qt.ItemDataRole.UserRole, rec.id)
+            item.setToolTip(plan.sentence)
+            lst.addItem(item)
+            if rec.id == keep:
+                select = i
+        if ordered:
+            lst.setCurrentRow(select)
+        lst.blockSignals(False)
+        self.restart_empty.setVisible(not ordered)
+        lst.setVisible(bool(ordered))
+        self._sync_restart_button()
+
+    def _restart_record(self):
+        lst = getattr(self, "restart_list", None)
+        item = lst.currentItem() if lst is not None else None
+        if item is None:
+            return None
+        rid = item.data(Qt.ItemDataRole.UserRole)
+        return next((r for r in self.saved_meshes.records() if r.id == rid), None)
+
+    def _sync_restart_button(self, *_):
+        btn = getattr(self, "restart_btn", None)
+        if btn is None:
+            return
+        rec = self._restart_record()
+        if rec is None:
+            btn.setEnabled(False)
+            btn.setToolTip("Pick a mesh in the list first.")
+            return
+        plan = self.saved_meshes.plan_of(rec.id)
+        why = restart_refusal(plan, running_verb=self._running_label
+                              if self._running else "")
+        btn.setEnabled(not why)
+        btn.setToolTip(why or restart_sentence(plan))
+
+    def _restart_selected(self) -> None:
+        """The Restart button: the selected record through the SAME gates a saved
+        Start passes (services gate, look, validate, the busy guard), then
+        ``boot.restart_saved`` on the worker."""
+        rec = self._restart_record()
+        if rec is None:
+            self._refuse("Cannot restart: pick a mesh in the list first.")
+            return
+        plan = self.saved_meshes.plan_of(rec.id)
+        why = restart_refusal(plan, running_verb=self._running_label
+                              if self._running else "")
+        if why:
+            self._refuse(f"Cannot restart ‘{rec.label or rec.id}’: {why}")
+            return
+        mode = (saved_meshes.MODE_RESEED if plan.mode == saved_meshes.MODE_RESEED
+                else saved_meshes.MODE_START)
+        self._start_saved(rec, mode, restart=True)
+        self._sync_restart_button()
+
     def _build_bringup_section(self) -> QtWidgets.QWidget:
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
@@ -2577,7 +2695,40 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         #: Which row's scale is in flight ("" when none) — what _on_scale_done forgets.
         self._scaling_key = ""
         lay.addWidget(self.monitor_section)
+        # ── the page editors' GitHub connection on the running mesh (#1609 phase 4):
+        # what the Domain services step set, and the admin service's own token check on a
+        # press. It stays on this page (the bottom panel claims the monitor above, not it).
+        self.page_editors_check = PageEditorsCheckBox(
+            setting=self._page_editors_setting, front_door=self._page_editors_door,
+            lane="docker")
+        lay.addWidget(collapsible(CHECK_TITLE, self.page_editors_check, expanded=False))
         return w
+
+    def _page_editors_setting(self) -> dict:
+        """The page editors' setting as the Domain services step holds it now ({} before
+        that step is built)."""
+        ds = self.__dict__.get("domain_services")
+        box = getattr(ds, "page_editors_box", None)
+        return box.value() if box is not None else {}
+
+    def _discord_bot_token_file(self) -> str:
+        """The Discord bridge's token file as the Domain services step holds it now."""
+        box = getattr(self.__dict__.get("domain_services"), "discord_bridge_box", None)
+        return box.value() if box is not None else ""
+
+    def _wiki_offline(self) -> bool:
+        """The offline wiki reader's switch as the Domain services step holds it now (on when unseen)."""
+        box = getattr(self.__dict__.get("domain_services"), "wiki_offline_box", None)
+        return box.value() if box is not None else True
+
+    def _page_editors_door(self) -> tuple[str, str]:
+        """(TLS front door, its CA file or "") of the Docker mesh on this computer."""
+        try:
+            door = self.boot._stack_node().web_url
+        except Exception:                       # noqa: BLE001 — called from a slot
+            return "", ""
+        ca = os.path.join(self.generator_dir or "", "tests", "stack", ".tls-front", "ca.crt")
+        return door, ca if os.path.isfile(ca) else ""
 
     def _wire_plan_signals(self) -> None:
         """Live-refresh the plan preview from every control that feeds it.
@@ -3119,6 +3270,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # which of those rows were walked — what a saved-mesh Start gates on
             # (never a name that is not recorded, so () on an untouched flow)
             domain_services_reviewed=reviewed_record_names(self.mesh_domains, records),
+            # the page editors' GitHub connection (#1609): the Domain services step's box
+            page_editors=self._page_editors_setting(),
+            discord_bot_token_file=self._discord_bot_token_file(),
+            wiki_offline=self._wiki_offline(),
         )
 
     # ── the mesh's own look (row 0's Look tab) ──────────────────────────────────────
@@ -3331,6 +3486,18 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             (self.hs_own if (cfg.own_headscale or not cfg.is_prod())
              else self.hs_other).setChecked(True)
             self._apply_domains(cfg)
+            box = getattr(self.__dict__.get("domain_services"), "page_editors_box", None)
+            if box is not None:
+                box.set_value(cfg.page_editors or {})
+            box = getattr(self.__dict__.get("domain_services"), "discord_bridge_box", None)
+            if box is not None:
+                box.set_value(cfg.discord_bot_token_file)
+            box = getattr(self.__dict__.get("domain_services"), "wiki_offline_box", None)
+            if box is not None:
+                box.set_value(cfg.wiki_offline)
+            chk = self.__dict__.get("page_editors_check")
+            if chk is not None:
+                chk.refresh()
             missing.append("auth_key")          # never stored; left as typed
             if cfg.kind_addons is None:
                 missing.append("kind_addons")
@@ -3841,6 +4008,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._sync_native_windows_gate()
         self._sync_e2e_gate()
         self._sync_saved_gate()
+        self._sync_restart_button()
 
     def _sync_native_windows_gate(self):
         """Grey the `make` teardown verbs on NATIVE Windows (the MSI), with the WSL2
@@ -4517,9 +4685,25 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                    "platform stack from scratch …")
         start_plan.record_started(self.generator_dir, self._form_mesh_label())
         boot = self.boot
-        self._launch("Bootstrapping",
-                     lambda on_line, cancel: boot.up(on_line=on_line, cancel=cancel),
+        # Once it is up, SAVE it (_record_after_up): a mesh started from the form used
+        # to leave no record at all, so after the Studio closed there was nothing to
+        # restart it from, and Generate again re-minted its credentials. Decided HERE,
+        # on this thread, from the form as it is started; written by the same worker
+        # right after the bring-up succeeds, so it is one run, not a second verb.
+        save_after = self._record_after_up(boot)
+        outcome: dict = {}
+
+        def up_then_save(on_line, cancel):
+            ok, log = boot.up(on_line=on_line, cancel=cancel)
+            if ok:
+                save_after(on_line, outcome)
+            return ok, log
+        before = self.worker
+        self._launch("Bootstrapping", up_then_save,
                      stream=True, cancellable=True, verb="up")
+        if self.worker is not None and self.worker is not before:
+            self.worker.done.connect(
+                lambda ok, out=outcome: out.get("id") and self._on_saved_captured(ok, out))
 
     def _bootstrap_down(self):
         # On native Windows down() refuses anyway: say so here, as a refusal, rather
@@ -4925,6 +5109,68 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         the copy box lives with the Actions row and is not visible from this list."""
         self._save_current(target, label, copy=False)
 
+    def _record_after_up(self, boot):
+        """The save a form bring-up makes once the mesh is up: returns
+        ``save(on_line, outcome)`` for the bring-up's own worker to call after
+        ``boot.up`` succeeded. Everything the record needs from the page is read NOW,
+        on the GUI thread; the capture itself (docker + git) runs on the worker.
+
+        Never replaces a record the operator kept: only a record the form still
+        matches exactly ("same") is overwritten — that refreshes its volume
+        inventory, which a record saved before its first bring-up lacks (without it
+        the record's Start re-seeded new passwords instead of reattaching), and keeps
+        its name. A form that changed since its record, or was never saved, gets a
+        NEW record with a derived name. Pointers only, unless the replaced record
+        kept credential copies (an overwrite with pointers would drop them)."""
+        try:
+            self.saved_meshes.update_current()   # the form as it is started
+            state, tied, _changes = self.saved_meshes.current_state()
+        except Exception:                        # noqa: BLE001 — save as new instead
+            state, tied = "unsaved", None
+        target = tied if state == "same" and tied is not None else None
+        if target is not None:
+            label = target.label or target.id
+            copy = bool(target.has_credential_copies())
+        else:
+            label = saved_meshes.unique_label(
+                saved_meshes.derived_label_of(self._current_mesh_config()),
+                self.saved_meshes.records())
+            copy = False
+        gen = self.generator_dir
+        cfg = boot.cfg
+        users = [f"{n}:{','.join(r)}:" for n, r in self._added_users_ok]
+        form = self.theme_form()
+        follows = str(getattr(self, "_loaded_record_id", "") or "")
+        if not self.saved_meshes.follows_wanted(follows):
+            follows = ""
+
+        def save(on_line, outcome: dict) -> None:
+            try:
+                rec = saved_meshes.capture(gen, cfg, boot._stack_node(), boot,
+                                           label=label, copy_credentials=copy,
+                                           extra_users=users, form=form,
+                                           overwrite=target, follows=follows)
+                path = saved_meshes.save(rec)
+            except Exception as e:               # noqa: BLE001 — the mesh is up anyway
+                on_line(f"[mesh-save] the mesh is up, but it could not be saved for a "
+                        f"later restart ({type(e).__name__}: {e}); use 'Save current "
+                        "mesh' to save it.")
+                return
+            if not path:
+                on_line("[mesh-save] the mesh is up, but its record could not be "
+                        f"written under {saved_meshes.meshes_dir()}; use 'Save current "
+                        "mesh' to save it.")
+                return
+            if target is not None:
+                saved_meshes.drop_unreferenced_copies(rec)
+            outcome["id"], outcome["label"] = rec.id, rec.label
+            on_line("[mesh-save] the mesh is up: "
+                    + (f"refreshed its saved record ‘{rec.label}’" if target is not None
+                       else f"saved it as ‘{rec.label}’")
+                    + " so it can be restarted later (Restart a mesh made before) -> "
+                    f"{path}")
+        return save
+
     def _save_current(self, target, label: str, *, copy: bool = False):
         """Record the mesh being worked on — through _launch, so it inherits the busy
         guard, the staged view, the run log and the buttons' re-arm. The capture is
@@ -5099,8 +5345,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.saved_meshes.mark_current(rec.id)
         self.saved_meshes.set_note(self._not_applied_text(rec, missing))
 
-    def _start_saved(self, rec, mode: str):
-        """Bring a saved mesh back. Case 1 (volumes + images present) runs
+    def _start_saved(self, rec, mode: str, *, restart: bool = False):
+        """Bring a saved mesh back. ``restart=True`` (the Restart step) runs
+        ``boot.restart_saved`` instead, which stops a running copy of THIS
+        checkout's mesh first (data kept) rather than refusing it; every other
+        gate below is the same. Case 1 (volumes + images present) runs
         ``boot.start_saved`` — ``stack.start()`` only, no re-mint, no re-seed.
         Case 2 (volumes gone) runs ``boot.restore`` — the up() sequence MINUS
         generate_creds, seeded from the record's pointers/copies. NEVER
@@ -5113,7 +5362,10 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                 "Wait for it to finish, or Cancel.")
             return
         own_project = saved_meshes.is_own_project(rec)
-        if self._mesh_up is True:
+        # A RESTART of a record of this checkout's own project stops the running copy
+        # itself (restart_saved); one with its own project still refuses while the
+        # checkout's mesh holds the fixed ports, which no restart of it can free.
+        if self._mesh_up is True and not (restart and not own_project):
             self._refuse(
                 native_windows_running_mesh() or (
                 f"This checkout's mesh ({vaults.DEFAULT_PROJECT}) is running — stop "
@@ -5131,7 +5383,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             # its worktree — and never through this page's form or `self.boot`,
             # which drive this checkout's hugmesh-local. A worktree or ports that are
             # gone refuse here with one sentence; nothing falls back to the checkout.
-            self._start_own_project_saved(rec, mode)
+            self._start_own_project_saved(rec, mode, restart=restart)
             return
         # THE PER-DOMAIN SERVICES GATE (#494/#495), SECOND DOOR. Saved meshes ->
         # Start/Restore brings a docker mesh up on the same compose project
@@ -5182,7 +5434,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         boot = self.boot
         label = rec.label or rec.id
         start_plan.record_started(self.generator_dir, label)
-        if mode == saved_meshes.MODE_START:
+        if restart:
+            self._note(f"[restart] restarting '{label}' — a running copy is stopped "
+                       "first (data kept); nothing is re-minted …")
+            self._launch(f"Restarting saved mesh {label}",
+                         lambda on_line, cancel: boot.restart_saved(
+                             rec, on_line=on_line, cancel=cancel),
+                         stream=True, cancellable=True, verb="")
+        elif mode == saved_meshes.MODE_START:
             self._note(f"[saved-mesh] starting '{label}' — reattaching its data "
                        "volumes; nothing is re-minted or re-seeded …")
             self._launch(f"Starting saved mesh {label}",
@@ -5197,7 +5456,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                              rec, on_line=on_line, cancel=cancel),
                          stream=True, cancellable=True, verb="")
 
-    def _start_own_project_saved(self, rec, mode: str) -> None:
+    def _start_own_project_saved(self, rec, mode: str, *, restart: bool = False) -> None:
         """Start/Restore of a saved mesh with its own compose project (see
         :meth:`_start_saved`). The form, ``self.boot`` and ``_loaded_record_id`` are
         left alone: this page's verbs keep driving the checkout's mesh."""
@@ -5216,7 +5475,14 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             return
         label = rec.label or rec.id
         where = f"compose project {boot.project}, worktree {boot.generator_dir}"
-        if mode == saved_meshes.MODE_START:
+        if restart:
+            self._note(f"[restart] restarting '{label}' ({where}) — a running copy is "
+                       "stopped first (data kept); nothing is re-minted …")
+            self._launch(f"Restarting saved mesh {label}",
+                         lambda on_line, cancel: boot.restart_saved(
+                             rec, on_line=on_line, cancel=cancel),
+                         stream=True, cancellable=True, verb="")
+        elif mode == saved_meshes.MODE_START:
             self._note(f"[saved-mesh] starting '{label}' ({where}) — reattaching its "
                        "data volumes; nothing is re-minted or re-seeded …")
             self._launch(f"Starting saved mesh {label}",
@@ -6263,7 +6529,8 @@ class _LocalMeshStep(QtWidgets.QWizardPage):
         LocalMeshPage.applies_to gives: localmesh is a wizard-transient choice that is
         deliberately absent from ImageConfig."""
         return bool(getattr(self.wiz, "localmesh_selected", False)
-                    and not getattr(self.wiz, "localmesh_join_selected", True))
+                    and not getattr(self.wiz, "localmesh_join_selected", True)
+                    and not getattr(self.wiz, "localmesh_restart_selected", False))
 
     def isComplete(self) -> bool:
         """False while a verb runs on the controller — the controller's own rule.
@@ -6363,6 +6630,51 @@ class LocalMeshJoinPage(_LocalMeshStep):
             return
         ctl._refresh_status()
         # The node's status line and its log are in the bottom panel: open it there.
+        if "run" in ctl.docked_parts():
+            ctl._reveal_in_dock("run")
+
+
+class LocalMeshRestartPage(_LocalMeshStep):
+    """Card three: RESTART a mesh made before (the operator, 2026-12-28).
+
+    The earlier meshes are the saved records of this machine (the same list the
+    review step's table shows), each with what a Restart would do NOW — the same
+    off-thread probe and the same pure decision as that table
+    (:func:`.saved_meshes.restore_plan`). One Restart button runs
+    ``LocalMeshBootstrap.restart_saved``: a copy that is up (Docker restarts 43 of
+    the stack's services by itself after a reboot) is halted first with its data
+    kept, then the record is started warm, or restored when its data is gone. None
+    of the generate steps applies; Next goes on to Bring-up and monitor.
+    """
+
+    SECTION = "restart"
+    TITLE = "Restart a mesh made before"
+    # Two lines at most — the wizard header clips the rest (GUI-14).
+    SUBTITLE = ("Pick a mesh this machine ran before and press Restart. One that is "
+                "running now is stopped first; its data is kept either way.")
+    DOCKED_SUBTITLE = (
+        "Pick a mesh this machine ran before and press Restart; its output is on the "
+        "panel's Mesh run tab, at the bottom. Its data is kept.")
+
+    def applies_to(self, cfg) -> bool:      # noqa: ARG002 — the hook's fixed signature
+        return bool(getattr(self.wiz, "localmesh_selected", False)
+                    and getattr(self.wiz, "localmesh_restart_selected", False))
+
+    def _claim(self) -> None:
+        super()._claim()
+        ctl = self.ctl
+        if ctl is not None:
+            ctl.take_section("run", self._lay)
+
+    def initializePage(self):
+        super().initializePage()
+        ctl = self.ctl
+        if ctl is None:
+            return
+        # what is up, and every record's plan: both probes are off-thread
+        ctl._probe_mesh_state()
+        ctl.saved_meshes.refresh()
+        ctl._refresh_restart_list()
         if "run" in ctl.docked_parts():
             ctl._reveal_in_dock("run")
 

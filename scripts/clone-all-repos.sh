@@ -89,6 +89,9 @@ REPOS=(
   # to hugmesh-character-forge-bff-api by the follow-up rebrand, so the name IS
   # mechanical now (docs/XR-CHAT.md).
   hugmesh-character-forge-bff-api
+  # The Discord bridge (opt-in compose profile "discord"): compose.local.yaml builds it
+  # from its own repo, so it is cloned like every other build context.
+  hugmesh-discord-bridge
   # ── The Maven library chain (build-config -> parent -> commons -> auth-core) ──
   # Not build contexts: tests/stack/m2-bootstrap.sh builds them at pinned commits in its
   # own cache. They are cloned here because the go-live org export

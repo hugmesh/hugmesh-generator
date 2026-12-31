@@ -1,0 +1,106 @@
+# After each sync, first-run.py makes the sign-in secrets this mesh is missing and restarts user-bff
+# when it has not read them yet. A Sync hook, not PostSync: the app itself waits for those secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-backend
+---
+# Named objects only: ask for a fresh copy of the secrets, restart user-bff.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-backend
+rules:
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    resourceNames: [assistant-sso]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [hugmesh-user-bff-api]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-backend
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: assistant-first-run }
+subjects:
+  - { kind: ServiceAccount, name: assistant-first-run, namespace: hugmesh-backend }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-frontend
+rules:
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    resourceNames: [assistant-app]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-frontend
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: assistant-first-run }
+subjects:
+  - { kind: ServiceAccount, name: assistant-first-run, namespace: hugmesh-backend }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: assistant-first-run
+  namespace: hugmesh-backend
+  labels: { app: assistant-first-run, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: { app: assistant-first-run }
+    spec:
+      serviceAccountName: assistant-first-run
+      restartPolicy: OnFailure
+      nodeSelector: { hugmesh.net/backend: "true" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: first-run
+          image: python:3.12-alpine
+          command: ["python3", "/script/first-run.py"]
+          env:
+            - { name: DEPLOYMENT, value: hugmesh-user-bff-api }
+            - { name: FRONTEND_NAMESPACE, value: hugmesh-frontend }
+            - { name: VAULT_KV_BASE, value: "hugmesh" }   # copied from assistant-mesh
+            - name: BACKEND_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: script, mountPath: /script, readOnly: true }
+            - { name: vault, mountPath: /secrets/vault, readOnly: true }
+            - { name: vault-ca, mountPath: /secrets/vault-ca, readOnly: true }
+      volumes:
+        - name: script
+          configMap: { name: assistant-first-run }
+        - name: vault
+          secret: { secretName: vault-token, defaultMode: 0440 }
+        - name: vault-ca
+          secret: { secretName: vault-ca, items: [{ key: ca.crt, path: ca.crt }] }

@@ -107,7 +107,7 @@ seed_tree() {  # $1 = destination SYSROOT
              edge-ai edge-ai-analysis edge-ai-tts assistant egress-vpn; do
         [ -d "${SRC}/manifests/${m}" ] && cp -r "${SRC}/manifests/${m}" "${tree}/manifests/"
     done
-    for e in akkoma-externalsecrets tuwunel-externalsecrets tube-externalsecrets; do
+    for e in akkoma-externalsecrets tuwunel-externalsecrets; do
         [ -f "${SRC}/manifests/external-secrets/${e}.yaml" ] && \
             cp "${SRC}/manifests/external-secrets/${e}.yaml" "${tree}/manifests/external-secrets/"
     done

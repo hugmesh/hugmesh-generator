@@ -2,7 +2,7 @@
 DOMAIN SERVICES steps (#494; operator decision 71 = A: TUI parity in the same PR).
 
 The GUI route (``gui/pages/localmesh_choice.py`` + ``gui/pages/localmesh.py``) is:
-choice (join | generate) -> Env & brand -> **Domains** -> **Domain services** -> Repo
+choice (join | generate | restart) -> Env & brand -> **Domains** -> **Domain services** -> Repo
 source -> Services -> Identity provider -> Tailnet connection -> Saved meshes & review ->
 Bring-up & monitor. The TUI hosts the parts that decide WHICH DOMAINS the mesh serves
 and WHAT EACH ONE PROVIDES — the two steps #494 added — over the same Qt-free state the
@@ -74,6 +74,7 @@ __all__ = ["LocalMeshScreen", "LOCALMESH_CHOICES", "LOCALMESH_DEFAULT_CHOICE",
 LOCALMESH_CHOICES: tuple[tuple[str, str], ...] = (
     ("join", "Join an existing mesh with a key"),
     ("generate", "Generate a new mesh"),
+    ("restart", "Restart a mesh made before"),
 )
 LOCALMESH_DEFAULT_CHOICE = "join"
 
@@ -182,6 +183,9 @@ class LocalMeshScreen:
     def __init__(self):
         self.stage = "choice"
         self.prod = False
+        #: the restart screen's rows: [(SavedMesh, RestorePlan)], read on entry and on
+        #: ``c`` — never on every redraw (each read asks docker)
+        self.restart_rows: list = []
         #: where the Java libraries come from: "packages" (default) | "source"
         self.java_libs = "packages"
         #: the record file the last save of this flow wrote ("" = none)
@@ -327,7 +331,8 @@ class LocalMeshScreen:
 
     # ── choice ──────────────────────────────────────────────────────────────────
     def _lines_choice(self, j) -> list[str]:  # noqa: ARG002
-        out = ["Run a HugMesh mesh on THIS machine in Docker. Two ways in; pick one.", ""]
+        out = ["Run a HugMesh mesh on THIS machine in Docker. Three ways in; pick one.",
+               ""]
         for i, (cid, title) in enumerate(LOCALMESH_CHOICES, 1):
             mark = " (default)" if cid == LOCALMESH_DEFAULT_CHOICE else ""
             out.append(f"  {i}. {title}{mark}")
@@ -353,6 +358,10 @@ class LocalMeshScreen:
         if pick == "join":
             self.stage = "join"
             return
+        if pick == "restart":
+            self._read_restart(j)
+            self.stage = "restart"
+            return
         self._seed(j)
         self.stage = "domains"
 
@@ -363,6 +372,73 @@ class LocalMeshScreen:
 
     def _feed_join(self, j, line: str) -> None:  # noqa: ARG002
         j.goto("mode")
+
+    # ── restart a mesh made before (the operator, 2026-12-28) ───────────────────
+    def _read_restart(self, j) -> None:
+        """The window's Restart step, read once: this checkout's saved meshes (the
+        ones that ran first, newest first) and what a Restart of each does NOW —
+        the same probe and the same pure decision the window's list shows."""
+        from ..core import saved_meshes
+        gen = getattr(j, "generator_dir", "") or ""
+        rows = []
+        for rec in saved_meshes.records_for_checkout(gen) if gen else []:
+            try:
+                plan = saved_meshes.restore_plan(rec, **saved_meshes.probe_state(rec))
+            except Exception as e:                    # noqa: BLE001 — say it, per row
+                plan = saved_meshes.RestorePlan(
+                    saved_meshes.MODE_UNKNOWN,
+                    f"Could not check this machine: {type(e).__name__}: {e}")
+            rows.append((rec, plan))
+        self.restart_rows = rows
+
+    def restart_command(self, rec) -> list[str]:
+        """The ``mesh-restart`` argv for one record — the window's Restart button, as
+        a command (the TUI does not run a bring-up itself, issue #519)."""
+        return ["python3", "-m", "hugmesh_studio.core.local_mesh_bootstrap",
+                "mesh-restart", rec.id]
+
+    def _lines_restart(self, j) -> list[str]:  # noqa: ARG002
+        from ..core import saved_meshes
+        from ..core.local_mesh_bootstrap import saved_mesh_choice_text
+        if not self.restart_rows:
+            return ["No mesh made before is saved on this machine yet. Generate a new "
+                    "mesh in the window (python -m hugmesh_studio): once it is up it "
+                    "is saved, and this screen offers its restart.",
+                    "", "commands: c=check again · Enter=back to the menu of choices"]
+        out = ["The meshes this machine saved. Each line says what a restart does "
+               "right now; one that is running is stopped first, its data kept.", ""]
+        for i, (rec, plan) in enumerate(self.restart_rows, 1):
+            out.append(f"  {i}. {saved_mesh_choice_text(rec)}")
+            out.append(f"     {saved_meshes.restart_sentence(plan)}")
+        out += ["", "The bring-up itself is not ported to the TUI (issue #519): pick a "
+                "number for the command that restarts it, or use the window's "
+                "‘Restart a mesh made before’.",
+                "commands: NUMBER=the restart command · c=check again · "
+                "Enter=back to the menu of choices"]
+        return out
+
+    def _feed_restart(self, j, line: str) -> None:
+        from ..core import saved_meshes
+        if line == "":
+            self.stage = "choice"
+            return
+        if line.lower() == "c":
+            self._read_restart(j)
+            j.status = "checked again"
+            return
+        try:
+            n = int(line)
+        except ValueError:
+            n = 0
+        if not 1 <= n <= len(self.restart_rows):
+            j.status = f"no such mesh: {line!r}"
+            return
+        rec, plan = self.restart_rows[n - 1]
+        why = saved_meshes.restart_refusal(plan)
+        if why:
+            j.status = f"cannot restart ‘{rec.label or rec.id}’: {why}"
+            return
+        j.status = ("restart it with: " + shlex.join(self.restart_command(rec)))
 
     # ── domains ─────────────────────────────────────────────────────────────────
     def table(self, j) -> tuple[list[str], list[list[str]]]:

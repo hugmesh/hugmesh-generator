@@ -322,6 +322,32 @@ case "${out}" in
     *) _bad "the refusal names containers but not why root alone does not help there" ;;
 esac
 
+# With no kernel flag the image's OWN kernel boots, not the one the last build left behind:
+# lockdown refuses modules signed by another build's key, so a mixed pair has no network.
+echo
+echo "launch-pi.sh with no kernel flag"
+STALE="${TMP}/work/snap-build-pi5/sysroot/boot"; mkdir -p "${STALE}"
+head -c 1000 /dev/urandom > "${STALE}/kernel_2712.img"
+default_kernel() { # default_kernel IMG NAME -> LAST_RC, LAST_OUT, KPATH
+    rm -rf "${TMP:?}/$2"
+    PATH="${BIN}:${PATH}" LOOP_WITNESS="${WITNESS}" QEMU_ARGV="${TMP}/$2.argv" \
+        bash "${LAUNCHER}" --img "$1" --run-dir "${TMP}/$2" --work-dir "${TMP}/work" > "${TMP}/$2.out" 2>&1
+    LAST_RC=$?; LAST_OUT="$(cat "${TMP}/$2.out")"
+    KPATH="$(awk '/^-kernel$/{getline; print; exit}' "${TMP}/$2.argv" 2>/dev/null)"
+}
+default_kernel "${IMG_OK}" dflt
+if [ "${LAST_RC}" = 0 ] && [ -f "${KPATH}" ] && cmp -s "${KSRC}" "${KPATH}"; then
+    _ok "the image's own kernel is used although the build folder holds another one"
+else
+    _bad "default kernel is not the image's own (rc=${LAST_RC}, got '${KPATH}')"
+fi
+default_kernel "${IMG_EMPTY}" fallb
+eq "${KPATH}" "${STALE}/kernel_2712.img" "an unreadable image kernel falls back to the build folder"
+case "${LAST_OUT}" in
+    *"NO kernel module will load"*) _ok "...and says what that breaks" ;;
+    *) _bad "the fallback is silent: ${LAST_OUT}" ;;
+esac
+
 # ══ 3. the loop path never ran ═════════════════════════════════════════════
 echo
 echo "loop/mount stubs"

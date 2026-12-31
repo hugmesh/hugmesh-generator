@@ -186,9 +186,32 @@ def parse_drops(gate_text):
 
 
 def main(argv):
+    # Deliberate keeps (--keep PATH@GATEWAY, repeatable): a drop that is
+    # front-door-only BY DESIGN. Every other _opt_drop_rows call removes a
+    # SERVICE, so a row left on another gateway is a grant to something that is
+    # not installed. catalogFrontDoor (hugmesh-generator#1658) is different: it
+    # owns only the public fe-gateway exposure of the Service Catalog console,
+    # which stays deployed and reachable over the tailnet superadmin-gateway, so
+    # its drop must leave that gateway's row alone. The CALLER names each keep;
+    # a keep whose row is not granted there, or whose path no case drops, is
+    # STALE and fails the sweep, so a keep cannot outlive the design it states.
+    keeps = set()
+    rest = []
+    it = iter(argv[1:])
+    for a in it:
+        if a == "--keep":
+            spec = next(it, "")
+            if "@" not in spec:
+                print("--keep wants PATH@GATEWAY, got %r" % spec, file=sys.stderr)
+                return 64
+            path, _, gw = spec.rpartition("@")
+            keeps.add((path, gw))
+        else:
+            rest.append(a)
+    argv = [argv[0]] + rest
     if len(argv) != 3:
-        print("usage: route_access_coverage.py <gate.sh> <20-schema.sql>",
-              file=sys.stderr)
+        print("usage: route_access_coverage.py <gate.sh> <20-schema.sql> "
+              "[--keep PATH@GATEWAY ...]", file=sys.stderr)
         return 64
     gate_text = open(argv[1], encoding="utf-8").read()
     raw = open(argv[2], encoding="utf-8").read()
@@ -221,8 +244,19 @@ def main(argv):
         print("         no _opt_drop_rows call parsed — the sweep would be vacuous")
         return 2
 
-    gaps = {p: sorted(granted.get(p, set()) - g)
-            for p, g in drops.items() if granted.get(p, set()) - g}
+    stale_keeps = sorted(k for k in keeps
+                         if k[1] not in granted.get(k[0], set())
+                         or k[0] not in drops)
+    for p, gw in stale_keeps:
+        print("         STALE keep: '%s' on %s is not both granted there and "
+              "dropped by a case" % (p, gw))
+    for p, gw in sorted(keeps - set(stale_keeps)):
+        print("         keep: '%s' stays on %s by design" % (p, gw))
+    gaps = {}
+    for p, g in drops.items():
+        left = granted.get(p, set()) - g - {kg for (kp, kg) in keeps if kp == p}
+        if left:
+            gaps[p] = sorted(left)
     for p, gws in sorted(gaps.items()):
         print("         '%s' still granted on %s — that case never cleans it there"
               % (p, ", ".join(gws)))
@@ -237,7 +271,7 @@ def main(argv):
           "+ %d deny path(s) [%d row(s); stripper removed %d of %d bytes]"
           % (len(drops), len(granted), len(denied), n_rows,
              len(raw) - len(code), len(raw)))
-    return 1 if gaps else 0
+    return 1 if (gaps or stale_keeps) else 0
 
 
 if __name__ == "__main__":

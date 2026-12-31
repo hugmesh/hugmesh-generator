@@ -218,17 +218,15 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
                    "Needs a stack restart to change."),
     LocalService(
         slug="phpbb", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_PHPBB,
-        # Registry says `default: on`; OFF here for the same reason tuwunel is —
-        # a from-scratch bring-up should not silently grow containers. The row is
-        # a real toggle now: it was in UNAVAILABLE_LOCALLY ("NO phpBB backend —
-        # nothing to enable"), which stopped being true when the phpbb profile
-        # landed in tests/stack/compose.alt-social.yaml.
-        default_on=False,
+        # ON, like the registry (hugmesh-generator#1645): the forum is always deployed and
+        # can hold nothing without this. Only new choices start ticked; a saved mesh keeps
+        # what it recorded, and a mesh with no recorded choice stays off (effective_phpbb).
+        default_on=True,
         local_note="The forum board. The first-party forum (always deployed) keeps its "
                    "categories, topics and posts here: WITHOUT this, nobody can create a "
                    "forum category or post. phpBB 3.3 with the hugmesh forum-api extension "
                    "and its own Postgres, installed unattended on first run (the first "
-                   "start builds the image). Serves on :8081. Needs a stack restart to "
+                   "start builds the image). On unless you untick it. Serves on :8081. Needs a stack restart to "
                    "change — it starts/stops containers."),
     LocalService(
         slug="akkoma", mechanism=MECH_COMPOSE_PROFILE, profile=PROFILE_AKKOMA,
@@ -363,12 +361,18 @@ LOCAL_SERVICES: tuple[LocalService, ...] = (
 # Reasons are ONE lay-user sentence (operator ask 2026-08-14: "just say disabled
 # and clean up language"): the row's visible text is "Disabled" + this sentence.
 # Technical whys live here as comments, not on the surface.
-# EMPTY as of 2026-08-14: every catalogued slug now has a real lane. The map and
+# EMPTY from 2026-08-14 to 2026-12-30, when catalogFrontDoor arrived. The map and
 # its honesty contract STAY — a future slug the local mesh genuinely cannot run
 # belongs here with one lay sentence, never as a live checkbox over a mechanism
 # that does not exist. (workloadConsole left this map when the DevOps/kind lane
 # gave it the Kubernetes API its only driver needs.)
-UNAVAILABLE_LOCALLY: dict[str, str] = {}
+UNAVAILABLE_LOCALLY: dict[str, str] = {
+    # hugmesh-generator#1658: the switch only adds a front-door route and its access
+    # row on a cluster; the docker stack does not wire the console to its :8088 front
+    # door at all (docs/LOCAL-STACK.md), so a local toggle would change no bytes.
+    "catalogFrontDoor": "The local test mesh does not serve the Service Catalog on "
+                         "its front door.",
+}
 
 # `wiki` is deliberately absent from core.config's catalogues: those mirror the node
 # builders' --optional-services slugs, and a test there asserts SERVICE_DESCRIPTIONS

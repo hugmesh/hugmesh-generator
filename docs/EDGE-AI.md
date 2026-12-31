@@ -278,15 +278,9 @@ In Studio it is a row under Edge-AI on the *Domain, Mesh, and Services* page; in
 password form are off. Its first account would otherwise be an administrator, so an init container
 creates one that nobody can sign in to.
 
-**Setting it up.** `scripts/gen-cluster-secrets.sh` makes the sign-in secrets. On a mesh that was
-provisioned before this service existed, write them once and restart user-bff, which reads them at
-start (`<brand>` is `hugmesh` unless the image has its own):
-
-```bash
-rnd() { openssl rand -base64 48 | tr -d '/+=\n'; }
-vault kv put secret/<brand>/assistant-sso client_secret="$(rnd)" signing_key="$(rnd)" session_key="$(rnd)"
-kubectl -n hugmesh-backend rollout restart deploy/hugmesh-user-bff-api
-```
+**Setting it up.** Nothing to do by hand. `scripts/gen-cluster-secrets.sh` makes the sign-in secrets for
+a new mesh. After each sync the job `assistant-first-run` makes any that an older mesh is missing, and
+restarts user-bff once so that it reads them.
 
 The certificate role `hugmesh-assistant` comes from `manifests/vault-pki`; an older mesh gets it when
 that job runs again. `*.<domain>` in DNS or the tunnel already covers the name; a mesh that lists its

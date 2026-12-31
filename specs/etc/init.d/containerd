@@ -11,3 +11,11 @@ depend() {
     need net localmount
     after firewall
 }
+
+# Started means answering: the kubelet exits for good when it finds no socket, and it is
+# started right after this.
+start_post() {
+    ewaitfile "${CONTAINERD_SOCKET_WAIT:-60}" /run/containerd/containerd.sock \
+        || ewarn "containerd has no socket yet; the kubelet may not start"
+    return 0
+}

@@ -97,6 +97,12 @@ source "${SCRIPT_DIR}/scripts/_download-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_tor-domains-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
+# shellcheck source=scripts/_domain-favicon-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # Greeter SSO login path (desktop_sso_bake / desktop_sso_verify): the same
 # /etc/pam.d/lightdm stack and helper every desktop image bakes. See
 # scripts/_desktop-sso-lib.sh and docs/DESKTOP-LOGIN-SSO.md.
@@ -459,6 +465,20 @@ OPTIONS
         a lowercase DNS name and not --cluster-domain. On a node role each own
         domain also becomes a casdoor-domains ApplicationSet element (its own
         Casdoor in <id>-pki); own:<id> sets the id. See docs/DOMAIN-IDP.md.
+    --domain-favicon DOMAIN=data:image/png;base64,...   (repeatable) DOMAIN's tab
+        icon (PNG, ICO, GIF or WebP, at most 64 KiB). On a node role the admin
+        service puts it on DOMAIN once, when DOMAIN is first registered (#1587).
+    --tor-domain SLUG   (repeatable) A Tor domain's onion key directory name
+        (#582), e.g. shop-example. With tor on a node role it is baked into
+        /etc/hugmesh/tor/domains and the node mints that domain's onion at first
+        boot. Dropped with a warning otherwise.
+    --tor-device SLUG   This device's own onion, registered to the domain SLUG
+        (#1642 part c). Its key is minted on the device at first boot and never
+        leaves it. Needs tor on a node role, like --tor-domain.
+    --page-editors ORG/PAGES[,ORG/SETTINGS]   The GitHub repositories the admin
+        console's page and app settings editors open pull requests on (#1609).
+        {domain} in PAGES is each domain. No token rides it (the
+        admin-bff-contentedit-token secret holds it). Node roles only.
     -H hostname / -T timezone / -u user
     (--user-password / --root-password are DEPRECATED no-ops: no password is
      baked in; keyless boot mints a random one-time password + locks root)
@@ -631,6 +651,10 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2";   shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
+        --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --brand)              BRAND="$2";                 shift 2 ;;
         --brand-title)        BRAND_TITLE="$2";           shift 2 ;;
         --org)                ORG="$2";                   shift 2 ;;
@@ -1354,12 +1378,15 @@ if ${PRINT_PLAN}; then
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     _plan HOSTNAME           "${HOSTNAME}"
     if ${NODE_ROLE}; then
         # Node-only keys: a desktop plan is byte-identical to before the node axis.
         _plan K8S                "$(node_role_k8s_topology "${ROLE}")"
         _plan OPTIONAL_SERVICES  "${OPTIONAL_SERVICES:-none}"
         _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
+        tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
         _plan RELEASE_STATE      "${RELEASE_STATE}"
         _plan GAMES_DOMAIN       "${GAMES_DOMAIN:-none}"
         _plan IDP                "${IDP}"
@@ -1984,6 +2011,9 @@ fi
 # Frite/Pi5/x86 client images use, so this board joins the SAME mesh with the
 # SAME key-only SSH + device-license posture. ────────────────────────
 mkdir -p "${SYSROOT}/etc/init.d"
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in growroot headscale tailscaled keys-provision; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"
     chmod +x "${SYSROOT}/etc/init.d/${svc}"
@@ -2180,6 +2210,12 @@ if ${NODE_ROLE}; then
     # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
     # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
     domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
+    # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
+    # rebrand_sysroot: nothing may rewrite the encoded bytes).
+    domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+    # #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+    # rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+    page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
@@ -2267,6 +2303,11 @@ if _tor_node_selected; then
     tor_node_place_cron "${SYSROOT}"
     info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
 fi
+# #582: the Tor domains of --tor-domain become this node's /etc/hugmesh/tor/domains
+# (one onion key directory name per line; hugmesh-tor-reconcile mints each domain's
+# onion at first boot). Nothing without the flag; dropped with a warning when tor
+# is not selected on a node role.
+tor_domains_render "${SYSROOT}" "$(_tor_node_selected && echo on || echo off)"
 if ${NODE_ROLE}; then
     # Cluster NODE role: auditd + the Pi node services (firewall reconcile,
     # coturn firewall, go-live reconcile, containerd, kubelet) and, on the
@@ -2727,6 +2768,10 @@ else
         OPI5_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" -j"${JOBS}" Image modules dtbs
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" INSTALL_MOD_PATH="${SYSROOT}" modules_install
+        # kubeadm's preflight reads the kernel's config and refuses to start without it.
+        # The running kernel does not publish it (IKCONFIG is off, hardening), so ship it
+        # root-only at a path kubeadm looks in.
+        install -m 0600 .config "${SYSROOT}/lib/modules/${OPI5_KVER}/config"
         mkdir -p "${SYSROOT}/boot/dtb/rockchip"
         cp arch/arm64/boot/Image "${SYSROOT}/boot/${OPI5_KERNEL_IMG}"
         # Ship the FULL Rockchip DTB tree (the board DTB is selected by extlinux's

@@ -377,10 +377,10 @@ spec:
         - apps/53-tube.yaml
       sharedApps: []
       manifestPath: manifests/tube
-      esoFile: manifests/external-secrets/tube-externalsecrets.yaml
-      esoKeys: [tube-media-key, tube-token-dek, google-oauth]
+      esoFile: null   # its ExternalSecrets ship in manifestPath
+      esoKeys: []
       gatewayHost: null
-      gatewayRouteIds: [hugmesh-tube-bff-api, tube-content]
+      gatewayRouteIds: [tube-ui, hugmesh-tube-bff-api, tube-content]
       routeAccessRows:
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/tube/** }
         - { gateway: hugmesh-be-gateway, urlPattern: /tube/content/** }
@@ -404,7 +404,7 @@ spec:
       esoFile: null
       esoKeys: []
       gatewayHost: null
-      gatewayRouteIds: [hugmesh-owncast-bff-api]
+      gatewayRouteIds: [owncast-hls, owncast-ui, hugmesh-owncast-bff-api]
       routeAccessRows:
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/owncast/admin/** }
         - { gateway: hugmesh-fe-gateway, urlPattern: /bff/owncast/** }
@@ -979,6 +979,49 @@ spec:
         - { gateway: hugmesh-superadmin-gateway, urlPattern: /attest/api/create-account }  # explicit DENY: CreateAccountHandler has no app-layer auth — must precede /attest/api/** below
         - { gateway: hugmesh-superadmin-gateway, urlPattern: /attest/api/**            }  # human console, ROLE_SUPERADMIN
       federationModule: null
+      casdoorSeed: null
+
+    # ── catalogFrontDoor — the Service Catalog at the normal front door ──────
+    # hugmesh-generator#1658, plan A. The SUPERADMIN Service Catalog console
+    # (hugmesh-superadmin-service-catalog-ui, apps/49d) is ALWAYS deployed and
+    # always reachable over the tailnet superadmin-gateway (apps/22). This slug is
+    # the per-mesh, DEFAULT-OFF switch that ALSO mounts it in the normal host shell
+    # behind the public fe-gateway. What it owns, and therefore what a build that
+    # does not select it prunes:
+    #   * the fe-gateway route `superadmin-service-catalog-ui`
+    #     (/superadmin/service-catalog/** -> the console pod, StripPrefix=2);
+    #   * the fe-gateway route-access row for that path (ROLE_SUPERADMIN). The row
+    #     is pruned WITH the route, never alone: an unmatched path is NO_RULE and
+    #     is forwarded, so a route without its row would be ungoverned;
+    #   * the federation_modules flip of `superadmin-service-catalog` (the 048 row
+    #     federation-api seeds disabled) via manifests/federation-modules-gate.
+    # THE LOCK IT GIVES UP: the network lock. Selected, a superadmin can open the
+    # console from anywhere the public site is reachable, not only from the
+    # tailnet. The other two locks stay: the ROLE_SUPERADMIN route-access rows
+    # (this one and the existing fe '/bff/superadmin/**' floor) and the Angular
+    # superadminGuard in the shell and in the remote. Step-up sign-in rides the
+    # data path: every console call is /bff/superadmin/** or /bff/admin/**, and
+    # those fe rows are already mfa_required=true (the blanket flip at the end of
+    # 20-schema.sql), so they demand a fresh second factor as soon as the operator
+    # turns gateway MFA on (docs/MFA-ROLLOUT.md). The route serves only the static
+    # console bundle, which holds no data.
+    - slug: catalogFrontDoor
+      displayName: "Service Catalog at the front door"
+      namespace: hugmesh-frontend
+      default: off
+      tier: infra
+      gate: build-time
+      buildGate: [rpi5, x86]
+      apps: []
+      sharedApps: []
+      manifestPath: null
+      esoFile: null
+      esoKeys: []
+      gatewayHost: null
+      gatewayRouteIds: [superadmin-service-catalog-ui]
+      routeAccessRows:
+        - { gateway: hugmesh-fe-gateway, urlPattern: /superadmin/service-catalog/** }  # ROLE_SUPERADMIN
+      federationModule: { slug: superadmin-service-catalog, mountAt: /superadmin/service-catalog, requiresRole: ROLE_SUPERADMIN, exposed: ./ServiceCatalog, changeset: "048-register-superadmin-service-catalog-module.xml" }
       casdoorSeed: null
 
     # ── anubis — proof-of-work anti-scraper gate fronting public ingress ──────

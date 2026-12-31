@@ -89,3 +89,53 @@ def options(*, as_json: bool = False, snapshot=None, out=None) -> int:
         for r in rows:
             out.write(f"{r['option']:<14} {r['badge']}\n    {r['topic']}\n    reads: {r['reads']}\n")
     return 0
+
+
+@dataclass
+class Suggestion:
+    """What the model said for an option. ``applied`` stays False: nothing in Studio applies
+    a suggestion by itself; a face shows it and a person applies it by hand (or not)."""
+    option: str
+    text: str
+    applied: bool = False
+
+
+_SYSTEM = ("You help someone configure a Linux image build in HugMesh Studio. Answer briefly. "
+           "Propose changes as plain lines they can copy; never claim to have changed anything.")
+
+
+def ask(option: str, question: str, *, context: str = "", send=None, env: dict | None = None) -> Suggestion:
+    """Ask the local model about *option*. Raises KeyError for an option with no help path and
+    LocalAIError (a sentence saying what to do) when the model cannot answer. *send* is
+    core.local_ai_status.send_prompt unless a test passes its own."""
+    h = HELP[option]
+    if send is None:
+        from . import local_ai_status as lai
+        send = lai.send_prompt
+    prompt = f"Topic: {h.topic}\n"
+    if context.strip():
+        prompt += f"What I can see:\n{context.strip()}\n"
+    prompt += f"Question: {question.strip()}"
+    return Suggestion(option, send(prompt, env=env, system=_SYSTEM))
+
+
+def ask_cli(option: str, question: str, *, context: str = "", as_json: bool = False,
+            send=None, out=None, err=None) -> int:
+    """``--ai-help OPTION --ai-help-question TEXT``: exit 0 with the suggestion (marked as not
+    applied), 2 for an option with no help path, 1 when the model could not answer."""
+    from . import local_ai_status as lai
+    out, err = out or sys.stdout, err or sys.stderr
+    if option not in HELP:
+        err.write(f"no AI help for {option!r}; try --ai-help-options\n")
+        return 2
+    try:
+        s = ask(option, question, context=context, send=send)
+    except lai.LocalAIError as exc:
+        err.write(f"{exc}\n")
+        return 1
+    if as_json:
+        json.dump({"option": s.option, "suggestion": s.text, "applied": s.applied}, out)
+        out.write("\n")
+    else:
+        out.write(s.text.rstrip() + "\n\n(A suggestion only: nothing was changed.)\n")
+    return 0

@@ -30,6 +30,14 @@ source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_tor-domains-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
+# shellcheck source=scripts/_domain-favicon-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_home-domain-lib.sh
+source "${SCRIPT_DIR}/scripts/_home-domain-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
 source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
@@ -206,9 +214,9 @@ USER_LEVEL_SERVICES="akkoma tuwunel phpbb games owncast tube character-studio ch
 # Gating on `gate: != none` still accepts coturn/meshbridge, which this script
 # honours nowhere, so SELECTABLE stays strictly narrower than GATED. Each refusal
 # below names the reason and the lever that DOES work.
-KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
-GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole headwind attestation-server anubis"
-SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant egress-vpn tor workloadConsole headwind attestation-server anubis"
+KNOWN_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole catalogFrontDoor headwind attestation-server anubis metrics-server keda kyverno observability service-catalog-builder optional-services-operator home"
+GATED_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant coturn meshbridge egress-vpn tor workloadConsole catalogFrontDoor headwind attestation-server anubis"
+SELECTABLE_OPTIONAL_SERVICES="akkoma tuwunel phpbb games tube owncast character-studio character-forge home edge-ai edge-ai-analysis edge-ai-tts assistant egress-vpn tor workloadConsole catalogFrontDoor headwind attestation-server anubis"
 # DESELECTABLE_OPTIONAL_SERVICES = the subset for which the `-<slug>`/`no-<slug>`
 # EXPLICIT-DESELECT spelling has a real consumer. Exactly one slug does, and the
 # reason is structural rather than historical: the spelling is read ONLY by
@@ -825,6 +833,29 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             becomes a casdoor-domains ApplicationSet element (its own
                             Casdoor in <id>-pki); own:<id> sets the id, default = the
                             name with '.' as '-'. See docs/DOMAIN-IDP.md.
+  --domain-favicon D=data:image/png;base64,...  (repeatable) Tab icon for domain D
+                            (PNG, ICO, GIF or WebP, at most 64 KiB). Node roles: the
+                            admin service puts it on D once, when D is first
+                            registered (#1587). A client image ignores it.
+  --tor-domain SLUG         (repeatable) A Tor domain's onion key directory name (#582):
+                            the domain with its dots as dashes, e.g. shop-example. With
+                            tor on a node role the slug is baked into
+                            /etc/hugmesh/tor/domains and the node mints that domain's
+                            own onion at first boot. Dropped with a warning otherwise.
+  --tor-device SLUG         Give this device an onion of its own, registered to the
+                            domain SLUG (#1642 part c; default for the mesh's brand).
+                            Its key is minted on the device at first boot and never
+                            leaves it. Needs tor on a node role, like --tor-domain.
+  --page-editors O/PAGES[,O/SETTINGS]  The page editors' GitHub repositories (#1609):
+                            node roles hand them to the admin service, so the admin
+                            console's editors open pull requests there. {domain} in
+                            PAGES is each domain, dots as dashes. No token rides it:
+                            put one in the admin-bff-contentedit-token secret. A
+                            client image ignores it.
+  --home-domain D           The one domain home and building management is for (#1643):
+                            needs the home service. Node roles: the home BFF answers on
+                            D's addresses only, until a superadmin picks another in the
+                            admin console. A client image drops it with a warning.
   --domain-go-live D=PROVIDER  (repeatable) Go live when ready (#1201): D goes public on
                             its own once the mesh's pods are ready (public-edge node
                             only) via PROVIDER (cloudflare-tunnel | byo-domain | duckdns
@@ -932,7 +963,8 @@ build-x86-host-stage4.sh — hardened Gentoo amd64 k8s/GPU worker image.
                             EXCLUDE_SERVICES still subtracts (e.g. --all-services
                             --exclude-services "games" bakes everything but games).
                             NOTE: the INFRA-level slugs (egress-vpn, tor,
-                            workloadConsole, anubis) are NOT included by "all".
+                            workloadConsole, catalogFrontDoor, anubis) are NOT
+                            included by "all".
                             anubis/coturn/meshbridge are not selectable here at
                             all — see the fail-closed note above.
       --exclude-services "<slugs>"
@@ -1343,6 +1375,11 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; CLUSTER_DOMAIN_SET=true; shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
+        --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --home-domain) home_domain_add "${2:-}"; shift 2 ;;   # the one domain home and building management is for (#1643)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand) BRAND="$2"; shift 2 ;;
@@ -2153,6 +2190,9 @@ for _cs_slug in edge-ai edge-ai-analysis character-studio character-forge edge-a
     fi
 done
 unset _cs_slug
+
+# ── --home-domain (#1643): the role and the selection are final here ──────────────
+home_domain_check
 
 # ── Boot-chain identifiers (volids / CDLABEL / UKI name / installer cmdline key /
 # partition labels / Secure-Boot cert identity + enrollment-cert dirs).
@@ -2979,6 +3019,9 @@ if ${PRINT_PLAN}; then
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    home_domain_plan_line   # PLAN_HOME_DOMAIN=<domain>; prints nothing without --home-domain (#1643)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME:-$(hugmesh_role_hostname x86 "${ROLE}" "${BRAND}")}"
@@ -2987,6 +3030,7 @@ if ${PRINT_PLAN}; then
     # will do, from the SAME predicate + arrays they call — `off`, or the packages and
     # runlevel services a tor-selected node image carries.
     _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
+    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan SSO                "$(${SKIP_SSO} && echo off || echo casdoor-oidc)"
     _plan SSO_ISSUER         "$(${SKIP_SSO} && echo none || echo "${SSO_ISSUER:-https://id.${CLUSTER_DOMAIN}}")"
@@ -5381,6 +5425,9 @@ cp "${SHARED_SPECS}/etc/init.d/hugmesh-update"      "${SYSROOT}/etc/init.d/hugme
 fi   # ! UNAFFILIATED (headscale/keys-provision/backup/update platform tools)
 # UNAFFILIATED keeps only growroot (first-boot .img root expansion — generic).
 if ${UNAFFILIATED}; then _base_svcs="growroot"; else _base_svcs="containerd kubelet headscale tailscaled keys-provision growroot"; fi
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in ${_base_svcs}; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"; chmod +x "${SYSROOT}/etc/init.d/${svc}"
 done
@@ -5505,6 +5552,9 @@ cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-ingress-admit"    "${SYSROOT}/usr/sbin/
 # reports the exported onions back. Run every minute by the same cron drop-in, so it is
 # inert unless tor is selected; a node without node.env does nothing.
 cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-export-sync"      "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync";      chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"
+# Its person-facing half (#1642 step b): `hugmesh-tor-rotate <slug>` gives ONE Tor domain
+# a new random onion address now (two confirmations; the reconcile does the key work).
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-rotate"           "${SYSROOT}/usr/sbin/hugmesh-tor-rotate";           chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-rotate"
 cp "${SHARED_SPECS}/usr/lib/hugmesh/tor-verify.sh"         "${SYSROOT}/usr/lib/hugmesh/tor-verify.sh"
 cp "${SHARED_SPECS}/etc/init.d/hugmesh-tor-reconcile"      "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile";      chmod +x "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-tor-reconcile"      "${SYSROOT}/etc/hugmesh/registry/cron-tor-reconcile"
@@ -6164,6 +6214,14 @@ else
     # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
     # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
     domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
+    # #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
+    # rebrand_sysroot: nothing may rewrite the encoded bytes).
+    domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+    # #1643: --home-domain becomes the home BFF's host-domain (also AFTER rebrand_sysroot).
+    home_domain_render "${SYSROOT}/var/lib/hugmesh/cluster"
+    # #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+    # rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+    page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
     # ENV=prod: pin every served first-party image to the release tag in the baked
     # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
     # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
@@ -6459,6 +6517,11 @@ if _tor_node_selected; then
         info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon; v3 onion keypair off-git, minted first-boot)"
     fi
 fi
+# #582: the Tor domains of --tor-domain become this node's /etc/hugmesh/tor/domains
+# (one onion key directory name per line; hugmesh-tor-reconcile mints each domain's
+# onion at first boot). Nothing without the flag; dropped with a warning when tor
+# is not selected on a node role.
+tor_domains_render "${SYSROOT}" "$(_tor_node_selected && echo on || echo off)"
 for s in "${SVCS[@]}"; do ln -sf "/etc/init.d/${s}" "${SYSROOT}/etc/runlevels/default/${s}" 2>/dev/null || true; done
 
 # udev coldplug guard (SYSINIT, every role). udev-trigger can fire its coldplug
@@ -6862,6 +6925,25 @@ case " ${PKGS} " in
 echo "[build-x86] Pre-seeding dev-util/intltool: lxde-base/lxde-common under-declares it (configure needs intltool-update; BDEPEND does not)."
 emerge --oneshot --update --newuse dev-util/intltool \
     || echo "[build-x86] WARN: intltool pre-seed failed — lxde-base/lxde-common may die at configure and strand lxde-base/lxsession"'
+        ;;
+esac
+# ── glib-utils BUILD-HOST PRE-SEED (xfce-base/xfce4-session) ─────────────────
+# xfce-base/xfce4-session-4.20.4-r1's configure runs gdbus-codegen on the BUILD
+# host, but the ebuild declares dev-util/glib-utils nowhere the host phase sees:
+# it only lands in the target root (286/753 in a measured unaffiliated build), so
+#     configure: error: could not find gdbus-codegen
+# killed xfce4-session (2026-12-30, x86-standalone-unaffiliated) and --keep-going
+# then dropped everything that needs it. Merging glib-utils into the build host
+# here makes gdbus-codegen present before any payload package configures.
+# Gated on the payload carrying an xfce-base atom; non-fatal by design.
+# Heredoc-safe: single-quoted here (no host expansion).
+GLIBUTILS_PRESEED=""
+case " ${PKGS} " in
+    *" xfce-base/"*)
+        GLIBUTILS_PRESEED='
+echo "[build-x86] Pre-seeding dev-util/glib-utils: xfce-base/xfce4-session needs gdbus-codegen on the build host."
+emerge --oneshot --update --newuse dev-util/glib-utils \
+    || echo "[build-x86] WARN: glib-utils pre-seed failed — xfce-base/xfce4-session may die at configure (gdbus-codegen)"'
         ;;
 esac
 STEAM_OVERLAY_SETUP=""
@@ -7299,6 +7381,7 @@ emerge --oneshot --update --newuse sys-apps/baselayout || true
 emerge --oneshot --update "<sys-devel/gettext-0.23" \
     || echo "[build-x86] WARN: gettext downgrade to <0.23 unavailable; relying on INSTALL_MASK"
 ${INTLTOOL_PRESEED}
+${GLIBUTILS_PRESEED}
 ${STEAM_OVERLAY_SETUP}
 # ── PAYLOAD PRE-FETCH, BEFORE EVERY PAYLOAD MERGE (issue #322 slice 2) ───────
 # Decision 24 on #347, operator 2026-09-16: "A: fetch everything first" — one
@@ -7805,6 +7888,12 @@ kernel_cache_try_restore() {
     entry="$(kc_lookup "${KERNEL_CACHE_ROOT}" "x86" "${KCACHE_KEY}" \
                 "${KCACHE_KVER}" "${KCACHE_CFG}" "${KCACHE_FP}" || true)"
     [ -n "${entry}" ] || return 1
+    # A cluster node needs the kernel's config in its module tree (kernel_config_preserve);
+    # an entry stored before the config was cached cannot supply it, so compile again.
+    if ! ${ROLE_CLIENT:-false} && ! grep -q '^file config ' "${entry}/manifest" 2>/dev/null; then
+        kc_prune "${entry}" "stored before the kernel config was cached (a cluster node needs it)"
+        return 1
+    fi
     rm -rf "${KCACHE_TMP}"; mkdir -p "${KCACHE_TMP}" || return 1
     if ! kc_restore "${entry}" "boot.tar=${KCACHE_TMP}/boot.tar" "modules.tar=${KCACHE_TMP}/modules.tar"; then
         kc_prune "${entry}" "payload could not be read back"; return 1
@@ -7892,7 +7981,8 @@ kernel_reconfig_reset() {
 }
 
 # kernel_config_preserve — after the kernel phase (hit or miss): keep the final .config
-# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot (never in an artifact).
+# as <BUILD_ROOT>/kernel/config-<kver>, outside the sysroot. A cluster node role also gets
+# a root-only copy in its module tree (kubeadm needs it); a client image never does.
 kernel_config_preserve() {
     local kver src=""
     kver="$(ls -1 "${SYSROOT}/lib/modules" 2>/dev/null | sort -V | tail -1 || true)"
@@ -7906,6 +7996,13 @@ kernel_config_preserve() {
     if [ -n "${src}" ] && [ -s "${src}" ]; then
         cp -f "${src}" "${KRC_DIR}/config-${kver}"
         info "Kernel config kept for reconfiguration: ${KRC_DIR}/config-${kver}"
+        # A cluster node also carries it, root-only: kubeadm's preflight reads the kernel's
+        # config and refuses to start without it, and the running kernel does not publish
+        # it (IKCONFIG is off, hardening).
+        if ! ${ROLE_CLIENT:-false}; then
+            install -m 0600 "${src}" "${SYSROOT}/lib/modules/${kver}/config" \
+                || { err "cannot install the kernel config into the module tree (kubeadm init would refuse to start)"; exit 1; }
+        fi
     else
         warn "kernel reconfiguration: this kernel came from a cache entry stored before the"
         warn "config was cached — the Studio's \"Kernel config…\" will refuse this image until it"

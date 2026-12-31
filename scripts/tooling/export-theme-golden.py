@@ -35,16 +35,17 @@ def canonical(tokens: dict) -> str:
 presets = [{"id": p.preset_id, "label": p.label, "primary": p.primary, "secondary": p.secondary,
             "stripes": list(p.stripes), "effect": p.effect or "gradient", "font": p.font}
            for p in tp.PRESETS]
-digests, full = {}, {}
-for p in tp.PRESETS:
-    for mode in tp.MODES:
-        tokens = tp.compose_tokens(p.preset_id, mode)
-        digests[f"{p.preset_id}/{mode}"] = hashlib.sha256(canonical(tokens).encode()).hexdigest()[:20]
-        if p.preset_id in SAMPLE:
-            full[f"{p.preset_id}/{mode}"] = tokens
 part = sys.argv[1] if len(sys.argv) > 1 else "all"
 if part not in ("all", "data", "golden"):
     sys.exit("usage: export-theme-golden.py [all|data|golden]")
+digests, full = {}, {}
+if part in ("all", "golden"):  # deriving every preset x ramp takes most of a minute; `data` needs none of it
+    for p in tp.PRESETS:
+        for mode in tp.MODES:
+            tokens = tp.compose_tokens(p.preset_id, mode)
+            digests[f"{p.preset_id}/{mode}"] = hashlib.sha256(canonical(tokens).encode()).hexdigest()[:20]
+            if p.preset_id in SAMPLE:
+                full[f"{p.preset_id}/{mode}"] = tokens
 out = {}
 if part in ("all", "data"):
     out.update({"modes": list(tp.MODES), "ramps": tp.RAMPS, "presets": presets})

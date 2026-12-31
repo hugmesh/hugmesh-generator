@@ -94,6 +94,17 @@ cat > "${STUB}/curl" <<'EOF'
 # POST …/bff/internal/tor/onions -> record body + headers, answer $STATE_DIR/resp-code
 mode=get; out=""; body=""; hdrs=""; url=""
 args=("$@")
+# A health probe (hugmesh-generator#1575) goes through the Tor SOCKS port: record it in
+# probe.log (never curl.log, so the GET/POST counts stay the export's and the report's)
+# and answer the status in $STATE_DIR/probe-<onion> (default 000 = no answer).
+case " $* " in *" --socks5-hostname "*)
+    for a in "$@"; do case "$a" in https://*) url="$a" ;; esac; done
+    host="${url#https://}"; host="${host%%/*}"
+    printf '%s %s\n' "${host}" "$*" >> "${STATE_DIR}/probe.log"
+    [ -e "${STATE_DIR}/probe-${host}.slow" ] && sleep 1
+    cat "${STATE_DIR}/probe-${host}" 2>/dev/null || printf '000'
+    exit 0 ;;
+esac
 printf '%s\n' "${args[@]}" > "${STATE_DIR}/curl-last.argv"
 i=0
 while [ $i -lt ${#args[@]} ]; do
@@ -127,6 +138,8 @@ exit 0
 EOF
 printf '#!/bin/bash\necho run >> "${STATE_DIR}/reconcile.log"\nexit 0\n' > "${STUB}/hugmesh-tor-reconcile"
 printf '#!/bin/bash\nexit 0\n' > "${STUB}/logger"
+printf '#!/bin/bash\nexit 0\n' > "${STUB}/socks-up"
+printf '#!/bin/bash\nexit 1\n' > "${STUB}/socks-down"
 chmod +x "${STUB}"/*
 
 # ── a sandbox node root ───────────────────────────────────────────────────────────────
@@ -147,8 +160,10 @@ EOF
     echo "${ONION_A}" > "${R}/var/lib/hugmesh/tor/hostname"
 }
 run_sync() {  # [extra env assignments...] — the real agent, stubs first on PATH
+    # The health step (H. below) is off unless a leg turns it on: the other legs pin the
+    # exact report body. A later "$@" assignment wins over this one.
     env -u RC_SVCNAME HUGMESH_TOR_ROOT="${R}" HUGMESH_TOR_RECONCILE="${STUB}/hugmesh-tor-reconcile" \
-        STATE_DIR="${STATE_DIR}" PATH="${STUB}:${PATH}" "$@" /bin/bash "${AGENT}" > "${STATE_DIR}/out.log" 2>&1
+        STATE_DIR="${STATE_DIR}" PATH="${STUB}:${PATH}" HUGMESH_TOR_HEALTH=off "$@" /bin/bash "${AGENT}" > "${STATE_DIR}/out.log" 2>&1
     RC=$?
 }
 out()        { cat "${STATE_DIR}/out.log" 2>/dev/null; }
@@ -392,6 +407,21 @@ has "$(report_hdr)" "X-Internal-Token: dflt-token" && ok "R3 default /etc/hugmes
 fresh r4; rm -f "${R}/var/lib/hugmesh/tor/hostname"
 make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
 [ "$(report | jq -c .)" = "{\"machineKeyFp\":\"${FP}\",\"domains\":{}}" ] && ok "R4 no primary yet -> 'primary' OMITTED (not null, not empty); no domains -> {}" || bad "R4 body: $(report | jq -c .)"
+# R4b this device's own onion (#1642 part c): reported with its domain; never as a domain
+fresh r4b; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "${ONION_G}" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo shop > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+{ [ "$(report | jq -c .device)" = "{\"domain\":\"shop\",\"onion\":\"${ONION_G}\"}" ] && [ "$(report | jq -c .domains)" = "{}" ]; } \
+    && ok "R4b the device's own onion is reported as device {domain, onion}, not as a domain" || bad "R4b body: $(report | jq -c .)"
+fresh r4c; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "not-an-onion" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo shop > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+{ [ "$(report | jq -c .device)" = "null" ] && has "$(out)" "this device's own onion"; } \
+    && ok "R4c a device onion that is not a v3 onion is logged and left out, the rest still reported" || bad "R4c body: $(report | jq -c .)"
+fresh r4d; mkdir -p "${R}/var/lib/hugmesh/tor/device"
+echo "${ONION_G}" > "${R}/var/lib/hugmesh/tor/device/hostname"; echo 'Bad.Slug' > "${R}/var/lib/hugmesh/tor/device/domain"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'; run_sync
+[ "$(report | jq -c .device)" = "null" ] && ok "R4d a device onion under an invalid domain slug is left out" || bad "R4d body: $(report | jq -c .)"
 # R5 a 422 is logged with the answer and never aborts
 fresh r5; printf '422' > "${STATE_DIR}/resp-code"; printf '{"error":"primary is not a v3 onion"}' > "${STATE_DIR}/resp-body"
 make_export "${STATE_DIR}/export.json" "${PRIV}" 1 true "10.0.0.7:443" false '[]'; run_sync
@@ -498,6 +528,46 @@ run_sync
 hasnt "$(out)" "temp file" && ok "L4 a clean run logs no sweep line" || bad "L4 sweep line on a clean run: $(out | grep 'temp file')"
 run_reset
 [ "${RC}" -eq 0 ] && [ -z "$(last_good)" ] && ok "L5 --reset-generation with the lock free -> the generation is forgotten" || bad "L5 reset (rc=${RC} lg='$(last_good)')"
+
+# ═══════════════════════ H. the health step (hugmesh-generator#1575) ═══════════════════
+echo "== H. the node's own Tor checks =="
+probes() { count . "${STATE_DIR}/probe.log"; }
+fresh h1; mkdir -p "${R}/etc/hugmesh/tor"
+echo "${ONION_G}" > "${R}/var/lib/hugmesh/tor/games.hostname"
+echo "${ONION_S}" > "${R}/var/lib/hugmesh/tor/shop.hostname"
+printf '200' > "${STATE_DIR}/probe-${ONION_A}"; printf '502' > "${STATE_DIR}/probe-${ONION_G}"
+make_export "${STATE_DIR}/export.json" "${PRIV}" 1 false "" false '[]'
+run_sync HUGMESH_TOR_HEALTH=on HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-up"
+h="$(report | jq -c .health)"
+[ "$(printf '%s' "${h}" | jq -c '{socksUp, onions}')" = '{"socksUp":true,"onions":{"@primary":"up","games":"up","shop":"down"}}' ] \
+    && ok "H1 the report carries health: SOCKS up, any HTTP answer = up (200 and 502), no answer = down" || bad "H1 health: ${h}"
+printf '%s' "${h}" | jq -e '.checkedAt | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' >/dev/null \
+    && ok "H1 checkedAt is RFC 3339 UTC" || bad "H1 checkedAt: ${h}"
+[ "$(probes)" = 3 ] && grep -q -- "--socks5-hostname 127.0.0.1:9050" "${STATE_DIR}/probe.log" && grep -q -- " -k " "${STATE_DIR}/probe.log" \
+    && ok "H1 one probe per onion, through the node's SocksPort, without the certificate check" || bad "H1 probes: $(cat "${STATE_DIR}/probe.log" 2>/dev/null)"
+[ "$(gets)" = 1 ] && [ "$(posts)" = 1 ] && ok "H1 the probes are not export GETs or report POSTs" || bad "H1 gets=$(gets) posts=$(posts)"
+run_sync HUGMESH_TOR_HEALTH=on HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-up"
+[ "$(probes)" = 3 ] && [ "$(report | jq -c .health)" = "${h}" ] \
+    && ok "H2 the next minute does not probe again (every 5 min), and still sends the newest result" || bad "H2 probes=$(probes) health=$(report | jq -c .health)"
+run_sync HUGMESH_TOR_HEALTH=on HUGMESH_TOR_HEALTH_EVERY=0 HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-up"
+[ "$(probes)" = 6 ] && ok "H2 once due, it probes again" || bad "H2 due: probes=$(probes)"
+fresh h3
+run_sync HUGMESH_TOR_HEALTH=on HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-down"
+[ "$(report | jq -c '{s: .health.socksUp, o: .health.onions}')" = '{"s":false,"o":{"@primary":"down"}}' ] && [ "$(probes)" = 0 ] \
+    && ok "H3 SocksPort shut: nothing probed, socksUp false, every onion down" || bad "H3 $(report | jq -c .health) probes=$(probes)"
+fresh h4
+run_sync HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-up"
+[ "$(report | jq -c .health)" = null ] && [ ! -e "${R}/var/lib/hugmesh/tor-export/health.json" ] && [ "$(probes)" = 0 ] \
+    && ok "H4 HUGMESH_TOR_HEALTH=off: no probe, no health file, no health in the report" || bad "H4 health=$(report | jq -c .health) probes=$(probes)"
+fresh h5
+printf 'not json' > "${STATE_DIR}/h5"; mkdir -p "${R}/var/lib/hugmesh/tor-export"; printf '"a string"\n' > "${R}/var/lib/hugmesh/tor-export/health.json"
+run_sync HUGMESH_TOR_HEALTH=on HUGMESH_TOR_HEALTH_EVERY=999999 HUGMESH_TOR_SOCKS_PROBE="${STUB}/socks-up"
+[ "$(report | jq -c .health)" = null ] && [ "$(report | jq -r .primary)" = "${ONION_A}" ] \
+    && ok "H5 a health file that is not an object is left out; the onions are still reported" || bad "H5 $(report | jq -c .)"
+fresh h6; mkdir -p "${R}/var/lib/hugmesh/tor-export/health.AbC123"; : > "${R}/var/lib/hugmesh/tor-export/health.json.new"
+run_sync
+[ ! -e "${R}/var/lib/hugmesh/tor-export/health.AbC123" ] && [ ! -e "${R}/var/lib/hugmesh/tor-export/health.json.new" ] \
+    && ok "H6 the health step's leftovers from an interrupted run are swept" || bad "H6 left: $(ls "${R}/var/lib/hugmesh/tor-export")"
 
 echo
 echo "== RESULT: ${P} passed, ${F} failed =="

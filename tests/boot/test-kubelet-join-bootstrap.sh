@@ -147,6 +147,16 @@ mutate drop-kubeadm-args   's|\${KUBELET_KUBEADM_ARGS:+ \${KUBELET_KUBEADM_ARGS}
 mutate comment-command-args 's|^command_args=|#command_args=|'
 mutate revert-to-pre-48    's|^command_args=.*|command_args="--config=/var/lib/kubelet/config.yaml --kubeconfig=/etc/kubernetes/kubelet.conf --v=2"|'
 
+# ── the host's mounts are shared before the kubelet starts (executed) ──
+# Without it containerd refuses every pod that mounts /sys or /var with propagation, the
+# network plugin first, and the node has no pod network.
+prestart() { # MOUNT_RC -> "<rc>|<mount arguments>"
+  sed -n '/^start_pre() {/,/^}/p' "${KUBELET_INIT}" > "${WORK}/pre.sh"
+  sh -c 'mount(){ args="$*"; return '"$1"'; }; eerror(){ :; }; . "$1"; start_pre; echo "$?|${args}"' _ "${WORK}/pre.sh" 2>&1
+}
+[ "$(prestart 0)" = "0|--make-rshared /" ] && ok "start_pre shares the host's mounts" || bad "start_pre: $(prestart 0)"
+[ "$(prestart 1)" = "1|--make-rshared /" ] && ok "a node that cannot share them does not start a broken kubelet" || bad "start_pre ignores a failure: $(prestart 1)"
+
 echo "== kubelet join/TLS-bootstrap gate: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ] || exit 1
 exit 0

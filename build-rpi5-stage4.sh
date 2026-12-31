@@ -55,6 +55,14 @@ source "${SCRIPT_DIR}/scripts/_node-network-lib.sh"
 source "${SCRIPT_DIR}/scripts/_passhash-lib.sh"
 # shellcheck source=scripts/_domain-idp-lib.sh
 source "${SCRIPT_DIR}/scripts/_domain-idp-lib.sh"
+# shellcheck source=scripts/_tor-domains-lib.sh
+source "${SCRIPT_DIR}/scripts/_tor-domains-lib.sh"
+# shellcheck source=scripts/_domain-favicon-lib.sh
+source "${SCRIPT_DIR}/scripts/_domain-favicon-lib.sh"
+# shellcheck source=scripts/_home-domain-lib.sh
+source "${SCRIPT_DIR}/scripts/_home-domain-lib.sh"
+# shellcheck source=scripts/_page-editors-lib.sh
+source "${SCRIPT_DIR}/scripts/_page-editors-lib.sh"
 # shellcheck source=scripts/_trust-ca-lib.sh
 source "${SCRIPT_DIR}/scripts/_trust-ca-lib.sh"
 # shellcheck source=scripts/_domain-golive-lib.sh
@@ -940,8 +948,9 @@ OPTIONS
         tube) — the FULL-SET shortcut, equivalent to --optional-services all.
         EXCLUDE_SERVICES still subtracts (e.g. --all-services with
         --exclude-services "games" bakes everything but games).
-        NOTE: the INFRA-level slugs (egress-vpn, tor, workloadConsole, anubis) are
-        NOT included by "all" — add them explicitly via OPTIONAL_SERVICES / brand.conf.
+        NOTE: the INFRA-level slugs (egress-vpn, tor, workloadConsole,
+        catalogFrontDoor, anubis) are NOT included by "all" — add them explicitly
+        via OPTIONAL_SERVICES / brand.conf.
 
     Tor v3 onion (hidden) service — add the slug "tor" to OPTIONAL_SERVICES (or
         brand.conf) to bake the node-level Tor onion service: net-vpn/tor + a reconcile
@@ -1097,6 +1106,37 @@ OPTIONS
         role each own domain also becomes a casdoor-domains ApplicationSet
         element (its own Casdoor in <id>-pki); own:<id> sets the id, default =
         the name with '.' as '-'. See docs/DOMAIN-IDP.md.
+
+  Per-domain tab icon (issue #1587)
+    --domain-favicon DOMAIN=data:image/png;base64,...
+        Repeatable. DOMAIN's browser tab icon (PNG, ICO, GIF or WebP, at most
+        64 KiB), the Studio's stored shape. On a node role the admin service
+        puts it on DOMAIN once, when DOMAIN is first registered. Without a
+        cluster tree it does nothing.
+
+  Per-domain Tor front door (issue #582)
+    --tor-domain SLUG
+        Repeatable. A Tor domain's onion key directory name: the domain with
+        its dots as dashes, e.g. shop-example. With tor on a node role the slug
+        is baked into /etc/hugmesh/tor/domains and the node mints that domain's
+        own onion at first boot. Dropped with a warning otherwise.
+    --tor-device SLUG
+        Give this device an onion of its own, registered to the domain SLUG
+        (#1642 part c; default for the mesh's brand). Its key is minted on the
+        device at first boot and never leaves it. Needs tor on a node role.
+  Page editors (issue #1609)
+    --page-editors ORG/PAGES[,ORG/SETTINGS]
+        The GitHub repositories the admin console's page and app settings
+        editors open pull requests on. {domain} in PAGES is each domain, dots
+        as dashes. No token rides it: put one in the admin-bff-contentedit-token
+        secret. Without a cluster tree it does nothing.
+
+  Home and building management for one domain (issue #1643)
+    --home-domain DOMAIN
+        The domain the building app belongs to; needs the home service
+        (--optional-services home). On a node role the home BFF answers on
+        DOMAIN's addresses only, until a superadmin picks another domain in the
+        admin console. A desktop image drops it with a warning.
 
   Go live when ready (issue #1201)
     --domain-go-live DOMAIN=PROVIDER
@@ -1275,6 +1315,11 @@ while [[ $# -gt 0 ]]; do
         --cluster-domain|--domain) CLUSTER_DOMAIN="$2"; CLUSTER_DOMAIN_SET=true; shift 2 ;;
         --superdomain) SUPERDOMAIN="$2"; shift 2 ;;
         --domain-idp) domain_idp_add "${2:-}"; shift 2 ;;   # repeatable <domain>=own|superdomain (#509)
+        --tor-domain) tor_domain_add "${2:-}"; shift 2 ;;   # repeatable <onion key directory name> (#582)
+        --tor-device) tor_device_set "${2:-}"; shift 2 ;;   # this device's own onion, registered to <domain slug> (#1642 part c)
+        --domain-favicon) domain_favicon_add "${2:-}"; shift 2 ;;   # repeatable <domain>=data:image/...;base64,... (#1587)
+        --home-domain) home_domain_add "${2:-}"; shift 2 ;;   # the one domain home and building management is for (#1643)
+        --page-editors) page_editors_add "${2:-}"; shift 2 ;;   # <org>/<pages-repo>[,<org>/<settings-repo>] (#1609)
         --domain-go-live) domain_golive_add "${2:-}"; shift 2 ;;   # repeatable <domain>=<provider> (#1201)
         --release-state)      RELEASE_STATE="$2";      shift 2 ;;
         --brand)              BRAND="$2";              shift 2 ;;
@@ -1622,6 +1667,9 @@ if ${ROLE_CLIENT} && _opt_selected tor; then
     OPTIONAL_SERVICES="${_tor_kept# }"
     unset _tor_kept _tor_s
 fi
+
+# ── --home-domain (#1643): the role and the selection are final here ──────────────
+home_domain_check
 
 # ── --board rpi3 is DESKTOP-ONLY (Phase 8) ─────────────────────────────────
 # Every other --role (generic/pki/backend/frontend) is a k8s cluster node —
@@ -3194,6 +3242,9 @@ if ${PRINT_PLAN}; then
     _plan CLUSTER_DOMAIN     "${CLUSTER_DOMAIN}"
     _plan SUPERDOMAIN        "${SUPERDOMAIN}"
     domain_idp_plan_line   # PLAN_DOMAIN_IDP=<own domains>; prints nothing when none (#509)
+    domain_favicon_plan_line   # PLAN_DOMAIN_FAVICON=<domains>; prints nothing when none (#1587)
+    home_domain_plan_line   # PLAN_HOME_DOMAIN=<domain>; prints nothing without --home-domain (#1643)
+    page_editors_plan_line   # PLAN_PAGE_EDITORS=<repos>; prints nothing when none (#1609)
     domain_golive_plan_line   # PLAN_DOMAIN_GO_LIVE=<domain>:<provider>,...; nothing when none (#1201)
     trust_ca_plan_line   # PLAN_TRUST_CA=<in-image names>; nothing without --trust-ca (#588)
     _plan HOSTNAME           "${HOSTNAME}"
@@ -3209,6 +3260,7 @@ if ${PRINT_PLAN}; then
     # do, from the SAME predicate + arrays they call — `off`, or the packages and
     # runlevel services a tor-selected node image carries.
     _plan TOR_ONION          "$(_tor_node_selected && echo "on packages=${TOR_NODE_PACKAGES[*]} services=${TOR_NODE_SERVICES[*]}" || echo off)"
+    tor_domains_plan_line "$(_tor_node_selected && echo on || echo off)"   # PLAN_TOR_DOMAINS=<slugs>, PLAN_TOR_DEVICE=<slug>; nothing without --tor-domain/--tor-device (#582, #1642)
     _plan MESH               "$(${SKIP_MESH} && echo skip || echo "headscale=${HEADSCALE_VERSION},tailscale=$(${SKIP_TAILSCALE} && echo skip || echo "${TAILSCALE_VERSION}")")"
     _plan IDP                "${IDP}"
     _plan IDP_ISSUER         "${IDP_ISSUER:-none}"
@@ -4165,6 +4217,9 @@ if ! ${ROLE_CLIENT}; then
 fi
 
 mkdir -p "${SYSROOT}/etc/init.d" "${SYSROOT}/etc/firewalld/zones"
+# Losing the network for a moment must not stop the services that need it (see the file).
+install -Dm0755 "${SHARED_SPECS}/etc/NetworkManager/dispatcher.d/10-openrc-status" \
+    "${SYSROOT}/etc/NetworkManager/dispatcher.d/10-openrc-status"
 for svc in growroot headscale tailscaled keys-provision; do
     cp "${SHARED_SPECS}/etc/init.d/${svc}" "${SYSROOT}/etc/init.d/${svc}"
     chmod +x "${SYSROOT}/etc/init.d/${svc}"
@@ -4350,6 +4405,9 @@ cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-ingress-admit" "${SYSROOT}/usr/sbin/hug
 # reports the exported onions back. Run every minute by the same cron drop-in, so it is
 # inert unless tor is selected; a node without node.env does nothing.
 cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-export-sync" "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"; chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-export-sync"
+# Its person-facing half (#1642 step b): `hugmesh-tor-rotate <slug>` gives ONE Tor domain
+# a new random onion address now (two confirmations; the reconcile does the key work).
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-tor-rotate"      "${SYSROOT}/usr/sbin/hugmesh-tor-rotate";      chmod +x "${SYSROOT}/usr/sbin/hugmesh-tor-rotate"
 cp "${SHARED_SPECS}/usr/lib/hugmesh/tor-verify.sh"    "${SYSROOT}/usr/lib/hugmesh/tor-verify.sh"
 cp "${SHARED_SPECS}/etc/init.d/hugmesh-tor-reconcile" "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"; chmod +x "${SYSROOT}/etc/init.d/hugmesh-tor-reconcile"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-tor-reconcile"  "${SYSROOT}/etc/hugmesh/registry/cron-tor-reconcile"
@@ -4479,6 +4537,14 @@ apply_idp_external
 # #266: the own-Casdoor domains of --domain-idp become the baked casdoor-domains
 # ApplicationSet elements (AFTER rebrand_sysroot, so nothing rewrites them).
 domain_idp_render_appset "${SYSROOT}/var/lib/hugmesh/cluster" "${BRAND}"
+# #1587: each domain's --domain-favicon becomes the admin-bff's icon seed (also AFTER
+# rebrand_sysroot: nothing may rewrite the encoded bytes).
+domain_favicon_render "${SYSROOT}/var/lib/hugmesh/cluster"
+# #1643: --home-domain becomes the home BFF's host-domain (also AFTER rebrand_sysroot).
+home_domain_render "${SYSROOT}/var/lib/hugmesh/cluster"
+# #1609: --page-editors becomes the admin-bff's page editor seed (also AFTER
+# rebrand_sysroot, which would rewrite a repository name holding "hugmesh-").
+page_editors_render "${SYSROOT}/var/lib/hugmesh/cluster"
 # ENV=prod: pin every served first-party image to the release tag in the baked
 # Applications, which ArgoCD reads (the manifests it serves come from git). AFTER
 # rebrand_sysroot: the names come from the unbaked git copy (scripts/_prod-gate-lib.sh).
@@ -4623,6 +4689,11 @@ if _tor_node_selected; then
         info "OPTIONAL_SERVICES: tor selected — linked ${TOR_NODE_SERVICES[*]} + @reboot/24h cron (reconcile converges the running daemon)"
     fi
 fi
+# #582: the Tor domains of --tor-domain become this node's /etc/hugmesh/tor/domains
+# (one onion key directory name per line; hugmesh-tor-reconcile mints each domain's
+# onion at first boot). Nothing without the flag; dropped with a warning when tor
+# is not selected on a node role.
+tor_domains_render "${SYSROOT}" "$(_tor_node_selected && echo on || echo off)"
 # Domain-registry -> brand-repo bridge (#4, DEFAULT-OFF optional service): link the
 # signed-export RECONCILE agent into the default runlevel ONLY when the
 # `domain-registry-bridge` service is selected. When unselected the OpenRC service
@@ -5082,6 +5153,13 @@ kernel_cache_try_restore() {
         kc_prune "${entry}" "restored payload carries no ${RPI_KERNEL_IMG}"
         return 1
     fi
+    # Entries stored before the config travelled with the modules: kubeadm would refuse
+    # to start on a node built from one.
+    if [ ! -s "${SYSROOT}/lib/modules/${kver}/config" ]; then
+        kc_prune "${entry}" "stored before the kernel config was kept with the modules"
+        rm -rf "${SYSROOT}/lib/modules/${kver}"
+        return 1
+    fi
     RPI_KVER="${kver}"
     KCACHE_HIT=true
     return 0
@@ -5243,7 +5321,7 @@ else
                     CONFIG_NF_TABLES_INET \
                     CONFIG_NFT_NAT CONFIG_NFT_MASQ CONFIG_NFT_CT \
                     CONFIG_IP6_NF_IPTABLES CONFIG_IP6_NF_FILTER CONFIG_IP6_NF_NAT \
-                    CONFIG_IP6_NF_MANGLE \
+                    CONFIG_IP6_NF_MANGLE CONFIG_IP_NF_RAW CONFIG_IP6_NF_RAW \
                     CONFIG_VLAN_8021Q CONFIG_NET_L3_MASTER_DEV CONFIG_NET_SCH_HTB \
                     CONFIG_NET_CLS_CGROUP \
                     CONFIG_IP_VS CONFIG_VXLAN CONFIG_VETH CONFIG_BRIDGE \
@@ -5310,6 +5388,13 @@ else
         # point dracut --kver at the EXACT module tree this build just installed
         # under ${SYSROOT}/lib/modules/. Empty if the kernel is skipped/unbuilt.
         RPI_KVER="$(make -s ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" kernelrelease 2>/dev/null | tail -1)"
+
+        # kubeadm's preflight reads the kernel's config and refuses to start without it.
+        # The running kernel does not publish it (IKCONFIG is off, hardening), so ship it
+        # root-only at a path kubeadm looks in. It sits in the module tree, so the kernel
+        # cache keeps it too.
+        [ -n "${RPI_KVER}" ] || { err "make kernelrelease gave no version: the kernel config cannot be installed"; exit 1; }
+        install -m 0600 .config "${SYSROOT}/lib/modules/${RPI_KVER}/config"
 
         mkdir -p "${SYSROOT}/boot/overlays"
         cp arch/arm64/boot/Image "${SYSROOT}/boot/${RPI_KERNEL_IMG}"

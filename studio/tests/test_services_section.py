@@ -487,7 +487,7 @@ def test_the_privacy_group_carries_every_privacy_service():
     # The group they LEFT keeps the plain plumbing, and keeps ROWS: initializePage hides
     # a group header whose every row is unreachable, so emptying this tuple would delete
     # "Network & Access" from the surface rather than shrink it.
-    assert groups["Network & Access"] == ("egress-vpn", "workloadConsole")
+    assert groups["Network & Access"] == ("egress-vpn", "workloadConsole", "catalogFrontDoor")
 
 
 def test_regrouping_a_row_cannot_change_what_it_emits(wiz):
@@ -721,7 +721,7 @@ def test_the_whole_set_preset_locks_the_rows_it_decides_and_leaves_the_rest_live
         f"decided={decided} discarded={discarded} left_alone={left_alone} — this test "
         "needs all three kinds of row on screen to be about anything")
     assert "tor" in left_alone                       # x86's --with-tor: a real choice
-    assert set(discarded) == {"egress-vpn", "workloadConsole"}, discarded
+    assert set(discarded) == {"egress-vpn", "workloadConsole", "catalogFrontDoor"}, discarded
     # anubis is the third infra slug-channel row, but a three-valued combo (#384) and so
     # not in service_boxes. It is NOT locked by ALL (operator decision B): it reads
     # Default, stays live, and offers Force off but not Force on.
@@ -1400,3 +1400,29 @@ def test_the_added_no_flags_are_inert_without_a_profile(wiz, tmp_path):
         tmp_path)
     assert bare == with_offs == set(BUILTIN_DEFAULT_SERVICES), (
         f"the definitely-off flags are not inert: {sorted(bare)} vs {sorted(with_offs)}")
+
+
+def test_every_service_name_fits_its_column_at_the_default_size(wiz):
+    """A service row whose name is cut off reads as a different word. Measured
+    2026-12-30 (hugmesh-generator#1658): a 17-letter slug rendered as
+    "superadminCatalo" at the default window size, because the name column is sized
+    for the widest GROUP header and a child row starts an indentation further in.
+    The check is geometric, not a model read: the text's advance plus the item
+    padding the view draws must fit inside the cell the view actually gives it."""
+    mesh(wiz)
+    net = advance_to(wiz, wizard_mod.NetworkPage)
+    tw = net.services_table
+    fm = tw.fontMetrics()
+    checked = 0
+    for slug, item in net._svc_items.items():
+        if item.isHidden():
+            continue
+        tw.scrollToItem(item)
+        QtWidgets.QApplication.processEvents()
+        cell = tw.visualRect(tw.indexFromItem(item, 0))
+        need = fm.horizontalAdvance(item.text(0)) + 8
+        assert need <= cell.width(), (
+            f"{slug!r} needs {need}px but its name cell is {cell.width()}px wide — "
+            "the label is cut off on screen")
+        checked += 1
+    assert checked >= 10, f"only {checked} rows measured — the check is not about anything"

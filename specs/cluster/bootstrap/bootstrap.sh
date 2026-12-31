@@ -63,16 +63,30 @@ curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}
     | sed "s/namespace: argocd/namespace: ${ARGOCD_NS}/g" \
     | kubectl apply -n "${ARGOCD_NS}" -f -
 
-# ── ArgoCD runs ONLY on the x86_64 host (the Pis are arm64) ────────
-# Hard nodeSelector kubernetes.io/arch=amd64 on every ArgoCD workload, and use
-# the local (device+USB) StorageClass for any ArgoCD PVC (e.g. redis-ha).
-echo "==> Pinning ALL ArgoCD components to the x86_64 host (kubernetes.io/arch=amd64)"
-PATCH='{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"}}}}}'
-while read -r kind name; do
-    [ -n "${name}" ] || continue
-    kubectl -n "${ARGOCD_NS}" patch "${kind}" "${name}" --type merge -p "${PATCH}" 2>/dev/null \
-        && echo "   pinned ${kind}/${name}" || true
-done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+# ── Where ArgoCD runs ──────────────────────────────────────────────
+# On the x86_64 host when the cluster has one: a hard nodeSelector on every ArgoCD
+# workload keeps its load off the Pis. A cluster started by a Pi has no such node yet
+# (and may never have one), so a pin there would keep ArgoCD, and with it the whole
+# platform, Pending. ARGOCD_NODE_ARCH=amd64|any overrides the choice.
+if [ -z "${ARGOCD_NODE_ARCH:-}" ]; then
+    ARGOCD_NODE_ARCH=amd64
+    if _archs="$(kubectl get nodes -o jsonpath='{.items[*].metadata.labels.kubernetes\.io/arch}' 2>/dev/null)" \
+       && [ -n "${_archs}" ]; then
+        case " ${_archs} " in *" amd64 "*) ;; *) ARGOCD_NODE_ARCH=any ;; esac
+    fi
+fi
+case "${ARGOCD_NODE_ARCH}" in
+    amd64)
+        echo "==> Pinning ALL ArgoCD components to the x86_64 host (kubernetes.io/arch=amd64)"
+        PATCH='{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"}}}}}'
+        while read -r kind name; do
+            [ -n "${name}" ] || continue
+            kubectl -n "${ARGOCD_NS}" patch "${kind}" "${name}" --type merge -p "${PATCH}" 2>/dev/null \
+                && echo "   pinned ${kind}/${name}" || true
+        done < <(kubectl -n "${ARGOCD_NS}" get deploy,statefulset -o jsonpath='{range .items[*]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null) ;;
+    any) echo "==> No x86_64 node in this cluster: ArgoCD runs on the nodes there are" ;;
+    *) echo "FATAL: ARGOCD_NODE_ARCH must be amd64 or any (got '${ARGOCD_NODE_ARCH}')" >&2; exit 1 ;;
+esac
 
 echo "==> Waiting for ArgoCD to be ready"
 kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-repo-server --timeout=300s || true
@@ -93,7 +107,12 @@ kubectl -n "${ARGOCD_NS}" rollout status deploy/argocd-repo-server --timeout=300
 # exports it as ARGOCD_REPO_TOKEN before invoking this script. It is NEVER
 # hardcoded, NEVER defaulted, and NEVER printed. Absent => fail closed (below),
 # so the gap is surfaced loudly instead of silently producing non-syncing apps.
-# A PUBLIC fork that needs no credential opts out with ARGOCD_REPO_PUBLIC=1.
+# A PUBLIC repo needs no credential: without a token this asks the git server
+# whether anyone may read it. ARGOCD_REPO_PUBLIC=1 skips the question.
+repo_is_public() {
+    case "${REPO}" in https://*) ;; *) return 1 ;; esac
+    curl -fsS --retry 3 --connect-timeout 20 -o /dev/null "${REPO}/info/refs?service=git-upload-pack" 2>/dev/null
+}
 if [ -n "${ARGOCD_REPO_TOKEN:-}" ]; then
     echo "==> Registering ArgoCD repo credential for ${REPO} (from \$ARGOCD_REPO_TOKEN, never printed)"
     kubectl -n "${ARGOCD_NS}" create secret generic hugmesh-generator-repo \
@@ -106,6 +125,8 @@ if [ -n "${ARGOCD_REPO_TOKEN:-}" ]; then
         | kubectl apply -f -
 elif [ "${ARGOCD_REPO_PUBLIC:-0}" = "1" ]; then
     echo "==> ARGOCD_REPO_PUBLIC=1 — treating ${REPO} as PUBLIC; registering NO ArgoCD repository credential"
+elif repo_is_public; then
+    echo "==> ${REPO} is readable by anyone; registering NO ArgoCD repository credential"
 else
     echo "FATAL: ARGOCD_REPO_TOKEN not set; the private repo ${REPO} needs an ArgoCD repository credential or every git-path Application (vault, casdoor, harbor-provision, forgejo, app-of-apps) will fail to sync with 'authentication required: Repository not found'." >&2
     echo "       Provision it the house way: write a fine-grained read-only GitHub PAT (repo:read on hugmesh-generator only) to the offline KEYS USB at KEYS/gitops/repo-token (same custody as vault/token); keys-provision exports it as ARGOCD_REPO_TOKEN before running this script. For a PUBLIC fork that needs no credential, re-run with ARGOCD_REPO_PUBLIC=1." >&2
@@ -393,7 +414,8 @@ fi
 echo "==> lan-dns wildcard resolver (ingress node IP; gated on RELEASE_STATE)"
 RELEASE_STATE="internal"
 [ -r /etc/hugmesh/release-state ] && RELEASE_STATE="$(cat /etc/hugmesh/release-state 2>/dev/null || echo internal)"
-BACKEND_IP="$(kubectl get node -l hugmesh.net/backend=true -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
+# Not a node that only shares the backend's load: the public ingress never runs there.
+BACKEND_IP="$(kubectl get node -l 'hugmesh.net/backend=true,hugmesh.net/backend-overflow!=true' -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
 [ -n "${BACKEND_IP}" ] || BACKEND_IP="$(kubectl get node "$(hostname)" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null)"
 if [ "${RELEASE_STATE}" = "public" ]; then
     NODE_KIND="backend"
@@ -426,8 +448,8 @@ else
 fi
 
 if [ "${HUGMESH_GITOPS_ROOT_RECURSE:-0}" = "1" ]; then
-    echo "==> Done. ArgoCD (in '${ARGOCD_NS}', x86-only) will now sync every Application under specs/cluster/apps of ${REPO}@${REV} — NOT the baked, gated tree."
+    echo "==> Done. ArgoCD (in '${ARGOCD_NS}') will now sync every Application under specs/cluster/apps of ${REPO}@${REV} — NOT the baked, gated tree."
 else
-    echo "==> Done. ArgoCD (in '${ARGOCD_NS}', x86-only) will now reconcile the ${_applied} Application(s) baked into this image at ${CLUSTER_DIR}/apps."
+    echo "==> Done. ArgoCD (in '${ARGOCD_NS}') will now reconcile the ${_applied} Application(s) baked into this image at ${CLUSTER_DIR}/apps."
 fi
 echo "    argocd admin password: kubectl -n ${ARGOCD_NS} get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"

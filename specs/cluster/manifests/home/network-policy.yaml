@@ -1,4 +1,4 @@
-# Only the building BFF may reach Home Assistant. With an empty /config Home Assistant serves
+# Only the building BFF and its setup job may reach Home Assistant. With an empty /config Home Assistant serves
 # its first-run setup without a login, so any pod that could open :8123 could create the
 # owner account before the operator does.
 #
@@ -22,5 +22,8 @@ spec:
         # one entry with both selectors: that pod IN that namespace
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-backend } }
           podSelector: { matchLabels: { app: hugmesh-home-bff-api } }
+        # the job that makes the owner account and the BFF's token (manifests/home-bff-api)
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: hugmesh-backend } }
+          podSelector: { matchLabels: { app: home-assistant-connect } }
       ports:
         - { protocol: TCP, port: 8123 }

@@ -100,6 +100,36 @@
 # FAIL-SOFT: any error preserves the existing keypairs + torrc and exits 0, so a
 # failed reconcile never faults the boot or tears down a working onion service.
 #
+# ONE DOMAIN, A NEW ADDRESS, NOW (`hugmesh-tor-reconcile --rotate <slug>`;
+# hugmesh-generator#1642 step b). The person-facing command /usr/sbin/hugmesh-tor-rotate
+# (its confirmation, its words) calls this: the whole reconcile above runs as a cron run
+# would, then ONLY that listed domain gets a new random onion (step 4b's rotation, with
+# no request count recorded, so a later signed-export request still applies). It is the
+# one mode that is not fail-soft: it prints `ROTATED <slug> <old> -> <new>` and exits
+#   0 rotated | 2 refused (not a key directory name, or not one of this node's Tor
+#   domains) | 3 busy (another rotation is running) | 4 nothing to rotate yet (tor has
+#   not minted the domain's address) | 5 not rotated (tor is not running, the agent
+#   stopped early, or tor minted no new name: the old address is served again).
+# The same codes and ROTATED line as the local docker mesh's hugmesh-tor-rotate
+# (tests/stack/tor/entrypoint.sh), so one parser reads both.
+#
+# THIS DEVICE'S OWN ONION (hugmesh-generator#1642 part c). Every onion above belongs to
+# the mesh or to a domain. /etc/hugmesh/tor/device gives THIS device one more onion of
+# its own: its one non-comment line names the domain the address is registered to (a
+# domain slug, as in /etc/hugmesh/tor/domains; `default` for the mesh's own brand). The
+# onion fronts the same UPSTREAM; its key lives in /var/lib/tor/hugmesh-device/onion
+# (tor:tor 0700) on this device ONLY — never baked, never exported, never sent to a
+# server, so a rebuild or a wiped disk gives the device a new address. The address is
+# exported to /var/lib/hugmesh/tor/device/hostname with its domain beside it in
+# /var/lib/hugmesh/tor/device/domain (a directory, so no domain slug can collide with
+# it); hugmesh-tor-export-sync reports both and hugmesh-tor-ingress-admit admits the
+# address at the Ingress. Removing the file withdraws the export but keeps the key, so
+# putting the line back restores the same address. `hugmesh-tor-reconcile
+# --rotate-device` gives it a new random address now (old key kept aside in
+# /var/lib/tor/hugmesh-device/.retired for ROTATION_RETAIN_DAYS), with the same exit
+# codes as --rotate and the line `ROTATED device <old> -> <new>`. A mesh-control-only
+# node publishes no device onion, as it publishes no other onion of its own.
+#
 # TEST SEAM: HUGMESH_TOR_ROOT prefixes every FILESYSTEM path this agent touches (never
 # the paths it writes INTO the torrc, which are the node's). Empty on a node; the
 # hermetic suite tests/scripts/test-tor-node-contract.sh points it at a sandbox and
@@ -123,10 +153,38 @@ DOMAINS_FILE="/etc/hugmesh/tor/domains"
 ROTATIONS_FILE="/etc/hugmesh/tor/rotations"
 ROTATION_STATE="/var/lib/hugmesh/tor-rotations"
 ROTATION_RETAIN_DAYS="${HUGMESH_TOR_ROTATE_RETAIN_DAYS:-7}"
+# This device's own onion (see THIS DEVICE'S OWN ONION above).
+DEVICE_FILE="/etc/hugmesh/tor/device"
+DEVICE_ROOT="/var/lib/tor/hugmesh-device"
+DEVICE_HS_DIR="${DEVICE_ROOT}/onion"
+DEVICE_EXPORT_DIR="${EXPORT_DIR}/device"
 LOG="${R}/var/log/hugmesh-tor-reconcile.log"
 WAIT_TRIES="${HUGMESH_TOR_WAIT_TRIES:-10}"
 
 log() { echo "[$(date -Is 2>/dev/null || date)] $*" >>"${LOG}" 2>/dev/null || true; }
+
+# --rotate SLUG (see ONE DOMAIN, A NEW ADDRESS, NOW above).
+ROTATE_MODE=false
+ROTATE_SLUG=""
+ROTATE_RC=0
+ROTATE_LOCK=""
+ROTATE_DEVICE=false
+if [ "${1:-}" = "--rotate" ]; then
+    ROTATE_MODE=true
+    ROTATE_SLUG="${2:-}"
+elif [ "${1:-}" = "--rotate-device" ]; then
+    ROTATE_MODE=true
+    ROTATE_DEVICE=true
+fi
+# _soft_exit WHY — the fail-soft early exit: 0 on a normal run (the reason is logged);
+# under --rotate nothing was rotated, so say why and exit 5.
+_soft_exit() {
+    if ${ROTATE_MODE}; then
+        echo "NOT ROTATED: $1; nothing was changed" >&2
+        exit 5
+    fi
+    exit 0
+}
 # _trim — strip LEADING/TRAILING whitespace only (bash builtins). Whitespace INSIDE a
 # value is kept, so the validators below refuse it ("my domain" is not silently
 # folded to slug "mydomain", nor "10.0.0.7 :443" to an upstream).
@@ -178,6 +236,22 @@ if [ -r "${R}${DOMAINS_FILE}" ]; then
     done < "${R}${DOMAINS_FILE}"
 fi
 
+# This device's own onion: the domain it is registered to, or "" for none (see THIS
+# DEVICE'S OWN ONION above). The first non-comment line counts; a bad slug means none.
+DEVICE_DOMAIN=""
+if [ -r "${R}${DEVICE_FILE}" ]; then
+    while IFS= read -r _line || [ -n "${_line}" ]; do
+        _s="$(_trim "${_line}")"
+        case "${_s}" in ''|'#'*) continue ;; esac
+        if [[ "${_s}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            DEVICE_DOMAIN="${_s}"
+        else
+            log "ignoring invalid domain slug '${_s}' in ${DEVICE_FILE} — no device onion"
+        fi
+        break
+    done < "${R}${DEVICE_FILE}"
+fi
+
 # Every onion this node serves has its hostname minted (tor writes it when it first
 # loads the HiddenServiceDir, seconds after it starts).
 # ── MESH CONTROL over Tor (OPT-IN; docs/MESH-CONTROL-OVER-TOR.md) ─────────────────
@@ -217,6 +291,53 @@ MC_ONLY=false
 if [ -n "${MC_ROLE}" ] && [ -e "${R}${MC_ONLY_FILE}" ]; then
     MC_ONLY=true
     DOMAIN_SLUGS=()
+    DEVICE_DOMAIN=""
+fi
+
+# --rotate: refuse before anything is touched — a name that is not a key directory
+# name, or not one of this node's Tor domains (the primary onion is never rotated
+# here) — and take the one rotation lock. --rotate-device: refuse when this device
+# has no onion of its own.
+if ${ROTATE_MODE}; then
+    if ${ROTATE_DEVICE}; then
+        if [ -z "${DEVICE_DOMAIN}" ]; then
+            echo "REFUSED: this device has no onion of its own (${DEVICE_FILE} names no domain)" >&2
+            exit 2
+        fi
+    else
+        ROTATE_SLUG="$(_trim "${ROTATE_SLUG}")"
+        if ! [[ "${ROTATE_SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "REFUSED: '${ROTATE_SLUG}' is not a Tor domain key directory name" >&2
+            exit 2
+        fi
+        _listed=false
+        for _s in "${DOMAIN_SLUGS[@]+"${DOMAIN_SLUGS[@]}"}"; do [ "${_s}" = "${ROTATE_SLUG}" ] && _listed=true; done
+        if ! ${_listed}; then
+            echo "REFUSED: '${ROTATE_SLUG}' is not one of this node's Tor domains (${DOMAINS_FILE})" >&2
+            exit 2
+        fi
+    fi
+    # The lock lives in the agent's own export dir (the one place its SELinux domain
+    # may create a directory); nothing there reads anything but *.hostname. A lock
+    # left by a run that was killed is taken over once it is 10 minutes old.
+    _lock="${R}${EXPORT_DIR}/.rotate.lock"
+    mkdir -p "${R}${EXPORT_DIR}" 2>/dev/null || true
+    find "${_lock}" -maxdepth 0 -type d -mmin +10 -exec rmdir {} \; 2>/dev/null || true
+    if ! mkdir "${_lock}" 2>/dev/null; then
+        if [ -d "${_lock}" ]; then
+            echo "BUSY: another rotation is running (${EXPORT_DIR}/.rotate.lock)" >&2
+            exit 3
+        fi
+        echo "NOT ROTATED: could not take the rotation lock in ${EXPORT_DIR}; nothing was changed" >&2
+        exit 5
+    fi
+    ROTATE_LOCK="${_lock}"
+    trap 'rmdir "${ROTATE_LOCK}" 2>/dev/null || true' EXIT
+    if ${ROTATE_DEVICE}; then
+        log "rotation for this device's own onion asked for on this node (hugmesh-tor-rotate --device)"
+    else
+        log "rotation for '${ROTATE_SLUG}' asked for on this node (hugmesh-tor-rotate)"
+    fi
 fi
 
 _all_minted() {
@@ -230,6 +351,9 @@ _all_minted() {
     for _s in "${DOMAIN_SLUGS[@]+"${DOMAIN_SLUGS[@]}"}"; do
         [ -s "${R}${HS_DOMAIN_ROOT}/${_s}/hostname" ] || return 1
     done
+    if [ -n "${DEVICE_DOMAIN}" ]; then
+        [ -s "${R}${DEVICE_HS_DIR}/hostname" ] || return 1
+    fi
     return 0
 }
 _export() {  # SRC DEST LABEL
@@ -246,6 +370,21 @@ _export_all() {
     for _s in "${DOMAIN_SLUGS[@]+"${DOMAIN_SLUGS[@]}"}"; do
         _export "${R}${HS_DOMAIN_ROOT}/${_s}/hostname" "${R}${EXPORT_DIR}/${_s}.hostname" "domain '${_s}'"
     done
+    _export_device
+}
+# This device's own onion: the domain it is registered to first, then the address, so
+# a reader that sees the address also sees its domain.
+_export_device() {
+    [ -n "${DEVICE_DOMAIN}" ] || return 0
+    if [ ! -s "${R}${DEVICE_HS_DIR}/hostname" ]; then
+        log "device onion hostname not yet present (tor still bootstrapping); will export next run"
+        return 0
+    fi
+    mkdir -p "${R}${DEVICE_EXPORT_DIR}" 2>/dev/null || true
+    chmod 0700 "${R}${DEVICE_EXPORT_DIR}" 2>/dev/null || true
+    printf '%s\n' "${DEVICE_DOMAIN}" > "${R}${DEVICE_EXPORT_DIR}/domain" 2>/dev/null || true
+    chmod 0644 "${R}${DEVICE_EXPORT_DIR}/domain" 2>/dev/null || true
+    _export "${R}${DEVICE_HS_DIR}/hostname" "${R}${DEVICE_EXPORT_DIR}/hostname" "device (domain '${DEVICE_DOMAIN}')"
 }
 
 # ── The first-boot export waiter (`hugmesh-tor-reconcile --export-wait`) ──────────
@@ -308,7 +447,7 @@ _spawn_export_waiter() {
 # 1) State dirs, owned by the distro tor user (Tor refuses a world-readable HS dir).
 if ! id "${TOR_USER}" >/dev/null 2>&1; then
     log "tor user missing — net-vpn/tor not installed? leaving onion service inert"
-    exit 0
+    _soft_exit "the tor user is missing (net-vpn/tor not installed?)"
 fi
 mkdir -p "${R}${DATA_DIR}" "${R}${EXPORT_DIR}" "${R}$(dirname "${TORRC}")" \
          "${R}$(dirname "${UPSTREAM_FILE}")" 2>/dev/null || true
@@ -317,6 +456,10 @@ ${MC_ONLY} || { mkdir -p "${R}${HS_DIR}" 2>/dev/null || true; _owned+=("${R}${HS
 if [ "${MC_ROLE}" = control ]; then
     mkdir -p "${R}${MC_HS_DIR}" 2>/dev/null || true
     _owned+=("${R}${MC_HS_DIR}")
+fi
+if [ -n "${DEVICE_DOMAIN}" ]; then
+    mkdir -p "${R}${DEVICE_HS_DIR}" 2>/dev/null || true
+    _owned+=("${R}${DEVICE_ROOT}" "${R}${DEVICE_HS_DIR}")
 fi
 if [ "${#DOMAIN_SLUGS[@]}" -gt 0 ]; then
     mkdir -p "${R}${HS_DOMAIN_ROOT}" 2>/dev/null || true
@@ -344,9 +487,9 @@ chmod 0750 "${R}$(dirname "${DATA_DIR}")" 2>/dev/null || true
 # 2) Render the managed torrc to a CANDIDATE, verify it, install only if it differs.
 _cand="$(mktemp "${R}${TORRC}.hugmesh.XXXXXX" 2>/dev/null)" || {
     log "cannot create a candidate torrc next to ${TORRC} — leaving service as-is (fail-soft)"
-    exit 0
+    _soft_exit "could not write a candidate torrc"
 }
-trap 'rm -f "${_cand}"' EXIT
+trap 'rm -f "${_cand}"; [ -z "${ROTATE_LOCK}" ] || rmdir "${ROTATE_LOCK}" 2>/dev/null || true' EXIT
 {
     cat <<EOT
 # Managed by hugmesh-tor-reconcile — DO NOT EDIT BY HAND.
@@ -392,12 +535,21 @@ HiddenServiceVersion 3
 HiddenServicePort 443 ${UPSTREAM}
 EOT
     done
+    if [ -n "${DEVICE_DOMAIN}" ]; then
+        cat <<EOT
+# This device's own onion, registered to domain '${DEVICE_DOMAIN}' (the SAME gateway).
+# Its key is minted here and stays on this device only.
+HiddenServiceDir ${DEVICE_HS_DIR}
+HiddenServiceVersion 3
+HiddenServicePort 443 ${UPSTREAM}
+EOT
+    fi
 } > "${_cand}"
 
 if command -v tor >/dev/null 2>&1; then
     if ! tor --verify-config -f "${_cand}" --hush >/dev/null 2>&1; then
         log "candidate torrc FAILED tor --verify-config — ${TORRC} left untouched (fail-soft)"
-        exit 0
+        _soft_exit "the candidate torrc failed tor --verify-config"
     fi
 fi
 TORRC_CHANGED=false
@@ -405,10 +557,10 @@ if ! cmp -s "${_cand}" "${R}${TORRC}"; then
     chmod 0644 "${_cand}" 2>/dev/null || true
     if mv -f "${_cand}" "${R}${TORRC}"; then
         TORRC_CHANGED=true
-        log "wrote ${TORRC} (primary + ${#DOMAIN_SLUGS[@]} domain onion(s); 443 -> ${UPSTREAM})"
+        log "wrote ${TORRC} (primary + ${#DOMAIN_SLUGS[@]} domain onion(s)${DEVICE_DOMAIN:+ + the device onion}; 443 -> ${UPSTREAM})"
     else
         log "could not install ${TORRC} — leaving service as-is (fail-soft)"
-        exit 0
+        _soft_exit "could not install the torrc"
     fi
 else
     log "${TORRC} already current (443 -> ${UPSTREAM})"
@@ -495,6 +647,13 @@ for _f in "${R}${EXPORT_DIR}"/*.hostname; do
     for _s in "${DOMAIN_SLUGS[@]+"${DOMAIN_SLUGS[@]}"}"; do [ "${_s}" = "${_b}" ] && _keep=true; done
     ${_keep} || { rm -f "${_f}"; log "withdrew the export for unlisted Tor domain '${_b}'"; }
 done
+# No device onion any more: withdraw its export (the KEY stays, so the line back in
+# /etc/hugmesh/tor/device restores the same address).
+if [ -z "${DEVICE_DOMAIN}" ] && [ -d "${R}${DEVICE_EXPORT_DIR}" ]; then
+    rm -f "${R}${DEVICE_EXPORT_DIR}/hostname" "${R}${DEVICE_EXPORT_DIR}/domain"
+    rmdir "${R}${DEVICE_EXPORT_DIR}" 2>/dev/null || true
+    log "withdrew the export for this device's own onion (${DEVICE_FILE} names no domain)"
+fi
 
 # 4b) A new address per domain on request (hugmesh-generator#652). Only with tor live
 # and never from the boot oneshot (the reload needs a running tor). For each listed
@@ -503,28 +662,29 @@ done
 # once (it mints a key only where key files are missing), wait for the new name, export
 # it and record the count. If no new name appears the old key is put back and exported
 # again, and the count is NOT recorded, so the next run tries again.
-_rotate_domain() {  # SLUG COUNT
-    local _slug _count _dir _old _new _aside _retired _i
-    _slug="$1"; _count="$2"
-    _dir="${R}${HS_DOMAIN_ROOT}/${_slug}"
+# _rotate_key_dir DIR RETIRED ASIDE EXPORT LABEL — the one rotation: withdraw EXPORT,
+# move the key folder DIR aside to RETIRED/ASIDE-<time>, reload tor once, wait for a new
+# name, export it. 0 rotated (ROTATED_OLD/ROTATED_NEW set) | 4 nothing minted yet |
+# 5 not rotated (the old key is back and exported again).
+_rotate_key_dir() {
+    local _dir _retired _aside _exp _label _old _new _i
+    _dir="$1"; _retired="$2"; _aside="$2/$3-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || date +%s)"; _exp="$4"; _label="$5"
     _old="$(tr -d '[:space:]' < "${_dir}/hostname" 2>/dev/null)"
-    [[ "${_old}" =~ ^[a-z2-7]{56}\.onion$ ]] || { log "rotation for '${_slug}': no minted address yet — later"; return 1; }
-    _retired="${R}${HS_DOMAIN_ROOT}/.retired"
+    [[ "${_old}" =~ ^[a-z2-7]{56}\.onion$ ]] || { log "rotation for ${_label}: no minted address yet — later"; return 4; }
     mkdir -p "${_retired}" && chmod 0700 "${_retired}" 2>/dev/null || true
-    _aside="${_retired}/${_slug}-$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || date +%s)"
-    rm -f "${R}${EXPORT_DIR}/${_slug}.hostname"
+    rm -f "${_exp}"
     if ! mv "${_dir}" "${_aside}"; then
-        _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-        log "rotation for '${_slug}': could not move the key folder aside — nothing changed"; return 1
+        _export "${_dir}/hostname" "${_exp}" "${_label}"
+        log "rotation for ${_label}: could not move the key folder aside — nothing changed"; return 5
     fi
     if ! mkdir -p "${_dir}"; then
         mv "${_aside}" "${_dir}" 2>/dev/null || true
-        _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-        log "rotation for '${_slug}': could not create a fresh key folder — the old key is back"; return 1
+        _export "${_dir}/hostname" "${_exp}" "${_label}"
+        log "rotation for ${_label}: could not create a fresh key folder — the old key is back"; return 5
     fi
     chmod 0700 "${_dir}" 2>/dev/null || true
     chown "${TOR_USER}:${TOR_USER}" "${_dir}" 2>/dev/null || true
-    _hup || log "rotation for '${_slug}': reload failed"
+    _hup || log "rotation for ${_label}: reload failed"
     _i=0; _new=""
     while [ "${_i}" -lt "${WAIT_TRIES}" ]; do
         _new="$(tr -d '[:space:]' < "${_dir}/hostname" 2>/dev/null)"
@@ -534,15 +694,40 @@ _rotate_domain() {  # SLUG COUNT
     if [ -z "${_new}" ]; then
         if [ -d "${_aside}" ]; then rm -rf "${_dir}"; mv "${_aside}" "${_dir}"; fi
         _hup || true
-        _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-        log "rotation for '${_slug}': tor minted no new address — the old one is served again (retried next run)"
-        return 1
+        _export "${_dir}/hostname" "${_exp}" "${_label}"
+        log "rotation for ${_label}: tor minted no new address — the old one is served again (retried next run)"
+        return 5
     fi
-    _export "${_dir}/hostname" "${R}${EXPORT_DIR}/${_slug}.hostname" "domain '${_slug}'"
-    mkdir -p "${R}${ROTATION_STATE}" && chmod 0700 "${R}${ROTATION_STATE}" 2>/dev/null || true
-    printf '%s\n' "${_count}" > "${R}${ROTATION_STATE}/${_slug}"
+    _export "${_dir}/hostname" "${_exp}" "${_label}"
     find "${_retired}" -mindepth 1 -maxdepth 1 -type d -mtime +"${ROTATION_RETAIN_DAYS}" -exec rm -rf {} + 2>/dev/null || true
-    log "rotation for '${_slug}' (request ${_count}): ${_old} -> ${_new}; the old key is kept ${ROTATION_RETAIN_DAYS} days"
+    ROTATED_OLD="${_old}"; ROTATED_NEW="${_new}"
+    return 0
+}
+_rotate_domain() {  # SLUG COUNT — COUNT "" (hugmesh-tor-rotate) records nothing
+    local _slug _count _rc
+    _slug="$1"; _count="$2"
+    _rotate_key_dir "${R}${HS_DOMAIN_ROOT}/${_slug}" "${R}${HS_DOMAIN_ROOT}/.retired" "${_slug}" \
+        "${R}${EXPORT_DIR}/${_slug}.hostname" "'${_slug}'"
+    _rc=$?
+    [ "${_rc}" -eq 0 ] || return "${_rc}"
+    if [ -n "${_count}" ]; then
+        mkdir -p "${R}${ROTATION_STATE}" && chmod 0700 "${R}${ROTATION_STATE}" 2>/dev/null || true
+        printf '%s\n' "${_count}" > "${R}${ROTATION_STATE}/${_slug}"
+    fi
+    log "rotation for '${_slug}' (${_count:+request ${_count}}${_count:-asked for on this node}): ${ROTATED_OLD} -> ${ROTATED_NEW}; the old key is kept ${ROTATION_RETAIN_DAYS} days"
+    ROTATED_LINE="ROTATED ${_slug} ${ROTATED_OLD} -> ${ROTATED_NEW}"
+    return 0
+}
+# This device's own onion, asked for on this device (hugmesh-tor-rotate --device). Its
+# domain file stays as it is; only the address changes.
+_rotate_device() {
+    local _rc
+    _rotate_key_dir "${R}${DEVICE_HS_DIR}" "${R}${DEVICE_ROOT}/.retired" "onion" \
+        "${R}${DEVICE_EXPORT_DIR}/hostname" "this device's own onion"
+    _rc=$?
+    [ "${_rc}" -eq 0 ] || return "${_rc}"
+    log "rotation for this device's own onion (domain '${DEVICE_DOMAIN}', asked for on this node): ${ROTATED_OLD} -> ${ROTATED_NEW}; the old key is kept ${ROTATION_RETAIN_DAYS} days"
+    ROTATED_LINE="ROTATED device ${ROTATED_OLD} -> ${ROTATED_NEW}"
     return 0
 }
 if ${TOR_UP} && ! ${BOOT_ONESHOT} && [ -r "${R}${ROTATIONS_FILE}" ]; then
@@ -561,6 +746,26 @@ if ${TOR_UP} && ! ${BOOT_ONESHOT} && [ -r "${R}${ROTATIONS_FILE}" ]; then
         [ "${_rc}" -gt "${_applied}" ] && _rotate_domain "${_rs}" "${_rc}"
     done < "${R}${ROTATIONS_FILE}"
 fi
+# 4c) --rotate / --rotate-device: the one domain, or this device's own onion, asked for
+# on this node, now (it needs a live tor, and the boot oneshot never runs it).
+if ${ROTATE_MODE}; then
+    if ! ${TOR_UP} || ${BOOT_ONESHOT}; then
+        echo "NOT ROTATED: tor is not running on this node; nothing was changed" >&2
+        ROTATE_RC=5
+    else
+        ROTATED_LINE=""
+        if ${ROTATE_DEVICE}; then
+            _rotate_device; ROTATE_RC=$?; _what="this device's own onion"
+        else
+            _rotate_domain "${ROTATE_SLUG}" ""; ROTATE_RC=$?; _what="'${ROTATE_SLUG}'"
+        fi
+        case "${ROTATE_RC}" in
+            0) echo "${ROTATED_LINE}" ;;
+            4) echo "NOT ROTATED: tor has not minted an address for ${_what} yet; nothing to rotate" >&2 ;;
+            *) echo "NOT ROTATED: tor minted no new address for ${_what}; the old address is served again" >&2 ;;
+        esac
+    fi
+fi
 
 # 5) The boot oneshot on a first boot: tor has not minted the keypair(s) yet (it
 # starts after this returns), so leave the detached export waiter behind.
@@ -568,5 +773,5 @@ if ${BOOT_ONESHOT} && ! _all_minted; then
     _spawn_export_waiter
 fi
 
-log "reconcile complete (upstream=${UPSTREAM}, domains=${#DOMAIN_SLUGS[@]}, mesh-control=${MC_ROLE:-off}${MC_ONLY:+ only=${MC_ONLY}})"
-exit 0
+log "reconcile complete (upstream=${UPSTREAM}, domains=${#DOMAIN_SLUGS[@]}, device=${DEVICE_DOMAIN:-none}, mesh-control=${MC_ROLE:-off}${MC_ONLY:+ only=${MC_ONLY}})"
+exit "${ROTATE_RC}"

@@ -164,7 +164,7 @@ columns are the design target; see the status note under the table.
 | `games-portal` (the standalone games site — optional, games slug) | (pod default SA) | `s0:c91` | — | — |
 | `games-cassandra-init` (the keyspace Job for games-cassandra — optional, games slug) | (pod default SA) | `s0:c92` | — | — |
 | `agent-gpu-proxy` (mTLS proxy to a pooled mesh-extension node's Ollama — edge-ai, only on nodes an admin pooled) | (pod default SA, no token) | `s0:c93` | — | (non-Java: PEM, the node's mesh-CA certificate) |
-| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions) | (non-Java: no JKS) |
+| `wiki-snapshot` (the wiki's nightly offline ZIM snapshot CronJob, wiki slug; hugmesh-wiki-bff-api#39), and `wiki-kiwix` (the offline reader: one pod, with a kiwix-serve per brand each opened on only that brand's snapshot and an nginx that picks the brand by Host, reading the volume read-only with no database login; hugmesh-wiki-bff-api#40, hugmesh-generator#1607, see the note below) | (pod default SA, no token) | `s0:c98` | — (Postgres login `wikibff_snapshot`: SELECT on wiki_page / wiki_attachment, read-only transactions; writes only its own result columns of wiki_snapshot_state, hugmesh-generator#1607) | (non-Java: no JKS) |
 | `wiki-snapshot-db-role` (PostSync Job that keeps `wikibff_snapshot` in place, wiki slug) | (pod default SA, no token) | `s0:c101` | — (connects as the wiki-bff-db owner role) | (non-Java: no JKS) |
 | `hugmesh-home-assistant` (Home Assistant Core for home and building management — home slug, not deployed until the building BFF and UI exist) | (pod default SA, no token) | `s0:c94` | — | — |
 | `image-builder` (app-image Kaniko build pods) | (per-build) | `s0:c75` | (build pod) | (non-Java: no JKS) |
@@ -181,6 +181,9 @@ columns are the design target; see the status note under the table.
 | `home-bff-db` (home — optional, default-off) | (pod default SA, no token) | `s0:c95` | — | — |
 | `home-bff-api` (home — optional, default-off) | per-app SA | `s0:c96` | — | — |
 | `home-ui` (home — optional, default-off) | per-app SA | `s0:c97` | — | — |
+| `hugmesh-owncast-db` (live streaming — optional, default-off) | (pod default SA, no token) | `s0:c103` | — | — |
+| `hugmesh-tube-db` (My Tube — optional, default-off) | (pod default SA, no token) | `s0:c100` | — | — |
+| `hugmesh-discord-bridge` (Discord channels to Matrix rooms; comes with tuwunel) | (pod default SA, no token) | `s0:c104` | — | — |
 | `hugmesh-assistant` (Open WebUI, the AI chat web app — optional, default-off; its own policy allows DNS, edge-ai and user-bff only) | (pod default SA, no token) | `s0:c102` | — | (non-Java: PEM, the nginx sidecar's client certificate for user-bff) |
 
 The matrix is the contract for `seLinuxOptions.level` per Deployment and a
@@ -197,7 +200,10 @@ category-isolated volumes.
   ingest-only machine role) and `svc-mod-delegate` (`ROLE_MOD_DELEGATE`, mod-bff's ban and
   domain-lock writes to admin-bff, acting for a verified moderator). The `casdoor-init` job also creates client-credentials
   machine apps for `user-bff` (`ROLE_API`), `matrix` / `mastodon` / `fragment-sync`
-  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. The users and roles shown for the other
+  (`ROLE_USER`), `test-ingest` (`ROLE_TEST_INGEST`), `mod-delegate` (`ROLE_MOD_DELEGATE`), `instance-block` (`ROLE_SERVICE`), `harbor` and `headscale`. Casdoor gives a
+  client-credentials token no roles from role membership, so the machine-only apps
+  (`signup-gate`, `instance-block`, `test-ingest`, `mod-delegate`) name their role in the token
+  themselves and have no other grant (`MACHINE_ONLY` in the job). The users and roles shown for the other
   rows (`svc-gateway-superadmin`, `svc-federation`, `svc-mod-bff`, `svc-user-bff`,
   `svc-forum-bff`, `svc-wiki-bff`, `svc-service-catalog-ui`,
   `svc-character-forge-bff`, `ROLE_FEDERATION`, `ROLE_MOD_API`, `ROLE_USER_API`,
@@ -265,6 +271,31 @@ category-isolated volumes.
 > category the sidecar could not read them. It runs as its own service account
 > (`tube-downloader`, no RBAC), drops all capabilities, has a read-only root, and is
 > listed in `tests/scripts/cluster_manifest_integrity.py` `MCS_SHARED_OK`.
+
+> **`wiki-kiwix` MCS note.** The offline reader (`manifests/wiki-kiwix/`, listed by
+> `manifests/wiki-bff-api` so it comes with the wiki; hugmesh-wiki-bff-api#40, one pod since
+> hugmesh-generator#1607) **shares `s0:c98`** with the `wiki-snapshot` CronJob. It reads the
+> ZIM files that job writes on the node-pinned `wiki-snapshots` volume, a `hugmesh-local`
+> local-path PV the kubelet does not relabel, so at any other category it could not read them.
+> Its kiwix container mounts that volume read-only and starts one kiwix-serve per brand on the
+> pod's loopback, each opened on only `<brand>/current.zim`; its nginx container, the only
+> port, picks the brand from the Host by `APP_TENANCY_HOSTS` (empty on a single-issuer
+> cluster: every Host reads `default`, which is what every page is stamped). The pod has no
+> database login, no Secret and no service account token, drops all capabilities, has
+> read-only roots, and is listed in `tests/scripts/cluster_manifest_integrity.py`
+> `MCS_SHARED_OK`. Only the fe-gateway reaches it, through its one `/wiki/offline/**` route
+> (behind the `/wiki` ROLE_WIKI row, Host kept).
+>
+> **On a Docker mesh** (`tests/stack/compose.wiki-offline.yaml`, hugmesh-generator#1607, on
+> by default) one `wiki-offline` container runs a kiwix-serve per brand, each opened on only
+> that brand's file, behind an nginx that picks the brand from the request's Host by the
+> gateways' own `APP_TENANCY_HOSTS` map; an unlisted Host reads the mesh's own brand. It mounts
+> the snapshots volume read-only, has a read-only root, no database login, drops all
+> capabilities and publishes no port, so only the fe-gateway's `/wiki/offline/**` route
+> (behind the `/wiki` ROLE_WIKI row, Host kept) reaches it. The job's `wikibff_snapshot`
+> login is the cluster Job's SQL (`tests/stack/wiki-offline/db-role.sql`, kept equal by
+> `tests/stack/test-wiki-offline-stack.sh`); its password is new at every start and lives only
+> in a 0600 pgpass file on a volume the init and the job share.
 
 > **`velero` cloud-backups MCS note.** The opt-in, inert cloud-backups leg
 > (`specs/cluster/apps/55-velero.yaml`, `specs/cluster/manifests/velero/`) runs

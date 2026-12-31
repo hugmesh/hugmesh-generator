@@ -606,7 +606,8 @@ check_unreleased() {
     if printf '%s\n' "$wft" | grep -a 'DOCKER_CONFIG=' >/dev/null; then
       reasons+=("$wf writes a private DOCKER_CONFIG: attest-build-provenance then fails 'No credentials found for registry ghcr.io' AFTER :$ver is pushed (burns the beta number)")
     fi
-    for s in $(printf '%s\n' "$wft" | grep -aoE 'secrets\.[A-Z_][A-Z0-9_]*' | sed 's/^secrets\.//' | sort -u); do
+    # `secrets.X || secrets.GITHUB_TOKEN` works without X, so that use does not require it
+    for s in $(printf '%s\n' "$wft" | sed -E 's/secrets\.[A-Z_][A-Z0-9_]* *\|\| *secrets\.GITHUB_TOKEN//g' | grep -aoE 'secrets\.[A-Z_][A-Z0-9_]*' | sed 's/^secrets\.//' | sort -u); do
       [ "$s" = GITHUB_TOKEN ] && continue
       case "$OPTIONAL_SECRETS" in *" $s "*) continue ;; esac
       if [ "$s" = PACKAGES_READ_TOKEN ] && ! printf '%s\n' "$wft" | grep -a 'PACKAGES_READ_TOKEN is not set for this repository' >/dev/null; then

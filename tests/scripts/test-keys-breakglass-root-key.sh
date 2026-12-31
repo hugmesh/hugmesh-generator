@@ -201,5 +201,49 @@ if grep -q "WARNING:" "${WORK}/regstandalone/log"; then
     bad "standalone image: a registry warning although provision_device_registry never runs there"
 else ok "standalone image: no registry warning (registry enforcement is never installed)"; fi
 
+# ── root restarts services without a password prompt (run_init, SELinux images) ──
+stock='#%PAM-1.0
+# Uncomment the next line if you do not want to enter your passwd every time
+#auth       sufficient   pam_rootok.so
+auth       include	system-auth'
+ri() { RUN_INIT_PAM="$1" bash -c 'log(){ echo "$*"; }; warn(){ echo "WARNING: $*"; }
+'"$(extract_fn provision_root_services)"'
+provision_root_services' 2>&1; }
+f="${WORK}/run_init"; printf '%s\n' "${stock}" > "${f}"; ri "${f}" >/dev/null
+[ "$(grep -cE '^auth +sufficient +pam_rootok.so' "${f}")" = 1 ] \
+    && [ "$(grep -n pam_rootok "${f}" | cut -d: -f1)" -lt "$(grep -n system-auth "${f}" | cut -d: -f1)" ] \
+    && ok "run_init: root passes before the password rule" || bad "run_init: pam_rootok not turned on: $(cat "${f}")"
+sum="$(cksum < "${f}")"; ri "${f}" >/dev/null
+[ "${sum}" = "$(cksum < "${f}")" ] && ok "run_init: a second run changes nothing" || bad "run_init: second run edited the file"
+printf 'auth include system-auth\n' > "${f}"
+ri "${f}" | grep 'WARNING.*no pam_rootok' >/dev/null && ok "run_init: a file without the line is reported" || bad "run_init: missing line not reported"
+[ -z "$(ri "${WORK}/absent")" ] && [ ! -e "${WORK}/absent" ] && ok "run_init: no file (not an SELinux image) is left alone" || bad "run_init: created or reported a missing file"
+awk '/^    provision_root_services/{a=NR} /^        provision_kubernetes$/{b=NR} END{exit !(a&&b&&a<b)}' "${PROV}" \
+    && ok "run_init: main() does this before Kubernetes starts" || bad "run_init: step missing or after provision_kubernetes"
+echo "== a test_only account exists on test images and nowhere else =="
+TU='{"users":[{"name":"kept","sudo":true},{"name":"robot","test_only":true,"sudo":true,"sudo_nopasswd":true,"password_hash":"*"}]}'
+tonly() { # ENV-CONTENT|absent -> the names useradd was called with, and sudoers files written
+    local d="${WORK}/tonly"; rm -rf "${d}"; mkdir -p "${d}/sudoers.d"; printf '%s' "${TU}" > "${d}/users.json"
+    [ "$1" = absent ] || printf '%s\n' "$1" > "${d}/env"
+    local fns; fns="$(extract_fn provision_users)"; fns="${fns//\/etc\/sudoers.d/${d}/sudoers.d}"
+    ( BASE="${d}"; MANIFEST=/dev/null; HUGMESH_ENV_FILE="${d}/env"
+      log() { :; }; warn() { echo "$*" >> "${d}/warn"; }; desktop_governance_governed() { return 1; }
+      getent() { :; }; id() { return 1; }; useradd() { echo "${!#}" >> "${d}/added"; }; chpasswd() { cat >/dev/null; }
+      install_authorized_keys() { :; }; mark_keys_users() { :; }; install_root_keys() { :; }
+      eval "${fns}"; provision_users ) >/dev/null 2>&1
+    echo "$(paste -sd, "${d}/added" 2>/dev/null) $(ls "${d}/sudoers.d" | paste -sd,)"
+}
+[ "$(tonly test)" = "kept,robot 10-kept,10-robot" ] && ok "test image: created, with sudo" || bad "test image: $(tonly test)"
+for e in prod absent TEST ""; do
+    got="$(tonly "${e}")"
+    [ "${got}" = "kept 10-kept" ] && grep -q "robot is for test images only" "${WORK}/tonly/warn" \
+        && ok "env '${e}': refused and said so; the normal account is still created" || bad "env '${e}': ${got}"
+done
+GK() { bash "${REPO}/scripts/gen-provision-keys.sh" -o "${WORK}/gk" --random --test-admin "$@" 2>&1; }
+printf '%s\n' "${KEY_A}" > "${WORK}/k.pub"; printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n' > "${WORK}/k"
+for v in "robot:${WORK}/k" "robot:${WORK}/none" "root:${WORK}/k.pub" "admin:${WORK}/k.pub" "robot"; do
+    out="$(GK "${v}")" && bad "--test-admin '${v##*/}' accepted" || { [ ! -e "${WORK}/gk" ] && grep -q 'ERROR: --test-admin' <<<"${out}" && ok "--test-admin '${v/"${WORK}/"/}' refused before anything is written" || bad "wrong refusal for '${v}': ${out}"; }
+done
+
 echo "== test-keys-breakglass-root-key: ${P} passed, ${N} failed =="
 [ "${N}" -eq 0 ]

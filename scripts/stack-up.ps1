@@ -318,6 +318,8 @@ function Ensure-StackMediaEnv {
   if ($added) { Write-EnvAtomic $DotEnv ([string[]]$keep) }
   foreach ($k in 'CLIENT_ID', 'CLIENT_SECRET') {
     $signIn = [Environment]::GetEnvironmentVariable("OAUTH_GOOGLE_$k")
+    if (-not $signIn) { $signIn = Read-StackEnvKey $DotEnv "TUBE_GOOGLE_$k" }
+    if (-not $signIn) { $signIn = Read-StackEnvKey $DotEnv "OAUTH_GOOGLE_$k" }
     if ($signIn -and -not [Environment]::GetEnvironmentVariable("TUBE_GOOGLE_$k")) { Set-Item -Path "Env:TUBE_GOOGLE_$k" -Value $signIn }
   }
 }

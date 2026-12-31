@@ -3,6 +3,8 @@ kind: Kustomization
 namespace: hugmesh-tube
 resources:
   - namespace.yaml
+  - externalsecret.yaml
+  - db.yaml
   - deployment.yaml
   # Persistent node-pinned /var/tube-content (hugmesh-tube-bff-api#11).
   - pvc.yaml
@@ -36,6 +38,17 @@ images:
 # and `replacements` copies it onto the env below. At the casdoor defaults this
 # block is a byte no-op. Pinned by tests/scripts/test-eso-remoteref-brand.sh (7).
 configMapGenerator:
+  # The Vault base the keys are read from; apps/53-tube.yaml sets it per brand.
+  - name: mesh-keys
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+        platform.hugmesh.net/vault-base: "hugmesh"
+  - name: hugmesh-tube-db-initdb
+    files:
+      - initdb/00-hardening.sql
+      - initdb/10-roles.sh
   - name: idp-trust
     options:
       disableNameSuffixHash: true
@@ -44,6 +57,20 @@ configMapGenerator:
         platform.hugmesh.net/idp-issuer: "https://id.hugmesh.net"
         platform.hugmesh.net/idp-jwks: "http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks"
 replacements:
+  - source: { version: v1, kind: ConfigMap, name: mesh-keys, fieldPath: "metadata.annotations.[platform.hugmesh.net/vault-base]" }
+    targets:
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: tube-db-auth }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: tube-media-key }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: tube-token-dek }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
+      - select: { group: external-secrets.io, kind: ExternalSecret, name: google-oauth }
+        fieldPaths: [spec.data.*.remoteRef.key]
+        options: { delimiter: "/", index: 0 }
   - source: { version: v1, kind: ConfigMap, name: idp-trust, fieldPath: "metadata.annotations.[platform.hugmesh.net/idp-issuer]" }
     targets:
       - select: { group: apps, kind: Deployment, name: hugmesh-tube }

@@ -14,6 +14,7 @@ LONE = [
     (["--apply-portage-fixes"], "--apply-portage-fixes needs --desktop-pretend"),
     (["--image", "0"], "--image needs --print-commands or --print-specs or --desktop-pretend"),
     (["--software-source", "flatpak"], "--software-source needs --software-search"),
+    (["--ai-help-question", "x"], "--ai-help-question needs --ai-help"),
     (["--yes"], "--yes needs --delete-session"),
     (["--delete-artifacts"], "--delete-artifacts needs --delete-session"),
     (["--kernel-config-args", "--set-str X y"], "--kernel-config-args needs --kernel-config-set"),

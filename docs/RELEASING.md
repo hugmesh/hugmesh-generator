@@ -37,7 +37,7 @@ can be pasted into a PR or a chat as it is.
 The script is [`scripts/release.sh`](../scripts/release.sh);
 [`scripts/release-beta.sh`](../scripts/release-beta.sh) only runs it with `--channel beta`.
 The list of what gets released is [`scripts/release/repos.tsv`](../scripts/release/repos.tsv):
-38 repositories in nine dependency stages. That list holds **no version numbers**.
+44 repositories in nine dependency stages. That list holds **no version numbers**.
 
 ## How channels work
 

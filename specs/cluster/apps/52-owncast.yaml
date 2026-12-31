@@ -22,6 +22,9 @@ spec:
       # ONE-LINE ops so each value stays sed-anchorable. At these casdoor defaults
       # the render is unchanged. Pinned by tests/scripts/test-eso-remoteref-brand.sh.
       patches:
+        - target: { version: v1, kind: ConfigMap, name: mesh-keys }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1vault-base, value: "hugmesh" }
         - target: { version: v1, kind: ConfigMap, name: idp-trust }
           patch: |-
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-issuer, value: "https://id.hugmesh.net" }

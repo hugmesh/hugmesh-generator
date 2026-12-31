@@ -22,6 +22,13 @@ spec:
       # A ONE-LINE op so the value stays sed-anchorable. At this casdoor default
       # the render is unchanged. Pinned by tests/scripts/test-eso-remoteref-brand.sh.
       patches:
+        # THE MESH VAULT BASE SEGMENT (issue #285): the akkoma-admin-token Job writes
+        # <base>/akkoma-admin, so its base follows BRAND like the ESO readers.
+        # rebrand_sysroot() rewrites this value to <BRAND>; manifests/akkoma/
+        # kustomization.yaml copies it onto VAULT_KV_BASE. Byte no-op by default.
+        - target: { group: batch, version: v1, kind: Job, name: akkoma-admin-token }
+          patch: |-
+            - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1vault-base, value: "hugmesh" }
         - target: { version: v1, kind: ConfigMap, name: idp-trust }
           patch: |-
             - { op: replace, path: /metadata/annotations/platform.hugmesh.net~1idp-issuer, value: "https://id.hugmesh.net" }

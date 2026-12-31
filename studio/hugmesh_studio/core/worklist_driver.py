@@ -48,6 +48,7 @@ from .build_driver import (BuildDriver, disk_space_refusal, disk_space_warning,
                            dispatch_space_refusal)
 from . import domain_ca_keys
 from . import golive_tokens
+from . import page_editors
 from . import mesh_control, pki_lan
 from . import roles
 from .config import (ImageConfig, User, brand_header_fields, image_class,
@@ -407,6 +408,13 @@ class WorklistDriver:
                if getattr(base, "cluster_public_greeter", False) else {}),
             **({"cluster_menu_placement": base.cluster_menu_placement}
                if getattr(base, "cluster_menu_placement", "") else {}),
+            # the own domain's tab icon (#1587): OMIT-WHEN-EMPTY
+            **({"cluster_favicon": base.cluster_favicon}
+               if getattr(base, "cluster_favicon", "") else {}),
+            # the page editors' repositories (#1609): OMIT-WHEN-EMPTY, as the v1 shim
+            **({"page_editors": page_editors.clean(base.page_editors, page_editors.IMAGE_KEYS)}
+               if page_editors.clean(getattr(base, "page_editors", None), page_editors.IMAGE_KEYS)
+               else {}),
         }
 
     def manifest_users(self) -> list[User]:

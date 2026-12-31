@@ -24,14 +24,18 @@ check "an unknown key is refused" "! bash '${gen}' --read OTHER 2> /dev/null"
 line="$(make -s -C "${ROOT}" --no-print-directory --eval 'show-media-env: ; $(info $(value STACK_MEDIA_ENV))' show-media-env 2> /dev/null)"
 check "make passes the keys and the app id together" \
   "case \"\${line}\" in *gen-media-keys-env.sh*OAUTH_GOOGLE_CLIENT_ID*) true ;; *) false ;; esac"
+printf 'OAUTH_GOOGLE_CLIENT_ID=sign-in-app\n' >> "${tmp}/.env"
+check "a Google app written in .env survives a restart" "[ \"\$(bash '${gen}' --google-app ID)\" = sign-in-app ]"
+printf 'TUBE_GOOGLE_CLIENT_ID=own-app\n' >> "${tmp}/.env"
+check "My Tube's own app wins over the sign-in one" "[ \"\$(bash '${gen}' --google-app ID)\" = own-app ]"
 check "stack-up makes the keys first" "grep -qE '^stack-up:.*stack-media-env' '${ROOT}/Makefile'"
 check "compose alone never takes the sign-in app without the keys" \
   "! grep -E 'TUBE_GOOGLE_CLIENT_(ID|SECRET):.*OAUTH' '${HERE}/compose.local.yaml'"
 check "the streaming server gets the stack's key, never the published one" \
   "[ \$(grep -c 'OWNCAST_STREAM_KEY: \${OWNCAST_STREAM_KEY:-}\$' '${HERE}/compose.local.yaml') -eq 2 ]"
-check "the converter does not start without a key" "! OWNCAST_STREAM_KEY= sh '${HERE}/owncast-ingest.sh' 2> /dev/null"
+check "the converter does not start without a key" "! OWNCAST_STREAM_KEY= sh '${HERE}/../../specs/cluster/manifests/owncast/owncast-ingest.sh' 2> /dev/null"
 check "a playlist posing as a recording cannot open files or addresses" \
-  "grep -q -- '-protocol_whitelist http,tcp -format_whitelist matroska,webm,mov,mp4 -listen' '${HERE}/owncast-ingest.sh'"
+  "grep -q -- '-protocol_whitelist http,tcp -format_whitelist matroska,webm,mov,mp4 -listen' '${HERE}/../../specs/cluster/manifests/owncast/owncast-ingest.sh'"
 check "viewers reach the stream before the page's own route takes the path" \
   "awk '/id: owncast-hls/{h=NR} /id: owncast-ui/{u=NR} END{exit !(h && h<u)}' '${HERE}/gateway-routes/fe/application-routes.yml'"
 exit "${fail}"

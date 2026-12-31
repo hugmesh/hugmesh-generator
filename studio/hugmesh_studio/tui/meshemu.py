@@ -49,13 +49,17 @@ __all__ = ["MeshEmuScreen", "BACKEND_KEY", "WHPX_ONE_AT_A_TIME", "WHPX_NOT_HERE"
            "native_blocker_lines", "backend_lines", "whpx_cli_args", "whpx_device_table",
            "whpx_detail_lines", "device_table", "device_detail_lines",
            "plan_summary_lines", "save_hint_lines", "GO_LIVE_KEY", "GO_LIVE_ACTION",
-           "front_door_target", "go_live_lines"]
+           "front_door_target", "go_live_lines", "ONION_KEY", "ROTATE_COMMAND",
+           "onion_lines", "rotate_reply"]
 
 #: The key that opens the Go-Live screen on the mesh's front door (the GUI page's
 #: "Go live from this mesh…" button). Not b/q/r and not a digit.
 GO_LIVE_KEY = "g"
 #: On a device's detail: read that device's Tor onions over its ssh channel (#1179).
 ONION_KEY = "o"
+#: On a device's detail: a new random address for one Tor domain (#1642). Asked
+#: first (``tor new SLUG``), done only on ``tor new SLUG yes``.
+ROTATE_COMMAND = "tor new"
 GO_LIVE_ACTION = "Go live from this mesh…"
 
 
@@ -420,7 +424,43 @@ def onion_lines(dev, report: emulated_onions.OnionReport | None,
             out.append("    " + shlex.join(argv))
         else:
             out.append("  " + mesh_controls.tor_browser_missing_reason())
+        domains = [o.slug for o in report.onions if not o.primary]
+        if domains:
+            out.append(f"  a new random address for one domain: {ROTATE_COMMAND} SLUG "
+                       f"({', '.join(domains)}); asked first")
     return out
+
+
+def rotate_reply(dev, report: emulated_onions.OnionReport | None, words: list[str],
+                 rotate=None) -> tuple[str, emulated_onions.OnionReport | None]:
+    """``tor new SLUG [yes]`` on a device's detail (#1642): the status line to show,
+    and the report to keep (with the new address in it after a rotation). Without
+    ``yes`` it only says what would happen; nothing runs."""
+    rotate = rotate or emulated_onions.rotate
+    if len(words) < 3:
+        names = ([o.slug for o in report.onions if not o.primary]
+                 if report is not None else [])
+        return (f"usage: {ROTATE_COMMAND} SLUG"
+                + (f" (this device's Tor domains: {', '.join(names)})" if names else
+                   f" (press {ONION_KEY} first to read this device's Tor domains)"),
+                report)
+    slug = words[2]
+    why = emulated_onions.rotate_refusal(dev, slug)
+    if why:
+        return "Not changed: " + why, report
+    if report is not None and report.state == emulated_onions.STATE_OK and \
+            emulated_onions.stale_note(report, dev) == "" and \
+            slug not in [o.slug for o in report.onions]:
+        return (f"Not changed: {slug} is not one of the Tor domains read from "
+                f"{dev.label} (press {ONION_KEY} to read them again)."), report
+    if len(words) < 4 or words[3] != "yes":
+        return (f"{slug} on {dev.label}: {emulated_onions.CONFIRM_SENTENCE} Type "
+                f"‘{ROTATE_COMMAND} {slug} yes’ to go ahead."), report
+    r = rotate(dev, slug)
+    if not r.ok:
+        return "Not changed: " + r.message, report
+    kept = emulated_onions.renamed(report, slug, r.new) if report is not None else None
+    return f"{r.message} New: https://{r.new}/  (retired {r.old})", kept
 
 
 def device_detail_lines(eplan: emu.EmulationPlan, planned: me.PlannedDevice,
@@ -563,7 +603,8 @@ class MeshEmuScreen:
             devices = [] if self._whpx else self._devices()
             gl = (f" · {GO_LIVE_KEY} = {GO_LIVE_ACTION}"
                   if self._detail.label == self._plan.gateway_label else "")
-            ol = "" if self._whpx else f" · {ONION_KEY} = read tor onions"
+            ol = ("" if self._whpx else f" · {ONION_KEY} = read tor onions · "
+                  f"{ROTATE_COMMAND} SLUG = a new Tor address")
             return device_detail_lines(self._eplan, self._detail, devices,
                                        self._refusal, self._backend, self.osname,
                                        onion_report=self._onions.get(self._detail.label)) + \
@@ -632,6 +673,8 @@ class MeshEmuScreen:
                 self._go_live(j)
             elif low == ONION_KEY and self._detail is not None:
                 self._read_onions(j)
+            elif low.split()[:2] == ROTATE_COMMAND.split() and self._detail is not None:
+                self._rotate_onion(j, low.split())
             # r (or anything else) re-renders — the detail reads live state
             return
         # table
@@ -662,6 +705,18 @@ class MeshEmuScreen:
         rep = emulated_onions.read(dev)
         self._onions[dev.label] = rep
         j.status = f"{dev.label}: " + emulated_onions.describe(rep)[0]
+
+    def _rotate_onion(self, j, words: list[str]) -> None:
+        """``tor new SLUG [yes]`` on a device's detail (#1642)."""
+        assert self._plan is not None and self._detail is not None
+        if self._whpx:
+            j.status = "a new Tor address needs the Docker backend's device record"
+            return
+        dev = qemu_devices.device_by_label(self._devices(), self._detail.label)
+        label = self._detail.label
+        j.status, kept = rotate_reply(dev, self._onions.get(label), words)
+        if kept is not None:
+            self._onions[label] = kept
 
     def _go_live(self, j) -> None:
         """``g`` on the front door's detail: the Go-Live screen over this one, on that

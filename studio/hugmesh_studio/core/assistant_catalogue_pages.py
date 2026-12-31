@@ -44,6 +44,9 @@ PAGES = {
   "domain_services",
   "domains"
  ],
+ "cluster_favicon": [
+  "domain_services"
+ ],
  "cluster_menu_placement": [
   "domain_services"
  ],
@@ -168,6 +171,10 @@ PAGES = {
   "progress",
   "sessions_widget",
   "users_choice"
+ ],
+ "page_editors": [
+  "domain_services",
+  "localmesh"
  ],
  "pentest": [
   "fleet"

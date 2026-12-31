@@ -114,7 +114,7 @@ fi
 # same secret/<brand>/mail + casdoor github_/discord_ props the keys USB carries,
 # WITHOUT putting them in a committed brand profile. JSON shape (all optional):
 #   { "github":  {"client_id":"...","client_secret":"..."},
-#     "discord": {"client_id":"...","client_secret":"..."},
+#     "discord": {"client_id":"...","client_secret":"...","bot_token":"..."},
 #     "mail":    {"provider":"gmail","host":"...","port":"587","tls":"starttls",
 #                 "user":"...","password":"...","from":"...","dkim_key":"..."} }
 # Missing fields fall back to env -> brand preset -> placeholder/empty.
@@ -229,10 +229,9 @@ CASDOOR_DISCORD_CLIENT_ID="${CASDOOR_DISCORD_CLIENT_ID:-REPLACE_WITH_DISCORD_OAU
 # LocalTube (DEFAULT-OFF optional slug). The path is seeded UNCONDITIONALLY —
 # same contract as every other secret here: materializing only SOURCES values,
 # it does not enable the slug. media_key/token_dek are minted; the Google
-# OAuth2 client is issued by Google, so placeholders the operator replaces
-# (the tube slug's YouTube sync simply fails auth until they are real).
-# NOTHING seeded this path before, so even the DECLARED tube ExternalSecrets
-# (tube-media-key / tube-token-dek) could never materialize on slug enable.
+# OAuth2 client is issued by Google, so it is a placeholder until the operator gives one: env
+# TUBE_GOOGLE_CLIENT_ID/_SECRET or tube.google_client_id/_secret in the keys file. The app members
+# sign in with works too, with https://<host>/bff/tube/google-connect/callback registered for it.
 TUBE_MEDIA_KEY="$(openssl rand -base64 32)"
 TUBE_TOKEN_DEK="$(openssl rand -base64 32)"
 # HMAC key for the Google OAuth `state` parameter (tube-bff-api requires it at startup,
@@ -242,6 +241,13 @@ TUBE_GOOGLE_STATE_HMAC_KEY="$(openssl rand -base64 32)"
 # signs its stateless authorization codes with (>= 32 chars). Shared by tuwunel and user-bff.
 MATRIX_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
 MATRIX_SSO_SIGNING_KEY="$(openssl rand -base64 48 | tr -d '/+=\n')"
+# Discord bridge: its Matrix token pair and the token of its admin API. The bot token is Discord's, so it is a
+# placeholder (the bridge waits) until the operator gives one: env DISCORD_BOT_TOKEN or keys file discord.bot_token.
+DISCORD_BRIDGE_AS_TOKEN="$(openssl rand -hex 32)"
+DISCORD_BRIDGE_HS_TOKEN="$(openssl rand -hex 32)"
+DISCORD_BRIDGE_ADMIN_TOKEN="$(openssl rand -hex 32)"
+DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN:-$(keyfile_get discord.bot_token)}"
+DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN:-REPLACE_WITH_DISCORD_BOT_TOKEN}"
 # AI assistant sign-in (optional slug `assistant`): the client secret and code-signing key as for
 # Matrix, plus the key the app signs its own sessions with.
 ASSISTANT_SSO_CLIENT_SECRET="$(openssl rand -base64 36 | tr -d '/+=\n')"
@@ -474,6 +480,8 @@ WIKI_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 HOME_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
+OWNCAST_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
+TUBE_BFF_DB_PASSWORD="$(openssl rand -base64 24)"
 # Non-owner least-privilege RUNTIME role passwords (one per single-consumer DB).
 FEDERATION_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 ADMIN_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
@@ -486,6 +494,11 @@ WIKI_BFF_DB_SNAPSHOT_PASSWORD="$(openssl rand -base64 24)"
 MESH_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
 HOME_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+OWNCAST_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+TUBE_BFF_DB_APP_PASSWORD="$(openssl rand -base64 24)"
+# The live-streaming server's stream key and admin password (its built-in ones are public).
+OWNCAST_STREAM_KEY="$(openssl rand -hex 24)"
+OWNCAST_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 
 # admin-bff MFA TOTP-secret encryption key (app.mfa.factor-key / env
 # APP_MFA_FACTOR_KEY). The admin-bff's MfaSecretCipher AES-256-GCM-encrypts each
@@ -677,6 +690,15 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/home-bff-db" \
             password="${HOME_BFF_DB_PASSWORD}" \
             app_password="${HOME_BFF_DB_APP_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/owncast-bff-db" \
+            password="${OWNCAST_BFF_DB_PASSWORD}" \
+            app_password="${OWNCAST_BFF_DB_APP_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/owncast" \
+            stream_key="${OWNCAST_STREAM_KEY}" \
+            admin_password="${OWNCAST_ADMIN_PASSWORD}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/tube-bff-db" \
+            password="${TUBE_BFF_DB_PASSWORD}" \
+            app_password="${TUBE_BFF_DB_APP_PASSWORD}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/tube" \
             media_key="${TUBE_MEDIA_KEY}" \
             token_dek="${TUBE_TOKEN_DEK}" \
@@ -686,6 +708,11 @@ if [ -n "${VAULT_ADDR:-}" ] && [ -n "${VAULT_TOKEN:-}" ]; then
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/matrix-sso" \
             client_secret="${MATRIX_SSO_CLIENT_SECRET}" \
             signing_key="${MATRIX_SSO_SIGNING_KEY}"
+        vault kv put "${VAULT_KV_MOUNT}/${BASE}/discord-bridge" \
+            as_token="${DISCORD_BRIDGE_AS_TOKEN}" \
+            hs_token="${DISCORD_BRIDGE_HS_TOKEN}" \
+            admin_token="${DISCORD_BRIDGE_ADMIN_TOKEN}" \
+            bot_token="${DISCORD_BOT_TOKEN}"
         vault kv put "${VAULT_KV_MOUNT}/${BASE}/assistant-sso" \
             client_secret="${ASSISTANT_SSO_CLIENT_SECRET}" \
             signing_key="${ASSISTANT_SSO_SIGNING_KEY}" \
@@ -913,11 +940,21 @@ CHARACTER_FORGE_BFF_DB_PASSWORD="${CHARACTER_FORGE_BFF_DB_PASSWORD}" \
 HOME_BFF_DB_PASSWORD="${HOME_BFF_DB_PASSWORD}" \
 CHARACTER_FORGE_BFF_DB_APP_PASSWORD="${CHARACTER_FORGE_BFF_DB_APP_PASSWORD}" \
 HOME_BFF_DB_APP_PASSWORD="${HOME_BFF_DB_APP_PASSWORD}" \
+OWNCAST_BFF_DB_PASSWORD="${OWNCAST_BFF_DB_PASSWORD}" \
+OWNCAST_BFF_DB_APP_PASSWORD="${OWNCAST_BFF_DB_APP_PASSWORD}" \
+OWNCAST_STREAM_KEY="${OWNCAST_STREAM_KEY}" \
+OWNCAST_ADMIN_PASSWORD="${OWNCAST_ADMIN_PASSWORD}" \
+TUBE_BFF_DB_PASSWORD="${TUBE_BFF_DB_PASSWORD}" \
+TUBE_BFF_DB_APP_PASSWORD="${TUBE_BFF_DB_APP_PASSWORD}" \
 TUBE_MEDIA_KEY="${TUBE_MEDIA_KEY}" \
 TUBE_TOKEN_DEK="${TUBE_TOKEN_DEK}" \
 TUBE_GOOGLE_STATE_HMAC_KEY="${TUBE_GOOGLE_STATE_HMAC_KEY}" \
 MATRIX_SSO_CLIENT_SECRET="${MATRIX_SSO_CLIENT_SECRET}" \
 MATRIX_SSO_SIGNING_KEY="${MATRIX_SSO_SIGNING_KEY}" \
+DISCORD_BRIDGE_AS_TOKEN="${DISCORD_BRIDGE_AS_TOKEN}" \
+DISCORD_BRIDGE_HS_TOKEN="${DISCORD_BRIDGE_HS_TOKEN}" \
+DISCORD_BRIDGE_ADMIN_TOKEN="${DISCORD_BRIDGE_ADMIN_TOKEN}" \
+DISCORD_BOT_TOKEN="${DISCORD_BOT_TOKEN}" \
 ASSISTANT_SSO_CLIENT_SECRET="${ASSISTANT_SSO_CLIENT_SECRET}" \
 ASSISTANT_SSO_SIGNING_KEY="${ASSISTANT_SSO_SIGNING_KEY}" \
 ASSISTANT_SESSION_KEY="${ASSISTANT_SESSION_KEY}" \
@@ -988,6 +1025,12 @@ data = {
         "casdoor-admin": {
             "username": "admin",
             "password": os.environ["CASDOOR_ADMIN_PLAIN"],
+        },
+        # The tailnet superadmin gateway's bff_ session bridge + exchange token
+        # (hugmesh-generator#1658 plan B). Same value as the backend and frontend
+        # entries, same Vault path; ESO fetches it independently per namespace.
+        "bff-internal-token": {
+            "token": os.environ["BFF_INTERNAL_TOKEN"],
         },
         # platform SUPERADMIN bootstrap user (casdoor-init creates + assigns ROLE_SUPERADMIN).
         "casdoor-superadmin": {
@@ -1106,6 +1149,21 @@ data = {
         },
     },
     f"{brand}-backend": {
+        "discord-bridge": {
+            "asToken": os.environ["DISCORD_BRIDGE_AS_TOKEN"],
+            "hsToken": os.environ["DISCORD_BRIDGE_HS_TOKEN"],
+            "adminToken": os.environ["DISCORD_BRIDGE_ADMIN_TOKEN"],
+            "botToken": os.environ["DISCORD_BOT_TOKEN"],
+            "registration.yaml": (
+                "id: hugmesh-discord-bridge-mesh\n"
+                f'url: "http://{brand}-discord-bridge.{brand}-backend.svc.cluster.local:8080"\n'
+                f'as_token: "{os.environ["DISCORD_BRIDGE_AS_TOKEN"]}"\n'
+                f'hs_token: "{os.environ["DISCORD_BRIDGE_HS_TOKEN"]}"\n'
+                'sender_localpart: "discordbridge"\n'
+                "rate_limited: false\n"
+                "namespaces: { users: [], aliases: [], rooms: [] }\n"
+            ),
+        },
         "matrix-sso": {
             "clientSecret": os.environ["MATRIX_SSO_CLIENT_SECRET"],
             "signingKey": os.environ["MATRIX_SSO_SIGNING_KEY"],
@@ -1349,11 +1407,15 @@ data = {
             "clientSecret": app_secrets["role-sync"],
         },
     },
-    # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the three
-    # tube ExternalSecret shapes (tube-externalsecrets.yaml): mediaKey / dek /
+    # LocalTube (DEFAULT-OFF optional slug, ns <brand>-tube). Mirrors the
+    # ExternalSecret shapes of manifests/tube/externalsecret.yaml: mediaKey / dek /
     # clientId+clientSecret. Emitted unconditionally like every other secret —
     # the bundle sources values, slug enablement is a separate operator act.
     f"{brand}-tube": {
+        "tube-db-auth": {
+            "password": os.environ["TUBE_BFF_DB_PASSWORD"],
+            "app_password": os.environ["TUBE_BFF_DB_APP_PASSWORD"],
+        },
         "tube-media-key": {
             "mediaKey": os.environ["TUBE_MEDIA_KEY"],
         },
@@ -1364,6 +1426,17 @@ data = {
             "clientId": os.environ["TUBE_GOOGLE_CLIENT_ID"],
             "clientSecret": os.environ["TUBE_GOOGLE_CLIENT_SECRET"],
             "stateHmacKey": os.environ["TUBE_GOOGLE_STATE_HMAC_KEY"],
+        },
+    },
+    # Live streaming (DEFAULT-OFF optional slug), as manifests/owncast/externalsecret.yaml.
+    f"{brand}-owncast": {
+        "owncast-db-auth": {
+            "password": os.environ["OWNCAST_BFF_DB_PASSWORD"],
+            "app_password": os.environ["OWNCAST_BFF_DB_APP_PASSWORD"],
+        },
+        "owncast-keys": {
+            "streamKey": os.environ["OWNCAST_STREAM_KEY"],
+            "adminPassword": os.environ["OWNCAST_ADMIN_PASSWORD"],
         },
     },
     "observability": {

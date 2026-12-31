@@ -17,6 +17,9 @@ on:
       # to either must rebuild and boot-test here.
       - 'specs/cluster/manifests/akkoma/akkoma.yaml'
       - 'specs/cluster/manifests/test-runner/akkoma-peer.yaml'
+      # step 9 runs the akkoma-admin-token Job's script against the booted
+      # akkoma-config (hugmesh-generator#1644).
+      - 'specs/cluster/manifests/akkoma/admin-token-job.yaml'
 
 permissions:
   contents: read

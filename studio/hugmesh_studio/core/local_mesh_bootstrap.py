@@ -63,6 +63,7 @@ from .local_services import (
 )
 from .egress_conf import validate_egress_conf
 from . import docker_people
+from . import discord_bridge, page_editors, wiki_offline
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -453,6 +454,20 @@ class LocalMeshBootstrapConfig:
     # TEST mesh ignores all of it: a Tor tick there starts the address with the mesh
     # as it always did (open question 2 = A).
     tor_release: bool = False
+    # ── the page editors' GitHub connection (hugmesh-generator#1609, core/page_editors.py):
+    # the org, the pages and settings repository names and the path of the operator's own
+    # token file. At bring-up it becomes tests/stack/.compose.page-editors.yaml, which turns
+    # the admin console's editors on (pull requests to those repositories) and mounts the token
+    # file by reference; the Studio never reads or keeps the token. EMPTY (the default, every
+    # older record): no overlay, the editors stay dark, the env and argv are byte-identical.
+    page_editors: dict = field(default_factory=dict)
+    # ── the Discord bridge (hugmesh-generator#1669, core/discord_bridge.py): the path of the
+    # file that holds the bot's token, never the token. Named = `make stack-up DISCORD=1`.
+    discord_bot_token_file: str = ""
+    # ── the offline wiki reader (hugmesh-generator#1607, core/wiki_offline.py): on by default
+    # (operator decision 2026-12-30); off = `make stack-up WIKI_OFFLINE=0`. A record with no
+    # such key (every older one) loads as on.
+    wiki_offline: bool = True
 
     def is_prod(self) -> bool:
         return self.env == "prod"
@@ -642,9 +657,9 @@ class LocalMeshBootstrapConfig:
     _TUPLE_FIELDS = ("web_locales", "own_idp_domains", "domain_services_reviewed", "member_default_roles")
     #: tuples of JSON objects (the recorded domain rows, #494).
     _DICT_TUPLE_FIELDS = ("domains",)
-    _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale")
+    _BOOL_FIELDS = ("social", "with_tor", "tor_release", "own_headscale", "wiki_offline")
     #: plain JSON objects (the superbrand block, #654).
-    _DICT_FIELDS = ("superbrand", "login_look")
+    _DICT_FIELDS = ("superbrand", "login_look", "page_editors")
 
     def to_dict(self) -> dict:
         """Every field, JSON-shaped. A pure serialiser: it drops NOTHING — the
@@ -710,6 +725,9 @@ class LocalMeshBootstrapConfig:
         # refusing the record would strand an operator's saved mesh over bookkeeping.
         # services=None (CLI-made, "no picker was used") keeps the booleans as the
         # authority, untouched.
+        if "page_editors" in vals:
+            # only the known keys, as text (a saved mesh is lenient; validate() says what is wrong)
+            vals["page_editors"] = page_editors.clean(vals["page_editors"])
         cfg = cls(**vals)
         cfg._migrate_domain_services()
         if cfg.services is not None:
@@ -967,6 +985,9 @@ class LocalMeshBootstrap:
                               own_greeter=self.own_row().get("public_greeter") is True,
                               own_menu=menu_placement.clean(self.own_row().get("menu_placement")),
                               look_brands=self.look_brands(),
+                              page_editors_setting=self.cfg.page_editors,
+                              discord_bot_token_file=self.cfg.discord_bot_token_file,
+                              wiki_offline=self.cfg.wiki_offline,
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
@@ -1229,6 +1250,12 @@ class LocalMeshBootstrap:
             problems.append(f"ENV must be 'test' or 'prod' (got '{self.cfg.env}').")
         if not self.cfg.superadmin_username.strip():
             problems.append("Superadmin username must not be empty.")
+        # the page editors' repositories (#1609): a setting the overlay could not use
+        for why in page_editors.problems(self.cfg.page_editors):
+            problems.append("Page editors: " + why + ".")
+        for why in discord_bridge.problems(self.cfg.discord_bot_token_file,
+                                           self.cfg.effective_social()):
+            problems.append("Discord bridge: " + why + ".")
         # BRAND — a Vault path segment + a dot-sourced profile selector. BLOCK only the
         # shapes the tool itself hard-errors on (#387): empty (BASE=${BRAND:-hugmesh}
         # would silently mean something other than the UI shows) and non-DNS-label
@@ -1390,6 +1417,10 @@ class LocalMeshBootstrap:
         and exit 0 on): a brand with no profile file, and an existing tree missing some
         of the build contexts compose will eventually ask for."""
         out: list[str] = []
+        # the page editors' token file (#1609): missing is allowed (the editors then say so)
+        why = page_editors.token_file_problem(self.cfg.page_editors)
+        if why:
+            out.append(why[0].upper() + why[1:] + ".")
         brand = self.cfg.brand.strip()
         if brand and _BRAND_DNS_LABEL.fullmatch(brand) and not self.brand_has_conf():
             if brand != DEFAULT_BRAND:
@@ -1468,6 +1499,11 @@ class LocalMeshBootstrap:
                          + ("" if c.is_prod()
                             else "  (brand default; not a public issuer in test)"))
             lines.append(f"Issuer:     {c.issuer()}")
+        if c.page_editors:
+            lines.append(page_editors.summary(c.page_editors))
+        if c.discord_bot_token_file.strip():
+            lines.append(discord_bridge.summary(c.discord_bot_token_file))
+        lines.append(wiki_offline.summary(c.wiki_offline))
         # I6.6: disclose the chosen IdP — and the honest external-mode limit
         # (the Makefile consumes all three vars, so token VALIDATION really
         # re-points at the external issuer/JWKS; the coupled login/MFA/role legs
@@ -2206,6 +2242,78 @@ class LocalMeshBootstrap:
         self._planned_people(ok, _note)
         return ok, log
 
+    def restart_saved(self, rec, on_line=None, cancel=None) -> tuple[bool, list[str]]:
+        """RESTART a mesh made before: one press, whatever it is doing now.
+
+        :meth:`start_saved` and :meth:`restore` both refuse a mesh whose compose
+        project has containers up ("stop it first"), and that is the usual state of
+        an earlier mesh: 43 of the stack's services are ``restart: unless-stopped``,
+        so after a reboot (or a Studio that exited while the mesh ran) Docker brings
+        them back by itself, half of them crash-looping on what is not up yet. The
+        operator then had to find 'Stop mesh', press it, and walk back to a Start
+        that only the Saved meshes step offers. Here the stop is part of the verb:
+
+        1. the live plan (:meth:`_live_plan`) is read; UNKNOWN refuses as always,
+           and so does BLOCKED for any reason other than "it is running";
+        2. running -> ``stack.stop()`` (``make stack-halt``: containers stop, every
+           data volume is KEPT). The tailnet overlay is NOT stopped: neither start
+           path brings it back, so stopping it would turn a restart into a loss;
+        3. :meth:`start_saved` (volumes + images here: reattach, nothing re-minted
+           or re-seeded) or :meth:`restore` (data gone: bring up + seed from the
+           record), each of which re-reads the plan itself after the stop.
+        """
+        from . import saved_meshes
+        log: list[str] = []
+
+        def _note(line: str) -> None:
+            log.append(line)
+            if on_line is not None:
+                on_line(line)
+        if self.lane_refusal:
+            _note(f"[restart] refused — {self.lane_refusal}")
+            return False, log
+        blocker = self.teardown_refusal()
+        if blocker:
+            _note(blocker)
+            return False, log
+        plan = self._live_plan(rec, _note)
+        if plan is None:
+            return False, log
+        if not plan.can_restart():
+            _note(f"[restart] refused — {plan.sentence} Nothing was stopped or started.")
+            return False, log
+        if plan.running:
+            if _cancel_requested(cancel):
+                _note("[restart] cancelled — nothing was stopped.")
+                return False, log
+            stack = self._stack_node()
+            _note(f"[restart] '{rec.label or rec.id}' is running now — stopping it "
+                  "first (make stack-halt: containers stop, every data volume is kept)")
+            ok, msg = stack.stop()
+            _note(f"[restart] stop {'ok' if ok else 'FAILED'}: {_tail(msg)}")
+            if not ok:
+                _note("[restart] the mesh could not be stopped, so nothing was "
+                      "started.")
+                return False, log
+            plan = self._live_plan(rec, _note)
+            if plan is None:
+                return False, log
+            if plan.running:
+                _note("[restart] refused — containers of this mesh are still up after "
+                      "the stop, so starting it again would run two copies. Nothing "
+                      "was started.")
+                return False, log
+        if _cancel_requested(cancel):
+            _note("[restart] cancelled after the stop — the mesh is stopped and its "
+                  "data is kept; Restart again to start it.")
+            return False, log
+        if plan.mode == saved_meshes.MODE_RESEED:
+            ok, more = self.restore(rec, on_line=on_line, cancel=cancel)
+        else:
+            ok, more = self.start_saved(rec, on_line=on_line, cancel=cancel)
+        log.extend(more)       # already streamed when on_line is set; kept for the CLI
+        return ok, log
+
     def _await_onion(self, stack, note, cancel, timeout_s: int = 45) -> str:
         """Poll the stack for the published .onion URL, up to ``timeout_s`` (tor
         needs ~30s to bootstrap + upload the v3 descriptor). Returns the URL, or ""
@@ -2618,6 +2726,8 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         auth_key=_read_authkey(args),
         login_server=args.login_server, node_name=args.node_name,
         own_headscale=bool(getattr(args, "own_headscale", False)),
+        discord_bot_token_file=getattr(args, "discord_bot_token_file", "") or "",
+        wiki_offline=not bool(getattr(args, "no_wiki_offline", False)),
         # --brand has no argparse default (None = not typed), so a typed 'hugmesh' can
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
@@ -2787,9 +2897,10 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
                                         "pointers only (paths, hashes, mtimes)"))
         return 0
 
-    # mesh-restore
+    # mesh-restore / mesh-restart
+    verb = args.subcommand
     if not args.mesh_id:
-        print("mesh-restore needs a record id "
+        print(f"{verb} needs a record id "
               "(`python3 -m hugmesh_studio.core.saved_meshes list`).", file=sys.stderr)
         return 2
     rec = saved_meshes.find(args.mesh_id)
@@ -2812,6 +2923,18 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
     print(f"  {plan.sentence}")
     for w in plan.warnings:
         print(f"  WARNING: {w}")
+    if verb == "mesh-restart":
+        if not plan.can_restart():
+            return 1      # UNKNOWN (docker did not answer) or a missing credential copy
+        if plan.running:
+            print("  running now: it is stopped first (make stack-halt, data kept), "
+                  "then started again")
+        if cfg.is_prod():
+            rc = _confirm_prod("restart")
+            if rc:
+                return rc
+        ok, _log = boot.restart_saved(rec, on_line=print)
+        return 0 if ok else 1
     if plan.mode in (saved_meshes.MODE_BLOCKED, saved_meshes.MODE_UNKNOWN):
         return 1          # UNKNOWN = docker did not answer (#361): no prod prompt either
     if cfg.is_prod():
@@ -2827,7 +2950,8 @@ def _saved_mesh_cli(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Qt-free entrypoint shared by the ncurses menu + the Makefile mesh-bootstrap
-    targets. Verbs: plan | up | down | status | mesh-save | mesh-restore.
+    targets. Verbs: plan | up | down | status | mesh-save | mesh-restore |
+    mesh-restart.
 
     Non-destructive by default: ``plan`` only prints the manifest; ``up`` is the sole
     action that mints creds + starts containers, and a prod ``up`` requires an
@@ -2842,7 +2966,8 @@ def main(argv: list[str] | None = None) -> int:
             "composes the gen scripts + `make stack-up` + the docker-compose.mesh.yml "
             "overlay. Host-local only (refuses to run in a cluster pod)."))
     p.add_argument("subcommand", choices=("plan", "up", "down", "status",
-                                          "mesh-save", "mesh-restore", "show-record"),
+                                          "mesh-save", "mesh-restore", "mesh-restart",
+                                          "show-record"),
                    help="plan = print the confirm-before-run manifest (no side "
                         "effects); up = GENERATE creds + START the stack (explicit "
                         "action; prod TTY-confirms); down = stop both projects; "
@@ -2854,7 +2979,9 @@ def main(argv: list[str] | None = None) -> int:
                         "inventory; never volume contents, never a password); "
                         "mesh-restore <id> = bring a saved mesh back: a warm start "
                         "when its volumes+images are still here, else bring up + "
-                        "re-seed WITHOUT re-minting credentials; show-record = print "
+                        "re-seed WITHOUT re-minting credentials; mesh-restart <id> = "
+                        "the same, but a copy of it that is running now is stopped "
+                        "first (data kept) instead of refused; show-record = print "
                         "the brand record (every brand's effective look with the "
                         "source of each value, and what each way to reach it does on "
                         "each start path) — reads nothing live.")
@@ -2875,7 +3002,7 @@ def main(argv: list[str] | None = None) -> int:
                         "this checkout's does. A test mesh starts them with the mesh "
                         "either way.")
     p.add_argument("mesh_id", nargs="?", default="",
-                   help="mesh-restore: the saved record id "
+                   help="mesh-restore / mesh-restart: the saved record id "
                         "(`python3 -m hugmesh_studio.core.saved_meshes list`).")
     p.add_argument("--label", default="",
                    help="mesh-save: a human label for the record (default: derived).")
@@ -2937,6 +3064,13 @@ def main(argv: list[str] | None = None) -> int:
                         "separated (forum,matrix,mastodon,games,mesh,owncast,tube,wiki). "
                         "EMPTY (default) = off: an admin grants each role by hand. Never "
                         "moderator or admin. The admin console can change it later.")
+    p.add_argument("--discord-bot-token-file", default="", metavar="PATH",
+                   help="run the Discord bridge (needs Matrix, --social): the full path of "
+                        "the file that holds the Discord bot's token. The path is kept, "
+                        "never the token. See docs/DISCORD-BRIDGE.md.")
+    p.add_argument("--no-wiki-offline", action="store_true",
+                   help="leave out the offline wiki reader (on by default): the nightly offline "
+                        "copy of each domain's published wiki pages, read at /wiki/offline/.")
     p.add_argument("--login-primary", default="",
                    help="web login-theme primary colour (#RRGGBB). Derives the full "
                         "palette (core/theme.py) into HUG_THEME_CSS; the "
@@ -3006,7 +3140,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="the hugmesh-generator checkout (default: this module's repo).")
     args = p.parse_args(argv)
 
-    if args.subcommand in ("mesh-save", "mesh-restore"):
+    if args.subcommand in ("mesh-save", "mesh-restore", "mesh-restart"):
         return _saved_mesh_cli(args)
     if args.subcommand == "show-record":
         return _show_record_cli(args)

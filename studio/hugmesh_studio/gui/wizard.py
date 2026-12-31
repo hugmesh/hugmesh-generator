@@ -39,8 +39,8 @@ from .pages import (
 # and _LOCALMESH_STEPS below is the only place their order is declared.
 from .pages.localmesh import (
     LocalMeshDomainServicesPage, LocalMeshDomainsPage, LocalMeshEnvPage,
-    LocalMeshIdpPage, LocalMeshJoinPage, LocalMeshOverlayPage, LocalMeshReviewPage,
-    LocalMeshServicesPage, LocalMeshSourcePage)
+    LocalMeshIdpPage, LocalMeshJoinPage, LocalMeshOverlayPage, LocalMeshRestartPage,
+    LocalMeshReviewPage, LocalMeshServicesPage, LocalMeshSourcePage)
 from .pages.localmesh_choice import LocalMeshChoicePage
 # re-exported for golive.py (and any other page set) — the helpers moved to
 # gui/pages/_widgets.py with the page split, but this module stays their
@@ -57,7 +57,8 @@ __all__ = [
     "DomainsChoicePage", "DomainsPage", "DomainServicesPage",
     "UsersChoicePage", "UsersPage",
     "SystemPage", "VaultPage", "HomePage", "BuildPage", "LaunchPage", "ProgressPage",
-    "LocalMeshChoicePage", "LocalMeshJoinPage", "LocalMeshEnvPage",
+    "LocalMeshChoicePage", "LocalMeshJoinPage", "LocalMeshRestartPage",
+    "LocalMeshEnvPage",
     "LocalMeshDomainsPage", "LocalMeshDomainServicesPage",
     "LocalMeshSourcePage", "LocalMeshServicesPage", "LocalMeshIdpPage",
     "LocalMeshOverlayPage", "LocalMeshReviewPage",
@@ -78,7 +79,7 @@ __all__ = [
 # the same rule at worst.
 #
 # ORDER IS THE FLOW. nextId()'s skip walk is positional, so this tuple IS the journey:
-# the choice screen, then the join branch (terminal), then the nine bring-up steps
+# the choice screen, the join branch (terminal), the restart step, then the nine bring-up steps
 # (Domains and Domain services — issue #494 — sit right after Env & brand, before
 # anything that reads them, and Mesh infrastructure follows Domain services). LocalMeshPage sits LAST — it is the
 # bring-up-and-monitor step AND the controller that owns every widget on the branch
@@ -87,6 +88,11 @@ __all__ = [
 _LOCALMESH_STEPS = (
     ("localmesh_choice", LocalMeshChoicePage),
     ("localmesh_join", LocalMeshJoinPage),
+    # RESTART a mesh made before (the operator, 2026-12-28: "there's no quick way to
+    # restart a prior created mesh and that should be with the local mesh options of
+    # join and generate"): one step that lists the earlier meshes, then straight on to
+    # Bring-up and monitor — none of the generate steps below applies to it.
+    ("localmesh_restart", LocalMeshRestartPage),
     ("localmesh_env", LocalMeshEnvPage),
     ("localmesh_domains", LocalMeshDomainsPage),
     ("localmesh_domain_services", LocalMeshDomainServicesPage),
@@ -192,6 +198,10 @@ class StudioWizard(QtWidgets.QWizard):
         # localmesh_selected is not: neither is an image mode. Defaults to the join
         # card, which is the tab the QTabWidget this replaced opened on.
         self.localmesh_join_selected = True
+        # transient: the choice screen's third card — RESTART a mesh made before. When
+        # True, localmesh_join_selected is False and only LocalMeshRestartPage and the
+        # Bring-up-and-monitor step are on the flow (no generate step applies).
+        self.localmesh_restart_selected = False
         # The local-mesh CONTROLLER page (pages/localmesh.py) — it owns every widget on
         # that branch and installs itself here in its own constructor. None until then;
         # the step pages only look it up at initializePage time.

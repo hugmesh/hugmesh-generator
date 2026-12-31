@@ -680,6 +680,7 @@ lint:eso-seed-contract:
     # the real seeder, which mints every value with `openssl rand`, and no static
     # read of the script could tell what its arrays and conditionals expand to.
     - bash tests/scripts/test-eso-seed-contract.sh
+    - bash tests/scripts/test-first-run-jobs.sh
 
 # HARBOR-ROBOTS OWNERSHIP gate. The job above proves every ExternalSecret
 # reference is SEEDED; it says nothing about who may OVERWRITE a seeded value,
@@ -1226,6 +1227,14 @@ lint:gateway-vanity-domains:
   script:
     - bash tests/scripts/test-gateway-vanity-domains.sh
 
+# The fe-gateway's per-brand offline wiki routes (hugmesh-wiki-bff-api#40): each
+# `wikiOfflineBrands` entry adds one Host + Path route to that brand's kiwix-serve,
+# first in the table. A REAL `helm template`, like the job above.
+lint:gateway-wiki-offline:
+  extends: lint:gateway-mfa-env
+  script:
+    - bash tests/scripts/test-gateway-wiki-offline.sh
+
 # MFA OPERATIONAL FLIP wiring gate (issue #47). The companion of the two jobs
 # above: they pin the default-OFF POSTURE, this one pins the SWITCH — MFA=1 must
 # reach EVERY consumer of the gateway MFA trio on every lane it claims to drive
@@ -1570,6 +1579,18 @@ lint:casdoor-domains-appset:
     - pip install --quiet pyyaml
   script:
     - bash tests/scripts/test-casdoor-domains-appset.sh
+
+# The offline wiki's read path (hugmesh-wiki-bff-api#40): one kiwix-serve per brand,
+# each mounting only its own brand's snapshot folder read-only and reachable only from
+# the fe-gateway, with its own negative controls.
+lint:wiki-kiwix:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-wiki-kiwix.sh
 
 # Outbound (client-side) mTLS must be given the password to the stores it uses.
 # The init containers minted a PKCS12 pair under a generated password and wrote
@@ -2110,6 +2131,129 @@ lint:domain-idp-flag:
         - scripts/_domain-idp-lib.sh
         - tests/scripts/test-domain-idp-flag.sh
         - studio/hugmesh_studio/core/config.py
+
+# A Tor domain's onion on a built node (#582): --tor-domain is checked and threaded into
+# PLAN_TOR_DOMAINS on the five builders that bake the Tor node agent, the render writes
+# /etc/hugmesh/tor/domains only when tor runs on a node role, hugmesh-tor-reconcile turns
+# the baked file into one HiddenService per domain, and the Studio emits the flag for Tor
+# node images only. No root, no network.
+lint:tor-domains-bake:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  script:
+    - bash tests/scripts/test-tor-domains-bake.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - build-jetson-stage4.sh
+        - build-orangepi5-stage4.sh
+        - build-orangepi4-lts-stage4.sh
+        - scripts/_tor-domains-lib.sh
+        - specs/usr/sbin/hugmesh-tor-reconcile
+        - tests/scripts/test-tor-domains-bake.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/domain_services.py
+        - studio/hugmesh_studio/core/worklist.py
+
+# Each domain's Studio tab icon (#1587): --domain-favicon is checked and threaded into
+# PLAN_DOMAIN_FAVICON on the four builders that bake a cluster tree, the render fills the
+# admin-bff's git-empty icon seed with the exact bytes and nothing else, refusals write
+# nothing, and the Studio emits the flag for mesh node images only. No root, no network.
+lint:domain-favicon:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-domain-favicon.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - build-orangepi5-stage4.sh
+        - build-orangepi4-lts-stage4.sh
+        - scripts/_domain-favicon-lib.sh
+        - specs/cluster/apps/31-admin-bff-api.yaml
+        - specs/cluster/manifests/admin-bff-api/**/*
+        - tests/scripts/test-domain-favicon.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/favicon.py
+
+# A new address for one Tor domain on a node (#1642 step b): hugmesh-tor-rotate asks
+# twice (or takes --yes), hugmesh-tor-reconcile --rotate moves only that domain's key
+# aside and exports the new name, refusals change nothing, the publish helpers run, and
+# the command is baked and labelled wherever the agent is. No root, no network.
+lint:tor-node-rotate-command:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  script:
+    - bash tests/scripts/test-tor-node-rotate-command.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - specs/usr/sbin/hugmesh-tor-rotate
+        - specs/usr/sbin/hugmesh-tor-reconcile
+        - specs/selinux/hugmesh_tor.fc
+        - scripts/_tor-node-bake-lib.sh
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - tests/scripts/test-tor-node-rotate-command.sh
+# The page editors' repositories (#1609): --page-editors is checked and threaded into
+# PLAN_PAGE_EDITORS on the four builders that bake a cluster tree, the render fills the
+# admin-bff's git-empty editor seed with the three settings and nothing else, refusals write
+# nothing, the Deployment imports the seed as a config tree under the operator's own
+# settings, and the Studio emits the flag for mesh node images only. No root, no network.
+lint:page-editors:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-page-editors.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - build-orangepi5-stage4.sh
+        - build-orangepi4-lts-stage4.sh
+        - scripts/_page-editors-lib.sh
+        - specs/cluster/apps/31-admin-bff-api.yaml
+        - specs/cluster/manifests/admin-bff-api/**/*
+        - tests/scripts/test-page-editors.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/page_editors.py
+
+# Home and building management for one domain (#1643): --home-domain is checked and
+# threaded into PLAN_HOME_DOMAIN on x86 + rpi5 (refused without the home service, dropped
+# on a client role), the render fills the home BFF's git-empty host-domain ConfigMap and
+# nothing else, refusals write nothing, and the Studio emits it for one ticked domain.
+lint:home-domain:
+  stage: lint
+  image: python:3-slim
+  tags: [hugmesh-x86]
+  before_script:
+    - pip install --quiet pyyaml
+  script:
+    - bash tests/scripts/test-home-domain.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - build-x86-host-stage4.sh
+        - build-rpi5-stage4.sh
+        - scripts/_home-domain-lib.sh
+        - specs/cluster/apps/39c-home-bff-api.yaml
+        - specs/cluster/manifests/home-bff-api/**/*
+        - tests/scripts/test-home-domain.sh
+        - studio/hugmesh_studio/core/config.py
+        - studio/hugmesh_studio/core/domain_services.py
 
 # "Go live when ready" (#1201): --domain-go-live is accepted and threaded into
 # PLAN_DOMAIN_GO_LIVE on rpi5 + x86, every malformed value and a client role are
@@ -4002,6 +4146,7 @@ orphan-guards-verify:
         tests/scripts/test-headscale-embedded-derp.sh
         tests/scripts/test-headscale-oidc-secret-staging.sh
         tests/scripts/test-node-report-credential.sh
+        tests/scripts/test-akkoma-admin-token.sh
         tests/scripts/test-host-accept-keywords.sh
         tests/scripts/test-host-bdep-pool.sh
         tests/scripts/test-host-mutation-guard.sh
@@ -4018,6 +4163,8 @@ orphan-guards-verify:
         tests/scripts/test-platform-key-spelling.sh
         tests/scripts/test-portage-config-sync.sh
         tests/scripts/test-lowmem-package-env.sh
+        tests/scripts/test-gawk-nls-all-platforms.sh
+        tests/scripts/test-glib-utils-preseed.sh
         tests/scripts/test-heavy-apps-bin.sh
         tests/scripts/test-python-targets-seed.sh
         tests/scripts/test-qt6-keyword-preseeds.sh

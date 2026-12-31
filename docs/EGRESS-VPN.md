@@ -84,6 +84,19 @@ kill-switch.
 > the node WAN IP. Monitor with `hugmesh-vpn-runner status` and the reconcile agent's
 > reported state.
 
+## What the node reports back
+
+After every pass, also when the export is already in force, `hugmesh-vpn-reconcile` PUTs
+`{"node", "state", "tunnel"}` to `/bff/admin/egress-vpn/report`, over the same mTLS identity
+and host as the export (hugmesh-generator#1575). `state` is applied / failed / degraded, and
+it moves the assignments out of `pending` in the admin UI. `tunnel` is what the admin
+Network page shows: `{"interfaceName": "wg0", "up": true, "rxBytes", "txBytes"}` while the
+WireGuard interface exists, read from `/sys/class/net/wg0/statistics`, or `{"up"}` from
+`hugmesh-vpn-runner status` otherwise (OpenVPN, or no tunnel). The latest WireGuard
+handshake is not sent: reading it (`wg show`) needs `CAP_NET_ADMIN` and a generic netlink
+socket, which the reconcile agent's SELinux domain does not hold on purpose; it gains only
+`dev_read_sysfs`. A failed PUT is logged and never stops the agent.
+
 ## Secrets off-git
 
 The `.conf`/`.ovpn` files ride the key-USB under `KEYS/vpn/<domain>/` (and the

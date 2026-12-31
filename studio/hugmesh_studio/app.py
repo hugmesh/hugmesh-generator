@@ -272,6 +272,7 @@ rest of the line to their own command and return its status.
 _MODIFIER_PARENTS = (
     ("e2e_boot", "--e2e-boot", (("e2e_plan", "--e2e-plan"),)),
     ("e2e_evidence_live", "--e2e-evidence-live", (("e2e_evidence", "--e2e-evidence"),)),
+    ("ai_help_question", "--ai-help-question", (("ai_help", "--ai-help"),)),
     ("software_source", "--software-source", (("software_search", "--software-search"),)),
     ("apply_portage_fixes", "--apply-portage-fixes", (("desktop_pretend", "--desktop-pretend"),)),
     ("image", "--image", (("print_commands", "--print-commands"),
@@ -406,6 +407,11 @@ def main(argv=None) -> int:
                     help="headless: print which options carry an 'AI help' badge (local model, "
                          "loopback only, never applied without approval) and what each is for; "
                          "--json for automation")
+    ap.add_argument("--ai-help", metavar="OPTION", default=None,
+                    help="headless: ask the local model about one option (see --ai-help-options); "
+                         "needs --ai-help-question; prints a suggestion and changes nothing")
+    ap.add_argument("--ai-help-question", metavar="TEXT", default=None,
+                    help="with --ai-help: the question")
     ap.add_argument("--software-search", metavar="QUERY", default=None,
                     help="headless: search the software catalog (the whole Gentoo tree and "
                          "Flathub, merged) the Desktop step's 'Browse all software' dialog "
@@ -648,6 +654,10 @@ def main(argv=None) -> int:
     if args.desktop_options:
         from .core import desktop_cli
         return desktop_cli.options(as_json=args.json)
+
+    if args.ai_help is not None:
+        from .core import ai_help
+        return ai_help.ask_cli(args.ai_help, args.ai_help_question or "", as_json=args.json)
 
     if args.ai_help_options:
         from .core import ai_help

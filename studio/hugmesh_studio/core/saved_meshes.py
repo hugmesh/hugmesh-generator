@@ -1385,12 +1385,24 @@ class RestorePlan:
     warnings: tuple[str, ...] = ()
     #: "12 present" / "gone (cleaned)" / "unknown" — the table's Volumes column.
     volumes_text: str = "unknown"
+    #: True only for the BLOCKED case "a mesh is running right now". A Start
+    #: refuses it (a second bring-up over a live one); a RESTART is exactly the
+    #: stop-then-start that case asks for (:func:`can_restart`).
+    running: bool = False
 
     def can_start(self) -> bool:
         return self.mode == MODE_START
 
     def can_reseed(self) -> bool:
         return self.mode == MODE_RESEED
+
+    def can_restart(self) -> bool:
+        """Whether Restart may run: a Start or a Restore, or a mesh that is up now
+        (Restart stops it first, keeping its data, and then starts it). Never for a
+        record whose declared credential copies are missing, and never while docker
+        has not answered (UNKNOWN is not "no", and it is not "yes" either)."""
+        return self.mode in (MODE_START, MODE_RESEED) or (
+            self.mode == MODE_BLOCKED and self.running)
 
 
 def restore_plan(rec: SavedMesh, *, volumes_present: bool | None = None,
@@ -1454,7 +1466,7 @@ def restore_plan(rec: SavedMesh, *, volumes_present: bool | None = None,
             "Blocked — a local mesh is running right now. Stop it first; starting "
             "a saved mesh over a live one brings up a second stack on the same "
             "compose project.",
-            tuple(warn), vol_text)
+            tuple(warn), vol_text, running=True)
     if not source_ok:
         warn.append("the recorded source tree is gone — images are rebuilt from "
                     "whatever tree the form points at now")
@@ -1544,6 +1556,33 @@ def restore_plan(rec: SavedMesh, *, volumes_present: bool | None = None,
         "usernames, passwords from the CURRENT files (not this mesh's), fresh data."
         f"{onion}",
         tuple(warn), vol_text)
+
+
+def restart_sentence(plan: RestorePlan) -> str:
+    """What the Restart button does for a record with this plan, in one sentence —
+    the line under each mesh on the Restart step (GUI) and the restart screen (TUI)."""
+    if plan.mode == MODE_BLOCKED and plan.running:
+        return ("Running now: Restart stops it (make stack-halt, data kept) and starts "
+                "it again — nothing is re-minted.")
+    if plan.mode == MODE_START:
+        cold = any("COLD build" in w for w in plan.warnings)
+        return ("Stopped, data here: Restart reattaches its data"
+                + (" after rebuilding the images (a cold build, hours)" if cold else "")
+                + " — nothing is re-minted or re-seeded.")
+    if plan.mode == MODE_RESEED:
+        return ("Its data is not all here: Restart brings it up empty and seeds it "
+                "again from the record (fresh data; hover for which passwords).")
+    return plan.sentence
+
+
+def restart_refusal(plan: RestorePlan, *, running_verb: str = "") -> str:
+    """Why Restart cannot run for a record with this plan ("" = it can). A verb
+    already running refuses first, as every other verb on the page does."""
+    if running_verb:
+        return (f"Still running: {running_verb}. Wait for it to finish, or Cancel.")
+    if plan.can_restart():
+        return ""
+    return plan.sentence or "This machine has not been checked yet."
 
 
 def restore_env(rec: SavedMesh) -> dict[str, str]:

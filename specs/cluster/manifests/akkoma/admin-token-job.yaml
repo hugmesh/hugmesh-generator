@@ -1,0 +1,342 @@
+# akkoma-admin-token — mints the Akkoma admin bearer that admin-bff's federation
+# console uses, and stores it in Vault (hugmesh-generator#1644).
+#
+# WHY: admin-bff's AkkomaFederationAdapter reads homeserver.admin.akkoma-token and,
+# while it is empty, reports "no Akkoma admin credential is configured", so rules
+# added on the admin Federation page are stored and never applied. Nothing minted
+# that token, nothing wrote the Vault path the akkoma-admin ExternalSecret reads
+# (<base>/akkoma-admin, property token), and admin-bff never mounted it. This Job is
+# the first link; admin-bff-api/deployment.yaml maps the Secret onto
+# HOMESERVER_ADMIN_AKKOMA_TOKEN; akkoma.yaml turns on configurable_from_database,
+# which the admin config endpoint the adapter calls refuses to work without.
+#
+# WHAT IT DOES, idempotently (an ArgoCD PostSync hook, like akkoma-admin-sync):
+#   1. reads <base>/akkoma-admin from Vault. A stored token that still signs in as
+#      the bot, is an admin and is not close to expiry is kept: nothing changes.
+#   2. otherwise it makes sure a DEDICATED bot account exists (pleroma_ctl user new
+#      <bot> --admin, against the shared database like akkoma-admin-sync). Its
+#      random password is written to Vault BEFORE the account is created, so a
+#      crash in between can never leave an account nobody can sign in to.
+#   3. registers an OAuth app and takes a token with the password grant, scopes
+#      "read admin", and merges it into the same Vault doc.
+# It never grants admin to an account it cannot prove it owns: `user set --admin`
+# runs only after the bot's own token has signed in as the bot. An account of that
+# name that Vault holds no password for (a person took the name) is left alone and
+# the Job fails, naming the problem. The token and password are never printed.
+#
+# WHAT IT CANNOT DO: admin-bff reads the token at start, so after the first mint
+# (or a re-mint) admin-bff needs one restart once ESO has synced the akkoma-admin
+# Secret (refreshInterval 1h). The Job's last line says so.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: akkoma-admin-token-script
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: akkoma, app.kubernetes.io/part-of: hugmesh.net }
+data:
+  mint.py: |
+    #!/usr/bin/env python3
+    """Mint the Akkoma admin bearer for admin-bff and store it in Vault (#1644).
+    Pure stdlib (urllib + subprocess). Prints no secret."""
+    import json, os, secrets, ssl, subprocess, sys, time
+    import urllib.error, urllib.parse, urllib.request
+
+    AKKOMA = os.environ.get("AKKOMA_URL", "http://akkoma.hugmesh-backend.svc.cluster.local:4000").rstrip("/")
+    NICK = os.environ.get("BOT_NICKNAME", "fedpolicybot")
+    EMAIL = os.environ.get("BOT_EMAIL", NICK + "@bot.invalid")
+    PLEROMA_CTL = os.environ.get("PLEROMA_CTL", "/opt/akkoma/bin/pleroma_ctl")
+    VAULT_ADDR = os.environ.get("VAULT_ADDR", "https://vault.vault.svc.cluster.local:8200").rstrip("/")
+    VAULT_KV_MOUNT = os.environ.get("VAULT_KV_MOUNT", "secret")
+    VAULT_KV_BASE = os.environ.get("VAULT_KV_BASE", "hugmesh")
+    VAULT_DOC = "akkoma-admin"
+    VAULT_TOKEN_FILE = os.environ.get("VAULT_TOKEN_FILE", "/secrets/vault/token")
+    VAULT_CA_FILE = os.environ.get("VAULT_CA_FILE", "/secrets/vault-ca/ca.crt")
+    SCOPES = "read admin"
+    # Re-mint a token this close to its expiry (Akkoma reports expires_in at mint).
+    RENEW_BEFORE = int(os.environ.get("RENEW_BEFORE_SECONDS", str(14 * 86400)))
+    TIMEOUT = 30
+    SECRETS = []          # every secret value seen; scrubbed from anything printed
+
+
+    class Stop(Exception):
+        """A condition a retry cannot fix; the message says what to do."""
+
+
+    def scrub(text):
+        text = str(text)
+        for s in SECRETS:
+            if s:
+                text = text.replace(s, "[redacted]")
+        return text
+
+
+    def say(msg):
+        print("akkoma-admin-token: " + scrub(msg), flush=True)
+
+
+    # ── Vault (KV v2) ────────────────────────────────────────────────────────
+    def _vault_ctx():
+        if not VAULT_ADDR.startswith("https://"):
+            return None
+        if not os.path.isfile(VAULT_CA_FILE):
+            raise Stop("no Vault CA at %s (the vault-ca Secret in this namespace); "
+                       "refusing to send the Vault token over unverified TLS" % VAULT_CA_FILE)
+        return ssl.create_default_context(cafile=VAULT_CA_FILE)
+
+
+    def _vault_token():
+        try:
+            tok = open(VAULT_TOKEN_FILE).read().strip()
+        except OSError:
+            tok = ""
+        if not tok:
+            raise Stop("no Vault token at %s (the vault-token Secret in this namespace); "
+                       "a token minted now could not be stored, so nothing is minted" % VAULT_TOKEN_FILE)
+        SECRETS.append(tok)
+        return tok
+
+
+    def _vault_url():
+        return "%s/v1/%s/data/%s/%s" % (VAULT_ADDR, VAULT_KV_MOUNT, VAULT_KV_BASE, VAULT_DOC)
+
+
+    def vault_read(vtok, ctx):
+        req = urllib.request.Request(_vault_url(), headers={"X-Vault-Token": vtok})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as r:
+                return (json.loads(r.read() or b"{}").get("data") or {}).get("data") or {}
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return {}
+            raise
+
+
+    def vault_merge(vtok, ctx, new):
+        """Read-merge-write, so keys this Job does not own survive."""
+        data = dict(vault_read(vtok, ctx))
+        data.update(new)
+        body = json.dumps({"data": data}).encode()
+        req = urllib.request.Request(_vault_url(), data=body, method="POST",
+                                     headers={"X-Vault-Token": vtok, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as r:
+            r.read()
+        say("wrote %s/%s/%s (keys: %s)" % (VAULT_KV_MOUNT, VAULT_KV_BASE, VAULT_DOC, ", ".join(sorted(new))))
+
+
+    # ── Akkoma ───────────────────────────────────────────────────────────────
+    def _http(method, path, form=None, bearer=None):
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        headers = {"Accept": "application/json"}
+        if data is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if bearer:
+            headers["Authorization"] = "Bearer " + bearer
+        req = urllib.request.Request(AKKOMA + path, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read() or b"{}")
+            except ValueError:
+                body = {}
+            return e.code, body
+
+
+    def whoami(token):
+        """('ok'|'not-admin'|'other-account'|'invalid', account json)."""
+        code, acct = _http("GET", "/api/v1/accounts/verify_credentials", bearer=token)
+        if code in (401, 403):
+            return "invalid", {}
+        if code != 200:
+            raise RuntimeError("verify_credentials answered HTTP %d" % code)
+        if acct.get("username") != NICK:
+            return "other-account", acct
+        if not (acct.get("pleroma") or {}).get("is_admin"):
+            return "not-admin", acct
+        return "ok", acct
+
+
+    def ctl(*args):
+        out = subprocess.run([PLEROMA_CTL] + list(args), capture_output=True, text=True, timeout=300)
+        return out.returncode, (out.stdout or "") + (out.stderr or "")
+
+
+    def account_listed():
+        """True/False from `pleroma_ctl user list` (works with no running node)."""
+        rc, out = ctl("user", "list")
+        if rc != 0:
+            raise RuntimeError("pleroma_ctl user list failed (rc %d): %s" % (rc, out.strip()[-400:]))
+        return any(line.strip().startswith(NICK + " ") for line in out.splitlines())
+
+
+    def create_account(password):
+        # One string split into argv: every flag is a plain word in it.
+        rc, out = ctl(*(("user new %s %s --admin -y --password" % (NICK, EMAIL)).split() + [password]))
+        if rc != 0 or not account_listed():
+            raise RuntimeError("pleroma_ctl user new %s failed (rc %d): %s" % (NICK, rc, out.strip()[-400:]))
+        say("created the bot account %s (admin)" % NICK)
+
+
+    def grant_admin():
+        rc, out = ctl(*("user set %s --admin" % NICK).split())
+        if rc != 0:
+            raise RuntimeError("pleroma_ctl user set %s --admin failed (rc %d): %s" % (NICK, rc, out.strip()[-400:]))
+        say("restored the admin flag on %s" % NICK)
+
+
+    def mint(password):
+        code, app = _http("POST", "/api/v1/apps", form={
+            "client_name": "hugmesh admin-bff federation policy",
+            "redirect_uris": "urn:ietf:wg:oauth:2.0:oob", "scopes": SCOPES})
+        if code != 200 or not app.get("client_id"):
+            raise RuntimeError("registering the OAuth app answered HTTP %d" % code)
+        SECRETS.append(app.get("client_secret", ""))
+        code, tok = _http("POST", "/oauth/token", form={
+            "grant_type": "password", "username": NICK, "password": password,
+            "client_id": app["client_id"], "client_secret": app.get("client_secret", ""),
+            "scope": SCOPES})
+        if code in (400, 401, 403):
+            raise Stop("the password Vault holds does not sign in to %s (HTTP %d). If a person "
+                       "owns that account, pick another BOT_NICKNAME; if it is the bot, delete "
+                       "the bot_password key in Vault and the account, then re-run" % (NICK, code))
+        if code != 200 or not tok.get("access_token"):
+            raise RuntimeError("the password grant answered HTTP %d" % code)
+        SECRETS.append(tok["access_token"])
+        granted = set((tok.get("scope") or "").split())
+        if "admin" not in granted:
+            raise Stop("Akkoma granted scopes %r, not admin" % sorted(granted))
+        expires_in = int(tok.get("expires_in") or 0)
+        return tok["access_token"], (int(time.time()) + expires_in if expires_in > 0 else 0)
+
+
+    def main():
+        ctx = _vault_ctx()
+        vtok = _vault_token()
+        doc = vault_read(vtok, ctx)
+        for k in ("token", "bot_password"):
+            SECRETS.append(doc.get(k, ""))
+
+        token = doc.get("token", "")
+        if token:
+            state, _ = whoami(token)
+            if state == "not-admin":
+                grant_admin()          # the token signs in AS the bot: ownership proven
+                state, _ = whoami(token)
+            expires_at = int(doc.get("expires_at") or 0)
+            near = expires_at > 0 and expires_at - time.time() < RENEW_BEFORE
+            if state == "ok" and not near:
+                say("the stored token signs in as %s with admin; nothing to do" % NICK)
+                return 0
+            say("the stored token is %s; minting a new one" % ("close to expiry" if state == "ok" else state))
+
+        password = doc.get("bot_password", "")
+        if not password:
+            if account_listed():
+                raise Stop("an account named %s exists and Vault holds no password for it. This "
+                           "Job does not take over an account it did not create" % NICK)
+            password = secrets.token_urlsafe(32)
+            SECRETS.append(password)
+            vault_merge(vtok, ctx, {"bot_password": password, "bot_nickname": NICK})
+        if not account_listed():
+            create_account(password)
+
+        token, expires_at = mint(password)
+        state, _ = whoami(token)
+        if state == "not-admin":
+            grant_admin()
+            state, _ = whoami(token)
+        if state != "ok":
+            raise Stop("the new token does not sign in as an admin %s (%s)" % (NICK, state))
+        vault_merge(vtok, ctx, {"token": token, "expires_at": str(expires_at), "bot_nickname": NICK})
+        say("minted a token for %s%s. admin-bff reads it at start: restart admin-bff once the "
+            "akkoma-admin Secret has synced" % (
+                NICK, "" if not expires_at else ", valid until " +
+                time.strftime("%Y-%m-%d", time.gmtime(expires_at))))
+        return 0
+
+
+    if __name__ == "__main__":
+        try:
+            sys.exit(main())
+        except Stop as e:
+            say("STOP: %s" % e)
+            sys.exit(2)
+        except Exception as e:   # transient: the Job's backoff retries
+            say("FAILED: %s" % e)
+            sys.exit(1)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: akkoma-admin-token
+  namespace: hugmesh-backend
+  labels: { app.kubernetes.io/name: akkoma, app.kubernetes.io/part-of: hugmesh.net }
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # THE MESH VAULT BASE SEGMENT (issue #285): this Job WRITES <base>/akkoma-admin,
+    # which the akkoma-admin ExternalSecret reads, so its base must follow BRAND like
+    # the readers. kustomization.yaml copies this annotation onto VAULT_KV_BASE;
+    # apps/30-akkoma.yaml patches it; rebrand_sysroot() rewrites that patch to
+    # <BRAND>. Byte no-op at the default brand.
+    platform.hugmesh.net/vault-base: "hugmesh"
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: { app: akkoma-admin-token }
+    spec:
+      restartPolicy: OnFailure
+      nodeSelector:
+        hugmesh.net/backend: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000            # read access to the 0440 config file
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        # pleroma_ctl from the akkoma image against the shared config + DB, the same
+        # shape as akkoma-admin-sync; the HTTP calls go to the akkoma Service.
+        - name: mint
+          image: ghcr.io/hugmesh/hugmesh-akkoma:0.4.0-beta.1@sha256:ad4d894e603cac04df6381d7036c587668bd582c37548aace28d89d6392f9bbf
+          command: ["python3", "/script/mint.py"]
+          env:
+            - { name: AKKOMA_URL, value: "http://akkoma.hugmesh-backend.svc.cluster.local:4000" }
+            - { name: BOT_NICKNAME, value: "fedpolicybot" }
+            - { name: PLEROMA_CTL, value: "/opt/akkoma/bin/pleroma_ctl" }
+            # No akkoma node runs in this pod, so pleroma_ctl evaluates the task here
+            # (against the shared DB) instead of rpc-ing a local node.
+            - { name: PLEROMA_CTL_RPC_DISABLED, value: "true" }
+            - { name: VAULT_ADDR, value: "https://vault.vault.svc.cluster.local:8200" }
+            - { name: VAULT_KV_MOUNT, value: "secret" }
+            - { name: VAULT_KV_BASE, value: "hugmesh" }
+          envFrom: [{ secretRef: { name: akkoma-secrets } }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: script,      mountPath: /script, readOnly: true }
+            - { name: config,      mountPath: /etc/akkoma, readOnly: true }
+            - { name: vault-token, mountPath: /secrets/vault, readOnly: true }
+            - { name: vault-ca,    mountPath: /secrets/vault-ca, readOnly: true }
+            # RELEASE_TMP=/tmp: the root filesystem is read-only.
+            - { name: tmp,         mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: akkoma-admin-token-script, defaultMode: 0555 }
+        - name: config
+          configMap: { name: akkoma-config, defaultMode: 0440 }
+        - name: tmp
+          emptyDir: {}
+        # Seeded into hugmesh-backend by keys-provision (provision_vault) for the
+        # per-service ESO generators. optional, so a mesh without them gets the
+        # script's plain "no Vault token / no Vault CA" line, not a pod stuck in
+        # ContainerCreating; the script never falls back to unverified TLS.
+        - name: vault-token
+          secret: { secretName: vault-token, optional: true }
+        - name: vault-ca
+          secret: { secretName: vault-ca, optional: true }
