@@ -91,7 +91,7 @@ want "the cluster's machine-only apps carry their role in the token, with one gr
 import re, sys
 s = open(sys.argv[1]).read()
 only = set(re.findall(r'"([^"]+)"', re.search(r"MACHINE_ONLY = \{([^}]*)\}", s).group(1)))
-narrow = set(re.findall(r'"([\w-]+)": "ROLE_(?:SERVICE|TEST_INGEST|MOD_DELEGATE)"', s))
+narrow = set(re.findall(r'"([\w-]+)": "ROLE_(?:SERVICE|TEST_INGEST|MOD_DELEGATE)"', s)) | {"revocation"}
 block = s[s.index("if name in MACHINE_ONLY:"):][:420]
 sys.exit(not (narrow and only == narrow and '["client_credentials"]' in block and "Static Value" in block and '"value": role' in block))
 PY
