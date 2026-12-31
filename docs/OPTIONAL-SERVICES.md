@@ -345,6 +345,11 @@ origin/issuer/redirect/website URLs flip while the canonical **image** repo path
 - `manifests/casdoor-games/ingress.yaml` and `manifests/cloudflared/configmap.yaml`
   — the published issuer host.
 
+**Letting players in.** The games Casdoor has sign-up off. Anyone can ask for an account at
+`/registration` on the portal; it stays blocked until a games mod or games admin lets it in on
+`/mod`. To close the form, set `APP_JOIN_REQUESTS_ENABLED` to `false` in
+`manifests/games/deployment.yaml`. Never turn it on where `CASDOOR_ENDPOINT` is the mesh's Casdoor.
+
 **The issuer host** is `id.<GAMES_DOMAIN>` for a `GAMES_DOMAIN` in its own zone. On
 the default `games.<CLUSTER_DOMAIN>` it is the single-label
 `games-id.<CLUSTER_DOMAIN>`, because `id.games.<CLUSTER_DOMAIN>` is two labels deep:
