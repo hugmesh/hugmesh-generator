@@ -120,49 +120,7 @@ spec:
           # remote-fragment nginx serving the service-catalog-ui (same as be-gateway).
           - name: HUGMESH_GATEWAY_MTLS_ENABLED
             value: "true"
-          # ── SIGN-IN ON THE TAILNET (hugmesh-generator#1658, plan B) ───────────
-          # This gateway now serves the host shell and the login page, so a
-          # superadmin signs in HERE and the browser holds the opaque bff_ cookie
-          # this host's login set. Without the session bridge the gateway cannot
-          # read that cookie at all (every /bff/superadmin/** call would arrive with
-          # no principal), and without the exchange it would forward the raw bff_
-          # value as a Bearer. Same four values, same reasons, as the fe-gateway's
-          # block of the same name in apps/20-gateway-fe.yaml: https:// because
-          # admin-bff serves client-auth=need, and the exchange cache at 0 so a
-          # suspension is enforced on the very next request. INTERNAL_TOKEN comes
-          # from the hugmesh-pki copy of bff-internal-token
-          # (manifests/external-secrets/sso-externalsecrets.yaml).
-          - { name: APP_BFF_SESSION_ENABLED, value: "true" }
-          - name: BFF_BASE_URL
-            value: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
-          - name: INTERNAL_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: bff-internal-token
-                key: token
-                optional: true
-          - { name: HUGMESH_GATEWAY_BFF_EXCHANGE_ENABLED, value: "true" }
-          - { name: HUGMESH_GATEWAY_BFF_EXCHANGE_CACHE_TTL_MS, value: "0" }
-          - name: HUGMESH_GATEWAY_BFF_EXCHANGE_ADMIN_BFF_URI
-            value: https://hugmesh-admin-bff-api.hugmesh-backend.svc.cluster.local:8080
-        # Behind the internal ingress-nginx, which terminates TLS and reports the
-        # real scheme and host in X-Forwarded-*. With nothing trusted, SCG rewrites
-        # them from the pod-to-pod hop, so a login redirect or a Secure cookie
-        # would be built for plain http and an in-cluster authority. Same pod-CIDR
-        # regex as the fe-gateway.
-        trustedProxies: "10\\.244\\..*|127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1"
         routes:
-          # HTML NAVIGATIONS to the console's mount go to the host shell, so a
-          # bookmark or refresh of /superadmin/service-catalog/add opens the shell
-          # (which mounts the console) instead of the console's own standalone
-          # index.html. MUST precede superadmin-service-catalog-ui below; anything
-          # without Accept: text/html (remoteEntry.json, chunks) still reaches the
-          # console. Same shape as the fe-gateway's remote-deeplink-to-host-shell,
-          # and governed by the same ROLE_SUPERADMIN row as the console route.
-          - id: superadmin-deeplink-to-host-shell
-            uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /superadmin/service-catalog/**
-            header: "Accept, .*text/html.*"
           # The SUPERADMIN Service Catalog BFF control plane (admin-bff /bff/superadmin/**).
           # Tailnet-only here; the route-access rows under this gateway gate it
           # ROLE_SUPERADMIN. https:// — admin-bff enforces mTLS (client-auth=need).
@@ -253,37 +211,6 @@ spec:
             path: /attest/api/**
             filters:
               - StripPrefix=1
-          # ── SIGN-IN AND THE SHELL (hugmesh-generator#1658, plan B) ────────────
-          # Until these existed there was nothing to sign in with over the tailnet:
-          # no shell to mount the console into and no login page. All four locks
-          # still hold: the network (this gateway is tailnet-only), the
-          # route-access rows under this gateway name (PUBLIC only for the shell's
-          # own static files and the anonymous sign-in calls, exactly the set the
-          # fe-gateway serves anonymously), the shell's superadminGuard, and the
-          # console's own guard.
-          #
-          # The standalone login page (base-href /login/, so StripPrefix=1).
-          - id: login-ui
-            uri: http://hugmesh-login-ui.hugmesh-frontend.svc.cluster.local:80
-            path: /login/**
-            filters:
-              - StripPrefix=1
-          # The anonymous sign-in calls and the session calls the shell's
-          # SessionService makes, all owned by user-bff. EXACT paths, never a
-          # /bff/** subtree: this gateway exposes only what signing in needs.
-          # https:// — user-bff serves client-auth=need; this gateway presents its
-          # mTLS client cert (HUGMESH_GATEWAY_MTLS_ENABLED above).
-          - id: superadmin-user-bff-sign-in
-            uri: https://hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local:8080
-            path: /bff/login,/bff/login-options,/bff/session,/bff/sessionOut
-          # The host shell's own static files, LAST and EXPLICIT rather than the
-          # fe-gateway's `/**` catch-all: a catch-all here would answer every path
-          # this gateway does not route (the shell's notification, announcement and
-          # profile calls) with the shell's index.html and a 200, which the shell
-          # would then try to parse as JSON. Unrouted paths 404 instead.
-          - id: superadmin-host-shell
-            uri: http://hugmesh-host-shell.hugmesh-frontend.svc.cluster.local:80
-            path: /,/index.html,/favicon.ico,/importmap.json,/remoteEntry.json,/*.js,/*.css,/assets/**
   destination:
     server: https://kubernetes.default.svc
     namespace: hugmesh-pki
