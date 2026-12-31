@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { onboard, SHELL_AFTER_PROVISION_MS } from './helpers';
-import { loginPassword } from './rbac-roles';
+import { loginPassword, SUPERADMIN_USERNAME } from './rbac-roles';
 import { tags } from './report-tags';
 
 // 18 — PENDING RBAC specs for Phase 8/10 UI surfaces NOT YET BUILT.
@@ -30,32 +30,9 @@ import { tags } from './report-tags';
 // entry (token grant per spec 14 / a UI login helper modeled on the games
 // roles.ts login()), then replace the body of the matching stub.
 
-test.describe('PENDING (Phase 8/10): systems host shell role-conditional nav', () => {
-  // The 'host shell shows admin nav for ROLE_ADMIN, hides it for ROLE_USER' stub
-  // that sat here is LIVE in spec 33 (33-console-access-matrix.spec.ts): e2e-admin
-  // must see `nav-admin`, e2e-user must render none. hugmesh-host-shell's isAdmin()
-  // reads the session `roles` (menu.component.ts gates nav-admin on it), not the
-  // mock email this stub waited to see replaced. Its greyed-with-helptext twin, the
-  // `/home` admin launcher card, is LIVE in spec 24 (E).
-  //
-  // The ROLE_GAMES games entry-point stub that sat here is now the LIVE describe
-  // at the bottom of this file — the surface it waited on shipped.
-
-  test.skip('host shell shows a ROLE_MOD moderation entry-point only for moderators', async () => {
-    // TODO(Phase10): STILL PENDING, but NOT for the reason this stub used to give.
-    // The old premise ("SessionService has no isMod() today") is FALSE:
-    // hugmesh-host-shell/src/app/session.service.ts defines isMod, menu.component.ts
-    // hides the Moderation entry unless isMod(), and the home launcher carries a
-    // `mod` card. What blocks un-skipping is the ASSERTION this stub names, not the
-    // surface: isMod() is DELIBERATELY WIDENED to `mod || admin || superadmin`
-    // (session.service.ts documents why — an admin without a literal mod role was
-    // locked out of the Matrix/Mastodon moderation console). So "admin is NOT auto a
-    // mod in the nav unless also ROLE_MOD" is the OPPOSITE of what this shell ships.
-    // Writing the test needs someone to decide which behaviour is the contract —
-    // that is a product decision, not a test detail, so it is not settled here.
-    expect(true).toBe(true);
-  });
-});
+// Three host-shell stubs that sat here are live now: the ROLE_ADMIN nav entry in spec 33
+// (33-console-access-matrix.spec.ts), and the ROLE_GAMES and ROLE_MOD entry-points at the
+// bottom of this file.
 
 test.describe('PENDING (Phase 8/10): app-level ROLE_MOD moderation UI', () => {
   test.skip('ROLE_MOD reaches the akkoma/Matrix moderation UI but NOT infra/logs/server-admin', async () => {
@@ -168,16 +145,10 @@ test.describe('PENDING (Phase 8/10): svc-* service identities', () => {
 //     EXPLAINED (aria-disabled + a helptext) before skipping. A shell that hid an
 //     absent card, or greyed only one of the pair, fails on the default lane.
 //
-// NOT ASSERTED, deliberately: e2e-adminonly. Until 2026-10-28 the CARD gate was
-// isGames() alone while hugmesh-host-shell's gamesGuard admitted isGames() ||
-// isAdmin() || isSuperadmin() — a bare admin was offered a greyed card for a
-// route their own guard would open. The games-screens round ALIGNED the card
-// with the guard in the shell (hasRole('games') := isGames() || isAdmin() ||
-// isSuperadmin(), so a bare admin now sees an ENABLED Games card and reaches the
-// member catalog; the Games Admin card stays 'role' for them). This spec keeps
-// e2e-adminonly out of its table because the shell change lands in a sibling
-// lane; once it is deployed the expected entry card for e2e-adminonly is
-// 'enabled', and games-console.feature already drives that path.
+// THE ROLE HALF ON EVERY LANE. The second describe below signs in for real and changes one
+// thing in the browser: the capability list reports `games` as installed. The roles still come
+// from the live session, so the gate itself runs even where the games tier is not up. It proves
+// the shell's gate, not that the games service works; the first describe covers a real install.
 // ────────────────────────────────────────────────────────────────────────────
 
 /** The card states HomeServicesService can resolve (service-card.model.ts). */
@@ -224,6 +195,25 @@ async function cardState(page: Page, testid: string): Promise<CardState> {
   return (await card.getAttribute('data-state')) as CardState;
 }
 
+/** The role contract, once `games` counts as installed. */
+async function expectGamesCards(page: Page, c: GamesEntryExpectation, entry: CardState, adminEntry: CardState): Promise<void> {
+  expect(entry, `${c.username}: ${c.why}`).toBe(c.entry);
+  expect(adminEntry,
+    `${c.username}: games-admin is DERIVED, never granted directly`).toBe(c.adminEntry);
+
+  if (c.entry === 'enabled') {
+    // Enabled means followable, not merely un-greyed: the card is the <a>
+    // branch of the template and points at the guarded /games mount.
+    await expect(page.getByTestId('card-games')).toHaveAttribute('href', /\/games$/);
+  } else {
+    // Greyed means EXPLAINED: aria-disabled plus a helptext naming the role.
+    // A silently-hidden or unexplained entry is the failure this shell's
+    // disabled+helptext idiom exists to prevent.
+    await expect(page.getByTestId('card-games')).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByTestId('card-games-help')).toHaveText(/games member/i);
+  }
+}
+
 test.describe('LIVE (Phase 8): host shell ROLE_GAMES games entry-point', () => {
   for (const c of GAMES_ENTRY) {
     test(`${c.username}: games entry-point is ${c.entry}, games-admin is ${c.adminEntry} — ${c.why} `
@@ -263,20 +253,79 @@ test.describe('LIVE (Phase 8): host shell ROLE_GAMES games entry-point', () => {
         );
       }
 
-      expect(entry, `${c.username}: ${c.why}`).toBe(c.entry);
-      expect(adminEntry,
-        `${c.username}: games-admin is DERIVED, never granted directly`).toBe(c.adminEntry);
+      await expectGamesCards(page, c, entry, adminEntry);
+    });
+  }
+});
 
+/** A bare admin may open the member catalog but is not a games admin. */
+const GAMES_ENTRY_INSTALLED: GamesEntryExpectation[] = [
+  ...GAMES_ENTRY,
+  {
+    username: 'e2e-adminonly', entry: 'enabled', adminEntry: 'role',
+    why: 'ROLE_ADMIN alone opens the member catalog, and is NOT games-admin without ROLE_GAMES',
+  },
+];
+
+/** Serve the stack's own capability list with `games` marked installed. */
+async function reportGamesInstalled(page: Page): Promise<() => number> {
+  let served = 0;
+  await page.route('**/api/federation/capabilities', async (route) => {
+    const response = await route.fetch();
+    expect(response.ok(), `GET /api/federation/capabilities -> ${response.status()}`).toBe(true);
+    const rows = (await response.json()) as { slug: string; installed: boolean }[];
+    const games = rows.find((r) => r.slug === 'games') ?? { slug: 'games', mountAt: '/games', requiresRole: null };
+    served += 1;
+    await route.fulfill({
+      response,
+      json: [...rows.filter((r) => r.slug !== 'games'), { ...games, installed: true }],
+    });
+  });
+  return () => served;
+}
+
+test.describe('LIVE (Phase 8): ROLE_GAMES gate with games reported installed', () => {
+  for (const c of GAMES_ENTRY_INSTALLED) {
+    test(`${c.username}: with games installed, the entry-point is ${c.entry} and games-admin is ${c.adminEntry} — ${c.why} `
+      + tags({ role: 'ROLE_GAMES', layer: 'ui' }), async ({ page }) => {
+      const served = await reportGamesInstalled(page);
+      await onboard(page, c.username, loginPassword());
+      await page.goto('/home');
+      // The list loads after the first paint, so wait for the card to leave `absent`.
+      await expect(page.getByTestId('card-games'), 'the shell must read the capability list')
+        .not.toHaveAttribute('data-state', 'absent', { timeout: SHELL_AFTER_PROVISION_MS });
+      expect(served(), 'the capability list was never requested at the expected path').toBeGreaterThan(0);
+      await expectGamesCards(page, c, await cardState(page, 'card-games'), await cardState(page, 'card-games-admin'));
+    });
+  }
+});
+
+// The Moderation entry-point. The contract (generator#347, decision 100) is
+// mod || admin || superadmin: an admin without a literal mod role runs the console too. The
+// menubar entry is covered for mod and admin by spec 33; this is the /home card, which greys
+// instead of hiding, plus the superadmin tier.
+const MOD_ENTRY: { username: string; entry: CardState }[] = [
+  { username: 'e2e-mod', entry: 'enabled' },
+  { username: 'e2e-adminonly', entry: 'enabled' },
+  { username: SUPERADMIN_USERNAME, entry: 'enabled' },
+  { username: 'e2e-user', entry: 'role' },
+  { username: 'e2e-gamesonly', entry: 'role' },
+];
+
+test.describe('LIVE (Phase 10): host shell ROLE_MOD moderation entry-point', () => {
+  for (const c of MOD_ENTRY) {
+    test(`${c.username}: the moderation entry-point is ${c.entry} `
+      + tags({ role: 'ROLE_MOD', layer: 'ui' }), async ({ page }) => {
+      await onboard(page, c.username, loginPassword());
+      await page.goto('/home');
+      const card = page.getByTestId('card-mod');
+      await expect(card, `${c.username}: card-mod`)
+        .toHaveAttribute('data-state', c.entry, { timeout: SHELL_AFTER_PROVISION_MS });
       if (c.entry === 'enabled') {
-        // Enabled means followable, not merely un-greyed: the card is the <a>
-        // branch of the template and points at the guarded /games mount.
-        await expect(page.getByTestId('card-games')).toHaveAttribute('href', /\/games$/);
+        await expect(card).toHaveAttribute('href', /\/mod$/);
       } else {
-        // Greyed means EXPLAINED: aria-disabled plus a helptext naming the role.
-        // A silently-hidden or unexplained entry is the failure this shell's
-        // disabled+helptext idiom exists to prevent.
-        await expect(page.getByTestId('card-games')).toHaveAttribute('aria-disabled', 'true');
-        await expect(page.getByTestId('card-games-help')).toHaveText(/games member/i);
+        await expect(card).toHaveAttribute('aria-disabled', 'true');
+        await expect(page.getByTestId('card-mod-help')).toHaveText(/a moderator/i);
       }
     });
   }
