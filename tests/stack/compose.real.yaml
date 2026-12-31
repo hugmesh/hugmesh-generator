@@ -149,6 +149,10 @@ services:
       TUWUNEL_YES_I_AM_VERY_VERY_SURE_I_WANT_AN_OPEN_REGISTRATION_SERVER_PRONE_TO_ABUSE: "true"
       TUWUNEL_REGISTRATION_SHARED_SECRET: ${MATRIX_REG_SECRET:-hugmesh-reg-secret}
       TUWUNEL_GRANT_ADMIN_TO_FIRST_USER: "false"
+      # Look addresses up fresh. Docker's DNS lets tuwunel keep one for ten minutes, so after the Discord bridge was
+      # recreated its messages went to whichever container had taken the old address, and were lost to Discord.
+      # (dns_passthru_appservices does not help, and undoes this.) Guard: test-tuwunel-bridge-moves.sh.
+      TUWUNEL_DNS_CACHE_ENTRIES: "0"
       # An app ATTRIBUTE the Studio can set per domain (core/app_attributes.py); default as before.
       TUWUNEL_ALLOW_FEDERATION: "${HUG_ATTR_TUWUNEL_ALLOW_FEDERATION:-false}"
       # No suffix on the displayname tuwunel auto-creates at registration. Its
