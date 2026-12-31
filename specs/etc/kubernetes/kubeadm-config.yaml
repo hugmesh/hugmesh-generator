@@ -6,6 +6,8 @@ nodeRegistration:
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
+# kubeadm's default is RSA-2048; NSA and NIST guidance asks for 3072 (docs/CRYPTO-AUDIT.md).
+encryptionAlgorithm: RSA-3072
 # Stable MagicDNS control-plane endpoint (NOT a node IP) so additional
 # control-plane nodes, workers, and autodiscovering mesh nodes all target the
 # same name. keys-provision publishes kube-api.<base_domain> -> the pki node's

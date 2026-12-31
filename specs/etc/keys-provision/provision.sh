@@ -1823,7 +1823,7 @@ headscale_tls_issue() {
          openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${d}/tls.key" \
              -out "${d}/tls.csr" -subj "/CN=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9.:-')" \
          && openssl x509 -req -in "${d}/tls.csr" -CA "${crt}" -CAkey "${key}" -set_serial "0x$(openssl rand -hex 16)" \
-             -days "${HEADSCALE_TLS_DAYS}" -sha256 -extfile "${d}/ext" -out "${d}/leaf.crt" \
+             -days "${HEADSCALE_TLS_DAYS}" -sha384 -extfile "${d}/ext" -out "${d}/leaf.crt" \
          && openssl x509 -in "${crt}" -out "${d}/ca.pem" ) >/dev/null 2>&1; then
         mkdir -p "$(dirname "${HEADSCALE_TLS_CERT}")" "$(dirname "${HEADSCALE_TLS_KEY}")"
         cat "${d}/leaf.crt" "${d}/ca.pem" > "${HEADSCALE_TLS_CERT}.tmp" && chmod 0644 "${HEADSCALE_TLS_CERT}.tmp"

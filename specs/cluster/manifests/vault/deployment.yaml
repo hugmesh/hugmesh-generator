@@ -62,7 +62,7 @@ data:
       address       = "0.0.0.0:8200"
       tls_cert_file = "/vault/tls/tls.crt"
       tls_key_file  = "/vault/tls/tls.key"
-      tls_min_version = "tls12"
+      tls_min_version = "tls13"
     }
 
     # api_addr/cluster_addr are required for Raft. Use the in-cluster Service DNS.

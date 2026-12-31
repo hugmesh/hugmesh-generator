@@ -48,7 +48,7 @@ def test_every_in_cluster_tls_nginx_offers_the_hybrid_and_runs_an_image_that_loa
 def test_sshd_prefers_ml_kem_then_p384_and_never_p256():
     conf = _read("specs/etc/ssh/sshd_config.d/hardened.conf")
     kex = re.search(r"^KexAlgorithms (.+)$", conf, re.M).group(1).split(",")
-    assert kex[:3] == ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "ecdh-sha2-nistp384"]
+    assert kex == ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "ecdh-sha2-nistp384"]
     keys = re.search(r"^HostKeyAlgorithms (.+)$", conf, re.M).group(1).split(",")
     assert keys == ["ecdsa-sha2-nistp384", "ssh-ed25519"]
 

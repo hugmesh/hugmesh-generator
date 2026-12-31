@@ -178,7 +178,7 @@ hm_issue_node_cert() {
         -subj "/O=hugmesh mesh-extension/CN=${node}" >/dev/null 2>&1) \
         || { _hm_bundle_fail "could not make the node key"; return 1; }
     openssl x509 -req -in "${tmp}/node.csr" -CA "${ca_crt}" -CAkey "${ca_key}" -CAcreateserial \
-        -CAserial "${tmp}/ca.srl" -days 397 -sha256 -extfile "${tmp}/node.ext" \
+        -CAserial "${tmp}/ca.srl" -days 397 -sha384 -extfile "${tmp}/node.ext" \
         -out "${tls}/node.crt" >/dev/null 2>&1 \
         || { _hm_bundle_fail "the mesh CA could not sign the node certificate"; return 1; }
     rm -f "${tmp}/node.csr" "${tmp}/node.ext" "${tmp}/ca.srl"

@@ -312,11 +312,11 @@ keystore:
   tlsProtocols: "TLSv1.3"
   # TLS key-exchange groups, in preference order (-Djdk.tls.namedGroups, set through
   # JAVA_TOOL_OPTIONS, so it covers outbound calls too). Post-quantum hybrid first, then
-  # P-384/P-521. x25519 is last, for a peer that has nothing else; P-256 is not offered.
+  # P-384/P-521. x25519 and P-256 on their own are not offered.
   # Temurin 25.0.5.1 negotiates the hybrid; a JDK that does not know it (25.0.3) ignores the
   # name and uses P-384. Applies with or without `enabled`. Empty = the JDK's own defaults.
   # docs/CRYPTO-AUDIT.md row 7.
-  namedGroups: "X25519MLKEM768,secp384r1,secp521r1,x25519"
+  namedGroups: "X25519MLKEM768,secp384r1,secp521r1"
   # TRUST TIER — multi-tenancy PR5 (NARROW/WIDE; default NARROW).
   # Controls which CA certs are imported into the JRE truststore at pod startup.
   #

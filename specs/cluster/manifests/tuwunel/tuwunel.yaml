@@ -174,7 +174,7 @@ data:
         ssl_client_certificate /pki/ca.crt;
         ssl_verify_client on;
         ssl_verify_depth 2;
-        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_protocols TLSv1.3;
         # Post-quantum hybrid key exchange, P-384 as the only classical fallback (NIST: P-256 and
         # X25519 alone are deprecated). Needs nginx >= 1.29: older OpenSSL refuses to start on it.
         ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:secp384r1;
@@ -210,7 +210,7 @@ data:
           proxy_ssl_verify_depth        2;
           proxy_ssl_server_name         on;
           proxy_ssl_name                hugmesh-user-bff-api.hugmesh-backend;
-          proxy_ssl_protocols           TLSv1.2 TLSv1.3;
+          proxy_ssl_protocols           TLSv1.3;
           proxy_ssl_conf_command        Groups X25519MLKEM768:SecP384r1MLKEM1024:secp384r1;
           proxy_set_header Host         hugmesh-user-bff-api.hugmesh-backend.svc.cluster.local;
         }

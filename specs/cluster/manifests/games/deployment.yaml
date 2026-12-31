@@ -49,6 +49,9 @@ spec:
             # realm the caller signed in through. On a multi-brand cluster map both to
             # that brand's domain. APP_TENANCY_DOMAIN stays unset: the domain comes from
             # the validated `iss`.
+            # Post-quantum hybrid first, then P-384. x25519 is last, for outside hosts only; no P-256.
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djdk.tls.namedGroups=X25519MLKEM768,secp384r1,secp521r1,x25519"
             - { name: APP_TENANCY_ISSUERS, value: "https://id.hugmesh.games=default,https://id.hugmesh.net=default" }
             # APP_TENANCY_JWKS_URIS: issuer=in-cluster JWKS. The public issuer hosts need
             # not resolve in the cluster, so nothing here may fall back to discovery.

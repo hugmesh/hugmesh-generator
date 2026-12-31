@@ -1572,7 +1572,7 @@ if [ "${ROLE}" = "pki" ]; then
              openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -subj "/CN=headscale" \
                  -keyout "${OUT_DIR}/headscale/tls.key" -out "${_hs_tmp}/tls.csr" \
              && openssl x509 -req -in "${_hs_tmp}/tls.csr" -CA "${CA_CERT}" -CAkey "${CA_KEY}" \
-                 ${CA_KEY_PASS:+-passin env:CA_KEY_PASS} -set_serial "0x$(openssl rand -hex 16)" -days 825 -sha256 \
+                 ${CA_KEY_PASS:+-passin env:CA_KEY_PASS} -set_serial "0x$(openssl rand -hex 16)" -days 825 -sha384 \
                  -extfile "${_hs_tmp}/ext" -out "${_hs_tmp}/leaf.crt" ) >/dev/null 2>&1 \
            && cat "${_hs_tmp}/leaf.crt" "${OUT_DIR}/certs/cluster-ca.crt" > "${OUT_DIR}/headscale/tls.crt"; then
             chmod 0600 "${OUT_DIR}/headscale/tls.key"

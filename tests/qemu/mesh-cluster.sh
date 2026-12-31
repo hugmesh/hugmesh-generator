@@ -485,6 +485,8 @@ nodeRegistration:
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
+# kubeadm's default is RSA-2048; NSA and NIST guidance asks for 3072 (docs/CRYPTO-AUDIT.md).
+encryptionAlgorithm: RSA-3072
 controlPlaneEndpoint: "${CP_IP}:6443"
 apiServer:
   certSANs:
