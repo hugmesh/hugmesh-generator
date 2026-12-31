@@ -635,9 +635,8 @@ Casdoor apply hook — the same machinery the cluster/pentest seeds use):
    (usable as `SNAP_PREMINT_DIR`). The seed signs in as Casdoor's built-in admin with
    this checkout's generated password; see "Casdoor admin password" below.
 3. **Matrix (tuwunel)**: users `e2e-mod` + `e2e-user`, registered from the
-   host over the public CS-API (UIAA `m.login.registration_token`, with this stack's own
-   `MATRIX_REGISTRATION_TOKEN` from `tests/stack/.env`; the homeserver creates no account
-   without it); **public room X**
+   host over the public CS-API (UIAA `m.login.dummy`; no container exec, because the
+   distroless tuwunel image has no shell); **public room X**
    (`#e2e-public-x:localhost`) and **invite-only room Y** (`#e2e-invite-y:localhost`,
    `e2e-user` invited; verified `join_rule=invite`).
 4. **Mastodon**: accounts `e2e_usera` + `e2e_userb` (underscore, because Mastodon's

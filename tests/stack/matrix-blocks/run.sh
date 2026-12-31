@@ -72,11 +72,6 @@ sync_blocks() {
 mkdir -p "$S"; rm -f "$S"/*.down
 [ -s "$CONF" ] || printf '[global]\nforbidden_remote_server_names = []\n' > "$CONF"
 export TUWUNEL_CONFIG="$CONF"
-# Never open to strangers: no registration token, no registration (tuwunel refuses to start on an empty one).
-if [ -z "${TUWUNEL_REGISTRATION_TOKEN:-}" ]; then
-  unset TUWUNEL_REGISTRATION_TOKEN; export TUWUNEL_ALLOW_REGISTRATION=false
-  say "no registration token (tests/stack/gen-media-keys-env.sh makes one): new members get no Matrix account"
-fi
 ( unset BLOCKS_CLIENT_SECRET; exec tuwunel "$@" ) &
 pid=$!
 trap 'kill -TERM "$pid"' TERM INT

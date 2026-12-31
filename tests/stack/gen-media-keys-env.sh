@@ -7,8 +7,6 @@
 #              under TUBE_GOOGLE_DEK.
 #   OWNCAST_*  the stream key and the admin password of the streaming server, whose own defaults
 #              are public. Without them it does not start.
-#   MATRIX_REGISTRATION_TOKEN  what the BFFs show the Matrix server to create a member's account.
-#              Without it the server creates none.
 #
 # `make stack-up` runs this first.
 #
@@ -23,7 +21,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${MEDIA_KEYS_ENV_FILE:-${HERE}/.env}"
 # gen-discord-bridge-env.sh keeps its keys the same way: it names them in STACK_KEYS.
-KEYS="${STACK_KEYS:-TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET MATRIX_REGISTRATION_TOKEN}"
+KEYS="${STACK_KEYS:-TUBE_GOOGLE_DEK TUBE_GOOGLE_STATE_HMAC_KEY TUBE_MEDIA_KEY OWNCAST_STREAM_KEY OWNCAST_ADMIN_PASSWORD MATRIX_BLOCKS_CLIENT_SECRET}"
 
 read_key() {
   [ -f "${ENV_FILE}" ] || return 0

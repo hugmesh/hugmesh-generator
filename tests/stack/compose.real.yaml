@@ -88,12 +88,16 @@ services:
   # first-run step, so the BFF's Matrix-account mint can never again 403 with
   # "Registration has been disabled".
   #
-  # Registration posture: closed to strangers, whatever the gateway in front does.
-  #   * REGISTRATION_TOKEN: an account can be created only with this stack's own token,
-  #     which gen-media-keys-env.sh makes once and only the BFFs (and the seed) are given.
-  #     Without a token matrix-blocks/run.sh turns registration off; it is never open.
-  #   * no REGISTRATION_SHARED_SECRET: nothing uses tuwunel's Synapse-style admin mint,
-  #     and a default written here would be a public key to every stack.
+  # Registration posture (LAN test stack — the tuwunel equivalent of the old
+  # Synapse enable_registration + enable_registration_without_verification):
+  #   * open registration: ALLOW_REGISTRATION plus the explicit
+  #     YES_I_AM_VERY_VERY_SURE... acknowledgment tuwunel requires for a
+  #     tokenless open server. The BFF mint flow (public POST
+  #     /_matrix/client/v3/register with m.login.dummy) works unchanged.
+  #   * REGISTRATION_SHARED_SECRET: tuwunel v1.7 implements Synapse's
+  #     /_synapse/admin/v1/register HMAC protocol; kept so operators retain
+  #     the register_new_matrix_user-style admin mint (seed-e2e.sh itself
+  #     uses the public flow and does not need it).
   #   * GRANT_ADMIN_TO_FIRST_USER=false: tuwunel's default silently promotes
   #     the FIRST registered user to server admin (#admins room membership) —
   #     locally that would be whichever e2e user happens to register first.
@@ -142,7 +146,8 @@ services:
       TUWUNEL_PORT: "8008"
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
       TUWUNEL_ALLOW_REGISTRATION: "true"
-      TUWUNEL_REGISTRATION_TOKEN: ${MATRIX_REGISTRATION_TOKEN:-}
+      TUWUNEL_YES_I_AM_VERY_VERY_SURE_I_WANT_AN_OPEN_REGISTRATION_SERVER_PRONE_TO_ABUSE: "true"
+      TUWUNEL_REGISTRATION_SHARED_SECRET: ${MATRIX_REG_SECRET:-hugmesh-reg-secret}
       TUWUNEL_GRANT_ADMIN_TO_FIRST_USER: "false"
       # An app ATTRIBUTE the Studio can set per domain (core/app_attributes.py); default as before.
       TUWUNEL_ALLOW_FEDERATION: "${HUG_ATTR_TUWUNEL_ALLOW_FEDERATION:-false}"
