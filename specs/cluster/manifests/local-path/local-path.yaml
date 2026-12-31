@@ -31,24 +31,6 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: local-p
 subjects:
   - { kind: ServiceAccount, name: local-path-provisioner, namespace: devops }
 ---
-# The provisioner makes and removes each volume's directory with a short helper pod on
-# the volume's node, always in its own namespace. Without this no volume is ever created
-# ("cannot create resource pods in the namespace devops") and every database waits forever.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata: { name: local-path-provisioner, namespace: devops }
-rules:
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [create, delete]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: { name: local-path-provisioner, namespace: devops }
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: local-path-provisioner }
-subjects:
-  - { kind: ServiceAccount, name: local-path-provisioner, namespace: devops }
----
 # NODE-STORAGE: a DaemonSet (not a single Deployment) gated on the node label
 # hugmesh.net/local-path=true. The control-plane (x86 host) ALWAYS carries
 # that label (keys-provision _label_control_plane), so the provisioner runs there
@@ -79,8 +61,6 @@ spec:
           command: [local-path-provisioner, --debug, start, --config, /etc/config/config.json]
           env:
             - { name: POD_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
-            # Its helper pods run as this account; the built-in default is another name.
-            - { name: SERVICE_ACCOUNT_NAME, valueFrom: { fieldRef: { fieldPath: spec.serviceAccountName } } }
           volumeMounts: [{ name: config-volume, mountPath: /etc/config/ }]
       volumes:
         - name: config-volume

@@ -34,7 +34,7 @@
 # rule chain; its expected AVC is spelled out so the first enforcing log can
 # confirm or refute it.
 ################################################################
-policy_module(hugmesh_bootpath, 1.3.0)
+policy_module(hugmesh_bootpath, 1.2.0)
 
 require {
 	type initrc_t;
@@ -231,25 +231,4 @@ optional_policy(`
 	allow unconfined_t xdm_t:fd use;
 	allow unconfined_t xdm_t:fifo_file rw_inherited_fifo_file_perms;
 	allow unconfined_t xdm_t:process sigchld;
-')
-
-########################################
-# 11. SSH login for the same users: block 10's problem on the other door. sshd_t may
-#     enter a user domain only through the ssh_sysadm_login tunable:
-#       on  -> userdomain, off (the default) -> unpriv_userdomain,
-#     and unconfined_t is not an unpriv_userdomain. Measured on an emulated Pi 5
-#     (2026-12-31): after `setenforce 1` every login ended in
-#       /bin/bash: Permission denied
-#         avc: denied { transition } scontext=system_u:system_r:sshd_t
-#              tcontext=unconfined_u:unconfined_r:unconfined_t tclass=process
-#     so a node whose enforce-gate flipped could only be reached with a console.
-#     The grant is for the one domain the images log in as, through a shell. It does
-#     NOT turn on ssh_sysadm_login, which would also open SSH to sysadm_t and staff_t.
-########################################
-optional_policy(`
-	gen_require(`
-		type sshd_t, unconfined_t;
-	')
-	corecmd_shell_spec_domtrans(sshd_t, unconfined_t)
-	allow sshd_t unconfined_t:process { signal signull };
 ')
