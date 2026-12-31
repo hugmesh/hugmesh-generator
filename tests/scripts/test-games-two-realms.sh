@@ -177,6 +177,9 @@ check(val("APP_TENANCY_ISSUERS") == f"{G_ISS}=default,{S_ISS}=default", "[bff] b
 check(val("APP_TENANCY_JWKS_URIS") == f"{G_ISS}=http://casdoor-games.hugmesh-games.svc.cluster.local:8000/.well-known/jwks,{S_ISS}=http://casdoor.hugmesh-pki.svc.cluster.local:8000/.well-known/jwks",
       "[bff] each issuer has its own in-cluster JWKS")
 check(val("APP_SECURITY_GAMES_REALM_ISSUERS") == G_ISS, "[bff] only the games issuer's `admin` makes a games admin")
+check(val("APP_JOIN_REQUESTS_ENABLED") != "true"
+      or ((val("CASDOOR_ENDPOINT") or "").startswith("http://casdoor-games.hugmesh-games.") and val("CASDOOR_ORGANIZATION") == "threewizards"),
+      "[bff] asking to join creates accounts only in the games' own Casdoor")
 check("APP_TENANCY_DOMAIN" not in env, "[bff] APP_TENANCY_DOMAIN unset: the domain comes from the validated iss")
 check(val("DB_HOST") == "games-bff-db" and val("DB_NAME") == "threewizards", "[bff] names its own Postgres")
 for k in ("DB_USER", "DB_PASS"):
@@ -1709,6 +1712,7 @@ expect_red "the be-gateway host route returns" "no \`games\` host route" 'rep("s
 expect_red "ROLE_MOD back on the fe member API" "does NOT admit a bare ROLE_MOD" 'rep(M+"route-access/initdb/20-schema.sql", "  (\x27hugmesh-fe-gateway\x27,  \x27/games/api/**\x27,         \x27ROLE_ADMIN\x27,     true),", "  (\x27hugmesh-fe-gateway\x27,  \x27/games/api/**\x27,         \x27ROLE_MOD\x27,     true),\n  (\x27hugmesh-fe-gateway\x27,  \x27/games/api/**\x27,         \x27ROLE_ADMIN\x27,     true),")'
 expect_red "the realms stamped with two domains" "both issuers map to ONE domain" 'rep(M+"games/deployment.yaml", "https://id.hugmesh.net=default", "https://id.hugmesh.net=mesh")'
 expect_red "mesh admin treated as a games admin" "only the games issuer" 'rep(M+"games/deployment.yaml", "APP_SECURITY_GAMES_REALM_ISSUERS, value: \"https://id.hugmesh.games\"", "APP_SECURITY_GAMES_REALM_ISSUERS, value: \"https://id.hugmesh.games,https://id.hugmesh.net\"")'
+expect_red "asking to join pointed at the mesh Casdoor" "only in the games' own Casdoor" 'rep(M+"games/deployment.yaml", "CASDOOR_ENDPOINT, value: \"http://casdoor-games.hugmesh-games.svc", "CASDOOR_ENDPOINT, value: \"http://casdoor.hugmesh-pki.svc")'
 expect_red "the BFF loses its Postgres" "names its own Postgres" 'rep(M+"games/deployment.yaml", "name: DB_HOST, value: games-bff-db", "name: DB_HOST, value: localhost")'
 expect_red "the portal Ingress points at the BFF" "straight to the portal" 'rep(M+"games-portal/ingress.yaml", "name: hugmesh-games-portal\n                port", "name: hugmesh-games\n                port")'
 expect_red "one portal upstream Service removed" "has a Service" 'rep(M+"games-portal/service.yaml", "  name: mod\n", "  name: moderator\n")'
@@ -1720,9 +1724,9 @@ expect_red "the public egress widened to all ports" "the public path is :443 onl
 expect_red "the ESO key renamed" "games-bff-db reads" 'rep(M+"external-secrets/secretstore.yaml", "key: hugmesh/games-bff", "key: hugmesh/games-bff-renamed")'
 expect_red "the dotted image name returns" "is in the published set" 'rep(M+"games/kustomization.yaml", "hugmesh/hugmesh-games/backend", "hugmesh/hugmesh.games/backend")'
 expect_red "the stale comment returns" "no longer says" 'rep("tests/stack/compose.games.yaml", "the standalone games-realm portal", "the standalone two-realm portal")'
-expect_red "the backend tracks :main again" "never a floating name" 'rep(M+"games/kustomization.yaml", "newTag: sha-3ae21def10e8", "newTag: main")'
-expect_red "the backend pinned to a branch tag" "never a floating name" 'rep(M+"games/kustomization.yaml", "newTag: sha-3ae21def10e8", "newTag: fix-games-two-realms")'
-expect_red "m1: the placeholder with a digest riding along" "no digest rides with the placeholder" 'rep(M+"games/kustomization.yaml", "newTag: sha-3ae21def10e8", "newTag: needs-hugmesh-games-pr52")'
+expect_red "the backend tracks :main again" "never a floating name" 'rep(M+"games/kustomization.yaml", "newTag: sha-eaf2e1a43e94", "newTag: main")'
+expect_red "the backend pinned to a branch tag" "never a floating name" 'rep(M+"games/kustomization.yaml", "newTag: sha-eaf2e1a43e94", "newTag: fix-games-two-realms")'
+expect_red "m1: the placeholder with a digest riding along" "no digest rides with the placeholder" 'rep(M+"games/kustomization.yaml", "newTag: sha-eaf2e1a43e94", "newTag: needs-hugmesh-games-pr52")'
 expect_red "m3: a JSON6902 patch replaces the container image with ghcr :main" "nothing patches the container image" 'rep(M+"games/kustomization.yaml", "patches:\n", "patches:\n  - target: { kind: Deployment, name: hugmesh-games }\n    patch: |\n      - op: replace\n        path: /spec/template/spec/containers/0/image\n        value: ghcr.io/hugmesh/hugmesh-games/backend:main\n")'
 expect_red "a strategic-merge patch sets an allowed-looking image behind the pin" "nothing patches the container image" 'rep(M+"games/kustomization.yaml", "patches:\n", "patches:\n  - patch: |\n      apiVersion: apps/v1\n      kind: Deployment\n      metadata: { name: hugmesh-games }\n      spec: { template: { spec: { containers: [ { name: games, image: registry.hugmesh.net/hugmesh/hugmesh-games/backend:sha-3ae21def10e8 } ] } } }\n")'
 # n1/n1b/n2 inject INTO the existing kustomize block: 50-games.yaml carries the

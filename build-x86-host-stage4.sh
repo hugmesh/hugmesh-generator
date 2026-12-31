@@ -5373,6 +5373,12 @@ cp "${SHARED_SPECS}/etc/modules-load.d/kubernetes.conf" "${SYSROOT}/etc/modules-
 cp "${SHARED_SPECS}/etc/containerd/config.toml"       "${SYSROOT}/etc/containerd/"
 mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net"
 cp "${SHARED_SPECS}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
+# A site with its own domain asks registry.<its domain>: the same rule under that name.
+if [ "${CLUSTER_DOMAIN:-hugmesh.net}" != hugmesh.net ]; then
+    mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}"
+    sed "s|registry\.hugmesh\.net|registry.${CLUSTER_DOMAIN}|g" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" \
+        > "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}/hosts.toml"
+fi
 # GPU k8s nodes (backend-gpu / omnibus / edge-ai with the proprietary NVIDIA driver): add
 # the containerd `nvidia` runtime so pods with runtimeClassName: nvidia get the GPU.
 # The nvidia-device-plugin DaemonSet, the edge-ai inference service, and the GPU
@@ -5500,6 +5506,7 @@ mkdir -p "${SYSROOT}/etc/hugmesh/vpn"; chmod 0700 "${SYSROOT}/etc/hugmesh/vpn"
 cp "${SHARED_SPECS}/usr/sbin/gen-headscale-policy.sh"          "${SYSROOT}/usr/sbin/gen-headscale-policy.sh";          chmod +x "${SYSROOT}/usr/sbin/gen-headscale-policy.sh"
 install -Dm0755 "${SHARED_SPECS}/usr/sbin/hugmesh-mesh-enroll" "${SYSROOT}/usr/sbin/hugmesh-mesh-enroll"
 install -Dm0755 "${SHARED_SPECS}/usr/sbin/hugmesh-vault-init" "${SYSROOT}/usr/sbin/hugmesh-vault-init"
+install -Dm0755 "${SHARED_SPECS}/usr/sbin/hugmesh-extension-keys" "${SYSROOT}/usr/sbin/hugmesh-extension-keys"
 install -Dm0755 "${SHARED_SPECS}/etc/init.d/hugmesh-mesh-enroll" "${SYSROOT}/etc/init.d/hugmesh-mesh-enroll"
 cp "${SHARED_SPECS}/usr/sbin/hugmesh-headscale-forcetags"   "${SYSROOT}/usr/sbin/hugmesh-headscale-forcetags";   chmod +x "${SYSROOT}/usr/sbin/hugmesh-headscale-forcetags"
 cp "${SHARED_SPECS}/etc/init.d/hugmesh-policy-sync"         "${SYSROOT}/etc/init.d/hugmesh-policy-sync";         chmod +x "${SYSROOT}/etc/init.d/hugmesh-policy-sync"

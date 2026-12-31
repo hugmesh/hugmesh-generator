@@ -4825,12 +4825,25 @@ provision_hugmesh() {
         warn "No ArgoCD repo token on KEYS (${repo_token_file}) — bootstrap.sh will fail closed for the private GitOps repo (write a read-only PAT there, same custody as vault/token)"
     fi
 
+    # A site with its own domain keeps its own copy of the cluster settings: the stick
+    # names the repository and the branch. Nothing given = the ones baked into the image.
+    local gitops_repo gitops_rev
+    gitops_repo="$(jqm '.hugmesh.gitops.repo // ""')"; gitops_rev="$(jqm '.hugmesh.gitops.revision // ""')"
+    [ "${gitops_repo}" != null ] || gitops_repo=""
+    [ "${gitops_rev}" != null ] || gitops_rev=""
+    # Both end up in a sed program in bootstrap.sh; a password in the address would be logged.
+    if ! [[ "${gitops_repo}" =~ ^(https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+)?$ && "${gitops_rev}" =~ ^[A-Za-z0-9._/-]*$ ]]; then
+        warn "hugmesh.gitops.repo must be a plain https:// address and .revision a branch, tag or commit: the platform is NOT installed"
+        return 0
+    fi
+    [ -z "${gitops_repo}${gitops_rev}" ] || log "Site settings come from ${gitops_repo:-the default repository} @ ${gitops_rev:-main}"
+
     log "Bootstrapping ArgoCD + HugMesh app-of-apps"
     # Runs on the first boot only, and downloads from the internet: one hiccup must not
     # leave the cluster without its platform for good. Every step may be repeated.
     local try
     for try in 1 2 3; do
-        ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" && return 0
+        HUGMESH_GITOPS_REPO="${gitops_repo}" HUGMESH_GITOPS_REV="${gitops_rev}" ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" && return 0
         warn "GitOps bootstrap returned non-zero (attempt ${try} of 3)"
         [ "${try}" = 3 ] || sleep "${GITOPS_RETRY_WAIT:-30}"
     done
