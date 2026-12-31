@@ -333,3 +333,34 @@ that admit the pods the hugmesh-pki tier policy did not
 and #736 (the same change, merged with main) both merged on 2026-10-14. The live proof (`make kind-tor`, then
 `make kind-e2e-tor`, on a fresh bootstrap) has not been run. Until it has, the
 spec 27 PASS above proves less than "login works".
+
+## Probe: can the gateway check a session with admin-bff?
+
+Every request that carries a session makes the gateway ask admin-bff about it
+(`GET /bff/internal/session/introspect`). When that call fails, every signed-in
+request answers 503. Run both steps on each live tier after a deployment
+(hugmesh/hugmesh-gateway#45). Neither needs the internal token.
+
+1. **A made-up session.** `DOOR` is the address people open; on the kind lane it
+   is `https://hugmesh.net:8443`, and curl also needs
+   `--resolve hugmesh.net:8443:127.0.0.1`.
+
+   ```bash
+   curl -sk -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer bff_probe' "$DOOR/bff/session"
+   ```
+
+   | answer | meaning |
+   |---|---|
+   | 401 | admin-bff answered. This is right for a made-up session, but a wrong internal token gives 401 too, so go on to step 2 |
+   | 503 with `session_backend_unavailable` | admin-bff was not reached, or it failed. The gateway's log has the reason on a `[bff-session]` line |
+   | 403 with an `X-BFF-Denied` header | something between the two refused the call, for example the mesh's network rules |
+
+2. **A real session.** Sign in in a browser, open the developer tools, and
+   reload the page. `/bff/session` must answer 200. If it answers 401 right after
+   a sign-in, compare the `bff-internal-token` Secret the gateway and admin-bff mount.
+
+Write the date, the tier, the image versions and both answers in a row here.
+
+| date | tier | gateway / admin-bff version | made-up session | real session |
+|---|---|---|---|---|
+| (none recorded yet) | | | | |
