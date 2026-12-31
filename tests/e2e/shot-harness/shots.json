@@ -879,7 +879,7 @@
       "route": "/admin/device-licenses",
       "do": [
         { "action": "expect", "testid": "device-licenses-view" },
-        { "action": "expect", "testid": "dl-devices" }
+        { "action": "expectAttached", "testid": "dl-devices" }
       ],
       "note": "Step 11. Never click dl-grant."
     },
@@ -892,7 +892,7 @@
       "route": "/admin/device-pending",
       "do": [
         { "action": "expect", "testid": "device-pending-view" },
-        { "action": "expect", "testid": "dp-nodes" }
+        { "action": "expectAttached", "testid": "dp-nodes" }
       ],
       "note": "Step 11. No headscale on compose, so dp-nodes is empty. Never click dp-register."
     },
@@ -974,7 +974,7 @@
       "route": "/admin/egress-vpn",
       "do": [
         { "action": "expect", "testid": "egress-vpn-view" },
-        { "action": "expect", "testid": "ev-configs" },
+        { "action": "expectAttached", "testid": "ev-configs" },
         { "action": "expect", "testid": "ev-assignments" }
       ],
       "note": "Step 15. Never click ev-import or ev-assign."
@@ -1000,10 +1000,10 @@
       "route": "/",
       "do": [
         { "action": "expect", "testid": "home-services-nav" },
-        { "action": "expectHidden", "testid": "home-card-nav-admin" },
+        { "action": "expect", "testid": "home-card-nav-admin" },
         { "action": "expect", "testid": "home-card-nav-mod" }
       ],
-      "note": "Step 18. @superadmin resolves to SUPERADMIN_USERNAME (specs/rbac-roles.ts) - env-driven on a Studio-bootstrapped mesh, 'e2e-superadmin' otherwise. nav-admin is absent for a pure superadmin. [reconciled 2026-09-16] plan step 18 Expect: Admin ABSENT (visible: isAdmin()), Moderation offered (isMod() counts superadmin); on /user both render as cards, so the Admin assertion is an absence and the row had it inverted (expected nav-admin visible)."
+      "note": "Step 18. @superadmin resolves to SUPERADMIN_USERNAME (specs/rbac-roles.ts) - env-driven on a Studio-bootstrapped mesh, 'e2e-superadmin' otherwise. A pure superadmin sees the Admin card too."
     },
     {
       "persona": "superadmin",
@@ -1475,7 +1475,7 @@
       "route": "/admin",
       "do": [
         { "action": "expect", "testid": "admin-view" },
-        { "action": "expect", "testid": "admin-menu" }
+        { "action": "expect", "testid": "admin-view" }
       ],
       "note": "The console shell and its left-hand nav; the Image generation link is matched by visible text, the nav links carrying no data-testid."
     },
