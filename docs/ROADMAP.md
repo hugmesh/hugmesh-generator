@@ -209,6 +209,10 @@ rather than judged by its text. The first triage (2026-09-09) found 24 done, 19 
 | 🔭 needs coordination | 57 | spans repos, or waits on a decision |
 | — not work | 59 | a marker, a legend, or a deliberate placeholder |
 
+To count again, run `python3 scripts/todo-census.py CHECKOUT…` (`--tsv` lists each item).
+It counts a tagged `TODO(<tag>)` once per repository and ignores words that only contain
+the letters, such as `ROLE_MASTODON`, so its totals differ from the older count above.
+
 The full triage is in [`roadmap-todos.tsv`](roadmap-todos.tsv), one row per comment.
 A row that was re-checked says so and gives its evidence in a `[re-checked <date>]`
 prefix.
