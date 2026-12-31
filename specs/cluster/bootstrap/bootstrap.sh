@@ -59,9 +59,11 @@ kubectl apply -k "${CLUSTER_DIR}/manifests/local-path" 2>/dev/null \
 echo "==> Installing ArgoCD (${ARGOCD_VERSION}) into namespace '${ARGOCD_NS}'"
 # Re-namespace the upstream install (it hardcodes 'argocd' in CRB subjects) and
 # apply into ${ARGOCD_NS} (devops).
-curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
+# Server-side: a plain apply copies each object into an annotation, and the
+# ApplicationSet CRD is larger than an annotation may be (262144 bytes).
+curl -fsSL --retry 5 --retry-connrefused "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" \
     | sed "s/namespace: argocd/namespace: ${ARGOCD_NS}/g" \
-    | kubectl apply -n "${ARGOCD_NS}" -f -
+    | kubectl apply --server-side --force-conflicts -n "${ARGOCD_NS}" -f -
 
 # ── Where ArgoCD runs ──────────────────────────────────────────────
 # On the x86_64 host when the cluster has one: a hard nodeSelector on every ArgoCD

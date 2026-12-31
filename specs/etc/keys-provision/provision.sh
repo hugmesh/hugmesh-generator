@@ -4816,7 +4816,15 @@ provision_hugmesh() {
     fi
 
     log "Bootstrapping ArgoCD + HugMesh app-of-apps"
-    ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" || warn "GitOps bootstrap returned non-zero"
+    # Runs on the first boot only, and downloads from the internet: one hiccup must not
+    # leave the cluster without its platform for good. Every step may be repeated.
+    local try
+    for try in 1 2 3; do
+        ARGOCD_REPO_TOKEN="${argocd_repo_token}" KUBECONFIG=/etc/kubernetes/admin.conf bash "${bs}" && return 0
+        warn "GitOps bootstrap returned non-zero (attempt ${try} of 3)"
+        [ "${try}" = 3 ] || sleep "${GITOPS_RETRY_WAIT:-30}"
+    done
+    warn "GitOps bootstrap failed: the platform is NOT installed. Run ${bs} on this node with KUBECONFIG=/etc/kubernetes/admin.conf once the cause above is fixed"
 }
 
 # ── Image-baked Vault connection facts (--vault-addr at build time; issue #224) ──

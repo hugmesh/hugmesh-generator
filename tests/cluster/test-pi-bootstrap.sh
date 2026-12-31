@@ -64,6 +64,16 @@ is "same version as the emulator's image mirror" "$(sed -n 's/^CALICO_VERSION="\
 main="$(sed -n '/^main() {/,/^}/p' "${PROV}" | grep -oE '^ +provision_(calico|hugmesh|kubernetes)\b' | tr -d ' ' | tr '\n' ' ')"
 is "first boot: cluster, then network, then ArgoCD" "${main}" "provision_kubernetes provision_calico provision_hugmesh "
 
+echo "== the platform gets installed =="
+boot ARGOCD_REPO_PUBLIC=1
+has "ArgoCD goes in server-side (its ApplicationSet CRD does not fit an annotation)" "apply --server-side --force-conflicts -n devops -f -" calls
+sed -n '/^    local try$/,/^}/p' "${PROV}" | sed '1i gitops() { local bs="${W}/bs.sh" argocd_repo_token=""' > "${W}/gitops.sh"
+gitops() { rm -f "${W}/n"; printf 'echo x >> "%s/n"; [ "$(wc -l < "%s/n")" -ge %s ]\n' "${W}" "${W}" "$1" > "${W}/bs.sh"
+    GITOPS_RETRY_WAIT=0 bash -c 'warn() { echo "WARN $*"; }; . "${W}/gitops.sh"; gitops' > "${W}/out" 2>&1; wc -l < "${W}/n"; }
+is "a good install runs once" "$(gitops 1)" 1
+is "a failed one is tried again" "$(gitops 2)" 2; no "and then it is fine" "NOT installed" out
+is "three times at most" "$(gitops 9)" 3; has "and then it says what is missing" "NOT installed" out
+
 echo "== volumes can be created =="
 lp() { python3 - "${REPO}/specs/cluster/manifests/local-path/local-path.yaml" "$1" <<'PY'
 import sys, yaml
