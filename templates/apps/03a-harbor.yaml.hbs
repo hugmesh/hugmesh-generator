@@ -61,13 +61,8 @@ spec:
         harborAdminPassword: ""     # unused; existingSecret below wins
         existingSecretAdminPassword: harbor-admin
         existingSecretAdminPasswordKey: HARBOR_ADMIN_PASSWORD
-        # x86_64 images only: see specs/cluster/apps/03a-harbor.yaml.
-        portal: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        core: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        jobservice: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        registry: { nodeSelector: { kubernetes.io/arch: amd64 } }
-        database: { internal: { nodeSelector: { kubernetes.io/arch: amd64 } } }
-        redis: { internal: { nodeSelector: { kubernetes.io/arch: amd64 } } }
+        nodeSelector:
+          {{CLUSTER_DOMAIN}}/pki: "true"
         persistence:
           persistentVolumeClaim:
             registry:      { storageClass: hugmesh-local }
