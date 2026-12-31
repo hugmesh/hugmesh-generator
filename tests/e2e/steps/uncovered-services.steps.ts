@@ -43,6 +43,7 @@ import * as path from 'node:path';
 import { expect } from '@playwright/test';
 import { Then, requireDimension } from './world';
 import { shellRoster } from './dimensions';
+import { stripComments } from '../specs/governance-sources';
 import { SYSTEMS_SEED_USERS } from '../specs/rbac-roles';
 import { runCli, cliVerdict, type CliTranscript } from './runners';
 
@@ -253,7 +254,8 @@ export function accessRows(): AccessRow[] {
   if (accessRowsCache) return accessRowsCache;
   const re = /\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*\)/g;
   const out: AccessRow[] = [];
-  for (const m of readRepoFile(ROUTE_ACCESS_SQL).matchAll(re)) {
+  // Comments go first: a `--` line that names a tuple documents a row, it seeds none.
+  for (const m of stripComments(readRepoFile(ROUTE_ACCESS_SQL), '--').matchAll(re)) {
     out.push({ gateway: m[1], pattern: m[2], role: m[3], allow: m[4] === 'true' });
   }
   if (out.length === 0) {
