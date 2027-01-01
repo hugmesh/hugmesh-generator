@@ -562,12 +562,21 @@ make_keys() {
   "version": 1,
   "hostname": "frite-emmc-qemu",
   "timezone": "UTC",
+  "run": ["test-root-ssh.sh"],
   "headscale": { "enabled": false },
   "tailscale": { "enabled": false },
   "kubernetes": { "role": "none", "bootstrap": false },
   "hugmesh": { "role": "desktop", "gitops": { "enabled": false } }
 }
 EOF
+    # Test-only hook: the image ships PermitRootLogin no (00-root-login.conf, first match wins). This
+    # throwaway stick lets the root KEY in, so the installer can run as root on a governed image.
+    cat > "${KEYS_DIR}/test-root-ssh.sh" <<'HOOK'
+#!/bin/sh
+printf 'PermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-root-login.conf
+rc-service sshd reload >/dev/null 2>&1 || rc-service sshd restart >/dev/null 2>&1 || true
+HOOK
+    chmod 0755 "${KEYS_DIR}/test-root-ssh.sh"
     ( umask 077; cat > "${KEYS_DIR}/users.json" <<EOF
 {
   "users": [
