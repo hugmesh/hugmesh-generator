@@ -41,6 +41,7 @@ Put the KEYS stick of the control-plane node back in and run, on that node:
 ```bash
 sudo hugmesh-vault-init          # set up a new Vault and save its keys to the stick
 sudo hugmesh-vault-init save     # only save the keys (the stick was not plugged in)
+sudo hugmesh-vault-init fill     # only copy the services' passwords into Vault again
 sudo hugmesh-vault-init status   # say what is there, change nothing
 ```
 
