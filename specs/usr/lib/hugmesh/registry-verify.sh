@@ -123,6 +123,18 @@ verify_sig() {
     return "${rc}"
 }
 
+# ── verify_pq <canonical-file> <export.json> <ed25519-pubkey-file> -> rc ──
+# The ML-DSA-87 half of the gate, after the Ed25519 one. The node's own files decide whether it
+# applies: with registry-pub.mldsa87 baked beside registry-pub.ed25519 the envelope's signaturePq
+# MUST verify (needs OpenSSL 3.5; an older one fails closed); without it, Ed25519 alone is the
+# contract. The envelope never decides, so dropping signaturePq cannot downgrade a node.
+verify_pq() {
+    local canonical="$1" export_json="$2" pq_pub="${3%.ed25519}.mldsa87" sig
+    [ -e "${pq_pub}" ] || return 0
+    sig="$(jq -r -e '.signaturePq // empty' "${export_json}" 2>/dev/null)" || return 1
+    verify_sig "${canonical}" "${sig}" "${pq_pub}"
+}
+
 # ── check_monotonic <candidate-gen> <last-good-file> -> rc ─────────────────────
 # STRICT-monotonic rollback guard. Returns 0 iff the candidate generation is a
 # valid forward step:
@@ -188,7 +200,7 @@ rv_signature() {
 # The FULL fail-closed acceptance gate shared by the lookup and the sync agent:
 #   (1) envelope must be signed (signed==true && signature!=null);
 #   (2) reconstruct canonical bytes and verify the detached Ed25519 signature
-#       against the BAKED public key;
+#       against the BAKED public key, then the ML-DSA-87 one when its key is baked too;
 #   (3) [optional] if strict-gen-file is given, enforce STRICT monotonicity
 #       (candidate gen > last-good) — the SYNC agent passes it; the LOOKUP omits
 #       it (the lookup does its own gen >= last-good cache-rollback check, since a
@@ -209,7 +221,8 @@ verify_export() {
     # A zero-length canonical reconstruction is a parse failure => fail-closed.
     [ -s "${canon_tmp}" ] || { rm -f "${canon_tmp}"; return 1; }
 
-    if verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}"; then
+    if verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}" \
+            && verify_pq "${canon_tmp}" "${export_json}" "${pub_b64_file}"; then
         rc=0
     fi
     rm -f "${canon_tmp}"

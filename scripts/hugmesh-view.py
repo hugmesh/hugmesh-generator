@@ -842,7 +842,7 @@ def ensure_ca(state_dir: str, out=sys.stdout) -> dict[str, str]:
         return paths
     print(f"  minting a loopback-only CA in {paths['dir']}", file=out)
     _openssl(
-        "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
+        "req", "-x509", "-newkey", "rsa:3072", "-sha384", "-nodes",
         "-days", str(CA_DAYS),
         "-keyout", paths["ca_key"], "-out", paths["ca_crt"],
         "-subj", f"/CN={CA_NICKNAME}",
@@ -877,9 +877,9 @@ def ensure_leaf(state_dir: str, out=sys.stdout) -> dict[str, str]:
                  "extendedKeyUsage=serverAuth\n"
                  "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:0:0:0:0:0:0:0:1\n")
     try:
-        _openssl("req", "-newkey", "rsa:2048", "-nodes",
+        _openssl("req", "-newkey", "rsa:3072", "-nodes",
                  "-keyout", paths["key"], "-out", csr, "-subj", "/CN=localhost")
-        _openssl("x509", "-req", "-in", csr, "-sha256", "-days", str(LEAF_DAYS),
+        _openssl("x509", "-req", "-in", csr, "-sha384", "-days", str(LEAF_DAYS),
                  "-CA", paths["ca_crt"], "-CAkey", paths["ca_key"],
                  "-CAcreateserial", "-extfile", ext, "-out", paths["crt"])
     finally:

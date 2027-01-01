@@ -1277,10 +1277,10 @@ expect_catch "Deployment container image written :latest" "[image-pin]" '
 expect_catch "Deployment image untagged and not rewritten by any kustomization" "[image-pin]" '
   imgswap manifests/owncast/deployment.yaml "          image: owncast/owncast" "          image: owncast/owncast-extra"
 '
-# (20l) the known-gaps list cannot outlive its gap: give coturn a digest and the
+# (20l) the known-gaps list cannot outlive its gap: give the NVIDIA plugin a digest and the
 #       entry must be reported stale.
 expect_catch "a KNOWN_GAPS entry that has gained a digest is reported stale" "[image-pin]" '
-  imgswap manifests/coturn/kustomization.yaml "newTag: 4.6.2 }" "newTag: 4.6.2, digest: sha256:1111111111111111111111111111111111111111111111111111111111111112 }"
+  imgswap manifests/nvidia-device-plugin/kustomization.yaml "newTag: v0.15.0 }" "newTag: v0.15.0, digest: sha256:1111111111111111111111111111111111111111111111111111111111111112 }"
 '
 # (20m) NOT VACUOUS: with every kustomize `images:` list neutralised the check has
 #       nothing to read and must say so rather than pass.
@@ -1532,12 +1532,12 @@ expect_catch "configMapGenerator file that does not exist (fail closed)" "$(ipw 
   printf "configMapGenerator:\n  - name: helper\n    files:\n      - no-such.json\n" >> "$T/manifests/owncast/kustomization.yaml"
 '
 # (22k) THE REPORTED EXPLOIT: a known-gap entry retagged to a floating major.
-expect_catch "coturn retagged 4.6.2 -> \"4\" with no digest" "$(ipw "manifests/coturn/kustomization.yaml: image coturn/coturn (third-party) is pinned by tag '4' only")" '
-  imgswap manifests/coturn/kustomization.yaml "newTag: 4.6.2 }" "newTag: \"4\" }"
+expect_catch "coturn retagged 4.19.2 -> \"4\" with no digest" "$(ipw "manifests/coturn/kustomization.yaml: image coturn/coturn (third-party) is pinned by tag '4' only")" '
+  imgswap manifests/coturn/kustomization.yaml "newTag: 4.19.2, digest: sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f }" "newTag: \"4\" }"
 '
 # (22l) another directory with the same basename does not inherit the gap entry.
-expect_catch "a second directory named coturn does not inherit the known-gap entry" "$(ipw "manifests/extra/coturn/kustomization.yaml: image coturn/coturn (third-party) is pinned by tag '4.6.2' only")" '
-  mkdir -p "$T/manifests/extra"; cp -r "$T/manifests/coturn" "$T/manifests/extra/coturn"
+expect_catch "a second directory named nvidia-device-plugin does not inherit the known-gap entry" "$(ipw "manifests/extra/nvidia-device-plugin/kustomization.yaml: image nvcr.io/nvidia/k8s-device-plugin (third-party) is pinned by tag 'v0.15.0' only")" '
+  mkdir -p "$T/manifests/extra"; cp -r "$T/manifests/nvidia-device-plugin" "$T/manifests/extra/nvidia-device-plugin"
 '
 # (22m) THE REPORTED EXPLOIT: an Argo helm parameter overriding the tag.
 HP_ANCHOR='    helm:

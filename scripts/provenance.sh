@@ -34,15 +34,20 @@
 #                         backwards-compat contract as --origin-mesh. base.commitSha
 #                         stays the ground truth; the ref is the human version label
 #                         the --pr branch name embeds.)
-#   provenance.sh sign   --repo-dir DIR --key ED25519_PRIV.pem
-#   provenance.sh verify --repo-dir DIR --pub ED25519_PUB.pem
+#   provenance.sh sign   --repo-dir DIR --key ED25519_PRIV.pem [--key-pq MLDSA87_PRIV.pem]
+#   provenance.sh verify --repo-dir DIR --pub ED25519_PUB.pem [--pub-pq MLDSA87_PUB.pem]
 #   provenance.sh keygen --key PRIV.pem --pub PUB.pem     # TEST keypair (build-host verify)
+#
+# POST-QUANTUM: --key-pq adds a second detached signature (ML-DSA-87, deterministic, OpenSSL 3.5)
+# in `.hugmesh-provenance.json.sig-mldsa87`. Ed25519 stays for verifiers that know only that.
+# With --pub-pq, verify requires BOTH; a missing or bad second signature is a failure.
 #
 # The MANIFEST NAME is fixed so the appset/consumers can find it deterministically.
 set -euo pipefail
 
 MANIFEST=".hugmesh-provenance.json"
 SIG=".hugmesh-provenance.json.sig"
+SIG_PQ=".hugmesh-provenance.json.sig-mldsa87"
 # (The pre-rebrand envelope names were retired before the public release: no mesh
 # that could still ship them was ever deployed outside development.)
 
@@ -56,7 +61,7 @@ cmd="${1:-}"; shift || true
 # ── shared arg parse ────────────────────────────────────────────────────────
 REPO_DIR="" BRAND="" ORG="" CLUSTER_DOMAIN="" REPO="" ARCHETYPE=""
 BASE_SHA="" BASE_MODE="" RECIPE_SHA="" GEN_REPO="hugmesh-generator" GEN_COMMIT=""
-ENGINE="handlebars" PRODUCED_AT="" KEY="" PUB="" ORIGIN_MESH="" BASE_REF=""
+ENGINE="handlebars" PRODUCED_AT="" KEY="" PUB="" KEY_PQ="" PUB_PQ="" ORIGIN_MESH="" BASE_REF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo-dir) REPO_DIR="$2"; shift 2 ;;
@@ -81,6 +86,8 @@ while [[ $# -gt 0 ]]; do
     --base-ref) BASE_REF="$2"; shift 2 ;;
     --key) KEY="$2"; shift 2 ;;
     --pub) PUB="$2"; shift 2 ;;
+    --key-pq) KEY_PQ="$2"; shift 2 ;;
+    --pub-pq) PUB_PQ="$2"; shift 2 ;;
     *) _die "unknown argument: $1" ;;
   esac
 done
@@ -93,6 +100,14 @@ _jesc() {
   s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
   s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"; s="${s//$'\t'/\\t}"
   printf '%s' "$s"
+}
+
+# _need_mldsa87 FILE [-pubin] — the key must BE ML-DSA-87, so a second Ed25519 key cannot pass as one.
+_need_mldsa87() {
+  local f="$1"; shift
+  [[ -f "$f" ]] || _die "no ML-DSA-87 key at ${f}"
+  openssl pkey "$@" -in "$f" -noout -text_pub 2>/dev/null | grep 'ML-DSA-87' >/dev/null \
+    || _die "${f} is not an ML-DSA-87 key this openssl can read (needs OpenSSL 3.5 or newer)"
 }
 
 case "$cmd" in
@@ -181,6 +196,15 @@ case "$cmd" in
       -in "${REPO_DIR}/${MANIFEST}" -out "${REPO_DIR}/${SIG}" 2>/dev/null \
       || _die "ed25519 sign failed"
     _log "signed -> ${REPO_DIR}/${SIG} ($(wc -c < "${REPO_DIR}/${SIG}" | tr -d ' ') bytes, detached)"
+    # A re-sign without the second key must not leave an old second signature behind.
+    rm -f "${REPO_DIR}/${SIG_PQ}"
+    if [[ -n "$KEY_PQ" ]]; then
+      _need_mldsa87 "$KEY_PQ"
+      openssl pkeyutl -sign -inkey "$KEY_PQ" -rawin -pkeyopt deterministic:1 \
+        -in "${REPO_DIR}/${MANIFEST}" -out "${REPO_DIR}/${SIG_PQ}" 2>/dev/null \
+        || _die "ML-DSA-87 sign failed"
+      _log "signed -> ${REPO_DIR}/${SIG_PQ} (ML-DSA-87)"
+    fi
     ;;
 
   verify)
@@ -197,6 +221,13 @@ case "$cmd" in
       _log "OK: signature verifies for ${V_MANIFEST}"
     else
       _die "signature verification FAILED for ${V_MANIFEST}"
+    fi
+    if [[ -n "$PUB_PQ" ]]; then
+      _need_mldsa87 "$PUB_PQ" -pubin
+      openssl pkeyutl -verify -pubin -inkey "$PUB_PQ" -rawin \
+        -in "$V_MANIFEST" -sigfile "${REPO_DIR}/${SIG_PQ}" >/dev/null 2>&1 \
+        || _die "ML-DSA-87 signature missing or invalid for ${V_MANIFEST}"
+      _log "OK: ML-DSA-87 signature verifies for ${V_MANIFEST}"
     fi
     ;;
 

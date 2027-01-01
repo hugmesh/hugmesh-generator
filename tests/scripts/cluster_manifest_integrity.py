@@ -2889,9 +2889,7 @@ IMAGE_DIGEST_KNOWN_GAPS = {
     # "<kustomization dir, relative to specs/cluster>:<effective image name>:<exact tag>":
     # reason. The key carries the FULL relative directory (not its basename, which any
     # other directory of the same name would share) and the EXACT tag: retagging an
-    # entry (4.6.2 -> 4, a floating major) is a new ref and must carry a digest.
-    "manifests/coturn:coturn/coturn:4.6.2":
-        "pinned by version tag, digest not yet recorded",
+    # entry (v0.15.0 -> v0, a floating major) is a new ref and must carry a digest.
     "manifests/nvidia-device-plugin:nvcr.io/nvidia/k8s-device-plugin:v0.15.0":
         "pinned by version tag, digest not yet recorded",
     "manifests/edge-ai:ollama/ollama:0.40.0":

@@ -95,6 +95,9 @@ spec:
             # from /stores/application.properties (in-pod generated, loaded via
             # SPRING_CONFIG_ADDITIONAL_LOCATION) so they never enter the pod spec.
             # DEPLOY-ORDER: deploy with the gateway/BFF client-cert wave.
+            # Post-quantum hybrid first, then P-384. x25519 is last, for outside hosts only; no P-256.
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djdk.tls.namedGroups=X25519MLKEM768,secp384r1,secp521r1,x25519"
             - { name: SSL_ENABLED,          value: "true" }
             - { name: SSL_CLIENT_AUTH,      value: "need" }
             - { name: SSL_KEY_STORE,        value: "/stores/keystore.p12" }

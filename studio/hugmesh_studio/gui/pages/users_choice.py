@@ -19,7 +19,7 @@ sound reassuring:
   and its arm ends ``rm -f "${OUT_DIR}/users.json"`` — keys only, NO accounts (:993);
 * the password is ``openssl rand -base64 18``, stored SALTED+HASHED and deliberately
   never printed (:894-896) — so the credential an operator actually uses is the PRIVATE
-  SSH KEY written beside it, ``ssh/admin_ed25519`` (:1000);
+  SSH KEY written beside it, ``ssh/admin_ecdsa`` (:1000);
 * root login is LOCKED unless ``--root-password`` is passed, which the Studio does not
   pass (:923);
 * per-DOMAIN admins are a different channel again: they are issued at provisioning from
@@ -117,8 +117,8 @@ def default_accounts_summary(wiz) -> str:
           "(users.json .root.locked) — separate from the optional baked root password "
           "on the System step, which is a different channel.",
         f"You will find the credentials in {default_accounts_keys_dir(wiz, where)}/ — "
-        f"users.json (the hashes) and ssh/{_ADMIN_ACCOUNT}_ed25519, the private key you "
-        f"actually log in with: ssh -i ssh/{_ADMIN_ACCOUNT}_ed25519 "
+        f"users.json (the hashes) and ssh/{_ADMIN_ACCOUNT}_ecdsa, the private key you "
+        f"actually log in with: ssh -i ssh/{_ADMIN_ACCOUNT}_ecdsa "
         f"{_ADMIN_ACCOUNT}@<node>. Each run gets its own folder — "
         f"{_SESSION_ID_PLACEHOLDER} is minted when the build starts and appears in the "
         f"-w path of the build command on the Review screen.",

@@ -3,10 +3,10 @@
 `scripts/gen-provision-keys.sh` fills this folder with the operator's
 SSH-over-Tailscale keypair:
 
-- **`<admin>_ed25519`** — the operator **PRIVATE** key. It stays in `keys-out/`
+- **`<admin>_ecdsa`** — the operator **PRIVATE** key. It stays in `keys-out/`
   (it rides the key-USB, stays off the image, and `.gitignore` skips it via
-  `*_ed25519`). Once the node is up, use it to SSH in **AS the privileged user over
-  the tailnet**: `ssh -i ssh/<admin>_ed25519 <admin>@<tailnet-ip>`.
+  `*_ecdsa`). Once the node is up, use it to SSH in **AS the privileged user over
+  the tailnet**: `ssh -i ssh/<admin>_ecdsa <admin>@<tailnet-ip>`.
 - **`<admin>.authorized_keys`** — the matching **PUBLIC** key, baked into the
   privileged user's `~/.ssh/authorized_keys` at first boot.
 

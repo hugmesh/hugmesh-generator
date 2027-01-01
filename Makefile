@@ -2666,14 +2666,14 @@ stack-certs: ## mint the per-machine TLS CA + leaf for the https front door (ide
 
 .PHONY: stack-mesh-token-key
 # The local mesh's HugMesh-token ISSUER key (docs/HUGMESH-TOKEN.md "Trust"): an
-# ed25519 OpenSSH key in tests/stack/.mesh-token/issuer, gitignored, 0600, mounted
+# ECDSA P-384 OpenSSH key in tests/stack/.mesh-token/issuer, gitignored, 0600, mounted
 # read-only into admin-bff ONLY (tests/stack/compose.headscale.yaml). The stack-certs
 # shape: minted once, kept after that, so the fingerprint the trays were told to
 # trust stays the same across stack-down (down -v drops volumes, never this file);
 # `rm -rf tests/stack/.mesh-token` rotates it. Prints the fingerprint and nothing
 # else about the key. ssh-keygen runs ONLY when the file is absent, with stdin
 # closed: an existing file would make it ask "Overwrite (y/n)?" and hang.
-stack-mesh-token-key: ## mint the local mesh's HugMesh-token issuer key (ed25519, idempotent; prints only its SHA256 fingerprint)
+stack-mesh-token-key: ## mint the local mesh's HugMesh-token issuer key (ECDSA P-384, idempotent; prints only its SHA256 fingerprint)
 	@d='$(STACK_MESH_TOKEN_DIR)'; k="$$d/issuer"; \
 	if [ -d "$$k" ]; then \
 	  echo "stack-mesh-token-key: $$k is a DIRECTORY (Docker creates one for a bind mount whose file is missing); remove it and re-run" >&2; exit 1; \
@@ -2681,7 +2681,7 @@ stack-mesh-token-key: ## mint the local mesh's HugMesh-token issuer key (ed25519
 	if [ ! -f "$$k" ]; then \
 	  command -v ssh-keygen >/dev/null 2>&1 || { echo "stack-mesh-token-key: ssh-keygen not found (install openssh-client)" >&2; exit 1; }; \
 	  mkdir -p "$$d" && chmod 0700 "$$d" || exit 1; \
-	  ( umask 077 && ssh-keygen -q -t ed25519 -N '' -C '' -f "$$k" </dev/null >/dev/null ) || { echo "stack-mesh-token-key: ssh-keygen failed" >&2; exit 1; }; \
+	  ( umask 077 && ssh-keygen -q -t ecdsa -b 384 -N '' -C '' -f "$$k" </dev/null >/dev/null ) || { echo "stack-mesh-token-key: ssh-keygen failed" >&2; exit 1; }; \
 	  echo "==> stack-mesh-token-key: minted $$k"; \
 	fi; \
 	chmod 0600 "$$k" || exit 1; \

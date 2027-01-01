@@ -79,7 +79,8 @@ assert_keys_source() {
     [ -f "${d}/provision.json" ] || missing+=("provision.json")
     # break-glass SSH: the generated private key + an authorized_keys (admin on a
     # pki stick, root on a worker stick). Either authorized_keys file satisfies it.
-    [ -f "${d}/ssh/admin_ed25519" ] || missing+=("ssh/admin_ed25519 (break-glass private key)")
+    [ -f "${d}/ssh/admin_ecdsa" ] || [ -f "${d}/ssh/admin_ed25519" ] \
+        || missing+=("ssh/admin_ecdsa (break-glass private key)")
     if [ ! -f "${d}/ssh/admin.authorized_keys" ] && [ ! -f "${d}/ssh/root.authorized_keys" ]; then
         missing+=("ssh/{admin,root}.authorized_keys (break-glass public key)")
     fi
@@ -159,7 +160,7 @@ sync
 # Catch a truncated copy / FAT write error / silently-empty stick before 'Done.'.
 POST_MISSING=()
 [ -f "${MNT}/provision.json" ] || POST_MISSING+=("provision.json")
-[ -f "${MNT}/ssh/admin_ed25519" ] || POST_MISSING+=("ssh/admin_ed25519")
+[ -f "${MNT}/ssh/admin_ecdsa" ] || [ -f "${MNT}/ssh/admin_ed25519" ] || POST_MISSING+=("ssh/admin_ecdsa")
 if [ ! -f "${MNT}/ssh/admin.authorized_keys" ] && [ ! -f "${MNT}/ssh/root.authorized_keys" ]; then
     POST_MISSING+=("ssh/{admin,root}.authorized_keys")
 fi

@@ -636,7 +636,7 @@ BUNDLE_SOURCE_DIR=/usr/share/hugmesh/generator-src
 # or credential (BUNDLE_DENY_RE, or a PEM private-key header under any name) are left
 # out, and bundle_source_gate re-checks the STAGED tree, failing the build on a hit.
 BUNDLE_MANIFEST=.hugmesh-bundle-files
-BUNDLE_DENY_RE='(^|/)(\.git|keys-out|keys-(pki|backend|frontend|host)|vault-seed|\.stack-src|\.claude|\.tls-front|\.mesh-token|\.seed-e2e|tor-onion|secureboot)(/|$)|^out(/|$)|(^|/)\.e2e-credentials[^/]*$|(^|/)\.[^/]*env$|\.(key|pem|p12|pfx|jks|keystore|srl|csr)$|(^|/)signing_key[^/]*$|(^|/)(secrets|passwords|credentials)\.json$|(^|/)(keystore\.properties|dial_private_key|unseal-key|encryption-key|tunnel-token|cifs\.cred)$|(^|/)(ddns|vault)/token$|_(ed25519|rsa)$|(^|/)ssh_host_[^/]*_key(\.pub)?$'
+BUNDLE_DENY_RE='(^|/)(\.git|keys-out|keys-(pki|backend|frontend|host)|vault-seed|\.stack-src|\.claude|\.tls-front|\.mesh-token|\.seed-e2e|tor-onion|secureboot)(/|$)|^out(/|$)|(^|/)\.e2e-credentials[^/]*$|(^|/)\.[^/]*env$|\.(key|pem|p12|pfx|jks|keystore|srl|csr)$|(^|/)signing_key[^/]*$|(^|/)(secrets|passwords|credentials)\.json$|(^|/)(keystore\.properties|dial_private_key|unseal-key|encryption-key|tunnel-token|cifs\.cred)$|(^|/)(ddns|vault)/token$|_(ed25519|ecdsa|rsa)$|(^|/)ssh_host_[^/]*_key(\.pub)?$'
 BUNDLE_PEM_RE='^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
 
 # bundle_source_list <generator-dir> <out-file> — write the files to bundle (paths
@@ -6461,7 +6461,7 @@ fi
 if ${SNORT_IDS}; then
     mkdir -p "${SYSROOT}/etc/snort/rules" "${SYSROOT}/var/log/snort" "${SYSROOT}/etc/conf.d" "${SYSROOT}/usr/libexec"
     cp "${SHARED_SPECS}/etc/snort/snort.conf"        "${SYSROOT}/etc/snort/snort.conf"
-    cp "${SHARED_SPECS}/etc/snort/rules/local.rules" "${SYSROOT}/etc/snort/rules/local.rules"
+    cp "${SHARED_SPECS}/etc/snort/rules/"*.rules    "${SYSROOT}/etc/snort/rules/"
     # The package's /etc/conf.d/snort hardcodes SNORT_IFACE="eth1" (a Gentoo
     # example; no hugmesh image has an eth1), which failed snort on every fresh
     # boot. Ours resolves the node's real uplink when the service runs. Staged
