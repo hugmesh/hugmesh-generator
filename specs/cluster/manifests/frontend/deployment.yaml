@@ -61,6 +61,11 @@ spec:
             # apps/40-frontend.yaml onto it, so it follows GAMES_DOMAIN and the
             # CLUSTER_DOMAIN rebrand on the live cluster.
             - { name: HUG_GAMES_URL, value: "https://games.hugmesh.net" }
+            # Where pages load the sign-in part from. The ConfigMap shell-settings is written by
+            # scripts/kind-login-remote.sh or by hand; absent or empty means the usual
+            # /login/remoteEntry.json (hugmesh-host-shell 45-hug-login-remote.sh).
+            - name: HUG_LOGIN_REMOTE_ENTRY
+              valueFrom: { configMapKeyRef: { name: shell-settings, key: login-remote, optional: true } }
           readinessProbe: { httpGet: { path: /, port: http }, initialDelaySeconds: 5 }
           resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { cpu: 500m, memory: 256Mi } }
           # readOnlyRootFilesystem:true => every path nginx writes must be a

@@ -206,3 +206,65 @@ def test_kind_matrix_uses_the_first_real_domain_and_defaults_the_server_name_to_
     rows[2]["app_attributes"]["tuwunel"]["server_name"] = "chat.brand.example"
     assert aa.kind_matrix(rows)["server_name"] == "chat.brand.example"
     assert aa.kind_matrix([{"name": "a.localhost"}]) == {}
+
+
+# ── the shell's sign-in address (issue #1823) ──────────────────────────────────────────────
+LOGIN = "/signin/remoteEntry.json"
+
+
+def test_the_sign_in_address_takes_only_this_site():
+    for ok in ("", LOGIN, "https://mesh.example/a/remoteEntry.json",
+               "https://login.mesh.example:8443/a/remoteEntry.json"):
+        assert aa.problems("shell", {"login_remote": ok}, "mesh.example") == [], ok
+    for bad in ("https://evil.example/a/remoteEntry.json", "https://evilmesh.example/a/remoteEntry.json",
+                "https://mesh.example.evil.example/a/remoteEntry.json", "http://mesh.example/a/remoteEntry.json",
+                "//evil.example/a/remoteEntry.json", "/a/../b/remoteEntry.json", "/a/other.js",
+                "https://u@mesh.example/a/remoteEntry.json", LOGIN + "?x=1", LOGIN + "\nx"):
+        assert aa.problems("shell", {"login_remote": bad}, "mesh.example"), bad
+
+
+def test_every_domain_can_set_the_shell_without_ticking_an_app():
+    assert aa.editable_apps([]) == ["shell"] and aa.editable_apps(["tube"]) == ["tube", "shell"]
+    got, msg = aa.apply_command({}, aa.editable_apps(None), f"set shell login_remote {LOGIN}", "mesh.example")
+    assert got == {"shell": {"login_remote": LOGIN}} and msg.endswith(" set")
+    same, why = aa.apply_command(got, aa.editable_apps(None),
+                                 "set shell login_remote https://evil.example/a/remoteEntry.json", "mesh.example")
+    assert same == got and "must be on mesh.example" in why
+
+
+def test_the_sign_in_address_reaches_both_lanes():
+    dom = [{"name": "mesh.example", "app_attributes": {"shell": {"login_remote": LOGIN}}}]
+    assert aa.lane_env(dom)[0] == {"HUG_ATTR_SHELL_LOGIN_REMOTE": LOGIN}
+    assert aa.kind_shell(dom) == {"login_remote": LOGIN} and aa.kind_shell([]) == {"login_remote": ""}
+
+
+@pytest.mark.parametrize("envelope", [False, True])
+def test_the_command_line_changes_that_one_setting_and_nothing_else(tmp_path, capsys, envelope):
+    import copy
+    base = {"domains": [{"name": "a.example"}, {"name": "b.example", "color": "x"}], "vault_token": "kept",
+            "unknown": [1]}
+    data = {"schema": 1, "base": base, "entries": []} if envelope else base
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    path.chmod(0o600)
+    assert aa.cli_main([str(path), "b.example", "set", "shell", "login_remote", LOGIN]) == 0
+    want = copy.deepcopy(data)
+    (want["base"] if envelope else want)["domains"][1]["app_attributes"] = {"shell": {"login_remote": LOGIN}}
+    assert json.loads(path.read_text(encoding="utf-8")) == want
+    assert path.stat().st_mode & 0o777 == 0o600 and [p.name for p in tmp_path.iterdir()] == ["m.json"]
+    capsys.readouterr()
+    assert aa.cli_main([str(path), "b.example"]) == 0 and LOGIN in capsys.readouterr().out
+    assert aa.cli_main([str(path), "b.example", "reset", "shell", "login_remote"]) == 0
+    assert json.loads(path.read_text(encoding="utf-8")) == data
+
+
+def test_the_command_line_refuses_without_touching_the_file(tmp_path, capsys):
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"domains": [{"name": "a.example"}]}), encoding="utf-8")
+    before = path.read_bytes()
+    for args in (["a.example", "set", "shell", "login_remote", "https://evil.example/a/remoteEntry.json"],
+                 ["a.example", "set", "tube", "x", "1"], ["a.example", "frob"], ["zzz.example", "list"]):
+        assert aa.cli_main([str(path), *args]) == 2, args
+        assert capsys.readouterr().err.strip()
+    assert path.read_bytes() == before
+    assert aa.cli_main([str(tmp_path / "none.json"), "a.example"]) == 2

@@ -72,6 +72,23 @@
       ],
       "note": "The forum. Its other board settings (name, rules, registration) live in the forum's own admin panel, not in configuration."
     },
+    "shell": {
+      "attributes": [
+        {
+          "default": "",
+          "env": "HUG_LOGIN_REMOTE_ENTRY",
+          "help": "Leave it empty unless the sign-in part is served from somewhere else. Empty means /login/remoteEntry.json. It is a path on this site, or an https address on this domain or a name below it, ending in /remoteEntry.json. It is code that runs in signed-in pages, so no other address is accepted.",
+          "key": "login_remote",
+          "label": "Sign-in part address (advanced)",
+          "max": 300,
+          "own_site": true,
+          "pattern": "^((https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?)?(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/remoteEntry\\.json)?$",
+          "restart": "rollout",
+          "type": "string"
+        }
+      ],
+      "note": "The page every web app opens in. Every domain has it."
+    },
     "tube": {
       "attributes": [],
       "note": "Nothing here is editable through configuration: this app's web front is styled by the domain's Look (the web theme step), and its settings live in the app."

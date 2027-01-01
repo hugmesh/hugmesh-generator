@@ -587,6 +587,11 @@ def main(argv=None) -> int:
     ap.add_argument("--domain-ca", nargs=argparse.REMAINDER, metavar="ARGS", default=None,
                     help="check a domain's CA certificate/key files and print the go-live "
                          "checklist (--domain-ca --help for its usage).")
+    # ── a domain's app settings, from a terminal (Qt-free): core/app_attributes.py ──
+    ap.add_argument("--app-settings", nargs=argparse.REMAINDER, metavar="ARGS", default=None,
+                    help="CONFIG DOMAIN [list | set APP KEY VALUE | reset APP KEY]: show or "
+                         "change a domain's app settings in a saved file "
+                         "(--app-settings --help for its usage).")
     # ── QEMU for Windows (WHPX), from a terminal (Qt-free) ───────────────────────
     # --qemu-windows ACTION [options]: the rest of the line goes to core/qemu_windows.py's
     # own parser, so the MSI's console twin reaches the same start()/stop() as the GUI.
@@ -611,6 +616,10 @@ def main(argv=None) -> int:
     if args.domain_ca is not None:
         from .core.domain_ca_keys import cli_main as _domain_ca_main
         return _domain_ca_main(args.domain_ca)
+
+    if args.app_settings is not None:
+        from .core.app_attributes import cli_main as _app_settings_main
+        return _app_settings_main(args.app_settings)
 
     if args.org_export:
         # Qt-free path: the same plan()/apply() the GUI step and the TUI step call,
