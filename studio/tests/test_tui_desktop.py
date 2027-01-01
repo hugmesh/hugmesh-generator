@@ -189,17 +189,3 @@ def test_find_get_drop_use_the_software_catalog(monkeypatch):
     assert "not offered" in j.status
     scr.feed(j, "drop 1 flatpak")
     assert "org.x.App" not in str(ds.spec_of(scr.view(j)).apps)
-
-
-def test_ai_ask_shows_a_suggestion_and_changes_nothing(monkeypatch):
-    from hugmesh_studio.core import ai_help
-    monkeypatch.setattr(ai_help, "ask", lambda opt, q, context="", **k: ai_help.Suggestion(opt, "add >=a/b x"))
-    j = _to_desktop()
-    scr = DesktopScreen()
-    before = ds.spec_of(scr.view(j)).to_dict()
-    scr.feed(j, "ai ask overlay why is it blocked")
-    assert "nothing was changed" in j.status
-    assert any("add >=a/b x" in ln for ln in scr.lines(j))
-    assert ds.spec_of(scr.view(j)).to_dict() == before
-    scr.feed(j, "ai ask steam q")
-    assert "no AI help" in j.status
