@@ -99,9 +99,6 @@ echo "==> Giving ArgoCD ${ARGOCD_GIT_TIMEOUT:-15m} for the first download of the
 kubectl -n "${ARGOCD_NS}" patch configmap argocd-cmd-params-cm --type merge \
     -p "{\"data\":{\"controller.repo.server.timeout.seconds\":\"900\",\"reposerver.git.request.timeout\":\"${ARGOCD_GIT_TIMEOUT:-15m}\"}}" >/dev/null
 kubectl -n "${ARGOCD_NS}" set env deploy/argocd-repo-server "ARGOCD_EXEC_TIMEOUT=${ARGOCD_GIT_TIMEOUT:-15m}" >/dev/null
-# A first sync keeps the repo server busy for minutes on a Pi: upstream's probe (3 x 5 s) then kills it
-# mid-render, and every app shows "Unknown" while it starts over.
-kubectl -n "${ARGOCD_NS}" patch deploy/argocd-repo-server --type strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-repo-server","livenessProbe":{"timeoutSeconds":20,"failureThreshold":10},"readinessProbe":{"timeoutSeconds":10}}]}}}}' >/dev/null
 kubectl -n "${ARGOCD_NS}" rollout restart statefulset/argocd-application-controller >/dev/null
 
 echo "==> Waiting for ArgoCD to be ready"
