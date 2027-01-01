@@ -699,10 +699,10 @@ phase_b() {
         || bad "phase B: no /dev/dri/card0 — the Frite kernel lacks CONFIG_DRM_VIRTIO_GPU (and VIRTIO_INPUT); the greeter cannot be drawn here"
     local i greeter=false
     for i in $(seq 1 30); do
-        gssh 'pgrep -x lightdm >/dev/null && pgrep -x Xorg >/dev/null && pgrep -f lightdm-gtk-greeter >/dev/null' && { greeter=true; break; }
+        gssh 'pgrep -x lightdm >/dev/null && { pgrep -x Xorg >/dev/null || pgrep -x X >/dev/null; } && pgrep -f lightdm-gtk-greeter >/dev/null' && { greeter=true; break; }
         sleep 10
     done
-    ${greeter} && ok "phase B: lightdm + Xorg + lightdm-gtk-greeter are running" || bad "phase B: no lightdm/Xorg/greeter processes after 300s"
+    ${greeter} && ok "phase B: lightdm + the X server (Xorg or X) + lightdm-gtk-greeter are running" || bad "phase B: no lightdm/Xorg/greeter processes after 300s"
     local shot1 shot2
     shot1="$(screendump "${sock}" "${RUN_DIR}/phase-b-greeter" || true)"
     [ -n "${shot1}" ] && ok "phase B: greeter screenshot ${shot1}" || bad "phase B: greeter screendump failed"
