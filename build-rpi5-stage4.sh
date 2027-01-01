@@ -5110,6 +5110,14 @@ KCACHE_KEY=""; KCACHE_KVER=""; KCACHE_CFG=""; KCACHE_FP=""; KCACHE_HIT=false
 KCACHE_TMP="${BUILD_ROOT}/kernel-cache-work"
 KCACHE_BOOT_GLOBS=("${RPI_KERNEL_IMG}" "${RPI_DTB_PREFIX}*.dtb" overlays)
 
+# kernel_release_fix <srctree> — Gentoo names this kernel 6.18.65_p20261127-raspberrypi. Programs
+# that read `uname -r` as a version number cannot parse the underscore, and Cassandra then refuses
+# to start. Same name with a dash; fails if the Makefile has no such line to read.
+kernel_release_fix() {
+    sed -i -E '/^EXTRAVERSION[[:space:]]*=/s/_/-/g' "$1/Makefile" \
+        && grep -qE '^EXTRAVERSION[[:space:]]*=[[:space:]]*([-+].*)?$' "$1/Makefile"
+}
+
 # kernel_cache_inputs — the key inputs that are NOT config fragment files but still
 # decide the produced artifacts (board defconfig name, cross toolchain + -mcpu,
 # kernel image filename, DTB prefix).
@@ -5123,6 +5131,7 @@ kernel_cache_inputs() {
         printf 'cross-target=%s\n' "${CROSS_TARGET}"
         printf 'kernel-img=%s\n'   "${RPI_KERNEL_IMG}"
         printf 'dtb-prefix=%s\n'   "${RPI_DTB_PREFIX}"
+        printf 'release-name=dashes\n'   # kernel_release_fix: do not reuse the older ones
     } > "${f}" 2>/dev/null || return 1
     [ -s "${f}" ] || return 1
     printf '%s' "${f}"
@@ -5410,6 +5419,7 @@ else
         done
 
         # Build
+        kernel_release_fix . || { err "the kernel Makefile's EXTRAVERSION is not a version suffix: Cassandra would not start on this kernel"; exit 1; }
         make ARCH=arm64 CROSS_COMPILE="${CROSS_TARGET}-" -j"${JOBS}" \
             Image modules dtbs
 
