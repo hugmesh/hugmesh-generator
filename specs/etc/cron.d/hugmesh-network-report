@@ -1,0 +1,13 @@
+# hugmesh-network-report — the node half of the admin Network page's Local view
+# (hugmesh-generator#1575): every minute, this node's interfaces (state, addresses,
+# byte and error counters from sysfs) and a short ping to its default gateway, the
+# admin-bff host and any NETWORK_PROBE_TARGETS in node.env, POSTed to admin-bff's
+# /bff/internal/network/links. Telemetry only, fail-soft, one run at a time (flock).
+#
+# Staged by the builders as /etc/hugmesh/registry/cron-network-report and installed by
+# provision_device_registry() on registry-enrolled nodes, next to the device-registry
+# sync cron (the same node.env and mTLS identity). HUGMESH_NETWORK_REPORT=off in the
+# environment, or deleting this file, stops it.
+#
+# Field order: min hour dom month dow user command
+* * * * * root /usr/sbin/hugmesh-network-report >> /var/log/hugmesh-network-report.log 2>&1

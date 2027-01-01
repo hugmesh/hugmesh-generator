@@ -43,3 +43,21 @@ machines outside the cluster.
 **Emulated environments.** The QEMU harness checks a built image's node-network files and services
 (`tests/qemu/assertions.sh`, section "per-node network options"); the shared L2 (`--mesh-net auto`) is what mDNS
 discovery runs over between emulated nodes. Wi-Fi itself is not emulated: a Wi-Fi keyfile is verified, not joined.
+
+## What a node reports for the admin Network page
+
+A registry-enrolled node runs `hugmesh-network-report` every minute (`/etc/cron.d/hugmesh-network-report`,
+installed by provision next to the device-registry sync) and POSTs its own network to admin-bff's
+`/bff/internal/network/links` (hugmesh-generator#1575), over the same node.env mTLS identity and node report
+credential as the Tor onion report:
+
+- **Interfaces:** each physical NIC, and a bridge or bond that holds an address, with its operstate, its
+  addresses, its speed and the byte and error counters from `/sys/class/net/<if>/statistics`. Pod and tunnel
+  interfaces (`veth*`, `cni*`, `flannel*`, `tailscale*`, `wg*` and the like) are left out.
+- **Probes:** three pings to the default IPv4 gateway, to the admin-bff host the node reports to, and to up to
+  eight addresses an operator lists in node.env as `NETWORK_PROBE_TARGETS="10.0.0.2 10.0.0.3"` (IP literals).
+
+admin-bff stores the report only for a registered fingerprint and keeps 25 hours of history, from which the
+Network page shows rates, new errors, round trips and loss over 5 minutes, 1 hour or 24 hours. Nothing in the
+report decides access. Set `HUGMESH_NETWORK_REPORT=off` in the cron line's environment, or delete the cron
+file, to stop it. The log is `/var/log/hugmesh-network-report.log`.

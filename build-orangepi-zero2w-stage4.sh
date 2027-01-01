@@ -1809,6 +1809,10 @@ chmod +x "${SYSROOT}/etc/init.d/hugmesh-device-registry-sync"
 cp "${SHARED_SPECS}/etc/ssh/sshd_config.d/device-registry.conf" "${SYSROOT}/etc/hugmesh/registry/device-registry.conf"
 cp "${SHARED_SPECS}/etc/ssh/sshd_config.d/break-glass.conf"     "${SYSROOT}/etc/hugmesh/registry/break-glass.conf"
 cp "${SHARED_SPECS}/etc/cron.d/hugmesh-device-registry-sync" "${SYSROOT}/etc/hugmesh/registry/cron-device-registry-sync"
+# The node half of the admin Network page's Local view (hugmesh-generator#1575): a
+# 60 s cron, staged like the sync cron and installed by provision_device_registry().
+cp "${SHARED_SPECS}/usr/sbin/hugmesh-network-report" "${SYSROOT}/usr/sbin/hugmesh-network-report"; chmod +x "${SYSROOT}/usr/sbin/hugmesh-network-report"
+cp "${SHARED_SPECS}/etc/cron.d/hugmesh-network-report" "${SYSROOT}/etc/hugmesh/registry/cron-network-report"
 
 # ── Layer-A device-license-registry headscale policy (CONTROL/pki node only) ────
 # provision_headscale_policy_sync() ACTIVATES these only when headscale.enabled

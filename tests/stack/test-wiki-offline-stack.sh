@@ -2,7 +2,8 @@
 # Guard: the offline wiki reader of a Docker mesh (#1607, tests/stack/compose.wiki-offline.yaml) is on
 # by default and WIKI_OFFLINE=0 leaves it out; its database login is the cluster's, read-only; its
 # kiwix-serve is the cluster's pinned image; each brand reads only its own snapshot, picked by Host;
-# a swapped snapshot is served without a restart of the container; and the fe-gateway sends
+# a swapped snapshot is served without a restart of the container; the download and the health
+# port read the same brand map; and the fe-gateway sends
 # /wiki/offline/** to it ahead of every other route, with the Host unchanged.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "${HERE}/../.." && pwd)"
@@ -86,9 +87,17 @@ check "a listed host reads its brand, an unlisted one the default brand" \
   "grep -q '^ *default b_default;' '${tmp}/n.conf' && grep -q '^ *brand-b.test b_brandb;' '${tmp}/n.conf' && grep -q '^ *c.test b_shop;' '${tmp}/n.conf' && grep -q '^ *d.test b_brandb;' '${tmp}/n.conf'"
 check "a host or brand that is not a plain name is dropped" "! grep -qE 'bad|noequals|evil|\\.\\./' '${tmp}/n.conf'"
 check "each brand has one server of its own" \
-  "[ \"\$(grep -oE 'b_[a-z]+ 127.0.0.1:[0-9]+' '${tmp}/n.conf' | sort)\" = \"\$(printf 'b_brandb 127.0.0.1:9101\nb_default 127.0.0.1:9100\nb_shop 127.0.0.1:9102')\" ]"
+  "[ \"\$(awk '/map \\\$wiki_brand \\\$wiki_upstream/,/}/' '${tmp}/n.conf' | grep -oE 'b_[a-z]+ 127.0.0.1:[0-9]+' | sort)\" = \"\$(printf 'b_brandb 127.0.0.1:9101\nb_default 127.0.0.1:9100\nb_shop 127.0.0.1:9102')\" ]"
 check "a brand with no server is refused, not sent to another" "grep -q 'default \"\";' '${tmp}/n.conf' && grep -q 'if (\$wiki_upstream = \"\") { return 404; }' '${tmp}/n.conf'"
 check "only /wiki/offline/ is served" "grep -q 'location / { return 404; }' '${tmp}/n.conf'"
+check "the download hands out only the Host's brand's current snapshot, as a file" \
+  "grep -q 'location = /wiki/offline/download {' '${tmp}/n.conf' && grep -q 'alias /snapshots/\$wiki_brand_name/current.zim;' '${tmp}/n.conf' && grep -q 'filename=\"wiki-\$wiki_brand_name.zim\"' '${tmp}/n.conf'"
+check "the download answers 503 before the first snapshot" "grep -q 'if (!-f /snapshots/\$wiki_brand_name/current.zim) { return 503' '${tmp}/n.conf'"
+check "the brand's folder name is the map's b_ value without its prefix" "grep -q '\"~^b_(?<name>\[a-z0-9\]\[a-z0-9.-\]\*)\$\" \$name;' '${tmp}/n.conf'"
+check "the health port answers per brand and serves no page" \
+  "grep -q 'listen 8081;' '${tmp}/n.conf' && grep -q 'return 404 \"not_built' '${tmp}/n.conf' && grep -q 'return 503 \"down' '${tmp}/n.conf' && [ \$(awk '/listen 8081;/,0' '${tmp}/n.conf' | grep -c 'location') -eq 4 ]"
+check "the health port knows every brand's server, and only those" \
+  "[ \"\$(awk '/map \"b_\\\$ready_brand\"/,/}/' '${tmp}/n.conf' | grep -oE 'b_[a-z]+ 127.0.0.1:[0-9]+' | sort)\" = \"\$(printf 'b_brandb 127.0.0.1:9101\nb_default 127.0.0.1:9100\nb_shop 127.0.0.1:9102')\" ]"
 
 # ── serve.sh: a brand's kiwix-serve gets only its own file, and a swapped link is picked up ─
 mkdir -p "${tmp}/bin" "${tmp}/snap/default" "${tmp}/snap/brandb"

@@ -9,9 +9,12 @@
 #          on only that brand's current.zim. Every 30 s it looks at each brand's link: a brand
 #          whose link appeared or changed (the CronJob swapped in a new snapshot) gets its
 #          kiwix-serve started again on the new file. No pod restart is needed.
-#   door   WIKI_OFFLINE_ROLE=door: nginx on :8080, the only port. It picks the brand from the
+#   door   WIKI_OFFLINE_ROLE=door: nginx on :8080 for members. It picks the brand from the
 #          request's Host and sends it to that brand's kiwix-serve; a brand with no snapshot yet
-#          answers 503, and only /wiki/offline/ is served.
+#          answers 503, and only /wiki/offline/ is served. /wiki/offline/download hands out the
+#          brand's current.zim file, so the door mounts the snapshots volume too, read-only.
+#          :8081 answers /ready/<brand> (serving, not_built or down) for wiki-bff's admin status
+#          and nothing else; network-policy.yaml lets only wiki-bff reach it.
 #
 # WHICH BRAND. APP_TENANCY_HOSTS ("host=brand,host=brand"), the same map the gateways use for
 # sign-in: a listed Host reads that brand's snapshot, every other Host reads "default". This
@@ -72,9 +75,11 @@ spec:
           command: ["/bin/sh", "/opt/wiki-offline/serve.sh"]
           env:
             - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: WIKI_OFFLINE_SNAPSHOTS, value: "/snapshots" }
             - { name: APP_TENANCY_HOSTS, value: "" }
           ports:
             - { name: http, containerPort: 8080, protocol: TCP }
+            - { name: health, containerPort: 8081, protocol: TCP }
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10
@@ -91,6 +96,7 @@ spec:
             requests: { cpu: 10m,  memory: 16Mi }
             limits:   { cpu: 200m, memory: 64Mi }
           volumeMounts:
+            - { name: snapshots, mountPath: /snapshots, readOnly: true }
             - { name: serve, mountPath: /opt/wiki-offline, readOnly: true }
             - { name: door-tmp, mountPath: /tmp }
       volumes:
@@ -114,3 +120,4 @@ spec:
   selector: { app: wiki-kiwix }
   ports:
     - { name: http, port: 8080, targetPort: http, protocol: TCP }
+    - { name: health, port: 8081, targetPort: health, protocol: TCP }

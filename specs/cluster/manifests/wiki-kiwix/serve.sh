@@ -12,6 +12,16 @@
 # and that the token belongs to the Host's brand before it forwards here (PreserveHostHeader).
 # A brand is served from <snapshots>/<brand>/current.zim, the link the snapshot job swaps.
 #
+# DOWNLOAD. /wiki/offline/download hands a member the Host's brand's current.zim as a file, for
+# a reader app on their own device (#1607 item 5). It sits behind the same fe-gateway route and
+# wiki-role check as the reader, so it is audience-checked the same way. Before the brand's first
+# snapshot it answers 503 like the reader.
+#
+# HEALTH. A second port, 8081, answers /ready/<brand>: 2xx or 3xx when it is serving, not_built
+# (404, no snapshot yet), down (503, a snapshot is there but its kiwix-serve does not answer) or
+# unknown_brand (404). Only wiki-bff may reach it (its NetworkPolicy), for the admin console's
+# Offline wiki page. It serves no page.
+#
 # A NEW SNAPSHOT. kiwix-serve opens its file once. Every 30 s this looks at each brand's link;
 # a brand whose link appeared or changed has its kiwix-serve started again on the new file.
 # Before a brand's first snapshot, nginx answers 503 for it.
@@ -67,6 +77,16 @@ ${map}    }
     map \$wiki_brand \$wiki_upstream {
         default "";
 ${upstreams}    }
+    # The brand's own name (its b_ prefix off), for its snapshot folder.
+    map \$wiki_brand \$wiki_brand_name {
+        default "";
+        "~^b_(?<name>[a-z0-9][a-z0-9.-]*)\$" \$name;
+    }
+    # The health port's brand, from its address.
+    map "b_\$ready_brand" \$ready_upstream {
+        default "";
+${upstreams}    }
+    sendfile on;
     server {
         listen 8080;
         location = /healthz { return 200 "ok\n"; }
@@ -77,10 +97,38 @@ ${upstreams}    }
             proxy_intercept_errors on;
             error_page 502 503 504 =503 /wiki-offline-not-ready;
         }
+        location = /wiki/offline/download {
+            if (\$wiki_brand_name = "") { return 404; }
+            if (!-f ${SNAPSHOTS}/\$wiki_brand_name/current.zim) { return 503 "This domain's offline wiki is not built yet.\n"; }
+            alias ${SNAPSHOTS}/\$wiki_brand_name/current.zim;
+            default_type application/octet-stream;
+            add_header Content-Disposition 'attachment; filename="wiki-\$wiki_brand_name.zim"';
+            add_header Cache-Control "private, no-store" always;
+            add_header X-Content-Type-Options nosniff always;
+        }
         location = /wiki-offline-not-ready {
             internal;
             default_type text/plain;
             return 503 "This domain's offline wiki is not built yet.\n";
+        }
+        location / { return 404; }
+    }
+    server {
+        listen 8081;
+        default_type text/plain;
+        location = /healthz { return 200 "ok\n"; }
+        location ~ "^/ready/(?<ready_brand>[a-z0-9][a-z0-9.-]{0,62})\$" {
+            if (\$ready_upstream = "") { return 404 "unknown_brand\n"; }
+            if (!-f ${SNAPSHOTS}/\$ready_brand/current.zim) { return 404 "not_built\n"; }
+            proxy_pass http://\$ready_upstream/wiki/offline/;
+            proxy_connect_timeout 2s;
+            proxy_read_timeout 5s;
+            proxy_intercept_errors on;
+            error_page 400 401 403 404 500 502 503 504 =503 /wiki-offline-down;
+        }
+        location = /wiki-offline-down {
+            internal;
+            return 503 "down\n";
         }
         location / { return 404; }
     }

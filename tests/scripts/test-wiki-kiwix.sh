@@ -20,8 +20,8 @@
 #               a swapped snapshot picked up).
 #   [wiki]      the reader comes with the wiki: manifests/wiki-bff-api lists ../wiki-kiwix, and
 #               no per-brand ApplicationSet or its ignoreDifferences is left.
-#   [netpol]    only the fe-gateway may reach it, and tier-ingress.yaml does not re-admit the
-#               whole namespace to it.
+#   [netpol]    only the fe-gateway may reach the reader, only wiki-bff its health port, and
+#               tier-ingress.yaml does not re-admit the whole namespace to it.
 #   [gate]      the fe-gateway's /wiki/** route-access row requires ROLE_WIKI, and no row opens
 #               /wiki/offline/** wider.
 # Each check is re-run against a corrupted copy and must go red.
@@ -65,9 +65,9 @@ vols = {v["name"]: v for v in pod.get("volumes", [])}
 
 snap = [(c["name"], m) for c in cs.values() for m in c.get("volumeMounts", [])
         if vols.get(m["name"], {}).get("persistentVolumeClaim", {}).get("claimName") == "wiki-snapshots"]
-res("base-readonly", [n for n, _ in snap] == ["kiwix"] and all(m.get("readOnly") is True and not m.get("subPath") for _, m in snap)
+res("base-readonly", sorted(n for n, _ in snap) == ["door", "kiwix"] and all(m.get("readOnly") is True and not m.get("subPath") for _, m in snap)
     and all(v["persistentVolumeClaim"].get("readOnly") is True for v in vols.values() if "persistentVolumeClaim" in v),
-    "only the kiwix container mounts wiki-snapshots, whole and readOnly, from a readOnly claim")
+    "both containers mount wiki-snapshots (the door for the download), whole and readOnly, from a readOnly claim")
 res("base-no-secret", not any(c.get("envFrom") or any("valueFrom" in e for e in c.get("env", []) or []) for c in cs.values())
     and not any("secret" in v or "projected" in v for v in vols.values()), "no Secret may reach the pod")
 res("base-no-token", pod.get("automountServiceAccountToken") is False)
@@ -95,8 +95,9 @@ res("roles", set(cs) == {"kiwix", "door"} and gen and gen[0].get("files") == ["s
     and all(runs_script(c) for c in cs.values()))
 res("roles-same-hosts", "APP_TENANCY_HOSTS" in env(cs["kiwix"]) and env(cs["kiwix"]).get("APP_TENANCY_HOSTS") == env(cs["door"]).get("APP_TENANCY_HOSTS"),
     "both containers must read the same host map, or nginx sends a brand to a server that was never started")
-res("roles-one-port", not cs["kiwix"].get("ports") and [p_["containerPort"] for p_ in cs["door"].get("ports", [])] == [8080]
-    and svc["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": "http", "protocol": "TCP"}]
+res("roles-one-port", not cs["kiwix"].get("ports") and [p_["containerPort"] for p_ in cs["door"].get("ports", [])] == [8080, 8081]
+    and svc["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": "http", "protocol": "TCP"},
+                                 {"name": "health", "port": 8081, "targetPort": "health", "protocol": "TCP"}]
     and cs["door"].get("readinessProbe", {}).get("httpGet", {}).get("path") == "/healthz")
 docker = os.path.join(root, "tests/stack/wiki-offline/serve.sh")
 here = os.path.join(root, base, "serve.sh")
@@ -116,7 +117,11 @@ fe = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hugm
       "podSelector": {"matchLabels": {"app.kubernetes.io/instance": "hugmesh-fe-gateway"}}}
 res("netpol", np_["spec"]["podSelector"] == {"matchLabels": {"app": "wiki-kiwix"}}
     and np_["spec"].get("policyTypes") == ["Ingress"]
-    and np_["spec"].get("ingress") == [{"from": [fe], "ports": [{"protocol": "TCP", "port": 8080}]}])
+    and np_["spec"].get("ingress", [None])[0] == {"from": [fe], "ports": [{"protocol": "TCP", "port": 8080}]})
+# wiki-bff reads the health port for the admin console, and only that port.
+wb = {"podSelector": {"matchLabels": {"app": "hugmesh-wiki-bff-api"}}}
+res("netpol-health", np_["spec"].get("ingress", [])[1:] == [{"from": [wb], "ports": [{"protocol": "TCP", "port": 8081}]}],
+    "only wiki-bff, only port 8081, beside the fe-gateway's 8080")
 tier = [d for d in load("specs/cluster/manifests/networkpolicy/tier-ingress.yaml") if d["metadata"].get("namespace") == "hugmesh-backend"]
 excl = set()
 for d in tier:
@@ -162,17 +167,26 @@ open(p, "w").write(s.replace(old, new))
 PY
     if check "${st}" | grep "^${want}|bad|" >/dev/null; then ok "control ${want} bites"; else bad "control ${want} stayed green"; fi
 }
-control base-readonly specs/cluster/manifests/wiki-kiwix/deployment.yaml "mountPath: /snapshots, readOnly: true" "mountPath: /snapshots"
+control base-readonly specs/cluster/manifests/wiki-kiwix/deployment.yaml "mountPath: /snapshots, readOnly: true }
+            - { name: serve, mountPath: /opt/wiki-offline, readOnly: true }
+            - { name: door-tmp" "mountPath: /snapshots }
+            - { name: serve, mountPath: /opt/wiki-offline, readOnly: true }
+            - { name: door-tmp"
 control base-no-token specs/cluster/manifests/wiki-kiwix/deployment.yaml "automountServiceAccountToken: false" "automountServiceAccountToken: true"
 control base-mcs specs/cluster/manifests/wiki-kiwix/deployment.yaml 'level: "s0:c98"' 'level: "s0:c99"'
 control base-pin specs/cluster/manifests/wiki-kiwix/kustomization.yaml 'newTag: "1.27-alpine", digest: sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 }' 'newTag: "1.27-alpine" }'
 control roles specs/cluster/manifests/wiki-kiwix/deployment.yaml '{ name: WIKI_OFFLINE_ROLE, value: "door" }' '{ name: WIKI_OFFLINE_ROLE, value: "all" }'
 control roles-same-hosts specs/cluster/manifests/wiki-kiwix/deployment.yaml '            - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: WIKI_OFFLINE_SNAPSHOTS, value: "/snapshots" }
             - { name: APP_TENANCY_HOSTS, value: "" }' '            - { name: WIKI_OFFLINE_ROLE, value: "door" }
+            - { name: WIKI_OFFLINE_SNAPSHOTS, value: "/snapshots" }
             - { name: APP_TENANCY_HOSTS, value: "b.example=b" }'
 control script-same specs/cluster/manifests/wiki-kiwix/serve.sh 'port_of() { # the loopback port of brand number $1 (0-based)' 'port_of() { # changed'
 control wiki-brings-it specs/cluster/manifests/wiki-bff-api/kustomization.yaml "  - ../wiki-kiwix" "  - wiki-snapshot-pvc.yaml"
 control netpol specs/cluster/manifests/wiki-kiwix/network-policy.yaml "app.kubernetes.io/instance: hugmesh-fe-gateway" "app.kubernetes.io/instance: hugmesh-be-gateway"
+control netpol-health specs/cluster/manifests/wiki-kiwix/network-policy.yaml "        - { protocol: TCP, port: 8081 }" "        - { protocol: TCP, port: 8080 }"
+control roles-one-port specs/cluster/manifests/wiki-kiwix/deployment.yaml "    - { name: health, port: 8081, targetPort: health, protocol: TCP }
+" ""
 control netpol-tier specs/cluster/manifests/networkpolicy/tier-ingress.yaml ", home-bff-db, wiki-kiwix]" ", home-bff-db]"
 control gate-wiki-row specs/cluster/manifests/route-access/initdb/20-schema.sql "'/wiki/**',              'ROLE_WIKI'" "'/wiki/**',              'PUBLIC'"
 echo

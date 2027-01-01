@@ -3163,6 +3163,26 @@ domain-registry-reconcile-verify:
 # the data key. Without the checkout that test exits 3 (INCOMPLETE) and fails the
 # job rather than printing a green half-comparison. A clone failure fails the
 # job, on purpose.
+# The node half of the admin Network page's Local view (hugmesh-generator#1575):
+# hugmesh-network-report against a fake sysfs and /proc/net/route with ping, ip and curl
+# stubbed, plus its wiring into every builder and provision. No root, no network.
+lint:network-report:
+  stage: lint
+  image: alpine:3
+  tags: [hugmesh-x86]
+  before_script:
+    - apk add --no-cache bash jq gawk sed grep coreutils util-linux findutils
+  script:
+    - bash tests/scripts/test-network-report.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - changes:
+        - specs/usr/sbin/hugmesh-network-report
+        - specs/etc/cron.d/hugmesh-network-report
+        - specs/etc/keys-provision/provision.sh
+        - tests/scripts/test-network-report.sh
+        - build-*-stage4.sh
+
 egress-vpn-node-agents:
   stage: verify
   image: alpine:3
