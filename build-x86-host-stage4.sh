@@ -5378,12 +5378,6 @@ cp "${SHARED_SPECS}/etc/modules-load.d/kubernetes.conf" "${SYSROOT}/etc/modules-
 cp "${SHARED_SPECS}/etc/containerd/config.toml"       "${SYSROOT}/etc/containerd/"
 mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net"
 cp "${SHARED_SPECS}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
-# A site with its own domain asks registry.<its domain>: the same rule under that name.
-if [ "${CLUSTER_DOMAIN:-hugmesh.net}" != hugmesh.net ]; then
-    mkdir -p "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}"
-    sed "s|registry\.hugmesh\.net|registry.${CLUSTER_DOMAIN}|g" "${SYSROOT}/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml" \
-        > "${SYSROOT}/etc/containerd/certs.d/registry.${CLUSTER_DOMAIN}/hosts.toml"
-fi
 # GPU k8s nodes (backend-gpu / omnibus / edge-ai with the proprietary NVIDIA driver): add
 # the containerd `nvidia` runtime so pods with runtimeClassName: nvidia get the GPU.
 # The nvidia-device-plugin DaemonSet, the edge-ai inference service, and the GPU

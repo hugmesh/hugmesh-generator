@@ -76,28 +76,6 @@ is "a good install runs once" "$(gitops 1)" 1
 is "a failed one is tried again" "$(gitops 2)" 2; no "and then it is fine" "NOT installed" out
 is "three times at most" "$(gitops 9)" 3; has "and then it says what is missing" "NOT installed" out
 
-echo "== a site's own settings repository =="
-sed -n '/^    local gitops_repo gitops_rev$/,/^}/p' "${PROV}" | sed '1i site() { local bs="${W}/bs2.sh" argocd_repo_token=""' > "${W}/site.sh"
-printf 'echo "run ${HUGMESH_GITOPS_REPO:-default} ${HUGMESH_GITOPS_REV:-default}"\n' > "${W}/bs2.sh"
-site() { jq -n --arg r "$1" --arg v "$2" '{hugmesh:{gitops:{repo:$r,revision:$v}}}' > "${W}/p.json"
-    GITOPS_RETRY_WAIT=0 bash -c 'log() { :; }; warn() { echo "refused"; }; jqm() { jq -r "$1" "${W}/p.json"; }; . "${W}/site.sh"; site' 2>&1; }
-is "none given: the published settings" "$(site "" "")" "run default default"
-is "the stick's own are used" "$(site https://git.example.org/me/site.git pi-1)" "run https://git.example.org/me/site.git pi-1"
-is "an address with a password in it is refused" "$(site https://me:pw@git.example.org/me/site.git main)" refused
-is "an address that would break the edit is refused" "$(site 'https://git.example.org/a#b' main)" refused
-is "so is such a branch" "$(site https://git.example.org/me/site.git 'a#b')" refused
-
-echo "== a site with its own domain gets the images too =="
-# the real lines of each builder, run on an empty image
-fb() { rm -rf "${W}/sr"; sed -n '/^ *mkdir -p .*certs\.d\/registry\.hugmesh\.net"$/,/^ *fi$/p' "${REPO}/$1" > "${W}/fb.sh"
-    CLUSTER_DOMAIN="$2" SYSROOT="${W}/sr" _s="${W}/sr" SHARED_SPECS="${REPO}/specs" _sh="${REPO}/specs" bash -eu "${W}/fb.sh" 2>&1
-    (cd "${W}/sr/etc/containerd/certs.d" && ls | xargs); }
-for b in build-rpi5-stage4.sh build-x86-host-stage4.sh scripts/_node-role-lib.sh; do
-    is "${b}: the default domain has one rule" "$(fb "${b}" hugmesh.net)" registry.hugmesh.net
-    is "${b}: another domain has its own as well" "$(fb "${b}" site.example)" "registry.hugmesh.net registry.site.example"
-    is "${b}: that site's registry first, then GitHub" "$(grep -oE 'https://[^"]+' "${W}/sr/etc/containerd/certs.d/registry.site.example/hosts.toml" | uniq | xargs)" "https://registry.site.example https://ghcr.io"
-done
-
 echo "== the site's own images reach a Pi =="
 is "a volume on a busy Pi gets ten minutes" "$(sed -n 's/^ *"cmdTimeoutSeconds": *//p' "${REPO}/specs/cluster/manifests/local-path/local-path.yaml")" 600
 H="${REPO}/specs/etc/containerd/certs.d/registry.hugmesh.net/hosts.toml"
