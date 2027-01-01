@@ -55,26 +55,3 @@ scripts/kind-headscale.sh status
 as a public hostname pointing at `https://127.0.0.1:8443` with No TLS Verify (see
 [KIND-TUNNEL.md](KIND-TUNNEL.md)). It is not behind the Anubis gate: Tailscale clients don't speak to
 it as browsers, and Headscale authenticates every node itself.
-
-## `scripts/kind-login-remote.sh`: where pages load the sign-in part from
-
-Leave this alone unless the sign-in part is served from another address than
-`/login/remoteEntry.json`.
-
-```sh
-bash scripts/kind-login-remote.sh status
-bash scripts/kind-login-remote.sh sync                             # follow the domains' settings
-bash scripts/kind-login-remote.sh set /signin/remoteEntry.json
-bash scripts/kind-login-remote.sh reset                            # back to the usual address
-```
-
-It writes the `shell-settings` ConfigMap in `hugmesh-frontend` and restarts the shell. The same setting
-is `shell` / `login_remote` on the Studio's Domain services page, in its text version
-(`as set shell login_remote ADDRESS`) and on the command line:
-
-```sh
-hugmesh-studio-cli --app-settings my-mesh.json example.org set shell login_remote /signin/remoteEntry.json
-```
-
-Only a path on the same site, or an https address on the page's own host or a name below it, is used.
-That host must allow cross-site requests from the page.
