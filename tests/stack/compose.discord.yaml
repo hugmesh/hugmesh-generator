@@ -21,9 +21,6 @@ configs:
       sender_localpart: "discordbridge"
       rate_limited: false
       namespaces:
-        # One Matrix user for each person on Discord, so they can be seen, tagged and answered in a room.
-        users:
-          - exclusive: true
-            regex: "@discord_[0-9]+:.*"
+        users: []
         aliases: []
         rooms: []
