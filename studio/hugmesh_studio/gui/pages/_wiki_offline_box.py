@@ -44,8 +44,7 @@ class WikiOfflineBox(QtWidgets.QGroupBox):
         self.settings_box.setObjectName("wiki_offline_settings")
         form = QtWidgets.QFormLayout(self.settings_box)
         form.setContentsMargins(24, 0, 0, 0)
-        # Spin boxes at their own size (the hour row is a layout of its own): a number box stretched across a
-        # wide window reads as a text field.
+        # Spin boxes at their own size: a number box stretched across a wide window reads as a text field.
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
         self.hour = QtWidgets.QSpinBox()
         self.hour.setObjectName("wiki_offline_hour")
@@ -53,13 +52,13 @@ class WikiOfflineBox(QtWidgets.QGroupBox):
         self.hour.setValue(wiki_offline.DEFAULT_HOUR_UTC)
         self.hour.setSuffix(":00 UTC")
         self.hour.setAccessibleName(wiki_offline.HOUR_LABEL + " (UTC hour)")
+        form.addRow(wiki_offline.HOUR_LABEL + ":", self.hour)
+        # on a row of its own, wrapped: beside the hour it set the page's minimum width on a small window
         self.hour_local = QtWidgets.QLabel()
         self.hour_local.setObjectName("wiki_offline_hour_local")
+        self.hour_local.setWordWrap(True)
         self.hour_local.setStyleSheet(muted())
-        hour_row = QtWidgets.QHBoxLayout()
-        hour_row.addWidget(self.hour)
-        hour_row.addWidget(self.hour_local, 1)
-        form.addRow(wiki_offline.HOUR_LABEL + ":", hour_row)
+        form.addRow(self.hour_local)
         self.keep = QtWidgets.QSpinBox()
         self.keep.setObjectName("wiki_offline_keep")
         self.keep.setRange(*wiki_offline.KEEP_RANGE)
