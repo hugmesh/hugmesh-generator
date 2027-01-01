@@ -632,7 +632,7 @@ The executable inside the bundle is also the command-line tool:
 
 | | Status |
 |---|---|
-| The `.app`: freeze, Info.plist, Mach-O architecture, Qt cocoa plugin, package data, ad-hoc signature, `.dmg` contents | **Proven on real Macs**, arm64 and x86_64, on every Studio release, on `main`, and on pull requests labelled `macos` (optional there: GitHub often has no Mac free) |
+| The `.app`: freeze, Info.plist, Mach-O architecture, Qt cocoa plugin, package data, ad-hoc signature, `.dmg` contents | **Proven on real Macs**, arm64 and x86_64, on every Studio pull request |
 | A real window starts on the cocoa plugin and is still running 20 s later | **Proven** (`--gui-smoke`; the screenshot is in the artifact) |
 | Started with Finder's PATH, the app finds Homebrew's GNU tools through its own PATH hook | **Proven** (the frozen app's `--self-check --json`) |
 | A stock Mac (no Homebrew tools) is refused with the `brew install` line | **Proven** |
