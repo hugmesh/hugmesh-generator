@@ -118,6 +118,8 @@ on:
     paths:
       - '.github/workflows/studio-release.yml'
       - '.github/workflows/studio-release-cut.yml'
+      # the one other workflow that may sign (test_studio_release_signing.py reads it)
+      - '.github/workflows/side-images.yml'
       - 'studio/packaging/release_version.py'
       - 'studio/hugmesh_studio/__init__.py'
       - 'studio/packaging/flatpak/org.hugmesh.ImageStudio.metainfo.xml'

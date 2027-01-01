@@ -32,3 +32,18 @@ jobs:
         run: python3 -m pip install --quiet pyyaml || python3 -m pip install --quiet --break-system-packages pyyaml
       - name: run the guard
         run: bash tests/scripts/test-github-workflows-wellformed.sh </dev/null
+
+  signing-permissions:
+    name: only the known jobs can sign
+    # Studio tests run this file too, but only for the paths they list, and a new workflow is
+    # not one of them: side-images.yml got its signing permission on a pull request where the
+    # guard never ran, and main went red after the merge.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: install pytest and PyYAML
+        run: python3 -m pip install --quiet pytest pyyaml || python3 -m pip install --quiet --break-system-packages pytest pyyaml
+      - name: run the guard
+        working-directory: studio
+        run: python3 -m pytest -q -p no:cacheprovider tests/test_studio_release_signing.py -k "no_other_workflow_can_sign or side_images"

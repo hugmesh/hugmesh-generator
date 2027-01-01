@@ -124,12 +124,14 @@ def test_only_publish_writes_and_only_publish_can_sign():
 
 def test_no_other_workflow_can_sign():
     """Over EVERY workflow file: a job that can mint a signing identity (id-token) or
-    store attestations is one of the two release workflows' publish jobs and nothing
-    else (Studio and the mesh-node image; the hugmesh-akkoma image publishes from its own
-    repository). The cut workflow in particular writes contents and actions only: it creates
+    store attestations is one of the two release workflows' publish jobs (Studio and the
+    mesh-node image) or side-images.yml's, which signs the small images the cluster
+    manifests name (see the test below), and nothing else (the hugmesh-akkoma image
+    publishes from its own repository). The cut workflow in particular writes contents and actions only: it creates
     the tag and starts the publishing run, it never signs."""
     workflows = os.path.join(GENERATOR_DIR, ".github", "workflows")
-    allowed = {("studio-release.yml", "publish"), ("mesh-node-release.yml", "image")}
+    allowed = {("studio-release.yml", "publish"), ("mesh-node-release.yml", "image"),
+               ("side-images.yml", "publish")}
     seen = set()
     for name in sorted(os.listdir(workflows)):
         if not name.endswith((".yml", ".yaml")):
@@ -151,6 +153,26 @@ def test_no_other_workflow_can_sign():
     assert cut_doc["permissions"] == {"contents": "read"}
     assert "permissions" not in cut_doc["jobs"]["preflight"]
     assert cut_doc["jobs"]["cut"]["permissions"] == {"contents": "write", "actions": "write"}
+
+
+def test_side_images_signs_only_what_main_holds_on_a_hosted_runner():
+    """Why side-images.yml may sign: its publish job never runs for a pull request or from
+    another branch, never on a self-hosted runner, and only with actions pinned by commit (a
+    moved tag would run with the signing identity). Its pull request job gets no permission."""
+    path = os.path.join(GENERATOR_DIR, ".github", "workflows", "side-images.yml")
+    with open(path, encoding="utf-8") as handle:
+        doc = yaml.safe_load(handle)
+    assert doc["permissions"] == {"contents": "read"}
+    assert set(doc["jobs"]) == {"check", "publish"}
+    assert "permissions" not in doc["jobs"]["check"]
+    job = doc["jobs"]["publish"]
+    assert job["if"] == "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["permissions"] == {"contents": "read", "packages": "write",
+                                  "id-token": "write", "attestations": "write"}
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
 
 
 # ── signing order and coverage ─────────────────────────────────────────────────────
