@@ -63,12 +63,10 @@ spec:
             exec: { command: ["pg_isready", "-U", "headwind", "-d", "headwind"] }
             initialDelaySeconds: 10
             periodSeconds: 10
-            timeoutSeconds: 5
           livenessProbe:
             exec: { command: ["pg_isready", "-U", "headwind", "-d", "headwind"] }
             initialDelaySeconds: 30
             periodSeconds: 15
-            timeoutSeconds: 5
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 512Mi }

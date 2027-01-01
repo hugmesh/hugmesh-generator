@@ -15,4 +15,6 @@ protectKernelDefaults: true
 eventRecordQPS: 5
 rotateCertificates: true
 serverTLSBootstrap: true
+featureGates:
+  SeccompDefault: true
 seccompDefault: true

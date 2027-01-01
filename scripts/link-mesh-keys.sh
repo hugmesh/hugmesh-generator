@@ -218,7 +218,7 @@ if [ "${CA_STATE}" = created ]; then
     mkdir -p "${PKI_DIR}/kubernetes/pki"
     openssl req -x509 -newkey rsa:3072 -nodes -sha384 -days 3650 -subj "/CN=kubernetes" \
         -addext "basicConstraints=critical,CA:TRUE" \
-        -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign,cRLSign" \
+        -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" \
         -keyout "${CA}.key" -out "${CA}.crt" 2>/dev/null || die "could not create the Kubernetes CA"
 fi
 HASH="sha256:$(openssl x509 -pubkey -noout -in "${CA}.crt" | openssl pkey -pubin -outform der | openssl dgst -sha256 | awk '{print $NF}')"
