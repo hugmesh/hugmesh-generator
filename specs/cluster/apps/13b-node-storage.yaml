@@ -121,5 +121,6 @@ spec:
         # prune:true is the unplace lever — a revoked assignment drops from the list and its
         # placement Application (nodeAffinity + PVC patch) is pruned. selfHeal keeps the pin
         # converged. CreateNamespace is harmless (the service's ns already exists).
+        retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
         automated: { prune: true, selfHeal: true }
         syncOptions: [CreateNamespace=true, ApplyOutOfSyncOnly=true]
