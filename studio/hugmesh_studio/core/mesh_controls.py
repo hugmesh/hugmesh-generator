@@ -188,12 +188,28 @@ def domain_plan(units, domain: str, verb: str) -> DomainPlan:
     """The rows of ``domain`` that ``verb`` would act on, and the ones it skips.
     Only rows whose ``domain`` IS ``domain`` are considered — a shared row never."""
     rows = getattr(units, "units", units) or ()
+    return _plan([u for u in rows if u.domain == domain], domain, verb)
+
+
+#: What a lane's plan calls the lane in its summary and status lines.
+LANE_WORDS = {"compose": "Docker compose", "kind": "Kubernetes (kind)"}
+
+
+def lane_plan(units, lane: str, verb: str) -> DomainPlan:
+    """The rows of ONE lane (``MeshUnit.lane``: "compose" or "kind") that ``verb``
+    would act on, and the ones it skips — every row of the lane, shared or not, with
+    the same per-row refusals, the same dedupe and the same dependency order as a
+    domain's plan (#1571 phase 2: the lane card's Restart all). ``DomainPlan.domain``
+    carries the lane's words, so ``summary()`` reads "Docker compose — …"."""
+    rows = getattr(units, "units", units) or ()
+    return _plan([u for u in rows if u.lane == lane], LANE_WORDS.get(lane, lane), verb)
+
+
+def _plan(rows, label: str, verb: str) -> DomainPlan:
     targets: list[MeshUnit] = []
     skipped: list[tuple[MeshUnit, str]] = []
     seen_controls: set[tuple[str, str, str]] = set()
     for u in rows:
-        if u.domain != domain:
-            continue
         why = u.control.refusal(verb)
         if not why:
             why = _wanted(u, verb)
@@ -210,7 +226,7 @@ def domain_plan(units, domain: str, verb: str) -> DomainPlan:
     targets = _dependency_order(targets)
     if verb == "stop":
         targets.reverse()             # dependents first, their databases last
-    return DomainPlan(domain, verb, tuple(targets), tuple(skipped))
+    return DomainPlan(label, verb, tuple(targets), tuple(skipped))
 
 
 def _dependency_order(units: list[MeshUnit]) -> list[MeshUnit]:
@@ -312,6 +328,61 @@ def run_domain_action(generator_dir: str, node, units, domain: str, verb: str, *
     if len(log_text) > LOG_TEXT_MAX:
         log_text = "… (earlier lines cut)\n" + log_text[-LOG_TEXT_MAX:]
     return DomainResult(ok, text, log_text, ran, domain=domain, verb=verb)
+
+
+def run_lane_action(generator_dir: str, node, units, lane: str, verb: str, *,
+                    on_line=None, cancel=None,
+                    timeout_s: int = CONTROL_TIMEOUT_S) -> tuple[bool, str]:
+    """Run ``verb`` on every row of ``lane`` that :func:`lane_plan` targets, one row at
+    a time in dependency order, and say each row's outcome on ``on_line`` as it lands.
+    The ``(ok, text)`` shape of every streamed verb on the local-mesh page, so the
+    page's one-verb-at-a-time guard and run log carry it. ``cancel`` (a
+    ``threading.Event``) is checked BETWEEN rows: a row already being restarted
+    finishes, the rest are left as they are and the text says how many. NEVER raises;
+    one failed row does not stop the rest."""
+    say = on_line if callable(on_line) else (lambda _ln: None)
+    word = VERB_WORDS.get(verb, verb)
+    lane_words = LANE_WORDS.get(lane, lane)
+    try:
+        plan = lane_plan(units, lane, verb)
+    except Exception as exc:                          # noqa: BLE001
+        return False, f"could not plan {verb}: {type(exc).__name__}: {exc}"
+    for u, why in plan.skipped:
+        say(f"[{lane}] {u.name}: left alone — {why}")
+    if not plan.targets:
+        text = (f"{word} {lane_words}: nothing to act on — "
+                + ("no row of this lane is running." if not plan.skipped
+                   else "every row was left alone (see above)."))
+        say(f"[{lane}] {text}")
+        return False, text
+    failed: list[str] = []
+    done = 0
+    for i, u in enumerate(plan.targets):
+        if cancel is not None and cancel.is_set():
+            left = len(plan.targets) - i
+            text = (f"{word} {lane_words}: cancelled — {done} done, {left} left as "
+                    f"they were")
+            say(f"[{lane}] {text}")
+            return False, text
+        argv, refused = control_argv(u, verb, generator_dir=generator_dir)
+        if refused:
+            failed.append(u.name)
+            say(f"[{lane}] {u.name}: not run — {refused}")
+            continue
+        say(f"[{lane}] {word} {u.name}: {' '.join(argv)}")
+        rc, out = _run(node, argv, max(1, int(timeout_s)))
+        if rc != 0:
+            failed.append(u.name)
+            last = (out.strip().splitlines() or ["no output"])[-1][:300]
+            say(f"[{lane}] {u.name}: failed (exit {rc}) — {last}")
+        else:
+            done += 1
+            say(f"[{lane}] {u.name}: done")
+    if failed:
+        return False, (f"{word} {lane_words}: {done} done, {len(failed)} failed "
+                       f"({', '.join(failed)})")
+    return True, (f"{word} {lane_words}: {done} done — the running mesh shows whether "
+                  f"each came back on its next refresh")
 
 
 # ── Tor Browser ────────────────────────────────────────────────────────────────────

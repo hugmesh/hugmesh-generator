@@ -490,9 +490,17 @@ back**, to return it). Its tabs:
   - **Where your checkouts are**: the folder that holds your `hugmesh-*` checkouts
     (empty = the folder that holds this generator checkout, or `$HUGMESH_REPOS_ROOT`).
   - the **local AI agent launcher** described below.
-- **Local mesh** — the local-mesh Actions box (Start a mesh…, Stop mesh, Check
-  readiness, the DevOps lane, Add user, Save this mesh, …). The status line is copied
-  just above the buttons, so a press that is refused says why right there. Off the
+- **Local mesh** — one card per lane (#1571): **Docker compose** (Start a mesh…,
+  Stop mesh, Restart all, Open web UI), **Kubernetes (kind)** (Start DevOps lane,
+  Halt, Resume, Restart lane, Delete DevOps lane) and **Emulated devices** (read-only:
+  they start and stop on the Emulate a mesh screen). Each card says whether its lane
+  runs and how much of it is ready ("Running · 38/40 ready"), and a Restart that cannot
+  run says why in its tooltip. Restart all restarts every compose container in place,
+  databases first; Restart lane is a halt then a resume, so nothing is deleted. The
+  rest of the old Actions box (Check readiness, Add user, Save this mesh, …) is in the
+  **More actions** fold under the cards, and the "Vaults & volumes…" button below is
+  there too. The status line is copied just above the cards, so a press that is refused
+  says why right there. Off the
   local-mesh steps (the Welcome page, say) the first press of **Start a mesh…** only
   arms it ("Press again to start"): the settings have not been reviewed yet.
 - **Running mesh** — every pod and container of both lanes, with addresses, doors and
