@@ -24,6 +24,9 @@ case "$*" in
         if [ -f "$f" ]; then jq -c '{data: {data: .}}' "$f"; else echo '{}'; fi ;;
     *"kv put"*) c="${*: -1}"; c="${c#*-mount=secret }"; read -r t; [ "$t" = ROOT-SECRET ] || exit 1; cat > "${W}/kv/$(tr / _ <<<"${c%% *}")" ;;
     "get secrets -A"*) cat "${W}/secrets.json" ;;
+    "get externalsecrets -A --no-headers"*) [ -z "${S_NO_ES:-}" ] || exit 0
+        c=$(($(cat "${W}/polls" 2>/dev/null || echo 0) + 1)); echo "$c" > "${W}/polls"
+        if [ -n "${S_GROW:-}" ] && [ "$c" = 1 ]; then echo one; else printf 'one\ntwo\n'; fi ;;
     "get externalsecrets -A"*) cat "${W}/es.json" ;;
     *"create namespace"*) echo NS ;;
     *"create secret generic"*) set -- "$@"; ns="$2"; name="$6"; f="${7#--from-file=}"; echo "SECRET $ns $name ${f%%=*} $(base64 -w0 < "${f#*=}")" ;;
@@ -44,8 +47,8 @@ cat > "${W}/es.json" <<'JSON'
   {"secretKey":"none","remoteRef":{"key":"hugmesh/gone","property":"x"}}]}},
  {"metadata":{"namespace":"a","name":"mtls"},"spec":{"dataFrom":[{"sourceRef":{}}]}}]}
 JSON
-fresh() { rm -rf "${W}/kv" "${W}/s" "${W}/st" "${W}/stick" "${W}/calls"; mkdir -p "${W}/s" "${W}/kv"; echo false > "${W}/up"; echo true > "${W}/sealed"; }
-run() { env "${E[@]}" PATH="${W}/bin:${PATH}" KUBECONFIG="${W}/kc" HUGMESH_VAULT_STATE="${W}/st" VAULT_WAIT_TRIES=1 VAULT_WAIT_STEP=0 bash "${TOOL}" "$@" >> "${W}/out" 2>&1; }
+fresh() { rm -rf "${W}/kv" "${W}/s" "${W}/st" "${W}/stick" "${W}/calls" "${W}/polls"; mkdir -p "${W}/s" "${W}/kv"; echo false > "${W}/up"; echo true > "${W}/sealed"; }
+run() { env "${E[@]}" PATH="${W}/bin:${PATH}" KUBECONFIG="${W}/kc" HUGMESH_VAULT_STATE="${W}/st" VAULT_WAIT_TRIES=1 VAULT_WAIT_STEP=0 HUGMESH_REQUEST_TRIES=3 HUGMESH_REQUEST_PAUSE=0 bash "${TOOL}" "$@" >> "${W}/out" 2>&1; }
 E=(A=1); : > "${W}/out"
 sec() { jq -r '.data[]' "${W}/s/$1" 2>/dev/null | base64 -d; }
 
@@ -102,6 +105,14 @@ fresh; mkdir -p "${W}/stick"; E=(S_READ_FAIL=1); run; is "an entry that cannot b
 is "and is not written" "$(ls "${W}/kv" | wc -l)" 0
 is "the keys are on the stick all the same" "$(cat "${W}/stick/vault/token")" ROOT-SECRET
 fresh; E=(S_KV_FAIL=1); run; run fill; is "without the stick, fill keeps the waiting keys" "$(cat "${W}/st/token")" ROOT-SECRET
+cp "${W}/out" "${W}/out1"; : > "${W}/out"
+fresh; mkdir -p "${W}/stick"; E=(S_NO_ES=1); run; is "services that have not asked yet are an error" "$?" 1
+is "which says so, and how to go on" "$(grep -c 'NOT in Vault.*fill$' "${W}/out")" 1
+is "and nothing claims to be finished" "$(grep -cE 'now has the passwords|Vault is open' "${W}/out")" 0
+is "the keys did not wait for that to reach the stick" "$(cat "${W}/stick/vault/token")" ROOT-SECRET
+E=(A=1); run fill; is "fill does the rest later" "$? $(ls "${W}/kv")" "0 hugmesh_db"
+fresh; mkdir -p "${W}/stick"; E=(S_GROW=1); run; is "it waits until no new service asks" "$? $(cat "${W}/polls")" "0 3"
+cat "${W}/out1" >> "${W}/out"
 E=(A=1)
 
 echo "== the keys are never shown =="

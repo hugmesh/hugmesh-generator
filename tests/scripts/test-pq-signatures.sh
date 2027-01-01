@@ -91,6 +91,11 @@ for f in kubelet-config.yaml kubeadm-config.yaml; do   # a joining worker gets t
     got="$(awk '/^---/{k=0} /^kind: KubeletConfiguration/{k=1} k && /^tlsMinVersion:/{print $2}' "${REPO}/specs/etc/kubernetes/${f}")"
     [ "${got}" = VersionTLS13 ] && ok "${f}: kubelet is TLS 1.3 only" || bad "${f}: kubelet tlsMinVersion is '${got}', want VersionTLS13"
 done
+# The KEYS stick's kubeadm-config.yaml replaces the baked one, so a setting in only one of them is lost.
+plain() { sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*(#|$)/d' "$1"; }
+d="$(diff <(plain "${REPO}/keys-template/kubernetes/kubeadm-config.yaml") <(plain "${REPO}/specs/etc/kubernetes/kubeadm-config.yaml"))" \
+    && ok "the stick's kubeadm-config.yaml has the same settings as the baked one" \
+    || bad "the stick's kubeadm-config.yaml differs from the baked one: ${d}"
 
 echo "== minted SSH keys are P-384"
 if out="$(ROLE=pki bash "${REPO}/scripts/gen-provision-keys.sh" --help 2>&1)" && grep -q -- '--registry-pub-pq' <<<"${out}"; then ok "--registry-pub-pq is documented"; else bad "--registry-pub-pq missing from --help"; fi
