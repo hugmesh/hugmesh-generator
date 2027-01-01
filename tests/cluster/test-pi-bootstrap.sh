@@ -140,35 +140,6 @@ is "a plain release is left alone" "$(kr 'EXTRAVERSION =')" "EXTRAVERSION =|NAME
 is "a name that is no suffix is refused" "$(kr 'EXTRAVERSION = rpi')" "refused"
 is "it runs before the kernel is compiled" "$(grep -nE '^ +kernel_release_fix \.|^ +Image modules dtbs' "${B}" | sed 's/^[0-9]*: *//; s/ .*//' | tr '\n' ' ')" "kernel_release_fix Image "
 
-echo "== sign-in setup while Casdoor is out of service for a moment =="
-( cd "${REPO}" && python3 - ) > "${W}/out" 2>&1 <<'PY'
-# the real call() from the manifest: refused twice, then answered; a second script gets a 500
-import yaml,re,sys,socket,threading,http.server,time as T,textwrap
-src=next(v for d in yaml.safe_load_all(open('specs/cluster/manifests/casdoor/init-job.yaml')) if d and d.get('kind')=='ConfigMap' for v in d['data'].values() if 'def call(' in v)
-s=socket.socket(); s.bind(('127.0.0.1',0)); port=s.getsockname()[1]; s.close()
-m=re.search(r'class CasdoorError.*?\n(?=def call\()',src,re.S); c=src[src.index('def call('):]; c=c[:re.search(r'\n(?=\S)',c).start()]
-import json,urllib.request,urllib.parse,urllib.error
-n=[]; 
-class time:
-    sleep=staticmethod(lambda x:(n.append(x), start() if len(n)==2 else None))
-hits=[]
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        hits.append(1); self.send_response(500 if 'bad' in self.path else 200); self.end_headers(); self.wfile.write(b'{"status":"ok","data":1}')
-    def log_message(self,*a): pass
-def start(): threading.Thread(target=http.server.HTTPServer(('127.0.0.1',port),H).serve_forever,daemon=True).start(); T.sleep(.3)
-g=dict(json=json,urllib=urllib,time=time,BASE=f'http://127.0.0.1:{port}',opener=urllib.request.build_opener()); exec(m[0]+c,g)
-g['call']('/x'); print('answered after', len(n), 'waits')
-try: g['call']('/bad')
-except Exception as e: print('500 raised at once:',e,'requests',len(hits),'waits',len(n))
-g['BASE']='http://127.0.0.1:1'; n.clear(); n.extend([0]*5)
-try: g['call']('/x')
-except Exception as e: print('gives up:',e,'after',len(n)-5,'waits')
-PY
-has "waits while the connection is refused" "answered after 2 waits" out
-has "never repeats a request that arrived" "500 raised at once: GET /bad: HTTP 500 requests 2 waits 2" out
-has "gives up in the end" "Connection refused after 24 waits" out
-
 echo "== provision_calico =="
 sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
 : > "${W}/admin.conf"

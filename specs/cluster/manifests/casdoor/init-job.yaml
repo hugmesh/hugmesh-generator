@@ -222,21 +222,13 @@ data:
             data = None
         req = urllib.request.Request(BASE + path, data=data, method=method,
                                      headers=headers)
-        # "Connection refused" means the request never arrived: Casdoor missed a health check on a
-        # busy node and its Service is empty for a moment. Waiting is safe, also for a login, as
-        # nothing was counted. Any other error may have been acted on and is never repeated.
-        for left in range(24, -1, -1):
-            try:
-                with opener.open(req, timeout=15) as r:
-                    body = r.read()
-                break
-            except urllib.error.HTTPError as e:
-                raise CasdoorError(f"{method} {path}: HTTP {e.code}") from None
-            except urllib.error.URLError as e:
-                if left and isinstance(e.reason, ConnectionRefusedError):
-                    time.sleep(5)
-                    continue
-                raise CasdoorError(f"{method} {path}: {e.reason}") from None
+        try:
+            with opener.open(req, timeout=15) as r:
+                body = r.read()
+        except urllib.error.HTTPError as e:
+            raise CasdoorError(f"{method} {path}: HTTP {e.code}") from None
+        except urllib.error.URLError as e:
+            raise CasdoorError(f"{method} {path}: {e.reason}") from None
         try:
             resp = json.loads(body or "{}")
         except ValueError:
