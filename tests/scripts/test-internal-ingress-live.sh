@@ -161,5 +161,36 @@ for b in build-x86-host-stage4.sh build-rpi5-stage4.sh; do
         || bad "${b}: gate_env_apps does not touch the baked Applications"
 done
 
+echo "== the entrance reaches pods on other nodes =="
+# The controllers use the node's network, so no namespaceSelector matches them from another
+# node. Every Ingress backend must be covered by the Calico policies instead.
+r="$(python3 - "${REPO}" <<'PY'
+import glob, re, sys, yaml
+c = sys.argv[1] + "/specs/cluster/"
+docs = lambda p: [d for d in yaml.safe_load_all(open(p)) if d]
+pol = [d["spec"] for d in docs(c + "manifests/networkpolicy-edge/edge-to-web.yaml")]
+named = set(re.findall(r"'([^']+)'", " ".join(s["selector"] for s in pol)))
+need = set()
+for p in glob.glob(c + "manifests/*/ingress.yaml"):
+    for d in docs(p):
+        if d["metadata"]["name"] == "casdoor-domain":   # its namespaces are made per domain
+            continue
+        for rule in d["spec"]["rules"]:
+            need |= {x["backend"]["service"]["name"] for x in rule["http"]["paths"]}
+for g in ("fe", "be"):
+    v = yaml.safe_load(docs(c + f"apps/20-gateway-{g}.yaml")[0]["spec"]["source"]["helm"]["values"])
+    assert v["ingress"]["enabled"]
+    need.add(f"hugmesh-{g}-gateway")
+print("missing:" + ",".join(sorted(need - named)) if need - named else f"covered {len(need)}")
+for s in pol:
+    src = s["ingress"][0]["source"]
+    if len(s["ingress"]) != 1 or "created-by" not in src.get("selector", "") or src.get("namespaceSelector") != "global()":
+        print("open source")
+PY
+)"
+[ "${r}" = "covered 5" ] && ok "every Ingress backend admits the entrance nodes, and only those" || bad "entrance policies: ${r}"
+grep -qE "'(casdoor|signup-gate)'" "${GIT}/networkpolicy-edge/edge-to-web.yaml" \
+    && bad "the entrance nodes are let in to the main Casdoor" || ok "the main Casdoor stays closed to the entrance"
+
 printf '\n%d passed, %d failed\n' "${P}" "${N}"
 [ "${N}" -eq 0 ]
