@@ -697,6 +697,7 @@ jobs:
             tests/scripts/test-network-report.sh
             tests/scripts/test-node-agent-logrotate.sh
             tests/scripts/test-node-report-token.sh
+            tests/scripts/test-node-report-bake.sh
             tests/scripts/test-tor-node-contract.sh
             tests/scripts/test-tor-node-rotate-command.sh
             tests/scripts/test-tor-node-rotation.sh
