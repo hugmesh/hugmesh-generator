@@ -476,6 +476,33 @@ if n < 3:
 PY
 '
 
+# A first start cut short leaves cassandra/cassandra on the node: the real script repairs it, and
+# repairs nothing else. The stand-in cqlsh knows one password, kept in the file "pw".
+echo; echo "== default password =="
+DP="$(mktemp -d)"; BS_P=0
+python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["data"]["bootstrap.sh"])' \
+  "$(dirname "${BASH_SOURCE[0]}")/../../specs/cluster/manifests/cassandra-init/bootstrap-configmap.yaml" > "${DP}/b.sh"
+cat > "${DP}/cqlsh" <<'SH'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do case "$1" in -p) p="$2"; shift ;; -e) q="$2"; shift ;; esac; shift; done
+[ "$p" = "$(cat "${DP}/pw")" ] || { echo "AuthenticationFailed: Provided username ${ERRU:-x} and/or password are incorrect"; exit 1; }
+case "$q" in "ALTER ROLE cassandra WITH PASSWORD = '"*) q="${q#*= \'}"; q="${q%\';}"; printf '%s' "${q//\'\'/\'}" > "${DP}/pw"; echo x >> "${DP}/altered" ;; esac
+SH
+chmod +x "${DP}/cqlsh"
+dp() { # dp PASSWORD-ON-THE-NODE WANTED USER -> "rc password-after times-altered"
+  printf '%s' "$1" > "${DP}/pw"; : > "${DP}/altered"; local rc=0
+  env DP="${DP}" PATH="${DP}:${PATH}" CASSANDRA_HOST=h CASSANDRA_ADMIN_USER="$3" CASSANDRA_ADMIN_PASSWORD="$2" CASSANDRA_WAIT_SECONDS=0 \
+    ADMIN_BFF_CASS_PASSWORD=a PKI_GW_CASS_PASSWORD=a BE_GW_CASS_PASSWORD=a FE_GW_CASS_PASSWORD=a SA_GW_CASS_PASSWORD=a FEDERATION_CASS_PASSWORD=a \
+    bash "${DP}/b.sh" > "${DP}/out" 2>&1 || rc=$?
+  echo "${rc} $(cat "${DP}/pw") $(wc -l < "${DP}/altered" | tr -d ' ')"; }
+dpis() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1: got '$2', want '$3'"; BS_P=1; fi; }
+dpis "a node with the default password gets the real one" "$(dp cassandra "it's new" cassandra)" "0 it's new 1"
+dpis "a node that has the real one is left alone" "$(dp real real cassandra)" "0 real 0"
+dpis "an unknown password is an error, not a reset" "$(dp other real cassandra)" "1 other 0"
+dpis "another admin account is never touched" "$(dp cassandra real boss)" "1 cassandra 0"
+rm -rf "${DP}"
+[ "${BS_P}" -eq 0 ] || { echo "== cassandra cluster wiring: FAIL (default password) =="; exit 1; }
+
 echo
 echo "-- negative controls: ${NEG_P} passed, ${NEG_F} failed --"
 if [ "${NEG_F}" -ne 0 ]; then
