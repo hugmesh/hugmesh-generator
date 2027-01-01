@@ -468,6 +468,13 @@ images_differ() { # images_differ A B  (same format; raw byte compare past the h
 SSH_OPTS=(-i "${SSH_KEY}" -p "${SSH_PORT}" -o BatchMode=yes -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR)
 gssh() { ssh "${SSH_OPTS[@]}" "${USER_NAME}@localhost" "$@"; }
+# psudo CMD - run CMD as root. A desktop-GOVERNED image (any branded build with SSO) suppresses the
+# static sudo grant on purpose (sudo is the SSO desktop-sudo claim's job), so the KEYS user cannot
+# sudo here; the throwaway stick therefore also carries a root key (password still locked).
+psudo() {
+    if gssh 'sudo -n true' </dev/null >/dev/null 2>&1; then gssh "sudo $*"
+    else ssh "${SSH_OPTS[@]}" "root@localhost" "$@"; fi
+}
 
 # wait_boot CONSOLE PHASE — ssh answers, or a NAMED console failure, or timeout.
 wait_boot() {
@@ -530,7 +537,7 @@ launch() { # launch RUN_SUBDIR LAUNCHER-ARGS...
 }
 stop_guest() { # orderly poweroff, then kill
     local i
-    gssh 'sudo poweroff' >/dev/null 2>&1 || true
+    psudo poweroff >/dev/null 2>&1 || true
     for i in $(seq 1 60); do kill -0 "${QEMU_PID}" 2>/dev/null || break; sleep 5; done
     kill "${QEMU_PID}" 2>/dev/null || true
     QEMU_PID=""
@@ -555,12 +562,21 @@ make_keys() {
   "version": 1,
   "hostname": "frite-emmc-qemu",
   "timezone": "UTC",
+  "run": ["test-root-ssh.sh"],
   "headscale": { "enabled": false },
   "tailscale": { "enabled": false },
   "kubernetes": { "role": "none", "bootstrap": false },
   "hugmesh": { "role": "desktop", "gitops": { "enabled": false } }
 }
 EOF
+    # Test-only hook: the image ships PermitRootLogin no (00-root-login.conf, first match wins). This
+    # throwaway stick lets the root KEY in, so the installer can run as root on a governed image.
+    cat > "${KEYS_DIR}/test-root-ssh.sh" <<'HOOK'
+#!/bin/sh
+printf 'PermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-root-login.conf
+rc-service sshd reload >/dev/null 2>&1 || rc-service sshd restart >/dev/null 2>&1 || true
+HOOK
+    chmod 0755 "${KEYS_DIR}/test-root-ssh.sh"
     ( umask 077; cat > "${KEYS_DIR}/users.json" <<EOF
 {
   "users": [
@@ -575,7 +591,8 @@ EOF
       "password": "${pw}",
       "ssh_authorized_keys": ["${pub}"]
     }
-  ]
+  ],
+  "root": { "locked": true, "ssh_authorized_keys": ["${pub}"] }
 }
 EOF
     )
@@ -635,11 +652,16 @@ phase_a() {
     # encrypt-root medium, the passphrase twice. The passphrase never touches
     # argv (ps) or the log.
     local yes_flag="" stdin_lines=""
-    gssh 'grep -E -- "--yes|--unattended" /run/initramfs/live/install-frite.sh >/dev/null' && yes_flag="--yes"
-    [ -n "${yes_flag}" ] || stdin_lines="y"$'\n'
+    # --yes cannot take the passphrase from stdin (unattended wants --luks-pass on argv or a seeded
+    # file), so an encrypted medium goes through the interactive prompts instead. The confirm prompt
+    # asks for the DEVICE PATH, not "y".
+    if ! ${encrypted}; then
+        gssh 'grep -E -- "--yes|--unattended" /run/initramfs/live/install-frite.sh >/dev/null' && yes_flag="--yes"
+    fi
+    [ -n "${yes_flag}" ] || stdin_lines="/dev/mmcblk0"$'\n'
     ${encrypted} && stdin_lines="${stdin_lines}${LUKS_PASS}"$'\n'"${LUKS_PASS}"$'\n'
     local rc=0
-    printf '%s' "${stdin_lines}" | gssh "sudo /run/initramfs/live/install-frite.sh ${yes_flag} /dev/mmcblk0" > "${RUN_DIR}/phase-a/install.log" 2>&1 || rc=$?
+    printf '%s' "${stdin_lines}" | psudo "/run/initramfs/live/install-frite.sh ${yes_flag} /dev/mmcblk0" > "${RUN_DIR}/phase-a/install.log" 2>&1 || rc=$?
     stdin_lines=""
     if [ "${rc}" -eq 0 ] && grep -E '==> Done' "${RUN_DIR}/phase-a/install.log" >/dev/null; then
         ok "phase A: install-frite.sh exited 0 and reported Done (log: ${RUN_DIR}/phase-a/install.log)"
