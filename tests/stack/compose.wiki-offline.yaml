@@ -57,8 +57,12 @@ services:
       PGCONNECT_TIMEOUT: "15"
       WIKI_SNAPSHOT_DIR: /snapshots
       WIKI_SNAPSHOT_WORK_DIR: /tmp
-      WIKI_SNAPSHOT_KEEP: "3"
-      WIKI_SNAPSHOT_FALLBACK_HOUR: "3"
+      # The mesh's default schedule and size cap (the Studio's box, #1607 item 4; make's
+      # WIKI_OFFLINE_HOUR / _KEEP / _MAX_BYTES). A domain whose admin saved its own schedule on
+      # the console follows that instead; the cap is on the whole volume.
+      WIKI_SNAPSHOT_DEFAULT_HOUR: "${WIKI_OFFLINE_HOUR:-3}"
+      WIKI_SNAPSHOT_KEEP: "${WIKI_OFFLINE_KEEP:-3}"
+      WIKI_SNAPSHOT_MAX_BYTES: "${WIKI_OFFLINE_MAX_BYTES:-5368709120}"
       HOME: /tmp
     # Every ten minutes on the clock (:00, :10, ...), like the CronJob's */10: the job's
     # no-plan fallback counts on a run in its hour's first ten minutes.

@@ -220,6 +220,9 @@ spec:
             # /ready/<brand> (manifests/wiki-kiwix; its NetworkPolicy admits only this pod
             # there). Plain http inside the namespace: the port serves no page and no data.
             - { name: APP_WIKI_OFFLINE_READER_HEALTH_URL, value: "http://wiki-kiwix.hugmesh-backend.svc.cluster.local:8081" }
+            # The snapshots volume's size cap the wiki-snapshot CronJob keeps to, shown on the
+            # same page (the CronJob's WIKI_SNAPSHOT_MAX_BYTES; #1607 item 4).
+            - { name: APP_WIKI_OFFLINE_SIZE_CAP_BYTES, value: "4831838208" }
           # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
           # so curl PRESENTS this pod's client cert and validates the server cert
           # against the cluster CA (--resolve maps the SAN to loopback).

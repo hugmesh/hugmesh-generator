@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from . import devops_tools, e2e_catalogue, own_casdoor, platform_info, proc_group, proc_text
 from . import probe_cancel
 from . import brand_look, discord_bridge, look_serving, page_editors, resource_limits, stack_limits, wiki_offline
+from . import wiki_offline as _wiki_offline    # a name the `wiki_offline` field/argument cannot shadow
 from .domain_services import TOR_SLUG_RE as _TOR_SLUG_RE_SHARED
 from .local_services import (KIND_ADDONS_ENV, KIND_ADDONS_NONE, federation_env,
                              kind_addon_default_selection, kind_addon_env,
@@ -377,6 +378,9 @@ class LocalStackNode:
                  page_editors_setting=None,
                  discord_bot_token_file: str = "",
                  wiki_offline: bool = True,
+                 wiki_offline_hour: int = _wiki_offline.DEFAULT_HOUR_UTC,
+                 wiki_offline_keep: int = _wiki_offline.DEFAULT_KEEP,
+                 wiki_offline_cap_gb: int = _wiki_offline.DEFAULT_CAP_GB,
                  project: str = _COMPOSE_PROJECT,
                  host_ports: dict | None = None,
                  headscale: bool = False):
@@ -569,6 +573,10 @@ class LocalStackNode:
         self.discord_bot_token_file = discord_bot_token_file
         #: the offline wiki reader (core/wiki_offline.py): on unless the mesh turned it off
         self.wiki_offline = wiki_offline is not False
+        #: ...its default schedule and size cap for the whole mesh (#1607 item 4)
+        self.wiki_offline_hour = _wiki_offline.clean_hour(wiki_offline_hour)
+        self.wiki_offline_keep = _wiki_offline.clean_keep(wiki_offline_keep)
+        self.wiki_offline_cap_gb = _wiki_offline.clean_cap_gb(wiki_offline_cap_gb)
         # The page editors' GitHub connection (#1609, core/page_editors.py). At bring-up it
         # becomes tests/stack/.compose.page-editors.yaml, or removes it when off. None (the
         # default: the stack tray, the pod views and every caller that knows nothing about
@@ -1073,7 +1081,8 @@ class LocalStackNode:
         env["ENV"] = self.env
         env["SOCIAL"] = "1" if self.social else ""
         discord_bridge.set_env(env, self.discord_bot_token_file, self.social)
-        wiki_offline.set_env(env, self.wiki_offline)
+        wiki_offline.set_env(env, self.wiki_offline, self.wiki_offline_hour, self.wiki_offline_keep,
+                             self.wiki_offline_cap_gb)
         # TOR=1 -> the Makefile's STACK_TOR_PROFILE adds `--profile tor` and the
         # hugmesh-tor service comes up. Set explicitly (""=off) so an inherited
         # TOR=1 in the operator's shell can't silently flip it, exactly like SOCIAL —

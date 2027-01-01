@@ -1549,6 +1549,11 @@ services:
       # console's Offline wiki page. With WIKI_OFFLINE=0 the name does not resolve and the
       # page says the reader is not running.
       APP_WIKI_OFFLINE_READER_HEALTH_URL: http://wiki-offline:8081
+      # The mesh's default offline wiki schedule and size cap (the Studio's box, #1607 item 4),
+      # the same values the snapshot job gets, so the console shows the hour the job acts on.
+      APP_WIKI_OFFLINE_DEFAULT_NIGHTLY_HOUR_UTC: "${WIKI_OFFLINE_HOUR:-3}"
+      APP_WIKI_OFFLINE_DEFAULT_KEEP: "${WIKI_OFFLINE_KEEP:-3}"
+      APP_WIKI_OFFLINE_SIZE_CAP_BYTES: "${WIKI_OFFLINE_MAX_BYTES:-5368709120}"
     depends_on:
       wiki-bff-db: { condition: service_healthy }
       casdoor: { condition: service_started }

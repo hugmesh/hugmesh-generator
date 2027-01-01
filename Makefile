@@ -1994,6 +1994,15 @@ AKKOMA          ?=
 # snapshot job and kiwix-serve, read at /wiki/offline/. ON by default (operator decision
 # 2026-12-30); WIKI_OFFLINE=0 (or empty) leaves its three containers out.
 WIKI_OFFLINE    ?= 1
+# ...and the mesh's three settings for it (#1607 item 4, the Studio's Offline wiki reader box):
+# WIKI_OFFLINE_HOUR / WIKI_OFFLINE_KEEP, the default nightly rebuild hour (UTC, 0-23) and
+# snapshots kept (1-10) that every domain follows until its admin saves its own schedule on
+# the admin console; WIKI_OFFLINE_MAX_BYTES, the snapshots volume's size cap (all domains
+# together, 0 = none; the Studio's default is 5 GiB). Handed to the snapshot job and to the
+# wiki BFF (compose.wiki-offline.yaml, compose.local.yaml); both ignore a value out of range.
+WIKI_OFFLINE_HOUR      ?= 3
+WIKI_OFFLINE_KEEP      ?= 3
+WIKI_OFFLINE_MAX_BYTES ?= 5368709120
 # ANUBIS=1 — the Techaro Anubis proof-of-work anti-scraper gate in front of the
 # web routes (compose.local.yaml's `anubis` profile; the cluster's
 # specs/cluster/manifests/anubis). The gate publishes on ANUBIS_HOST_PORT (8923)
@@ -2415,6 +2424,8 @@ STACK_ENV := $(STACK_ROUTE_ACCESS_ENV)$(STACK_DB_ENV)$(STACK_MEDIA_ENV)$(STACK_D
              MANAGED_WIKI_BFF_R2DBC_URL='$(MANAGED_WIKI_BFF_R2DBC_URL)' \
              MANAGED_WIKI_BFF_LIQUIBASE_URL='$(MANAGED_WIKI_BFF_LIQUIBASE_URL)'$(STACK_MFA_FLOOR_ENV)$(STACK_MFA_ENV)$(STACK_ANUBIS_ENV)$(STACK_TOR_ENV) \
              EGRESS_VPN_CONF='$(abspath $(EGRESS_VPN_CONF))' \
+             WIKI_OFFLINE_HOUR='$(WIKI_OFFLINE_HOUR)' WIKI_OFFLINE_KEEP='$(WIKI_OFFLINE_KEEP)' \
+             WIKI_OFFLINE_MAX_BYTES='$(WIKI_OFFLINE_MAX_BYTES)' \
              DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1
 # STACK_ENV with the DB keys' read-only spelling (see STACK_DB_READ_ENV above).
 STACK_READ_ENV := $(subst $(STACK_DB_ENV),$(STACK_DB_READ_ENV),$(STACK_ENV))

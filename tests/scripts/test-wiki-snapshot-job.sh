@@ -63,6 +63,17 @@ chk(len((spec.get("schedule") or "").split()) == 5, "CronJob schedule has five f
 chk(spec.get("schedule") == "*/10 * * * *", "CronJob starts every ten minutes (got %r)" % spec.get("schedule"))
 fb = (env.get("WIKI_SNAPSHOT_FALLBACK_HOUR") or {}).get("value", "")
 chk(fb.isdigit() and 0 <= int(fb) <= 23, "WIKI_SNAPSHOT_FALLBACK_HOUR is an hour, 0 to 23 (got %r)" % fb)
+# #1607 item 4: the job keeps the snapshots volume under a size cap smaller than the volume,
+# and the wiki BFF shows the same cap on the admin console.
+cap = (env.get("WIKI_SNAPSHOT_MAX_BYTES") or {}).get("value", "")
+want = ((pvc.get("spec") or {}).get("resources") or {}).get("requests", {}).get("storage", "")
+vol = int(want[:-2]) * 1024 ** 3 if want.endswith("Gi") and want[:-2].isdigit() else 0
+chk(cap.isdigit() and 0 < int(cap) < vol,
+    "WIKI_SNAPSHOT_MAX_BYTES is a cap under the %s volume (got %r)" % (want, cap))
+bff = [d for d in docs("wiki-bff-api", "deployment.yaml") if d.get("kind") == "Deployment"]
+bff_env = env_of(bff[0]["spec"]["template"]["spec"]["containers"][0]) if len(bff) == 1 else {}
+chk((bff_env.get("APP_WIKI_OFFLINE_SIZE_CAP_BYTES") or {}).get("value") == cap,
+    "wiki-bff shows the CronJob's size cap (APP_WIKI_OFFLINE_SIZE_CAP_BYTES = %r)" % cap)
 chk(spec.get("concurrencyPolicy") == "Forbid", "CronJob never runs two snapshots at once (Forbid)")
 chk(spec["jobTemplate"]["spec"].get("backoffLimit") == 0, "a failed run is not retried at once (backoffLimit 0)")
 

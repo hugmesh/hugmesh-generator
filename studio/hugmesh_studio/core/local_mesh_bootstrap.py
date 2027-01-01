@@ -64,6 +64,7 @@ from .local_services import (
 from .egress_conf import validate_egress_conf
 from . import docker_people
 from . import discord_bridge, page_editors, wiki_offline
+from . import wiki_offline as _wiki_offline    # a name the `wiki_offline` field/argument cannot shadow
 from .domain_services import tor_domain_entries
 from .local_stack_node import _COMPOSE_PROJECT, M2_BOOTSTRAP_HINT, LocalStackNode
 from .mesh_node import MeshNode
@@ -468,6 +469,13 @@ class LocalMeshBootstrapConfig:
     # (operator decision 2026-12-30); off = `make stack-up WIKI_OFFLINE=0`. A record with no
     # such key (every older one) loads as on.
     wiki_offline: bool = True
+    # ...and its three mesh settings (#1607 item 4, operator pick "Full" 2027-01-01): the
+    # default nightly hour (UTC) and snapshots kept, which every domain follows until its admin
+    # saves its own schedule on the console, and the snapshots volume's size cap (GiB, 0 = none).
+    # A record without them (every older one) loads as 3, 3 and 5; junk loads as those too.
+    wiki_offline_hour: int = _wiki_offline.DEFAULT_HOUR_UTC
+    wiki_offline_keep: int = _wiki_offline.DEFAULT_KEEP
+    wiki_offline_cap_gb: int = _wiki_offline.DEFAULT_CAP_GB
 
     def is_prod(self) -> bool:
         return self.env == "prod"
@@ -709,6 +717,11 @@ class LocalMeshBootstrapConfig:
         for k in cls._BOOL_FIELDS:
             if k in vals:
                 vals[k] = bool(vals[k])
+        for k, clean in (("wiki_offline_hour", wiki_offline.clean_hour),
+                         ("wiki_offline_keep", wiki_offline.clean_keep),
+                         ("wiki_offline_cap_gb", wiki_offline.clean_cap_gb)):
+            if k in vals:
+                vals[k] = clean(vals[k])
         for k in cls._DICT_FIELDS:
             if k in vals and not isinstance(vals[k], dict):
                 vals[k] = {}          # a hand-edited scalar is ABSENT, never a crash
@@ -988,6 +1001,9 @@ class LocalMeshBootstrap:
                               page_editors_setting=self.cfg.page_editors,
                               discord_bot_token_file=self.cfg.discord_bot_token_file,
                               wiki_offline=self.cfg.wiki_offline,
+                              wiki_offline_hour=self.cfg.wiki_offline_hour,
+                              wiki_offline_keep=self.cfg.wiki_offline_keep,
+                              wiki_offline_cap_gb=self.cfg.wiki_offline_cap_gb,
                               **({"project": self.project} if self.project else {}),
                               **({"host_ports": self.host_ports}
                                  if self.host_ports else {}),
@@ -1503,7 +1519,8 @@ class LocalMeshBootstrap:
             lines.append(page_editors.summary(c.page_editors))
         if c.discord_bot_token_file.strip():
             lines.append(discord_bridge.summary(c.discord_bot_token_file))
-        lines.append(wiki_offline.summary(c.wiki_offline))
+        lines.append(wiki_offline.summary(c.wiki_offline, c.wiki_offline_hour, c.wiki_offline_keep,
+                                          c.wiki_offline_cap_gb))
         # I6.6: disclose the chosen IdP — and the honest external-mode limit
         # (the Makefile consumes all three vars, so token VALIDATION really
         # re-points at the external issuer/JWKS; the coupled login/MFA/role legs
@@ -2599,6 +2616,19 @@ def local_k8s_running(generator_dir: str) -> bool:
     return LocalMeshBootstrap(generator_dir)._stack_node().devops_running()
 
 
+def _bounded_int(low: int, high: int):
+    """An argparse type: a whole number from ``low`` to ``high``, else argparse's own refusal."""
+    def parse(text: str) -> int:
+        try:
+            n = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+        if not low <= n <= high:
+            raise argparse.ArgumentTypeError(f"{n} is not from {low} to {high}")
+        return n
+    return parse
+
+
 def _read_authkey(args: argparse.Namespace) -> str:
     """Resolve the auth key from --authkey-file (preferred: off the argv/process
     table) or --authkey. Trailing whitespace/newlines stripped."""
@@ -2728,6 +2758,9 @@ def _cfg_from_args(args: argparse.Namespace) -> LocalMeshBootstrapConfig:
         own_headscale=bool(getattr(args, "own_headscale", False)),
         discord_bot_token_file=getattr(args, "discord_bot_token_file", "") or "",
         wiki_offline=not bool(getattr(args, "no_wiki_offline", False)),
+        wiki_offline_hour=wiki_offline.clean_hour(getattr(args, "wiki_offline_hour", None)),
+        wiki_offline_keep=wiki_offline.clean_keep(getattr(args, "wiki_offline_keep", None)),
+        wiki_offline_cap_gb=wiki_offline.clean_cap_gb(getattr(args, "wiki_offline_cap_gb", None)),
         # --brand has no argparse default (None = not typed), so a typed 'hugmesh' can
         # be told from the absent flag when a record is applied below
         brand=typed_brand if typed_brand is not None else DEFAULT_BRAND,
@@ -3071,6 +3104,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-wiki-offline", action="store_true",
                    help="leave out the offline wiki reader (on by default): the nightly offline "
                         "copy of each domain's published wiki pages, read at /wiki/offline/.")
+    p.add_argument("--wiki-offline-hour", type=_bounded_int(*wiki_offline.HOUR_RANGE),
+                   default=wiki_offline.DEFAULT_HOUR_UTC, metavar="HOUR",
+                   help="the offline wiki's default nightly rebuild hour, in UTC (0-23, default 3). "
+                        "Every domain follows it until its admin saves its own on the admin console.")
+    p.add_argument("--wiki-offline-keep", type=_bounded_int(*wiki_offline.KEEP_RANGE),
+                   default=wiki_offline.DEFAULT_KEEP, metavar="N",
+                   help="the offline wiki's default number of snapshots kept per domain (1-10, default 3).")
+    p.add_argument("--wiki-offline-cap-gb", type=_bounded_int(*wiki_offline.CAP_RANGE),
+                   default=wiki_offline.DEFAULT_CAP_GB, metavar="GIB",
+                   help="the offline wiki's size cap: the most GiB all domains' snapshots may take "
+                        "together (0-1024, 0 = no cap, default 5). A new snapshot past it is not kept.")
     p.add_argument("--login-primary", default="",
                    help="web login-theme primary colour (#RRGGBB). Derives the full "
                         "palette (core/theme.py) into HUG_THEME_CSS; the "
