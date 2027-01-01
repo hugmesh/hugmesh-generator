@@ -284,15 +284,6 @@ spec:
           - id: {{BRAND}}-user-bff-api-provision
             uri: https://{{BRAND}}-user-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /bff/provision/**
-          # The theme saved for a domain, linked by the shell and sign-in pages
-          # (hugmesh-host-shell#294). admin-bff picks it by the browser's host, so this
-          # one path needs PreserveHostHeader (see domain-favicon below) and must sit
-          # above /bff/**. Pinned by tests/scripts/test-domain-favicon-route.sh.
-          - id: domain-theme-css
-            uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
-            path: /bff/public/theme.css
-            filters:
-              - PreserveHostHeader
           - id: {{BRAND}}-admin-bff-api
             uri: https://{{BRAND}}-admin-bff-api.{{BRAND}}-backend.svc.cluster.local:8080
             path: /bff/**

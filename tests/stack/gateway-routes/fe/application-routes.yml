@@ -416,14 +416,6 @@ spring:
               uri: http://hugmesh-tube-bff-api:8080
               predicates:
                 - Path=/bff/tube/**
-            # The theme saved for a domain (hugmesh-host-shell#294): admin-bff picks it by the browser's host, so this
-            # path keeps the Host header and sits above /bff/**.
-            - id: domain-theme-css
-              uri: http://hugmesh-admin-bff-api:8080
-              predicates:
-                - Path=/bff/public/theme.css
-              filters:
-                - PreserveHostHeader
             # Same-origin BFF: everything else under /bff/** -> the admin BFF (route-DB role
             # rules apply). Includes /bff/internal/**, /bff/public/**, and the admin surfaces.
             - id: hugmesh-admin-bff-api

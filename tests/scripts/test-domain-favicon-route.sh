@@ -23,10 +23,6 @@
 #      would get the default icon;
 #   3. SetPath to the matching admin-bff public path.
 #
-# The theme saved for a domain (/bff/public/theme.css, linked by the shell and the sign-in
-# page) is chosen by the host too, so its route is held to rules 1 and 2, on the superadmin
-# gateway as well: it serves the same two pages.
-#
 # It also checks the access side: both paths are PUBLIC fe rows in the cluster
 # route-access seed, and both are reserved labels (a vanity handle may not take
 # them).
@@ -55,8 +51,6 @@ root = sys.argv[1]
 COMPOSE_FE = f"{root}/tests/stack/gateway-routes/fe/application-routes.yml"
 CLUSTER_FE = f"{root}/specs/cluster/apps/20-gateway-fe.yaml"
 TEMPLATE_FE = f"{root}/templates/apps/20-gateway-fe.yaml.hbs"
-CLUSTER_SA = f"{root}/specs/cluster/apps/22-gateway-superadmin.yaml"
-TEMPLATE_SA = f"{root}/templates/apps/22-gateway-superadmin.yaml.hbs"
 SCHEMA = f"{root}/specs/cluster/manifests/route-access/initdb/20-schema.sql"
 RESERVED = f"{root}/specs/cluster/reserved-prefixes.yaml"
 
@@ -217,27 +211,6 @@ for name, (routes, admin_bff, domain) in tables.items():
                 else:
                     ok(f"{where} -> {r['id']}")
 
-print("== the saved domain theme reaches admin-bff with the browser's Host (hugmesh-host-shell#294) ==")
-# The superadmin gateway serves the shell and the sign-in page too, under one host.
-theme_tables = {
-    **tables,
-    "superadmin cluster": (load_cluster(CLUSTER_SA), "hugmesh-admin-bff-api", "superadmin.hugmesh.net"),
-    "superadmin template": (load_template(TEMPLATE_SA), "example-admin-bff-api", "superadmin.example.test"),
-}
-for name, (routes, admin_bff, domain) in theme_tables.items():
-    hosts = [domain] if name.startswith("superadmin") else [domain, "brandb.example", f"alice.{domain}"]
-    for host in hosts:
-        where = f"{name}: GET /bff/public/theme.css Host={host}"
-        r = winner(routes, "GET", "/bff/public/theme.css", {"host": host, "accept": "text/css,*/*;q=0.1"})
-        if r is None or f"//{admin_bff}" not in r["uri"]:
-            bad(f"{where}: does not reach admin-bff ({r and r['id']})")
-        elif "PreserveHostHeader" not in r["filters"]:
-            bad(f"{where}: route {r['id']} drops the browser's Host, so every domain gets the mesh default")
-        elif any(f.startswith(("SetPath", "StripPrefix", "RewritePath")) for f in r["filters"]):
-            bad(f"{where}: route {r['id']} changes the path (filters {r['filters']})")
-        else:
-            ok(f"{where} -> {r['id']}")
-
 print("== access: PUBLIC fe rows and reserved labels ==")
 schema = open(SCHEMA).read()
 for path in ICONS:
@@ -246,10 +219,6 @@ for path in ICONS:
         ok(f"route-access seed: {path} is a PUBLIC fe row")
     else:
         bad(f"route-access seed: no PUBLIC fe row for {path}")
-if re.search(r"\('hugmesh-superadmin-gateway',\s*'/bff/public/theme\.css',\s*'PUBLIC',\s*true\)", schema):
-    ok("route-access seed: /bff/public/theme.css is a PUBLIC superadmin row")
-else:
-    bad("route-access seed: no PUBLIC superadmin row for /bff/public/theme.css")
 reserved = yaml.safe_load(open(RESERVED))["spec"]["reserved"]
 for label in (p.lstrip("/") for p in ICONS):
     if label in reserved:
