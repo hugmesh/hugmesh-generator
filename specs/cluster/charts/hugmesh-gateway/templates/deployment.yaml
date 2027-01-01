@@ -236,21 +236,6 @@ spec:
           # finish inside the kubelet's 1s default on an SBC node.
           {{- $curl := ternary "curl -sk" "curl -s" .Values.keystore.serverTls }}
           {{- $scheme := ternary "https" "http" .Values.keystore.serverTls }}
-          # Up to 10 minutes to start. Readiness and liveness only begin after this passes: a
-          # Raspberry Pi that is bringing the whole site up needs far longer than the ~13 s of a
-          # PC, and liveness alone killed the gateway after 165 s, over and over.
-          startupProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -ec
-                - >-
-                  code=$({{ $curl }} -o /dev/null -w '%{http_code}'
-                  {{ $scheme }}://127.0.0.1:{{ .Values.service.port }}/actuator/health/liveness);
-                  [ "$code" = 200 ] || [ "$code" = 401 ]
-            periodSeconds: 10
-            timeoutSeconds: 10
-            failureThreshold: 60
           readinessProbe:
             exec:
               command:
@@ -260,6 +245,7 @@ spec:
                   code=$({{ $curl }} -o /dev/null -w '%{http_code}'
                   {{ $scheme }}://127.0.0.1:{{ .Values.service.port }}/actuator/health/readiness);
                   [ "$code" = 200 ] || [ "$code" = 401 ]
+            initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -271,6 +257,7 @@ spec:
                   code=$({{ $curl }} -o /dev/null -w '%{http_code}'
                   {{ $scheme }}://127.0.0.1:{{ .Values.service.port }}/actuator/health/liveness);
                   [ "$code" = 200 ] || [ "$code" = 401 ]
+            initialDelaySeconds: 45
             periodSeconds: 15
             timeoutSeconds: 5
             # 8 x 15s: a CPU-starved single-node cluster (kind next to an image build)

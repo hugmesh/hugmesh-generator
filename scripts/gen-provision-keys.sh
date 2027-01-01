@@ -645,14 +645,6 @@ mesh["magic_dns_domain"] = sd
 cp = mesh.get("cp_dns_name") or ""
 if not cp or cp == "kube-api.%s" % old:      # preserve an explicit operator override
     mesh["cp_dns_name"] = "kube-api.%s" % sd
-# The template's NFS and CIFS shares are examples; a real stick must not go looking for them.
-bk = d.get("backup") or {}
-if (bk.get("nfs") or {}).get("server") == "10.0.0.5" and bk["nfs"].get("export") == "/exports/hugmesh":
-    del bk["nfs"]
-    bk["targets"] = [t for t in bk.get("targets") or [] if t != "nfs"]
-if (bk.get("cifs") or {}).get("unc", "").startswith("//nas/"):
-    del bk["cifs"]
-    bk["targets"] = [t for t in bk.get("targets") or [] if t != "cifs"]
 json.dump(d, open(prov, "w"), indent=2)
 open(prov, "a").write("\n")
 

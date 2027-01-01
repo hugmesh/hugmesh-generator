@@ -5494,18 +5494,7 @@ EOF
     if have findmnt && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = overlay ]; then
         log "Live overlay root: labels were written at build time — skipping the full relabel (copy-up storm); probing instead"
     elif have restorecon; then
-        # Containers already run on a node that just joined the cluster, and their files come and
-        # go during the walk. A file that vanished needs no label; any other complaint does.
-        local relabel_err; relabel_err="$(mktemp)"
-        if ! restorecon -RF / 2>"${relabel_err}"; then
-            if [ -s "${relabel_err}" ] && ! grep -qv 'No such file or directory' "${relabel_err}"; then
-                log "$(wc -l < "${relabel_err}") file(s) of running containers vanished during the relabel; that is fine"
-            else
-                relabel_ok=0; warn "restorecon -RF / failed:"
-                grep -v 'No such file or directory' "${relabel_err}" | head -5 | while IFS= read -r l; do warn "  ${l}"; done
-            fi
-        fi
-        rm -f "${relabel_err}"
+        restorecon -RF / 2>/dev/null || { relabel_ok=0; warn "restorecon -RF / failed"; }
     elif have setfiles && [ -f "/etc/selinux/${type}/contexts/files/file_contexts" ]; then
         warn "no restorecon on this image — falling back to setfiles, which has been"
         warn "  observed writing the literal context 'kernel' for every path; the"
