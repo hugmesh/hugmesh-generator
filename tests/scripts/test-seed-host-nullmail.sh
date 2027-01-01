@@ -51,7 +51,7 @@ for f in "$REPO"/build-*-stage4.sh; do
           END{exit !(c && g && g<c && c<p)}' "$f"; then echo "  PASS $b"; else echo "  FAIL $b (missing/unguarded/after payload emerge)"; fail=1; fi
 done
 echo "=== F. pcs_seed_host_selinux_base: host gets refpolicy headers; never fatal ==="
-if grep -q 'sec-policy/\* ~amd64' "$LIB" && grep -q 'emerge --noreplace --quiet --oneshot --usepkg=y --binpkg-respect-use=y sec-policy/selinux-base' "$LIB"; then
+if grep -q 'sec-policy/\* ~amd64' "$LIB" && grep -q 'emerge --noreplace --quiet --oneshot sec-policy/selinux-base' "$LIB"; then
   echo "  PASS F1 helper keywords the whole sec-policy category and emerges selinux-base"; else echo "  FAIL F1"; fail=1; fi
 if grep -q -- '-e /usr/share/selinux/targeted/include/Makefile' "$LIB"; then
   echo "  PASS F2 no-op when the host already has the headers"; else echo "  FAIL F2"; fail=1; fi
