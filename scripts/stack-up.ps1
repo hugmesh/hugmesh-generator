@@ -305,7 +305,7 @@ function Ensure-StackMediaEnv {
   $keep = New-Object System.Collections.Generic.List[string]
   if (Test-Path -LiteralPath $DotEnv) { foreach ($l in [System.IO.File]::ReadAllLines($DotEnv)) { $keep.Add($l) } }
   $added = $false
-  foreach ($k in 'TUBE_GOOGLE_DEK', 'TUBE_GOOGLE_STATE_HMAC_KEY', 'TUBE_MEDIA_KEY', 'OWNCAST_STREAM_KEY', 'OWNCAST_ADMIN_PASSWORD', 'MATRIX_REGISTRATION_TOKEN') {
+  foreach ($k in 'TUBE_GOOGLE_DEK', 'TUBE_GOOGLE_STATE_HMAC_KEY', 'TUBE_MEDIA_KEY', 'OWNCAST_STREAM_KEY', 'OWNCAST_ADMIN_PASSWORD') {
     $v = Read-StackEnvKey $DotEnv $k
     while (-not $v -or $v -match '[+/]') {
       $bytes = New-Object byte[] 32
