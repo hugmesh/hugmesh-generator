@@ -24,6 +24,5 @@ spec:
     server: https://kubernetes.default.svc
     namespace: hugmesh-backend
   syncPolicy:
-    retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true]
