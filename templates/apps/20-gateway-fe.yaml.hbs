@@ -72,13 +72,6 @@ spec:
                 key: token
                 optional: true
         routes:
-          # games-bff, the games service, BEFORE the deep-link route: the Play screen opens a published game's page
-          # (/games/api/assets/**) in a frame, a page request the deep-link route would answer with the shell.
-          - id: games-bff
-            uri: http://{{BRAND}}-games.{{BRAND}}-games.svc.cluster.local:8080
-            path: /games/api/**
-            filters:
-              - StripPrefix=1
           # ROUTE PARITY with specs/cluster/apps/20-gateway-fe.yaml (#559): the
           # same routes, in the same order, with the primary's cluster domain and
           # service-name prefix replaced by this brand's own. The reasons
@@ -96,7 +89,7 @@ spec:
           # /bff/register/**, /bff/me/appeal above /bff/me/**, every /bff/<x>
           # route above the /bff/** catch-all, and /** last.
           #
-          # SPA deep-link fallback, MUST STAY BEFORE EVERY REMOTE: an HTML navigation to an
+          # SPA deep-link fallback, MUST STAY FIRST: an HTML navigation to an
           # in-shell remote's path boots the host shell; assets, XHR and
           # remoteEntry.json (no text/html Accept) fall through to the remote
           # routes below.
@@ -188,7 +181,11 @@ spec:
               - StripPrefix=1
           # games-bff (/games/api/**) BEFORE games-ui (/games/**), or the
           # remote's nginx swallows every API call.
-          # games-bff (/games/api/**) stands before the deep-link route: see its comment there.
+          - id: games-bff
+            uri: http://{{BRAND}}-games.{{BRAND}}-games.svc.cluster.local:8080
+            path: /games/api/**
+            filters:
+              - StripPrefix=1
           - id: games-ui
             uri: http://{{BRAND}}-games-ui.{{BRAND}}-frontend.svc.cluster.local:8080
             path: /games/**
