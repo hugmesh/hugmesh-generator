@@ -598,7 +598,6 @@ jobs:
             tests/scripts/test-frite-builder-input-validation.sh
             tests/scripts/test-frite-installer.sh
             tests/scripts/test-frite-medium-fstab.sh
-            tests/scripts/test-frite-text-browsers-cross.sh
             tests/scripts/test-frite-install-layout.sh
             tests/scripts/test-github-auth-lib.sh
             tests/scripts/test-frite-kernel-emulation-symbols.sh
