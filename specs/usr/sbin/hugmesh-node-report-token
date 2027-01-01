@@ -37,10 +37,7 @@ main() {
     secret="$(tr -d '[:space:]' < "${R}${sf}" 2>/dev/null)"
     [ -n "${secret}" ] || exit 1
     tmp="$(umask 077; mktemp -d 2>/dev/null)" || exit 1
-    # Expanded NOW: the EXIT trap runs after main returns, when the local `tmp` is gone
-    # (under set -u it failed, and the dir holding the secret was left behind every run).
-    # shellcheck disable=SC2064
-    trap "rm -rf '${tmp}'" EXIT
+    trap 'rm -rf "${tmp}"' EXIT
     # curl config file: the secret is in a 0600 file, not on the command line.
     ( umask 077
       printf 'data-urlencode = "grant_type=client_credentials"\n'

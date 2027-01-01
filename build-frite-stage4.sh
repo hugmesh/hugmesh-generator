@@ -168,11 +168,6 @@ source "${SCRIPT_DIR}/scripts/_dracut-cross-lib.sh"
 # destination or a dead branch all leave untouched.
 # shellcheck source=scripts/_node-storage-bake-lib.sh
 source "${SCRIPT_DIR}/scripts/_node-storage-bake-lib.sh"
-# NODE-REPORT bake: bake_node_report() — the two node report helpers (the enrollment
-# self-report and the ROLE_NODE_REPORT token), one definition every builder runs, so
-# tests/scripts/test-node-report-bake.sh can execute it against a sandbox sysroot.
-# shellcheck source=scripts/_node-report-bake-lib.sh
-source "${SCRIPT_DIR}/scripts/_node-report-bake-lib.sh"
 
 WORK_DIR=""
 BUILD_SUBDIR="${BUILD_SUBDIR:-snap-build-frite}"   # per-arch isolation (never shares the Pi/x86 sysroot)
@@ -1907,15 +1902,6 @@ cp "${SHARED_SPECS}/etc/cron.d/hugmesh-logrotate" "${SYSROOT}/etc/cron.d/hugmesh
 # why it is a function and not seven pasted lines.
 bake_node_storage "${SYSROOT}" "${SHARED_SPECS}" \
     || { err "node-storage bake failed (see above)"; exit 1; }
-
-# ── Node report helpers (#748, #1575) — inert until provisioned ──────────────────
-# hugmesh-device-enrollment-report (provision_device_registry runs it once on a
-# registry-enrolled node) and hugmesh-node-report-token (the node's own ROLE_NODE_REPORT
-# token, used by the self-report, the Tor export sync and the network link report).
-# Without node.env and the KEYS/node-report/ credential both do nothing, and the
-# reports keep their legacy credential. See scripts/_node-report-bake-lib.sh.
-bake_node_report "${SYSROOT}" "${SHARED_SPECS}" \
-    || { err "node report bake failed (see above)"; exit 1; }
 
 # ── Egress VPN (split-tunnel, fail-closed) — node-level, DEFAULT-OFF ────────────
 # Bake the OpenRC service + the split-tunnel runner into every node image; INERT
