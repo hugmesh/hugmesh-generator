@@ -102,22 +102,10 @@ data:
       SSL_ARGS=(--ssl)
     fi
 
-    # cqlsh gives up after 5 s by default, which a Raspberry Pi busy with its first boot exceeds.
     cql() {
-      cqlsh "$CASSANDRA_HOST" "$CASSANDRA_PORT" --connect-timeout=60 --request-timeout=60 \
+      cqlsh "$CASSANDRA_HOST" "$CASSANDRA_PORT" \
         -u "$CASSANDRA_ADMIN_USER" -p "$CASSANDRA_ADMIN_PASSWORD" \
         "${SSL_ARGS[@]}" -e "$1"
-    }
-
-    # The image sets the superuser's password only on a start that finds an empty disk. If that
-    # start is cut short (power pulled during first boot), the next one skips it: the node then
-    # keeps cassandra/cassandra, and every client is refused. Only the built-in account has that
-    # default, and this does nothing when the default does not work.
-    replace_default_password() {
-      [ "$CASSANDRA_ADMIN_USER" = cassandra ] || return 1
-      local wanted="$CASSANDRA_ADMIN_PASSWORD" CASSANDRA_ADMIN_PASSWORD=cassandra
-      cql "ALTER ROLE cassandra WITH PASSWORD = '${wanted//\'/\'\'}';" >/dev/null 2>&1 || return 1
-      echo "==> this node still had Cassandra's default password: replaced"
     }
 
     # ── wait for the node, with a BOUNDED, LOUD timeout ───────────────────────
@@ -128,7 +116,6 @@ data:
     # is capped and a timeout exits non-zero carrying the last cqlsh error.
     deadline=$(( SECONDS + ${CASSANDRA_WAIT_SECONDS:-600} ))
     until err="$(cql 'SELECT release_version FROM system.local;' 2>&1)"; do
-      case "$err" in *AuthenticationFailed*|*"Bad credentials"*|*"are incorrect"*) replace_default_password && continue ;; esac
       if [ "$SECONDS" -ge "$deadline" ]; then
         echo "FATAL: ${CASSANDRA_HOST}:${CASSANDRA_PORT} not answering CQL after ${CASSANDRA_WAIT_SECONDS:-600}s" >&2
         echo "last error: ${err}" >&2

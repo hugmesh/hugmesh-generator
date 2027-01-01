@@ -585,10 +585,6 @@ def bootstrap_capabilities(script):
     # CREATE ROLE that forgets SUPERUSER=false creates a cluster superuser.
     for stmt in ROLE_STMT.findall(strip_comments(script)):
         flat = " ".join(stmt.split())
-        # replace_default_password: the built-in admin's password and nothing else, so there is
-        # no property to pin. An AND (any second property) falls through to the checks below.
-        if flat.startswith("ALTER ROLE cassandra WITH PASSWORD = ") and not re.search(r"\bAND\b", flat, re.I):
-            continue
         if not re.search(r"SUPERUSER\s*=\s*false", flat, re.I):
             fail("[role]", f"role statement {flat!r} does not pin SUPERUSER = false. A CQL role "
                            "defaults to non-superuser only if nothing says otherwise — say it, so "
