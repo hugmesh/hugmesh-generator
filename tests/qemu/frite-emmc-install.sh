@@ -652,8 +652,13 @@ phase_a() {
     # encrypt-root medium, the passphrase twice. The passphrase never touches
     # argv (ps) or the log.
     local yes_flag="" stdin_lines=""
-    gssh 'grep -E -- "--yes|--unattended" /run/initramfs/live/install-frite.sh >/dev/null' && yes_flag="--yes"
-    [ -n "${yes_flag}" ] || stdin_lines="y"$'\n'
+    # --yes cannot take the passphrase from stdin (unattended wants --luks-pass on argv or a seeded
+    # file), so an encrypted medium goes through the interactive prompts instead. The confirm prompt
+    # asks for the DEVICE PATH, not "y".
+    if ! ${encrypted}; then
+        gssh 'grep -E -- "--yes|--unattended" /run/initramfs/live/install-frite.sh >/dev/null' && yes_flag="--yes"
+    fi
+    [ -n "${yes_flag}" ] || stdin_lines="/dev/mmcblk0"$'\n'
     ${encrypted} && stdin_lines="${stdin_lines}${LUKS_PASS}"$'\n'"${LUKS_PASS}"$'\n'
     local rc=0
     printf '%s' "${stdin_lines}" | psudo "/run/initramfs/live/install-frite.sh ${yes_flag} /dev/mmcblk0" > "${RUN_DIR}/phase-a/install.log" 2>&1 || rc=$?
