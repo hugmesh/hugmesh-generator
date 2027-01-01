@@ -192,19 +192,20 @@ spec:
             - { name: PKI_GATEWAY_BASE,   value: "http://hugmesh-pki-gateway.hugmesh-pki.svc.cluster.local:8080" }
             - { name: BROKER_GATEWAY_URL, value: "http://hugmesh-pki-gateway.hugmesh-pki.svc.cluster.local:8080" }
             # ── Gateway fast-path revocation: STAYS OFF, on purpose ─────────────
-            # The gateway's /api/gateway/revocations wants a Casdoor token with ROLE_ADMIN. The
-            # credential below (app-revocation, seeded by casdoor/init-job.yaml) gives admin-bff
-            # one, but only an image with hugmesh-auth-core#60 uses it: an older one sends no
-            # token, gets 401 and swallows it, so "true" would claim a cut-off that never lands.
-            # Turn it on once the released admin-bff has it AND a suspension was seen to reach
-            # the FRONTEND gateway's list on a running mesh (hugmesh-admin-bff-api#45).
+            # The write is POSTed by auth-core's GatewayRevocationClient with NO
+            # Authorization header, and the gateway's /api/gateway/revocations is
+            # hasRole('ADMIN') (hugmesh-gateway ControlPlaneWriteAuthzSpringBootTest
+            # pins anonymous POST/DELETE -> 401). The client swallows the 401 as a
+            # WARN, so "true" here would claim a cut-off that never lands. It flips
+            # together with the service credential, which waits on the operator
+            # (hugmesh-admin-bff-api#45; hugmesh-generator#347 decision 45). It also
+            # waits on every gateway keeping the LATER expiry of a key
+            # (hugmesh-gateway#69): admin-bff writes the same subject:<user> key at
+            # 168 h (revoke, disable) and at 1 h (role grant, suspension tick), and a
+            # last-write-wins gateway lets the 1 h write cut the 168 h one short.
             # tests/scripts/test-subject-revocation-ttl.sh fails if this turns on
             # (true/on/yes/1) on its own.
             - { name: BROKER_GATEWAY_REVOCATION_ENABLED, value: "false" }
-            - { name: BROKER_GATEWAY_REVOCATION_CASDOOR_BASE_URL, value: "http://casdoor.hugmesh-pki.svc.cluster.local:8000" }
-            - { name: BROKER_GATEWAY_REVOCATION_CLIENT_ID, value: "app-revocation" }
-            # Optional: the switch above is off, and the pod must start before the secret syncs.
-            - { name: BROKER_GATEWAY_REVOCATION_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: revocation-casdoor, key: clientSecret, optional: true } } }
             # How long a subject:<user> cut-off key lives (account-disable, role
             # revoke, desktop-sudo revoke). The gateway refuses EVERY token for the
             # subject while the key exists, so the key must outlive the LONGEST

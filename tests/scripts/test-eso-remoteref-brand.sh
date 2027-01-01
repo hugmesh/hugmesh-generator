@@ -99,7 +99,7 @@ BUILDERS=(
 
 # app|git tree it serves|expected ExternalSecret key count|expects a harbor env
 APPS=(
-  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|145|no"
+  "specs/cluster/apps/04-external-secrets-config.yaml|specs/cluster/manifests/external-secrets|144|no"
   "specs/cluster/apps/12-cloudflared.yaml|specs/cluster/manifests/cloudflared|1|no"
   "specs/cluster/apps/39c-home-bff-api.yaml|specs/cluster/manifests/home-bff-api|1|no"
   "specs/cluster/apps/57-assistant.yaml|specs/cluster/manifests/assistant|4|no"
@@ -149,11 +149,9 @@ APPS=(
 # 177/175/142: +4 served for the Discord bridge (hugmesh/discord-bridge), which comes with tuwunel.
 # 178/176/143: +1 served for the hugmesh-pki copy of bff-internal-token (hugmesh/bff-internal-token):
 # the tailnet superadmin gateway's bff_ session bridge. The apps/04 render count moves with it, 143 -> 144.
-# 179/177/144: +1 served for revocation-casdoor (hugmesh/casdoor-apps, property revocation: admin-bff's
-# gateway-revocation sign-in, hugmesh-admin-bff-api#45). The apps/04 render count moves with it, 144 -> 145.
-EXP_TOTAL=179      # every "key: hugmesh/" literal under specs/cluster
-EXP_LIVE=177       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
-EXP_SERVED=144     # ... carried by apps/04 (files listed in its kustomization resources)
+EXP_TOTAL=178      # every "key: hugmesh/" literal under specs/cluster
+EXP_LIVE=176       # ... minus the 2 commented-out examples in velero-externalsecrets.yaml
+EXP_SERVED=143     # ... carried by apps/04 (files listed in its kustomization resources)
 EXP_CLOUDFLARED=1  # ... carried by apps/12
 EXP_OWNED=16       # ... carried by an optional service's own Application (an APPS row above)
 EXP_CASDOOR=3      # ... per-DOMAIN, patched by apps/05b's ApplicationSet (slug, not brand)
