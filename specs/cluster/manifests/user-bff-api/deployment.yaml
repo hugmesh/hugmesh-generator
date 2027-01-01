@@ -631,6 +631,19 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
+          # A JVM on a busy Pi takes minutes to start: without this the liveness probe ends it first.
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - >-
+                  curl -sf --cert /pki/tls.crt --key /pki/tls.key --cacert /pki/ca.crt
+                  --resolve hugmesh-user-bff-api:8080:127.0.0.1
+                  https://hugmesh-user-bff-api:8080/actuator/health/liveness
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             exec:
               command:

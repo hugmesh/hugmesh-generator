@@ -115,6 +115,33 @@ fresh; mkdir -p "${W}/stick"; E=(S_GROW=1); run; is "it waits until no new servi
 cat "${W}/out1" >> "${W}/out"
 E=(A=1)
 
+echo "== a real bundle: everything the generator makes reaches Vault =="
+# The generator writes straight into a Vault when it has one. Record what it would write there
+# (names only), and compare with what "fill" copies out of the bundle it puts on the stick.
+G="${W}/gen"; mkdir -p "${G}/bin" "${G}/out"; : > "${G}/want"
+printf '#!/bin/bash\n[ "$1 $2" = "kv put" ] || exit 0\nshift 2\nfor a; do case "$a" in -*) ;; *=*) echo "${p#secret/}#${a%%%%=*}" >> "$G/want" ;; *) p="$a" ;; esac; done\n' > "${G}/bin/vault"; chmod +x "${G}/bin/vault"
+G="${G}" PATH="${G}/bin:${PATH}" BRAND=hugmesh CLUSTER_DOMAIN=example.org VAULT_ADDR=http://127.0.0.1:1 VAULT_TOKEN=x bash "${REPO}/scripts/gen-cluster-secrets.sh" --out "${G}/out" > "${G}/log" 2>&1
+python3 - "${REPO}" "${G}/out/secrets.json" "${W}" <<'PY'
+import base64, glob, json, sys, yaml
+repo, bundle, w = sys.argv[1:]
+b64 = lambda v: base64.b64encode(str(v).encode()).decode()
+json.dump({"items": [{"metadata": {"namespace": ns, "name": n}, "data": {k: b64(v) for k, v in d.items()}}
+                     for ns, x in json.load(open(bundle)).items() if isinstance(x, dict)
+                     for n, d in x.items() if isinstance(d, dict)]}, open(w + "/secrets.json", "w"))
+es = []
+for f in glob.glob(repo + "/specs/cluster/manifests/**/*.yaml", recursive=True):
+    try: es += [d for d in yaml.safe_load_all(open(f)) if isinstance(d, dict) and d.get("kind") == "ExternalSecret"]
+    except yaml.YAMLError: pass
+json.dump({"items": es}, open(w + "/es.json", "w"))
+PY
+E=(A=1); fresh; mkdir -p "${W}/stick"; run; is "the real bundle is copied" "$?" 0
+( cd "${W}/kv" && for f in *; do jq -r --arg f "${f/_//}" 'keys[] | "\($f)#\(.)"' "$f"; done ) | sort -u > "${G}/got"
+asked="$(jq -r '.items[].spec | (.data[]?.remoteRef | "\(.key)#\(.property)"), (.dataFrom[]?.extract.key // empty | "\(.)#*")' "${W}/es.json" | sort -u)"
+# mail is the operator's own mail account: the bundle has no Secret for it.
+is "nothing a service asks for is left out" "$(sort -u "${G}/want" | comm -23 - "${G}/got" | while IFS='#' read -r d k; do grep -qxF -e "$d#$k" -e "$d#*" <<<"${asked}" && [ "$d" != hugmesh/mail ] && echo "$d#$k"; done | xargs)" ""
+is "the comparison is not empty" "$([ "$(sort -u "${G}/want" | wc -l)" -gt 100 ] && [ "$(wc -l < "${G}/got")" -gt 100 ] && echo yes)" yes
+is "sign-in gets every app's secret" "$(jq 'length' "${W}/kv/hugmesh_casdoor-apps")" "$(grep -c '^hugmesh/casdoor-apps#' <(sort -u "${G}/want"))"
+
 echo "== the keys are never shown =="
 is "not in any output" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET|SVC-' "${W}/out")" 0
 fresh; run; is "not in any command line" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET|SVC-' "${W}/calls")" 0
