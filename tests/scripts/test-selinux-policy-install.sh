@@ -804,7 +804,7 @@ else
       # findmnt would steer this harness into the skip branch and call nothing.
       echo 'findmnt(){ echo "${C3E_ROOT_FS:-ext4}"; }'
       echo 'type=mcs; relabel_ok=1'
-      sed -n '/# restorecon IS THE RELABELER/,/^    fi$/p' "${PROV}" | head -60
+      sed -n '/# restorecon IS THE RELABELER/,/^    fi$/p' "${PROV}" | head -40
     } > "${C3E}/harness.sh"
     if ! grep -q 'restorecon -RF /' "${C3E}/harness.sh"; then
         bad "C3e could not extract the relabel block from provision.sh"
