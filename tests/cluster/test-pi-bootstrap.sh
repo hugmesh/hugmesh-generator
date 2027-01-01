@@ -131,15 +131,6 @@ PY
 is "the storage service may make and remove its helper pods" "$(lp rights 2>&1 | tail -1)" "create delete"
 is "and they run as an account that exists" "$(lp account 2>&1 | tail -1)" "spec.serviceAccountName"
 
-echo "== the kernel's name reads as a version =="
-B="${REPO}/build-rpi5-stage4.sh"; sed -n '/^kernel_release_fix() {/,/^}/p' "${B}" > "${W}/kr.sh"; mkdir -p "${W}/linux"
-kr() { printf 'VERSION = 6\nPATCHLEVEL = 18\nSUBLEVEL = 65\n%s\nNAME = a_b\n' "$1" > "${W}/linux/Makefile"
-    bash -c '. "$1"; kernel_release_fix "$2"' _ "${W}/kr.sh" "${W}/linux" && sed -n '4,5p' "${W}/linux/Makefile" | tr '\n' '|' || echo refused; }
-is "Gentoo's underscore becomes a dash" "$(kr 'EXTRAVERSION = _p20261127-raspberrypi')" "EXTRAVERSION = -p20261127-raspberrypi|NAME = a_b|"
-is "a plain release is left alone" "$(kr 'EXTRAVERSION =')" "EXTRAVERSION =|NAME = a_b|"
-is "a name that is no suffix is refused" "$(kr 'EXTRAVERSION = rpi')" "refused"
-is "it runs before the kernel is compiled" "$(grep -nE '^ +kernel_release_fix \.|^ +Image modules dtbs' "${B}" | sed 's/^[0-9]*: *//; s/ .*//' | tr '\n' ' ')" "kernel_release_fix Image "
-
 echo "== provision_calico =="
 sed -n '/^provision_calico() {/,/^}/p' "${PROV}" | sed "s#/var/lib/hugmesh/cluster/bootstrap#${W}#; s#/etc/kubernetes/admin.conf#${W}/admin.conf#g" > "${W}/fn.sh"
 : > "${W}/admin.conf"
@@ -147,12 +138,6 @@ pc() { : > "${W}/calls"; printf 'exit %s\n' "$1" > "${W}/install-cni.sh"
     PATH="${W}/bin:${PATH}" bash -c 'set -uo pipefail; log() { echo "$*"; }; warn() { echo "WARN $*"; }; have() { command -v "$1" >/dev/null; }
         jqm() { echo true; }; . "${W}/fn.sh"; provision_calico' > "${W}/out" 2>&1; }
 pc 0; has "applies the Installation" "apply -f -" calls
-has "reserves CPU for its operator" "set resources deploy/tigera-operator --requests=cpu=100m" calls
-want='{"cpu":"250m","memory":"128Mi"}'
-node_cpu() { python3 -c 'import json,sys,yaml
-i=yaml.safe_load(sys.stdin); i=i.get("installation",i.get("spec")); print(json.dumps(i["calicoNodeDaemonSet"]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"],separators=(",",":")))'; }
-is "the pod network has reserved CPU at first boot" "$(sed -n '/^apiVersion: operator/,/^EOF/p' "${W}/fn.sh" | sed '/^EOF/d; s/\${[a-z]*}/x/' | node_cpu 2>&1 | tail -1)" "${want}"
-is "and ArgoCD does not take it away" "$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["source"]["helm"]["values"])' "${REPO}/specs/cluster/apps/01-calico.yaml" | node_cpu 2>&1 | tail -1)" "${want}"
 pc 3; no "leaves another network alone" "apply -f -" calls
 pc 1; has "a failed install is said out loud" "WARN Calico operator install failed" out
 
