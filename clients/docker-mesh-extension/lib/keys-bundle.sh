@@ -163,7 +163,7 @@ _hm_seal_staged() {
 }
 
 # hm_issue_node_cert <tls-dir> <ca.crt> <ca.key> <node-name> <scratch-dir>
-#   A fresh EC P-384 key and a client certificate for <node-name>, signed by the mesh CA,
+#   A fresh EC P-256 key and a client certificate for <node-name>, signed by the mesh CA,
 #   valid 397 days: tls/node.key (0600) and tls/node.crt. Client auth only.
 hm_issue_node_cert() {
     local tls="$1" ca_crt="$2" ca_key="$3" node="$4" tmp="$5"
@@ -173,12 +173,12 @@ hm_issue_node_cert() {
     printf '%s\n' "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" \
         "extendedKeyUsage=clientAuth,serverAuth" \
         "subjectAltName=DNS:${node},DNS:${HM_POOL_SERVICE},DNS:${HM_POOL_SERVICE}.cluster.local" > "${tmp}/node.ext"
-    (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+    (umask 077 && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
         -keyout "${tls}/node.key" -out "${tmp}/node.csr" \
         -subj "/O=hugmesh mesh-extension/CN=${node}" >/dev/null 2>&1) \
         || { _hm_bundle_fail "could not make the node key"; return 1; }
     openssl x509 -req -in "${tmp}/node.csr" -CA "${ca_crt}" -CAkey "${ca_key}" -CAcreateserial \
-        -CAserial "${tmp}/ca.srl" -days 397 -sha384 -extfile "${tmp}/node.ext" \
+        -CAserial "${tmp}/ca.srl" -days 397 -sha256 -extfile "${tmp}/node.ext" \
         -out "${tls}/node.crt" >/dev/null 2>&1 \
         || { _hm_bundle_fail "the mesh CA could not sign the node certificate"; return 1; }
     rm -f "${tmp}/node.csr" "${tmp}/node.ext" "${tmp}/ca.srl"

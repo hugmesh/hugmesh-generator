@@ -54,8 +54,6 @@
 #   FORGEJO_REMOTE_TEMPLATE  advanced override for the push URL, `%s` = repo name.
 #                     Default ${FORGEJO_BASE_URL%/}/${FORGEJO_ORG}/%s.git
 #                     The bare-repo dry-run points this at file:///path/%s.git.
-#   PROVENANCE_PQ_SIGNING_KEY  path to an ML-DSA-87 private key; adds the second,
-#                     post-quantum signature (only with PROVENANCE_SIGNING_KEY).
 #   PROVENANCE_SIGNING_KEY   path to an out-of-band Ed25519 private key. When set,
 #                     the manifest is signed; when unset we WARN and ship the
 #                     manifest UNSIGNED (production key custody is out-of-band —
@@ -534,8 +532,7 @@ publish_one() {
       --recipe-sha "$rsha" --generator-commit "$GEN_COMMIT" --engine handlebars
 
   if [[ -n "${PROVENANCE_SIGNING_KEY:-}" ]]; then
-    "${SCRIPT_DIR}/provenance.sh" sign --repo-dir "$dir" --key "${PROVENANCE_SIGNING_KEY}" \
-      ${PROVENANCE_PQ_SIGNING_KEY:+--key-pq "${PROVENANCE_PQ_SIGNING_KEY}"}
+    "${SCRIPT_DIR}/provenance.sh" sign --repo-dir "$dir" --key "${PROVENANCE_SIGNING_KEY}"
   else
     _log "  provenance UNSIGNED (PROVENANCE_SIGNING_KEY unset — production key custody is out-of-band; signing DEFERRED)"
   fi

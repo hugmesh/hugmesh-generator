@@ -28,62 +28,13 @@ property of the images.
 | 4 | `specs/cluster/manifests/vault-pki/pki-init-configmap.yaml` | Vault `pki_int` self-gen root **key** | `key_type=rsa key_bits=2048` | **RSA-4096** (`PKI_KEY_TYPE`/`PKI_KEY_BITS`; `ec`/`384` and `ed25519` supported) | No (classical) | Kept in lockstep with row 1 so issued certs match the offline truststore. With `ed25519` the job sends Vault `key_bits=0 signature_bits=0`, and the two roles that serve a public name (`harbor`, `coturn`) are issued EC P-384 instead (`PKI_EDGE_*`), because browsers and TURN clients refuse Ed25519 server certificates. The same ML-DSA/SLH-DSA blocker as row 1 applies. |
 | 5 | `specs/cluster/manifests/vault-pki/pki-init-configmap.yaml` | Vault issuing **roles** key + signature | `key_type=rsa key_bits=2048` (no `signature_bits`) | **RSA-4096 + `signature_bits=384`** (`PKI_SIG_BITS`) | n/a (digest) | `server_flag`/`client_flag`/`allowed_domains` unchanged. The SHA-3 signature path has the same gate as row 2: still blocked at the real-mTLS-handshake layer, not just the raw-crypto layer. |
 | 6 | `specs/cluster/charts/hugmesh-gateway/templates/deployment.yaml` | In-pod keystore + TLS server config | PKCS12, no protocol floor | PKCS12 + **`server.ssl.enabled-protocols=TLSv1.3`** (`keystore.tlsProtocols`) | Path ready | TLS 1.3 is the prerequisite for PQC hybrid KEX (row 7). The PKCS12 store is unchanged (Spring-native). |
-| 7 | `specs/cluster/charts/hugmesh-gateway/values.yaml` | TLS **key exchange** groups | JDK defaults (the old `keystore.pqcGroups` wrote a property nothing read) | **`keystore.namedGroups`** = `X25519MLKEM768,secp384r1,secp521r1`, passed as `-Djdk.tls.namedGroups`; the other Java services set the same with `x25519` last | **Yes (hybrid KEM)** | Measured 2026-12-31: Temurin 25.0.5.1 negotiates `X25519MLKEM768`; 25.0.3 ignores the unknown name and negotiates secp384r1. |
+| 7 | `specs/cluster/charts/hugmesh-gateway/values.yaml` | TLS **key exchange** group | classical (X25519/secp384r1) implicit | classical default + **gated `keystore.pqcGroups`** (e.g. `X25519MLKEM768`) | **Yes, gated** | Empty by default, so no PQC is forced onto a JVM that cannot do it. Set the value once the JVM or proxy advertises the hybrid group; the classical fallback is kept. Still gated OFF. Evidence: "PQC hybrid TLS key exchange" below. |
 | 8 | `scripts/gen-cluster-secrets.sh`, gateway initContainer | Casdoor admin **password hash** | `openssl passwd -6` (SHA-512 crypt) | unchanged (SHA-512 crypt) | n/a (KDF) | Kept: `openssl passwd` has no argon2 option. The hash is write-only (see "Argon2id password KDF" below), so its strength has no real crack-resistance impact today. `gen-provision-keys.sh` also used `openssl passwd -6` for the KEYS-USB `users.json` hash, and that one matters: it lands in a real `/etc/shadow`. **Implemented as yescrypt on 2026-07-16, see row 12.** |
 | 9 | `scripts/gen-cluster-secrets.sh`, gateway initContainer | Secret / store-password **generation** | `openssl rand` (CSPRNG) | unchanged | Yes (RNG) | Already a CSPRNG with high entropy. No change needed. |
-| 10 | `scripts/gen-provision-keys.sh`, `sshd_config.d/hardened.conf`, `provision.sh` | SSH host/user keys + KEX | Ed25519 keys; KEX `sntrup761x25519-sha512`, `curve25519-sha256` | KEX **`mlkem768x25519-sha256`**, `sntrup761x25519-sha512`, `ecdh-sha2-nistp384`; classical `curve25519-sha256` removed. Host keys: **ECDSA P-384**; Ed25519 only when an older stick pins it | **KEX yes**, signatures no | See "NIST transition status" for what is still Ed25519 and when it must go. |
-| 11 | `specs/etc/kubernetes/kubelet-config.yaml` | kubelet TLS cipher suites | ECDHE + AES-GCM (incl. SHA384) | TLS 1.3 only (`tlsMinVersion`) | **Yes (hybrid KEM)** | Measured on Kubernetes 1.34: TLS 1.2 refused, X25519MLKEM768 negotiated. |
+| 10 | `scripts/gen-provision-keys.sh`, `sshd_config.d/hardened.conf` | SSH host/user keys + KEX | **Ed25519** keys, `curve25519-sha256` KEX | Ed25519 keys unchanged; KEX gains **`sntrup761x25519-sha512`** (additive; classical `curve25519-sha256[@libssh.org]` kept as fallback) | **Yes** | IMPLEMENTED 2026-07-15 and verified (see the "PQC SSH key exchange" entry). `gen-provision-keys.sh` sets no client-side `KexAlgorithms` list, so it needs no change. |
+| 11 | `specs/etc/kubernetes/kubelet-config.yaml` | kubelet TLS cipher suites | ECDHE + AES-GCM (incl. SHA384) | unchanged | No (classical) | Already AEAD and forward-secret. Tightening to TLS 1.3 only is tracked with the apiserver TLS posture. |
 | 12 | `scripts/gen-provision-keys.sh` (KEYS-USB `users.json` hashes), `build-*-stage4.sh` `--local-pass`, shared `scripts/_passhash-lib.sh` | **/etc/shadow password KDF** on the baked images (the offline-crack surface of a stolen device or image) | `openssl passwd -6` (SHA-512 crypt, `$6$` — CPU-only) | **yescrypt (`$y$`, memory-hard, libxcrypt default cost)** via shared `ph_crypt_hash`, generated with python3+ctypes against the host libcrypt and **round-trip self-verified before use**; falls back to `$6$` (`openssl passwd -6 -stdin`) on hosts whose libcrypt lacks yescrypt, the same idiom as row 3's `FP_HASH` | n/a (KDF) | IMPLEMENTED 2026-07-16, verified end to end (see the "/etc/shadow password KDF" entry). Consumers take the hash VERBATIM (`chpasswd -e` in `specs/etc/keys-provision/provision.sh` and `specs/etc/local.d/01-firstboot.start.tmpl`), and `provision.sh` already listed `$y$` as an accepted `device_password_hash` format, so no image-side change was needed. |
-| 13 | `tests/stack/tls-front/default.conf`, `tests/stack/compose.local.yaml` | Local-stack HTTPS front door key exchange | nginx default groups (classical) | **`ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:secp384r1`** on all three server blocks; front image `nginx:1.29-alpine` (OpenSSL 3.5) | **Yes (hybrid KEM)** | Measured 2026-12-09: nginx 1.29 negotiates `X25519MLKEM768` with an `openssl s_client -groups X25519MLKEM768` client and falls back to secp384r1 for classical clients (X25519-only and P-256-only clients are refused since 2026-12-31); nginx 1.27 (OpenSSL 3.3) REFUSES TO START on the directive, so the image bump and the directive travel together (pinned by `studio/tests/test_tls_front_pq.py`). Certificates stay classical (see the followup on PQC signatures). |
-
-## NIST transition status, 2026-12-31
-
-Sources: the [follow-up joint statement of 2026-12-30](https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography)
-(ODNI, ONCD, NSA, CISA, NIST) and the [NIST transition timelines](https://csrc.nist.gov/projects/crypto-transitions/timelines)
-it points to, and the NSA advisory it links, "Immediate Actions to Push Toward Post-Quantum"
-(PP-26-4956, December 2026).
-
-What they ask, in short: DSA, IKE groups 22-24 and pairing-based cryptography must go immediately.
-Curves under 384 bits (P-256, Ed25519) are deprecated now and disallowed after 2027-12-31. P-384,
-P-521 and RSA >= 2048 stay acceptable through 2028. ML-KEM, ML-DSA and SLH-DSA are the destination.
-NSA is stricter: elliptic curves other than P-384/P-521 and all EdDSA are to be replaced, RSA and DH
-need >= 3072 bits, hashes SHA-384, AES 256-bit, TLS 1.3 wherever possible, and weaker curves are to be
-removed from the preferences, not kept as fallbacks. ML-KEM-1024 and ML-DSA-87 are its requirement for
-national security systems; HugMesh is not one and uses ML-KEM-768 hybrids first (ML-KEM-1024 is offered).
-
-NSA's six actions: (1) inventory: this document; (2) TLS 1.3 and approved groups: done where listed;
-(3) PQC certificate authorities: **blocked by Java** (see "Why the mesh CA is still classical"); roots
-are RSA-4096, which NSA accepts as the base until then; (4) certificates and signing: new SSH keys are
-P-384 and every signature this mesh makes can carry ML-DSA-87 beside Ed25519, see the rows below;
-(5) updates: nginx, the JDK and coturn, done; (6) live detection: done on x86 nodes (Snort,
-`specs/etc/snort/rules/weak-crypto.rules`, alert-only), not on the ARM and other images, which carry no
-Snort. Isolating a device that raises an alert stays a manual decision.
-
-| Tier | Item | Status |
-|---|---|---|
-| Immediate | DSA, IKE groups 22-24, pairings | A search of this repo's scripts and configuration found no use. Third-party images were not scanned |
-| Done | TLS and SSH key exchange (rows 7, 10, 13) | ML-KEM hybrid first, P-384 fallback, nothing weaker in sshd, nginx or the gateway |
-| Done | TLS 1.2 on akkoma, tuwunel, Vault and the local front door | TLS 1.3 only |
-| Done | kubeadm certificates and local test certificates | RSA-2048 to RSA-3072 (new clusters only; kubeadm still signs with SHA-256) |
-| Done | Headscale serving certificate, extension node certificate, new auditor keys | P-256 to P-384 |
-| Already acceptable | Cluster CA and leaves (RSA-4096), Casdoor token signing (RS256; key size not measured) | revisit before 2029 |
-| Done for new keys | SSH operator, dial and host keys; keys admin-bff issues; mesh-token issuer keys | ECDSA P-384. Existing Ed25519 keys keep working: a stick that pins an Ed25519 host key still serves it, and sshd still accepts Ed25519 login keys. **Re-mint sticks and replace those keys by 2027-12-31** |
-| Ready, **off until a key is set** | Device-registry, domain, storage, VPN, Tor and go-live exports; build provenance; published images | ML-DSA-87 signature beside Ed25519. A verifier that holds an ML-DSA key requires both; one that does not checks Ed25519 as before. Turn-on order: `DEVICE-REGISTRY-KEY-ROTATION.md`, section 8 |
-| **Open**, by 2027-12-31 | `x25519` as the last TLS group of the Java services other than the gateway | kept because they call outside hosts (mail, video, GitHub); drop once those are known to take ML-KEM or P-384 |
-| Done (new clusters) | kube-apiserver, controller-manager, scheduler, etcd, kubelet | TLS 1.3 only. Measured on a running 1.34 cluster: TLS 1.2 refused, X25519MLKEM768 negotiated on all but etcd, whose hybrid group needs etcd 3.6.5 or newer. From Kubernetes 1.36, `provision.sh` also limits the groups to X25519MLKEM768, P-384 and P-521; 1.35 has no such setting and still accepts X25519 and P-256. An existing cluster needs its static pod manifests edited |
-| Done, one gap | coturn 4.19.2 | TLS and DTLS 1.3 only, X25519MLKEM768 first. It still accepts X25519 and P-256 alone: its one group option falls back to P-256, and it ignores the OpenSSL configuration |
-| Upstream | Kubelet and kubeadm client certificates | Kubernetes generates kubelet keys as P-256, with no setting |
-| **Open**, by 2027-12-31 | `KEY_TYPE=ed25519`, `PKI_KEY_TYPE=ed25519`, and Studio accepting P-256/Ed25519 CAs | opt-in only; do not choose them for a new mesh |
-| Upstream | WireGuard/Tailscale (Curve25519), Tor v3 onions (Ed25519), passkeys (ES256), cosign | no replacement available to this repo; keep the TLS or SSH layer inside the tunnel |
-
-### Why the mesh CA is still classical (measured 2026-12-31)
-
-Vault is not the blocker: 2.2 and newer issue ML-DSA roots, intermediates and leaves (`key_type=ml-dsa`; the
-strength is `parameter_set`, and `key_bits` is ignored). Java is. JDK 25.0.5.1 and 27.0.1.1 both refuse a
-TLS handshake in which any certificate of the chain is ML-DSA, including a P-384 leaf under an ML-DSA-87
-CA ("No available authentication scheme"). Go 1.27 completes the same mTLS handshake. Every Spring
-service here authenticates with mTLS, so switching the CA today would stop the mesh. Re-test with each JDK
-release; move Vault to 2.2 or newer first when it passes.
+| 13 | `tests/stack/tls-front/default.conf`, `tests/stack/compose.local.yaml` | Local-stack HTTPS front door key exchange | nginx default groups (classical) | **`ssl_ecdh_curve X25519MLKEM768:X25519:secp384r1`** on all three server blocks; front image `nginx:1.29-alpine` (OpenSSL 3.5) | **Yes (hybrid KEM)** | Measured 2026-12-09: nginx 1.29 negotiates `X25519MLKEM768` with an `openssl s_client -groups X25519MLKEM768` client and falls back to X25519 / secp384r1 for classical clients; nginx 1.27 (OpenSSL 3.3) REFUSES TO START on the directive, so the image bump and the directive travel together (pinned by `studio/tests/test_tls_front_pq.py`). Certificates stay classical (see the followup on PQC signatures). |
 
 ## Post-quantum inventory, 2026-12-09 (every classical primitive found, and its status)
 
@@ -96,16 +47,16 @@ a quantum computer exists, so they move when verifiers support it. A 256-bit sym
 | Where | Primitive | Status | Blocker / next step |
 |---|---|---|---|
 | Local-stack HTTPS front door | TLS 1.3 key exchange | **Hybrid X25519MLKEM768 first** (row 13) | none |
-| Gateway and other Java services | TLS key exchange | **Hybrid X25519MLKEM768** by default on Temurin 25.0.5.1; the gateway chart also pins the order (row 7) | the other services keep `x25519` last for outside hosts |
-| In-cluster nginx (akkoma, tuwunel, agent-GPU pool; assistant and tuwunel as clients) | TLS key exchange | **Hybrid X25519MLKEM768 first**, P-384 the only classical fallback (nginx 1.29) | none |
-| SSH (sshd) | key exchange | **Hybrid mlkem768x25519-sha256 first** (row 10) | none |
-| SSH host / user keys | ECDSA P-384 signatures (older keys: Ed25519) | classical | OpenSSH 10.6 has the composite `ssh-mldsa44-ed25519`; needs that version on every node and an sshj that can verify it |
+| Gateway (Java) | TLS key exchange | Gated (`keystore.pqcGroups`) | JDK registering the hybrid group (row 7) |
+| In-cluster nginx (akkoma, tuwunel, games-portal, edge-ai) | TLS key exchange | classical (default groups) | image bump to nginx >= 1.29 per manifest, then `ssl_ecdh_curve`; an older OpenSSL refuses to start on the directive, so image and directive must move together |
+| SSH (sshd) | key exchange | **Hybrid sntrup761x25519-sha512** (row 10) | none |
+| SSH host / user keys | Ed25519 signatures | classical | OpenSSH ML-DSA support not released |
 | Cluster / Vault PKI certificates | RSA-4096 / ECDSA P-384, SHA-384 | classical, strong today | PQC certificate signatures (ML-DSA) need JDK, Vault and client support |
 | Let's Encrypt / public certificates | RSA / ECDSA | classical | CAs issue no PQC certificates yet |
-| Device registry + mesh-trust provenance | detached Ed25519 plus optional **ML-DSA-87** (`registry-pub.mldsa87`, `foreign-provenance-pub.mldsa87`) | **post-quantum once the key is set** | the node and the build host need OpenSSL 3.5 |
+| Device registry + mesh-trust provenance | detached Ed25519 signatures (`registry-pub.ed25519`, `foreign-provenance-pub.ed25519`) | classical | candidate for a hybrid Ed25519 + ML-DSA-87 detached signature (OpenSSL 3.5 can verify ML-DSA); needs the BFF signer and every verifier script changed together |
 | WireGuard / Tailscale / headscale | Curve25519 handshake | classical | no PQ in headscale/Tailscale; Rosenpass is the only deployed PQ layer for WireGuard |
 | Tor onion services | Ed25519 v3 | classical | protocol-level, outside this repo |
-| Android auditor release key | ECDSA P-384 (new keys; an existing P-256 key is unchanged) | classical | Android signing has no PQC scheme |
+| Android auditor release key | ECDSA P-256 | classical | Android signing has no PQC scheme |
 | Studio encrypted mesh export | AES-256-GCM, scrypt, **ML-KEM-1024** | **post-quantum** | none (python-cryptography >= 47) |
 
 New code in this repo uses ML-KEM-1024 / AES-256-GCM / SHA-384+ by default; a classical-only
@@ -125,7 +76,7 @@ Override these to re-tune the whole chain. No logic edits are needed.
 | `FP_HASH` | `gen-keystores.sh` | `sha3-512`→`sha512` | internal fingerprint digest |
 | `PKI_KEY_TYPE` / `PKI_KEY_BITS` / `PKI_SIG_BITS` | `pki-init-configmap.yaml` (Job env) | `rsa` / `4096` / `384` | Vault-issued cert strength (`PKI_KEY_TYPE=ed25519` keeps the public-name roles on EC P-384) |
 | `keystore.tlsProtocols` | gateway `values.yaml` | `TLSv1.3` | served TLS protocol floor |
-| `keystore.namedGroups` | gateway `values.yaml` | hybrid, then P-384 | TLS key-exchange groups, in order |
+| `keystore.pqcGroups` | gateway `values.yaml` | `""` (off) | PQC hybrid KEX group(s) |
 | `PH_KDF` | `scripts/_passhash-lib.sh` (env) | auto (`yescrypt`→`sha512crypt`) | /etc/shadow password KDF; `sha512crypt` forces the `$6$` fallback |
 
 ## Documented-as-followup (NOT yet implemented, with reason)
@@ -157,8 +108,18 @@ Override these to re-tune the whole chain. No logic edits are needed.
   still hard-fails: `UnrecoverableKeyException: Cannot parse input` for ML-DSA, and
   `... KeyFactory not available` for SLH-DSA. There is no portable X.509 + keytool +
   JVM **identity-keystore** support yet.
-  **2026-12-31:** keytool on 25.0.5.1 now does that conversion for ML-DSA, but Java's TLS still
-  refuses such chains; see "Why the mesh CA is still classical".
+  Migration path unchanged: switch through `KEY_TYPE`/`PKI_KEY_TYPE` once keytool
+  can round-trip a PQC private key through PKCS12→JKS.
+- **PQC hybrid TLS key exchange** (row 7). IMPLEMENTED but **gated OFF**
+  (`keystore.pqcGroups=""`). Re-tested 2026-07-15 against Temurin JDK 25.0.3 (the
+  gateway's pinned `eclipse-temurin:25-jdk`/`25-jre`). The raw `ML-KEM` JCA
+  primitive exists in `SunJCE`, but `SunJSSE`'s TLS `NamedGroup` registry does not
+  recognise `X25519MLKEM768`. `-Djdk.tls.namedGroups=X25519MLKEM768` throws
+  `IllegalArgumentException: ... contains no supported named groups`, and a real
+  TLS 1.3 loopback handshake forced onto that group fails with `missing_extension`
+  (the group is silently dropped, leaving an empty `supported_groups`). Turn
+  `keystore.pqcGroups` on per gateway once a JDK that registers the hybrid group is
+  deployed. The classical fallback stays, so a non-PQC peer still negotiates.
 - **Argon2id password KDF** (row 8). A 2026-07-15 downstream trace of
   `scripts/gen-cluster-secrets.sh`'s `CASDOOR_ADMIN_HASH` (`openssl passwd -6`,
   Vault field `casdoor.admin_password`) found that it is **never read** from that
@@ -216,6 +177,21 @@ Override these to re-tune the whole chain. No logic edits are needed.
   - *Not verifiable there:* an actual image boot (no QEMU or container in that
     environment). The image-side pieces are the same libxcrypt and shadow versions
     this was proven against, installed from the same unpinned tree.
+- **PQC SSH key exchange** (row 10). **IMPLEMENTED 2026-07-15.**
+  `sntrup761x25519-sha512` is added to `sshd_config.d/hardened.conf`'s
+  `KexAlgorithms`, additively ahead of the retained classical
+  `curve25519-sha256[@libssh.org]` fallback. `net-misc/openssh-10.3_p1`
+  (OpenSSH_10.3p1) was both the version installed on the authoring host and the
+  latest in the same portage tree (`emerge-webrsync`, synced 2026-07-04) that the
+  image builders (`build-*-stage4.sh`, which install openssh through the unpinned
+  `@system` set) would pull from around then, so it stands in for the baked
+  version. `ssh -Q kex` advertises `sntrup761x25519-sha512`. A real loopback
+  `sshd`↔`ssh` handshake with `KexAlgorithms sntrup761x25519-sha512,curve25519-sha256`
+  negotiated `sntrup761x25519-sha512`
+  (`debug1: kex: algorithm: sntrup761x25519-sha512`) and completed pubkey auth and
+  command exec. A classical-only client (`KexAlgorithms=curve25519-sha256`) still
+  connected, so the fallback is intact.
+
 ## Unchanged on purpose (already strong)
 
 - Postgres auth: `--auth-host=scram-sha-256` in the dedicated app databases'
@@ -224,7 +200,8 @@ Override these to re-tune the whole chain. No logic edits are needed.
   casdoor, casdoor-games and casdoor-domain Postgres, akkoma-db and the
   observability Postgres manifests do not set it (`grep scram` finds nothing in
   them).
-- SSH: existing Ed25519 user keys still work; new ones are ECDSA P-384 (see "NIST transition status").
+- SSH: Ed25519 host/user keys — kept. The KEX gained an additive PQC hybrid option
+  (row 10); the classical `curve25519-sha256` fallback is kept, never dropped.
 - Secret generation: `openssl rand` CSPRNG — kept.
 - No algorithm was weakened. RSA only went **up** (2048 → 4096). Digests only went
   **up** (SHA-256 → SHA-384 / SHA-3).

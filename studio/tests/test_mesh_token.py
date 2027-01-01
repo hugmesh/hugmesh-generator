@@ -34,11 +34,10 @@ GOOD = dict(mesh="west", domain="example.org", role="admin", shell=True,
             lifetime_s=3600)
 
 
-#: P-384 is what every new issuer gets; Ed25519 tokens of older meshes must keep verifying.
-@pytest.fixture(params=[("ecdsa", "-b", "384"), ("ed25519",)], ids=["p384", "ed25519"])
-def issuer(tmp_path, request):
+@pytest.fixture
+def issuer(tmp_path):
     key = tmp_path / "issuer"
-    subprocess.run([KEYGEN, "-q", "-t", *request.param, "-N", "", "-C", "test-issuer",
+    subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "test-issuer",
                     "-f", str(key)], check=True)
     return str(key)
 

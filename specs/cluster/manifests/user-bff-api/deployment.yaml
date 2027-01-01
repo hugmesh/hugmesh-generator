@@ -119,9 +119,6 @@ spec:
           env:
             # ── Matrix single sign-on provider for a person's own Matrix app ──────────────
             # Dark unless the shared Secret matrix-sso (ESO) AND the public URL exist.
-            # Post-quantum hybrid first, then P-384. x25519 is last, for outside hosts only; no P-256.
-            - name: JAVA_TOOL_OPTIONS
-              value: "-Djdk.tls.namedGroups=X25519MLKEM768,secp384r1,secp521r1,x25519"
             - { name: APP_MATRIX_SSO_ENABLED, value: "true" }
             # What the discovery document tells the homeserver to call for token + userinfo: its own
             # pod-local mTLS hop (the nginx sidecar on :8090 in the tuwunel pod).

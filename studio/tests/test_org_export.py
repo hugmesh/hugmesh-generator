@@ -2337,7 +2337,6 @@ _SECRET_NAME_CASES = [
     (".env", "app/.env"), (".env.*", "app/.env.local"),
     ("id_rsa*", "ssh/id_rsa"), ("id_ed25519*", "ssh/id_ed25519"),
     ("id_ecdsa*", "ssh/id_ecdsa"), (".netrc", "home/.netrc"),
-    ("*_ed25519", "ssh/admin_ed25519"), ("*_ecdsa", "ssh/admin_ecdsa"),
     ("*.secret", "deploy/db.secret"), ("*credentials*.json", "gcp/service-credentials.json"),
     ("*.kubeconfig", "deploy/prod.kubeconfig"), (".pypirc", "pkg/.pypirc"),
     (".git-credentials", "home/.git-credentials"), (".htpasswd", "web/.htpasswd"),

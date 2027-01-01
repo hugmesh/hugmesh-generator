@@ -485,8 +485,6 @@ nodeRegistration:
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
-# kubeadm's default is RSA-2048; NSA and NIST guidance asks for 3072 (docs/CRYPTO-AUDIT.md).
-encryptionAlgorithm: RSA-3072
 controlPlaneEndpoint: "${CP_IP}:6443"
 apiServer:
   certSANs:
@@ -497,27 +495,12 @@ apiServer:
   extraArgs:
     - name: encryption-provider-config
       value: /etc/kubernetes/encryption-config.yaml
-    - name: tls-min-version
-      value: VersionTLS13
   extraVolumes:
     - name: encryption-config
       hostPath: /etc/kubernetes/encryption-config.yaml
       mountPath: /etc/kubernetes/encryption-config.yaml
       readOnly: true
       pathType: File
-controllerManager:
-  extraArgs:
-    - name: tls-min-version
-      value: VersionTLS13
-scheduler:
-  extraArgs:
-    - name: tls-min-version
-      value: VersionTLS13
-etcd:
-  local:
-    extraArgs:
-      - name: tls-min-version
-        value: TLS1.3
 networking:
   podSubnet: "10.244.0.0/16"
   serviceSubnet: "10.96.0.0/12"
@@ -525,7 +508,6 @@ networking:
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 cgroupDriver: cgroupfs
-tlsMinVersion: VersionTLS13
 EOF
 }
 

@@ -48,7 +48,7 @@ fi
 # the constraints, a certificate for any other name fails to verify even when the
 # CA is trusted. Never trust this CA outside a throwaway test profile anyway.
 if [ "${LEAF_ONLY}" != 1 ]; then
-openssl req -x509 -newkey rsa:3072 -sha384 -nodes -days 825 \
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
     -keyout "${OUT}/ca.key" -out "${OUT}/ca.crt" \
     -subj "/O=HugMesh Test/CN=HugMesh Test CA" \
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
@@ -58,7 +58,7 @@ openssl req -x509 -newkey rsa:3072 -sha384 -nodes -days 825 \
 fi
 
 # Server key + CSR.
-openssl req -newkey rsa:3072 -sha384 -nodes \
+openssl req -newkey rsa:2048 -nodes \
     -keyout "${OUT}/server.key" -out "${OUT}/server.csr" \
     -subj "/O=HugMesh Test/CN=${DOMAIN}" 2>/dev/null
 
@@ -69,7 +69,7 @@ EOF
 
 openssl x509 -req -in "${OUT}/server.csr" \
     -CA "${OUT}/ca.crt" -CAkey "${OUT}/ca.key" -CAcreateserial \
-    -sha384 -days 825 -extfile "${OUT}/san.ext" \
+    -days 825 -extfile "${OUT}/san.ext" \
     -out "${OUT}/server.crt" 2>/dev/null
 
 cat "${OUT}/server.crt" "${OUT}/ca.crt" > "${OUT}/fullchain.crt"

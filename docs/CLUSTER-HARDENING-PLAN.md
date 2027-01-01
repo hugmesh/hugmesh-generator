@@ -35,7 +35,7 @@ Kubernetes STIG, FIPS 140-3 / 186-5. See also `docs/CRYPTO-AUDIT.md`,
 |------|--------|-------------|
 | Stateless web tier | `frontend` (nginx UID 101), `hugmesh-apis` (JVM UID 1000, /stores+/tmp tmpfs), `binhost` (nginx-unprivileged UID 101, hostPort kept) — container securityContext: runAsNonRoot, drop ALL, allowPrivilegeEscalation:false, readOnlyRootFilesystem + emptyDirs, seccomp RuntimeDefault | CIS K8s 5.2.5–5.2.9, 5.7.2; NIST 800-190 §4.5; 800-53 AC-6/SC-39 |
 | Admission (report-only) | Kyverno `securitycontext-baseline` ClusterPolicy in **Audit** mode (`apps/16a-securitycontext-policy.yaml`) + PSA namespace labels **warn+audit** (`restricted`) in `namespaces/namespaces.yaml` | CIS K8s 5.2/5.3; DISA K8s STIG; 800-190 §4.5 |
-| SSH/crypto | AEAD-only ciphers (dropped `aes256-ctr`), ECDSA P-384 host key (`HostKeyAlgorithms ecdsa-sha2-nistp384`; Ed25519 only on a node whose older stick pins one) | FIPS 186-5; 800-53 SC-8/SC-13/IA-5; DISA SSH STIG |
+| SSH/crypto | AEAD-only ciphers (dropped `aes256-ctr`), Ed25519-only host key + `HostKeyAlgorithms ssh-ed25519` | FIPS 186-5; 800-53 SC-8/SC-13/IA-5; DISA SSH STIG |
 | Gateway chart | `automountServiceAccountToken: false` | 800-53 AC-6; 800-190 §4.5.5 |
 | Image pinning | `forgejo:9` → `9.0.3`; `nginxinc/nginx-unprivileged` (untagged) → `:1.27-alpine` | 800-190 §4.3; CIS Docker 4.x |
 | Tier ingress segmentation (auto-sync) | `manifests/networkpolicy/tier-ingress.yaml` (default-deny ingress per tier), plus per-pod homeserver/forum isolation (`homeserver-isolation.yaml`), applied by the auto-sync (prune + selfHeal) app `apps/08-networkpolicy.yaml` | NIST 800-53 SC-7/AC-4; CIS K8s 5.3.2 |
