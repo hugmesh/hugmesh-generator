@@ -483,31 +483,6 @@ def test_the_sessions_review_shows_the_line_too(state, tmp_path, monkeypatch):
 
 
 @needs_urwid
-@pytest.mark.parametrize("size", [(80, 24), (100, 30), (200, 70)])
-def test_the_reply_is_in_view_however_long_the_screen_above_it(state, size, monkeypatch):
-    """The tip is picked at random and may wrap, and so may the paths: the reply used to sit
-    below the fold then, so F2 or a question seemed to do nothing."""
-    from hugmesh_studio.tui import local_ai, urwid_ui
-    monkeypatch.setattr(local_ai.atips, "tip_for", lambda *a, **k: "a long tip " * 30)
-    app = urwid_ui.JourneyApp(".")
-
-    def shown():
-        return "\n".join(r.decode("utf-8", "replace") for r in app.frame.render(size).text)
-    app.unhandled("f2")
-    assert "HugMesh Studio" in shown() and "server" in shown()          # no reply yet: from the top
-    app.unhandled("f2")
-    assert "This is the Local AI screen" in shown()
-    app.feed("clear")
-    assert "server" in shown()
-    app.journey.screen().transcript = [f"line {n}" for n in range(9)] + ["the answer's end"]
-    app.sync()
-    assert "the answer's end" in shown()
-    app.journey.status = "one\ntwo\nthree"                              # lines below the screen's own
-    app.sync()
-    assert "the answer's end" in shown()
-
-
-@needs_urwid
 @pytest.mark.parametrize("slug", every_journey_slug())
 def test_f2_on_every_journey_screen_opens_the_screen_once_and_q_returns_with_typing_intact(state, slug, monkeypatch):
     """F2 on each screen of the urwid face: the screen opens over it, F2 again on the

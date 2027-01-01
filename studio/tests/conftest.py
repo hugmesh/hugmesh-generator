@@ -617,7 +617,7 @@ def _inert_local_ai(request, monkeypatch, tmp_path):
     that read either would pass on one machine and fail on the next, and every poll was a
     real request to a real server the operator may be using.
 
-    Four things, all default and all overridable per test:
+    Three things, all default and all overridable per test:
 
     * ``$HUGMESH_LOCAL_AI_DIR`` points at an empty folder under ``tmp_path``, so no test
       reads or writes the operator's queue (a test's own ``monkeypatch.setenv`` runs
@@ -631,14 +631,11 @@ def _inert_local_ai(request, monkeypatch, tmp_path):
       the test in whose window it fell FAILS at teardown, even when the code under test
       swallowed the refusal on a worker thread (the dock's poll does, by design). A test
       that must talk to the real server opts out with ``pytest.mark.real_local_ai``.
-    * The sentence about the last model download starts empty. The status line shows it for two
-      minutes, so one test's "Stopped downloading" reached the next file's screens.
     """
     if request.node.get_closest_marker("real_local_ai"):
         yield []
         return
-    from hugmesh_studio.core import local_ai_models, local_ai_status as lai
-    monkeypatch.setattr(local_ai_models, "_LAST", [])
+    from hugmesh_studio.core import local_ai_status as lai
     monkeypatch.setenv(lai.STATE_ENV, str(tmp_path / "local-ai-state"))
     monkeypatch.setenv(lai.HOST_ENV, "127.0.0.1:1")
     real_opener = lai._opener
