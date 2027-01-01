@@ -899,9 +899,6 @@ class ProgressPage(QtWidgets.QWizardPage):
         # ── post-build "Flash to a device" group (hidden until an all-ok run finishes) ──
         self.flash_group = QtWidgets.QGroupBox("Flash to a device")
         fg = QtWidgets.QVBoxLayout(self.flash_group)
-        # Three rows since the KEYS one; the finished page must still fit 1040x780.
-        fg.setSpacing(2)
-        fg.setContentsMargins(9, 4, 9, 4)
         # ── row 1: WHICH IMAGE (#415) ─────────────────────────────────────────────
         # Before #415 this group held a device dropdown and nothing else: the image was
         # chosen FOR the operator by flash-disk.sh's newest-.img-else-newest-.iso glob,
@@ -946,23 +943,6 @@ class ProgressPage(QtWidgets.QWizardPage):
         self.flash_btn.clicked.connect(self._flash_clicked)
         r2.addWidget(self.flash_btn)
         fg.addLayout(r2)
-        # ── the node's KEYS stick: a second USB stick, written from the folder this run
-        # made (scripts/make-keys-usb.sh). Same Device combo, same one confirmation.
-        self.keys_row = QtWidgets.QWidget()
-        rk = QtWidgets.QHBoxLayout(self.keys_row)
-        rk.setContentsMargins(0, 0, 0, 0)
-        rk.addWidget(QtWidgets.QLabel("KEYS stick for:"))
-        self.keys_combo = QtWidgets.QComboBox()
-        self.keys_combo.setAccessibleName("Machine to write a KEYS stick for")
-        rk.addWidget(self.keys_combo, 1)
-        self.keys_btn = QtWidgets.QPushButton("Write KEYS stick…")
-        self.keys_btn.setToolTip(
-            "Erases the USB stick chosen under Device and writes this machine's keys onto "
-            "it. Each machine needs its own small stick (32 GB or less) at first start.")
-        self.keys_btn.clicked.connect(self._write_keys_clicked)
-        rk.addWidget(self.keys_btn)
-        self.keys_row.setVisible(False)
-        fg.addWidget(self.keys_row)
         # ── row 3: the validator's INLINE report (#415 D) ─────────────────────────
         # Read-only text, never a dialog: a modal here would deadlock the offscreen
         # suite, and the house rule keeps confirm_flash as the ONE dialog on this page.
@@ -2201,10 +2181,6 @@ class ProgressPage(QtWidgets.QWizardPage):
             if row.stop_btn is not None:
                 row.stop_btn.setEnabled(False)
         self.log.appendPlainText(f"\n=== worklist finished (summary exit {code}) ===")
-        note = getattr(self.driver, "link_note", "")
-        if note:                               # what linking the KEYS folders came to
-            self._keys_done.append(note)
-            self._refresh_footer()
         self._finalize_session()              # FINISH record: outcome + error tails
         self._write_status()                  # final complete/error badge for the tray
         self._refresh_overall()
@@ -3671,7 +3647,6 @@ class ProgressPage(QtWidgets.QWizardPage):
                 self.flash_combo.setCurrentIndex(i)
         busy = self.flash_worker is not None and self.flash_worker.isRunning()
         self.flash_btn.setEnabled(bool(targets) and not busy)
-        self._refresh_keys_sticks(bool(targets) and not busy)
         # only reveal post-build on an all-ok run (never before completion, never on fail)
         settled_ok = self._all_terminal and self._run_all_ok()
         if settled_ok and targets:
@@ -3683,30 +3658,6 @@ class ProgressPage(QtWidgets.QWizardPage):
         blocker = "" if targets or host is None else host.flash_blocker()
         self.flash_blocked_note.setText(blocker)
         self.flash_blocked_note.setVisible(bool(settled_ok and blocker))
-
-    def _refresh_keys_sticks(self, ready: bool) -> None:
-        """List the KEYS folders this run made. None are offered when linking them into
-        a cluster failed: such a stick never lets its machine join."""
-        drv = self.driver
-        made = [] if drv is None or getattr(drv, "link_failed", False) else [
-            (r.entry.id, r.keys_path) for r in getattr(drv, "results", ())
-            if getattr(r, "keys_ok", None) and r.keys_path]
-        if [self.keys_combo.itemData(i) for i in range(self.keys_combo.count())] != [p for _, p in made]:
-            self.keys_combo.clear()
-            for name, path in made:
-                self.keys_combo.addItem(name, path)
-        self.keys_row.setVisible(bool(made))
-        self.keys_btn.setEnabled(bool(made) and ready)
-
-    def _write_keys_clicked(self) -> None:
-        target, keys = self._selected_target(), self.keys_combo.currentData()
-        if target is None or not keys:
-            return
-        self._flash_caveats = []
-        self._flash_image_total = self._flash_image_index = 1
-        self._flash_active_row = -1            # not a row of the flash plan
-        self._start_flash(target, flash_targets.keys_argv(
-            target, keys, generator_dir=self.wiz.generator_dir))
 
     def _selected_target(self):
         path = self.flash_combo.currentData()
@@ -3989,9 +3940,6 @@ class ProgressPage(QtWidgets.QWizardPage):
         lines = [f"This ERASES {target.path} — {name}, {gib:.1f} GiB, {target.kind}.",
                  "Everything on that device is overwritten. It cannot be undone.",
                  ""]
-        if argv and flash_targets.keys_script_path(self.wiz.generator_dir) in argv:
-            lines.append(f"KEYS stick for:  {os.path.basename(argv[-1]).removeprefix('keys-')}")
-            return "\n".join(lines)
         artifact = ""
         if argv and "--artifact" in argv:
             i = argv.index("--artifact")
@@ -4043,10 +3991,8 @@ class ProgressPage(QtWidgets.QWizardPage):
                 f"Flash cancelled — {target.path} was not written.")
             return
         self.flash_btn.setEnabled(False)
-        self.keys_btn.setEnabled(False)
         self.flash_refresh_btn.setEnabled(False)
-        script = next((os.path.basename(a) for a in argv if a.endswith(".sh")), "flash-disk.sh")
-        self.log.appendPlainText(f"\n=== flashing {target.path} via scripts/{script} ===")
+        self.log.appendPlainText(f"\n=== flashing {target.path} via scripts/flash-disk.sh ===")
         # #415: arm the per-image indicator for THIS write. After the confirmation, so
         # a declined flash never paints a bar; the artifact name comes off the argv, so
         # the label can never disagree with what is actually being written.

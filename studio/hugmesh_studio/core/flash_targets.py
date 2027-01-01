@@ -322,18 +322,6 @@ def flash_argv(target: FlashTarget, *, generator_dir: str, role: str, arch: str,
     return argv
 
 
-def keys_script_path(generator_dir: str) -> str:
-    return os.path.join(os.path.abspath(generator_dir), "scripts", "make-keys-usb.sh")
-
-
-def keys_argv(target: FlashTarget, keys_dir: str, *, generator_dir: str,
-              use_askpass: bool = True) -> list[str]:
-    """Write one node's KEYS folder onto ``target`` (``scripts/make-keys-usb.sh``). The
-    contract is :func:`flash_argv`'s: ``--no-confirm`` because the caller has asked."""
-    return [*(["sudo", "-A"] if use_askpass else []), keys_script_path(generator_dir),
-            "--no-confirm", target.path, os.path.abspath(keys_dir)]
-
-
 # ── artifact FLAVOURS (the install / live / img axis) ────────────────────────────────
 # Classified by the EXACT suffixes the builders emit (evidence: each builder's _ARTS
 # summary + artifact-path assignments):

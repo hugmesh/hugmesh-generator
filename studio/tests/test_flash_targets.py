@@ -574,7 +574,6 @@ def _page(monkeypatch, *, session_workdir="", output_dir="", sets=None, queue=()
     page.wiz = SimpleNamespace(generator_dir=_REPO,
                                cfg=SimpleNamespace(output_dir=output_dir))
     page.flash_btn = SimpleNamespace(setEnabled=lambda *_: None)
-    page.keys_btn = SimpleNamespace(setEnabled=lambda *_: None)
     page.flash_refresh_btn = SimpleNamespace(setEnabled=lambda *_: None)
     monkeypatch.setattr(ft, "list_targets", lambda: [FAKE])
 
@@ -992,25 +991,3 @@ def test_flash_worker_still_launches_a_non_elevating_argv(monkeypatch, tmp_path)
     w.done.connect(done.append)
     w.run()
     assert lines == ["flashed"] and done == [0]
-
-
-# ── the KEYS stick, written from the same panel ──────────────────────────────────────
-@needs_qt
-def test_a_keys_stick_goes_through_the_one_confirmation(monkeypatch, qapp, tmp_path):
-    keys = tmp_path / "keys-backend.rpi5"
-    keys.mkdir()
-    seen, launched = {}, []
-    page = _page(monkeypatch, session_workdir=str(tmp_path), launched=launched)
-    monkeypatch.setattr(pg, "confirm_flash",
-                        lambda parent, title, text, *a: seen.update(text=text) or pg.FLASH_OK)
-    page.keys_combo = SimpleNamespace(currentData=lambda: str(keys))
-    page.keys_btn = SimpleNamespace(setEnabled=lambda *_: None)
-    page._selected_target = lambda: FAKE
-    pg.ProgressPage._write_keys_clicked.__get__(page)()
-    assert launched == [["sudo", "-A", ft.keys_script_path(_REPO), "--no-confirm", FAKE.path, str(keys)]]
-    assert "ERASES" in seen["text"] and "KEYS stick for:  backend.rpi5" in seen["text"]
-    assert "Image:" not in seen["text"]
-    # Cancel writes nothing
-    monkeypatch.setattr(pg, "confirm_flash", lambda *a: pg.FLASH_CANCEL)
-    pg.ProgressPage._write_keys_clicked.__get__(page)()
-    assert len(launched) == 1

@@ -180,38 +180,5 @@ if NONINTERACTIVE=1 BRAND=acme CLUSTER_DOMAIN=$'a.example\nb' bash "${REPO}/scri
 echo "== an unlinked tree is still not ready (what this script is for) =="
 is "generator leaves bootstrap off" "$(jq -r .kubernetes.bootstrap "${W}.fresh/backend/provision.json")" false
 
-echo "== two machines with the same role =="
-rm -rf "${W}/two"; mkdir "${W}/two"; cp -a "${W}.fresh/pki" "${W}/two/pki"; cp -a "${W}.fresh/backend" "${W}/two/b1"; cp -a "${W}.fresh/backend" "${W}/two/b2"
-TW=(--pki "${W}/two/pki" --worker "${W}/two/b1" --worker "${W}/two/b2")
-refuse "the same name twice, unasked" "used twice" "${TW[@]}"
-bash "${LINK}" --unique-names "${TW[@]}" >/dev/null 2>&1 && ok "--unique-names links them" || bad "--unique-names did not link them"
-is "each has its own name" "$(jq -r .hostname "${W}/two/"{b1,b2}/provision.json | xargs)" "acme-be-01 acme-be-02"
-is "and the control plane knows both" "$(jq -r '[.nodes[].name]|join(" ")' "${W}/two/pki/provision.json")" "acme-pki acme-be-01 acme-be-02"
-
-echo "== --cluster-secrets: the pki stick has what sign-in needs =="
-S="${W}/withsec"
-if NONINTERACTIVE=1 BRAND=acme CLUSTER_DOMAIN=example.org VAULT_ADDR=http://127.0.0.1:1 VAULT_TOKEN=x bash "${REPO}/scripts/gen-provision-keys.sh" --random --cluster-secrets -r pki -o "${S}" >"${W}/sec.log" 2>&1; then ok "it is made"; else bad "refused: $(tail -3 "${W}/sec.log")"; fi
-is "for this brand" "$(jq -r 'has("acme-pki")' "${S}/vault/secrets.json")" true
-is "readable by its owner only" "$(stat -c %a "${S}/vault/secrets.json")" 600
-is "the VPN's sign-in secret is the one the site registers" "$(cat "${S}/headscale/oidc_client_secret")" "$(jq -r '."acme-pki"."casdoor-app-secrets".headscale' "${S}/vault/secrets.json")"
-[ ! -e "${S}/vault/token" ] && ok "no placeholder Vault token" || bad "a Vault token file is on the stick"
-is "no secret is printed" "$(jq -r '.. | strings | select(length > 15) | select(startswith("REPLACE_") | not) | select(test("[/:. ]") | not)' "${S}/vault/secrets.json" | sort -u | grep -cFf - "${W}/sec.log")" 0
-is "without the option there is none" "$([ -e "${W}.fresh/pki/vault/secrets.json" ] && echo yes || echo no)" no
-MK="${W}/mk.sh"; sed -n '/^assert_keys_source() {/,/^}/p' "${REPO}/scripts/make-keys-usb.sh" > "${MK}"
-( set -e; . "${MK}"; assert_keys_source "${S}" ) >/dev/null 2>&1 && ok "make-keys-usb.sh accepts it" || bad "make-keys-usb.sh refuses it"
-echo REPLACE_WITH_X > "${S}/tailscale-note"
-( set -e; . "${MK}"; assert_keys_source "${S}" ) >/dev/null 2>&1 && bad "a placeholder elsewhere was accepted" || ok "a placeholder anywhere else is still refused"
-
-echo "== build-all-roles.sh hands out linked folders =="
-R="${W}/repo"; mkdir -p "${R}"; cp -a "${REPO}/scripts" "${REPO}/keys-template" "${R}/"; for f in "${REPO}"/*.conf "${REPO}/brands" "${REPO}/specs"; do [ ! -e "${f}" ] || ln -s "${f}" "${R}/"; done
-for b in "${REPO}"/build-*-stage4.sh; do printf '#!/bin/sh\nexit 0\n' > "${R}/$(basename "${b}")"; chmod +x "${R}/$(basename "${b}")"; done
-mkdir -p "${W}/out"     # the real builders make it
-if NONINTERACTIVE=1 SKIP_X86=1 RPI_ROLES="pki backend frontend" "${R}/scripts/build-all-roles.sh" -w "${W}/out" --brand acme --cluster-domain example.org --org AcmeOrg >"${W}/all.log" 2>&1; then ok "it finishes"; else bad "it failed: $(tail -4 "${W}/all.log")"; fi
-is "every node has its fixed address" "$(jq -r '.nodes|map(.ip)|join(" ")' "${W}/out/keys-"{pki,backend,frontend}/provision.json 2>/dev/null | sort -u)" "10.213.77.10 10.213.77.11 10.213.77.12"
-is "the workers can join" "$(jq -r '.kubernetes.join.api_server' "${W}/out/keys-"{backend,frontend}/provision.json 2>/dev/null | sort -u)" 10.213.77.10:6443
-[ -s "${W}/out/keys-pki/vault/secrets.json" ] && [ ! -e "${W}/out/keys-backend/vault/secrets.json" ] && ok "the site's secrets are on the pki folder only" || bad "the site's secrets are missing or on a worker"
-is "the folders carry the site the images were built for" "$(jq -r '.hostname + " " + .vault.address' "${W}/out/keys-pki/provision.json") $(grep -A1 '^  allowed_groups:' "${W}/out/keys-pki/headscale/config.yaml" | tail -1 | tr -d ' ')" "acme-pki https://vault.example.org -AcmeOrg/headscale"
-grep -q hugmesh-vault-init "${W}/all.log" && ok "it names the last step" || bad "hugmesh-vault-init is not mentioned"
-
 echo "== test-link-mesh-keys: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

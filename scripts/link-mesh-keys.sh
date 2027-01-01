@@ -49,18 +49,15 @@ Usage: link-mesh-keys.sh --pki DIR[=IP] --worker DIR[=IP] [options]
   --node NAME=IP     Another machine every node should know by name (repeatable)
   --dedicated        Keep backend services off the frontend workers (default: they share
                      the load; do this only if the backend machine has 16 GB or more)
-  --unique-names     Number worker trees that have the same host name (be-01, be-02)
-                     instead of refusing them
   --token-ttl HOURS  How long after `kubeadm init` workers can join: 1-168 (default 24)
 USAGE
 }
 
-PKI="" TTL=24 PNET="" DNS="" SHARE=true SHARED=false RENAME=false; WORKERS=() EXTRA=()
+PKI="" TTL=24 PNET="" DNS="" SHARE=true SHARED=false; WORKERS=() EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --dedicated) SHARE=false; shift; continue ;;
-        --unique-names) RENAME=true; shift; continue ;;
         --pki|--worker|--node|--private-net|--dns|--token-ttl) [ $# -ge 2 ] || die "$1 needs a value" ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
@@ -127,15 +124,6 @@ add_node() { # NAME IP ROLE
     SEEN_IP+="$2 " SEEN_NAME+="$1 "
     NODES="$(jq -c --arg n "$1" --arg i "$2" --arg r "$3" '. + [{name:$n, ip:$i, role:$r}]' <<<"${NODES}")"
 }
-# Trees made one at a time all carry their role's first name.
-unique_name() { # DIR
-    local pj="$1/provision.json" name base n
-    name="$(jq -r '.hostname // ""' "${pj}" 2>/dev/null)" || return 0
-    case "${SEEN_NAME}" in *" ${name} "*) ;; *) return 0 ;; esac
-    if [[ "${name}" =~ ^(.*-)([0-9]+)$ ]]; then base="${BASH_REMATCH[1]}" n=$((10#${BASH_REMATCH[2]})); else base="${name}-" n=1; fi
-    while case "${SEEN_NAME}" in *" ${name} "*) true ;; *) false ;; esac; do n=$((n + 1)); printf -v name '%s%02d' "${base}" "${n}"; done
-    jq --arg n "${name}" '.hostname = $n' "${pj}" > "${pj}.tmp" && mv -f "${pj}.tmp" "${pj}"
-}
 add_tree() { # DIR=IP control-plane|worker
     local dir="${1%=*}" ip="${1##*=}" pj role
     pj="${dir}/provision.json"
@@ -147,7 +135,6 @@ add_tree() { # DIR=IP control-plane|worker
 add_tree "${PKI}" control-plane
 PKI_DIR="${PKI%=*}" PKI_IP="${PKI##*=}"
 for w in "${WORKERS[@]}"; do
-    ! ${RENAME} || unique_name "${w%=*}"
     add_tree "${w}" worker
     [ ! -e "${w%=*}/kubernetes/pki/ca.key" ] || die "${w%=*} carries a Kubernetes CA private key; a worker must not"
 done

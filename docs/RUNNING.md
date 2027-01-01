@@ -655,24 +655,6 @@ toggle. Schema + examples: [`keys-template/README.md`](../keys-template/README.m
 > `keys-frontend` in the work dir with `--random` (skip with `SKIP_KEYS=1`). Re-run
 > `gen-provision-keys.sh` by hand for interactive passwords or a host stick.
 
-### One cluster from several machines
-
-The Studio (a mesh build) and `build-all-roles.sh` do all of this by themselves. By hand:
-
-```bash
-./scripts/gen-provision-keys.sh -r pki -o keys-pki --random --cluster-secrets   # sign-in and database secrets, for this mesh only
-./scripts/gen-provision-keys.sh -r backend -o keys-backend --random
-./scripts/gen-provision-keys.sh -r frontend -o keys-frontend --random
-./scripts/link-mesh-keys.sh --pki keys-pki --worker keys-backend --worker keys-frontend
-```
-
-`link-mesh-keys.sh` adds the join token and private addresses that never change, so the router needs no setup. An
-unlinked worker never joins. In the Studio, the KEYS sticks and the images are written from the same panel after the
-build, the PKI LAN address may stay empty, and a test build can add an administrator that logs in by SSH key only.
-
-**Once, after the pki machine's first start:** plug its KEYS stick back in and run `sudo hugmesh-vault-init` on it.
-Until then no gateway and no sign-in starts.
-
 ---
 
 ## 6. Write the KEYS USB (`make-keys-usb.sh`)
