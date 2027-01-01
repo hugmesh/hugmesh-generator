@@ -56,6 +56,5 @@ spec:
     server: https://kubernetes.default.svc
     namespace: devops
   syncPolicy:
-    retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
     automated: { prune: false, selfHeal: true }      # prune off: GitLab has stateful CRDs/PVCs
     syncOptions: [CreateNamespace=true, ServerSideApply=true]

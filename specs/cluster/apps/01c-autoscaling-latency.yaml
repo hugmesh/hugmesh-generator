@@ -58,7 +58,6 @@ spec:
   # scale-to-zero, no drop), so arming this early is safe and self-activates the
   # moment the metric source exists.
   syncPolicy:
-    retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
     automated:
       prune: true
       selfHeal: true

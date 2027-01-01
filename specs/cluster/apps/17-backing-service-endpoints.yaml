@@ -36,7 +36,6 @@ spec:
     # manifests/velero/rbac.yaml places a Role in hugmesh-backend.
     namespace: hugmesh-backend
   syncPolicy:
-    retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
     automated: { prune: true, selfHeal: true }
     # RespectIgnoreDifferences=true is the KEYSTONE HALF that makes selfHeal honour
     # the ignoreDifferences block below. Without it selfHeal re-applies git's
