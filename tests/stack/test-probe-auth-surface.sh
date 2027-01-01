@@ -238,7 +238,7 @@ p = sys.argv[1] + "/" + sys.argv[2]
 s = open(p, encoding="utf-8").read()
 s, n = re.subn(r"                - >-\n(?:                  .*\n)+",
                "                - curl -sf http://127.0.0.1:8080/actuator/health/readiness\n", s)
-assert n == 2, "folded exec command anchor matched %d times, not 2" % n
+assert n == 3, "folded exec command anchor matched %d times, not 3" % n
 open(p, "w", encoding="utf-8").write(s)
 PY
 
@@ -259,7 +259,7 @@ expect_catch "acceptance widened to swallow 503 (probe stops proving anything)" 
 p = sys.argv[1] + "/" + sys.argv[2]
 s = open(p, encoding="utf-8").read()
 old = '[ "$code" = 200 ] || [ "$code" = 401 ]'
-assert s.count(old) == 2, "acceptance anchor matched %d times" % s.count(old)
+assert s.count(old) == 3, "acceptance anchor matched %d times" % s.count(old)
 open(p, "w", encoding="utf-8").write(s.replace(old, old + ' || [ "$code" = 503 ]'))
 PY
 

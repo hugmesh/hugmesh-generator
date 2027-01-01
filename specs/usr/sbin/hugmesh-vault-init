@@ -4,6 +4,7 @@
 #   hugmesh-vault-init         initialize Vault when it is new, hand its keys to the cluster,
 #                              and copy them to the KEYS stick when one is plugged in
 #   hugmesh-vault-init save    only copy the keys to the KEYS stick (plug it in first)
+#   hugmesh-vault-init fill    only copy the services' passwords into Vault again
 #   hugmesh-vault-init status  say what is there; changes nothing
 #
 # This is the one-time `vault operator init` of keys-template/vault/README.md with the steps
@@ -74,11 +75,48 @@ save_to_stick() {
     rm -f "${STATE}/unseal-key" "${STATE}/token" "${STATE}/init.json"
 }
 
+# A new Vault is empty, while every service reads its passwords from it. The stick already put
+# the same passwords into the cluster as Secrets, and each ExternalSecret says which Vault
+# entry belongs to which Secret: copy them over. An entry Vault already has is never changed.
+# Values travel on stdin only.
+fill_vault() {
+    local tok="${STATE}/token" doc path have n=0
+    say "copying the services' passwords into Vault"
+    { cat "${tok}"; echo; } | in_vault 'read -r VAULT_TOKEN; export VAULT_TOKEN; vault secrets list -format=json | grep -q "\"secret/\"" || vault secrets enable -path=secret -version=2 kv' >/dev/null \
+        || { echo "ERROR: Vault has no password store and did not accept a new one" >&2; return 1; }
+    while IFS= read -r doc; do
+        path="$(jq -r .path <<<"${doc}")"
+        case "${path}" in ""|*[!A-Za-z0-9._/-]*) continue ;; esac
+        # only "No value found" means there is no such entry; any other error must stop the write
+        have="$({ cat "${tok}"; echo; } | in_vault "read -r VAULT_TOKEN; export VAULT_TOKEN; o=\$(vault kv get -format=json -mount=secret ${path} 2>&1) && echo \"\$o\" || case \"\$o\" in *'No value found'*) echo '{}' ;; esac")"
+        [ -n "${have}" ] || have=unreadable
+        have="$(jq -c '.data.data // {}' <<<"${have}" 2>/dev/null)" && [ -n "${have}" ] || { echo "ERROR: could not read ${path} from Vault; left alone" >&2; return 1; }
+        doc="$(jq -c --slurpfile have <(echo "${have}") '.data + $have[0]' <<<"${doc}")"
+        [ "$(jq -cS . <<<"${doc}")" != "$(jq -cS . <<<"${have}")" ] || continue
+        { cat "${tok}"; echo; echo "${doc}"; } | in_vault "read -r VAULT_TOKEN; export VAULT_TOKEN; vault kv put -mount=secret ${path} -" >/dev/null \
+            || { echo "ERROR: Vault did not take ${path}" >&2; return 1; }
+        n=$((n+1))
+    done < <(jq -c --slurpfile sec <(kubectl get secrets -A -o json) '
+        ($sec[0].items | map({key: "\(.metadata.namespace)/\(.metadata.name)", value: (.data // {})}) | from_entries) as $have
+        | [.items[] | select(.spec.secretStoreRef.name == "hugmesh-vault")
+           | .metadata.namespace as $ns | (.spec.target.name // .metadata.name) as $name
+           | .spec.data[]? | select(.remoteRef.property)
+           | {path: .remoteRef.key, prop: .remoteRef.property, val: ($have["\($ns)/\($name)"][.secretKey] // "" | @base64d)}
+           | select(.val != "" and (.val | startswith("PLACEHOLDER-") | not))]
+        | group_by(.path)[] | {path: .[0].path, data: (reverse | map({key: .prop, value: .val}) | from_entries)}' < <(kubectl get externalsecrets -A -o json))
+    say "Vault now has the passwords (${n} entries written)"
+}
+# External Secrets waits longer after each failure, up to 16 minutes: have it look again now.
+retry_secrets() {
+    kubectl annotate externalsecrets -A --all "force-sync=$(date +%s)" --overwrite >/dev/null 2>&1 \
+        || echo "The services pick up their passwords by themselves within 20 minutes"
+}
+
 main() {
     [ "$(id -u)" = 0 ] || [ -n "${HUGMESH_VAULT_STATE:-}" ] || die "run this as root (sudo $0)"
     [ -r "${KUBECONFIG}" ] || die "no ${KUBECONFIG}: run this on the control-plane node"
     local cmd="${1:-init}" st
-    case "${cmd}" in init|save|status) ;; *) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
+    case "${cmd}" in init|save|fill|status) ;; *) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
     st="$(wait_vault)" || die "Vault does not answer yet. See: kubectl -n vault get pods"
     if [ "${cmd}" = status ]; then
         case "${st}" in "false "*) echo "Vault is new: run $0" ;; "true true") echo "Vault is set up and sealed" ;; *) echo "Vault is set up and open" ;; esac
@@ -116,8 +154,21 @@ main() {
         for ns in ${TOKEN_NAMESPACES}; do put "${ns}" vault-token token "${STATE}/token"; done
         # The certificate job started before there was a token: let it start over.
         kubectl -n vault delete pod -l job-name=vault-pki-init --ignore-not-found --wait=false >/dev/null 2>&1
-        say "Vault is open. The gateways get their certificates in the next minutes"
     fi
-    save_to_stick
+    local filled=0
+    if [ "${cmd}" != save ]; then
+        fill_vault || { filled=1; echo "Vault itself is fine. Try again later with: $0 fill" >&2; }
+        kubectl -n vault wait --for=condition=complete job/vault-pki-init --timeout="${VAULT_PKI_WAIT:-300s}" >/dev/null 2>&1 \
+            || echo "The certificates are not ready yet; the gateways follow by themselves"
+        retry_secrets
+        say "Vault is open. The services get their passwords and certificates in the next minutes"
+    fi
+    if [ "${cmd}" = fill ]; then
+        # the keys went to the stick long ago: leave no new copy behind
+        [ -s "${STATE}/init.json" ] || rm -f "${STATE}/unseal-key" "${STATE}/token"
+        return "${filled}"
+    fi
+    save_to_stick || return
+    return "${filled}"
 }
 main "$@"

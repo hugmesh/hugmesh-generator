@@ -238,6 +238,7 @@ cmp -s "${W}/hs.yaml" "${W}/hs.before" && ok "with the secret nothing changes" |
 echo "== someone can administer the node =="
 ssh-keygen -q -t ed25519 -N '' -f "${W}/k"
 for r in pki backend frontend host; do NONINTERACTIVE=1 bash "${REPO}/scripts/gen-provision-keys.sh" --random -r "${r}" --test-admin helper:"${W}/k.pub" -o "${W}/st-${r}" > "${W}/st-${r}.log" 2>&1 & done; wait
+is "a stick does not point at the template's example backup shares" "$(jq -c '[.backup.nfs, .backup.cifs, .backup.targets, .backup.local.path]' "${W}/st-pki/provision.json")" '[null,null,["local"],"/mnt/data/backups"]'
 # The real first-boot decision, on the real stick.
 sed -n '/^desktop_governance_governed() {/,/^}/p' "${PROV}" | sed "s#/etc/hugmesh#${W}/none#" > "${W}/gov.sh"
 gov() { BASE="${W}/st-$1" bash -c '. "${W}/gov.sh"; desktop_governance_governed && echo desktop || echo node'; }
@@ -247,6 +248,18 @@ for r in pki backend frontend; do
 done
 is "pki: the administrator has sudo, with a password" "$(jq -r '.users[] | select(.name=="admin") | "\(.sudo) \(.sudo_nopasswd)"' "${W}/st-pki/users.json")" "true false"
 is "host: the desktop files stay" "$(gov host)" desktop
+
+echo "== relabelling while containers run =="
+a="$(grep -n 'elif have restorecon; then' "${REPO}/specs/etc/keys-provision/provision.sh" | head -1 | cut -d: -f1)"
+b="$(grep -n 'rm -f "${relabel_err}"' "${REPO}/specs/etc/keys-provision/provision.sh" | cut -d: -f1)"
+{ echo 'log() { echo "$*"; }; warn() { echo "WARN $*"; }'; echo "restorecon() { printf '%b' \"\${ERR}\" >&2; return \"\${RC}\"; }"
+  echo 'f() { local relabel_ok=1;'; sed -n "$((a+1)),${b}p" "${REPO}/specs/etc/keys-provision/provision.sh"; echo 'echo "ok=${relabel_ok}"; }; f'; } > "${W}/relabel.sh"
+gone='restorecon: lstat(/x) failed: No such file or directory\n'
+is "a clean relabel counts" "$(RC=0 ERR= bash "${W}/relabel.sh" | tail -1)" ok=1
+is "files that vanished during it do not spoil it" "$(RC=255 ERR="${gone}${gone}" bash "${W}/relabel.sh" | tail -1)" ok=1
+is "any other complaint does" "$(RC=255 ERR="${gone}restorecon: denied /y\n" bash "${W}/relabel.sh" | tail -1)" ok=0
+is "and is shown" "$(RC=255 ERR="${gone}restorecon: denied /y\n" bash "${W}/relabel.sh" | grep -c 'WARN.*denied /y')" 1
+is "a failure without a reason is a failure" "$(RC=1 ERR= bash "${W}/relabel.sh" | tail -1)" ok=0
 
 echo "== test-pi-bootstrap: ${P} passed, ${F} failed =="
 [ "${F}" -eq 0 ]

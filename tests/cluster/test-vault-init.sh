@@ -18,6 +18,13 @@ case "$*" in
     *"vault status"*) [ -n "${S_DOWN:-}" ] && exit 1; [ -f "${W}/up" ] && echo "{\"initialized\": $(cat "${W}/up"), \"sealed\": $(cat "${W}/sealed")}"; exit 2 ;;
     *"operator init"*) [ -z "${S_INIT_FAIL:-}" ] || exit 1; echo true > "${W}/up"; echo '{"unseal_keys_b64":["UNSEAL-SECRET"],"root_token":"ROOT-SECRET"}' ;;
     *"operator unseal"*) read -r k; [ "$k" = UNSEAL-SECRET ] || exit 1; echo false > "${W}/sealed" ;;
+    *"secrets list"*) read -r t; [ "$t" = ROOT-SECRET ] && [ -z "${S_KV_FAIL:-}" ] || exit 1 ;;
+    *"kv get"*) c="${*: -1}"; c="${c#*-mount=secret }"; f="${W}/kv/$(tr / _ <<<"${c%% *}")"
+        [ -z "${S_READ_FAIL:-}" ] || exit 0
+        if [ -f "$f" ]; then jq -c '{data: {data: .}}' "$f"; else echo '{}'; fi ;;
+    *"kv put"*) c="${*: -1}"; c="${c#*-mount=secret }"; read -r t; [ "$t" = ROOT-SECRET ] || exit 1; cat > "${W}/kv/$(tr / _ <<<"${c%% *}")" ;;
+    "get secrets -A"*) cat "${W}/secrets.json" ;;
+    "get externalsecrets -A"*) cat "${W}/es.json" ;;
     *"create namespace"*) echo NS ;;
     *"create secret generic"*) set -- "$@"; ns="$2"; name="$6"; f="${7#--from-file=}"; echo "SECRET $ns $name ${f%%=*} $(base64 -w0 < "${f#*=}")" ;;
     "apply -f -") while read -r a ns n k v; do [ "$a" = SECRET ] || continue; [ -z "${S_PUT_FAIL:-}" ] || exit 1; echo "{\"data\":{\"$k\":\"$v\"}}" > "${W}/s/$ns.$n"; done ;;
@@ -28,7 +35,16 @@ printf '#!/bin/sh\n[ -d "$W/stick" ] && echo /dev/stick\n' > "${W}/bin/blkid"
 printf '#!/bin/sh\nrmdir "$2" && ln -s "$W/stick" "$2"\n' > "${W}/bin/mount"
 printf '#!/bin/sh\nrm "$1" && mkdir "$1"\n' > "${W}/bin/umount"
 chmod +x "${W}/bin/"*; echo x > "${W}/kc"
-fresh() { rm -rf "${W}/s" "${W}/st" "${W}/stick" "${W}/calls"; mkdir -p "${W}/s"; echo false > "${W}/up"; echo true > "${W}/sealed"; }
+b64() { printf %s "$1" | base64 -w0; }
+echo "{\"items\":[{\"metadata\":{\"namespace\":\"a\",\"name\":\"db\"},\"data\":{\"pw\":\"$(b64 'SVC-"SECRET $x')\",\"ph\":\"$(b64 PLACEHOLDER-1)\"}}]}" > "${W}/secrets.json"
+cat > "${W}/es.json" <<'JSON'
+{"items":[{"metadata":{"namespace":"a","name":"db-es"},"spec":{"secretStoreRef":{"name":"hugmesh-vault"},"target":{"name":"db"},"data":[
+  {"secretKey":"pw","remoteRef":{"key":"hugmesh/db","property":"password"}},
+  {"secretKey":"ph","remoteRef":{"key":"hugmesh/db","property":"other"}},
+  {"secretKey":"none","remoteRef":{"key":"hugmesh/gone","property":"x"}}]}},
+ {"metadata":{"namespace":"a","name":"mtls"},"spec":{"dataFrom":[{"sourceRef":{}}]}}]}
+JSON
+fresh() { rm -rf "${W}/kv" "${W}/s" "${W}/st" "${W}/stick" "${W}/calls"; mkdir -p "${W}/s" "${W}/kv"; echo false > "${W}/up"; echo true > "${W}/sealed"; }
 run() { env "${E[@]}" PATH="${W}/bin:${PATH}" KUBECONFIG="${W}/kc" HUGMESH_VAULT_STATE="${W}/st" VAULT_WAIT_TRIES=1 VAULT_WAIT_STEP=0 bash "${TOOL}" "$@" >> "${W}/out" 2>&1; }
 E=(A=1); : > "${W}/out"
 sec() { jq -r '.data[]' "${W}/s/$1" 2>/dev/null | base64 -d; }
@@ -74,9 +90,23 @@ is "no empty key was handed out" "$(find "${W}/s" -type f | wc -l)" 0
 fresh; E=(S_DOWN=1); run; [ "$?" -ne 0 ] && ok "a Vault that does not answer is an error" || bad "it went on without Vault"
 E=(A=1); fresh; run status; is "status changes nothing" "$(grep -cE 'operator|apply' "${W}/calls")" 0
 
+echo "== the services' passwords =="
+fresh; mkdir -p "${W}/stick"; run; is "a new Vault is filled" "$?" 0
+is "with the password, and without the placeholder" "$(jq -cS . "${W}/kv/hugmesh_db")" '{"password":"SVC-\"SECRET $x"}'
+is "a password the cluster does not have makes no entry" "$(ls "${W}/kv")" hugmesh_db
+is "the services are told to look again" "$(grep -c 'annotate externalsecrets -A --all force-sync=' "${W}/calls")" 1
+echo '{"password":"NEWER"}' > "${W}/kv/hugmesh_db"; run fill; is "fill can run again" "$?" 0
+is "and keeps what Vault already has" "$(jq -r .password "${W}/kv/hugmesh_db")" NEWER
+is "and leaves no copy of the keys on the disk" "$(find "${W}/st" -type f | wc -l)" 0
+fresh; mkdir -p "${W}/stick"; E=(S_READ_FAIL=1); run; is "an entry that cannot be read is an error" "$?" 1
+is "and is not written" "$(ls "${W}/kv" | wc -l)" 0
+is "the keys are on the stick all the same" "$(cat "${W}/stick/vault/token")" ROOT-SECRET
+fresh; E=(S_KV_FAIL=1); run; run fill; is "without the stick, fill keeps the waiting keys" "$(cat "${W}/st/token")" ROOT-SECRET
+E=(A=1)
+
 echo "== the keys are never shown =="
-is "not in any output" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET' "${W}/out")" 0
-fresh; run; is "not in any command line" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET' "${W}/calls")" 0
+is "not in any output" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET|SVC-' "${W}/out")" 0
+fresh; run; is "not in any command line" "$(grep -cE 'UNSEAL-SECRET|ROOT-SECRET|SVC-' "${W}/calls")" 0
 
 echo "== every image that can run Vault has the command =="
 for b in $(cd "${REPO}" && grep -l '/usr/sbin/hugmesh-mesh-enroll"' build-*-stage4.sh); do
