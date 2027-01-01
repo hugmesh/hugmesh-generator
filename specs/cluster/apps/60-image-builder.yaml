@@ -45,6 +45,7 @@ spec:
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
+    retry: { limit: -1, refresh: true, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
     automated: { prune: true, selfHeal: true }
     # The kustomization creates its own namespace resource; ArgoCD must not also try.
     syncOptions: [CreateNamespace=false]
