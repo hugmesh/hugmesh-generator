@@ -87,6 +87,10 @@ for v in 1.37.0:3 1.36.0:3 1.35.9:0; do
     got="$(grep -c 'name: tls-curve-preferences' kc.yaml)"
     [ "${got}" -eq "${v##*:}" ] && ok "kubeadm ${v%%:*}: ${got} curve lists" || bad "kubeadm ${v%%:*}: ${got} curve lists, want ${v##*:}"
 done
+for f in kubelet-config.yaml kubeadm-config.yaml; do   # a joining worker gets the kubeadm copy, not its own file
+    got="$(awk '/^---/{k=0} /^kind: KubeletConfiguration/{k=1} k && /^tlsMinVersion:/{print $2}' "${REPO}/specs/etc/kubernetes/${f}")"
+    [ "${got}" = VersionTLS13 ] && ok "${f}: kubelet is TLS 1.3 only" || bad "${f}: kubelet tlsMinVersion is '${got}', want VersionTLS13"
+done
 
 echo "== minted SSH keys are P-384"
 if out="$(ROLE=pki bash "${REPO}/scripts/gen-provision-keys.sh" --help 2>&1)" && grep -q -- '--registry-pub-pq' <<<"${out}"; then ok "--registry-pub-pq is documented"; else bad "--registry-pub-pq missing from --help"; fi

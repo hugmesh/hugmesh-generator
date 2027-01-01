@@ -74,4 +74,7 @@ networking:
 ---
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
+# `kubeadm join` replaces a worker's /var/lib/kubelet/config.yaml with this copy, so the
+# setting in kubelet-config.yaml alone never reaches a worker.
+tlsMinVersion: VersionTLS13
 cgroupDriver: cgroupfs
