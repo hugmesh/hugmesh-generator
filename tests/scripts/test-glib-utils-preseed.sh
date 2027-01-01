@@ -14,10 +14,10 @@ bad() { F=$((F+1)); printf '  FAIL %s\n' "$1" >&2; }
 
 grep -q '^GLIBUTILS_PRESEED=""' "${SCRIPT}" && ok "GLIBUTILS_PRESEED defaults to empty" || bad "GLIBUTILS_PRESEED default missing"
 grep -q '\*" xfce-base/"\*)' "${SCRIPT}" && ok "pre-seed is gated on an xfce-base atom" || bad "xfce-base gate missing"
-grep -q 'emerge --oneshot --update --newuse dev-util/glib-utils' "${SCRIPT}" && ok "pre-seed emerges dev-util/glib-utils" || bad "glib-utils emerge missing"
+grep -q 'emerge --oneshot --update --newuse dev-util/gdbus-codegen dev-util/glib-utils' "${SCRIPT}" && ok "pre-seed emerges dev-util/gdbus-codegen (ships the tool) and glib-utils" || bad "gdbus-codegen emerge missing (glib-utils alone does not ship it)"
 n_use=$(grep -c '^\${GLIBUTILS_PRESEED}$' "${SCRIPT}")
 [ "${n_use}" = 1 ] && ok "pre-seed is expanded exactly once in the chroot script" || bad "GLIBUTILS_PRESEED expanded ${n_use} times (want 1)"
-grep -q 'WARN: glib-utils pre-seed failed' "${SCRIPT}" && ok "failure is non-fatal (WARN)" || bad "non-fatal WARN missing"
+grep -q 'WARN: gdbus-codegen pre-seed failed' "${SCRIPT}" && ok "failure is non-fatal (WARN)" || bad "non-fatal WARN missing"
 bash -n "${SCRIPT}" && ok "build-x86-host-stage4.sh parses" || bad "syntax error"
 
 printf '%s passed, %s failed\n' "${P}" "${F}"

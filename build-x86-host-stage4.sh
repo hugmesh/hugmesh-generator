@@ -6952,15 +6952,18 @@ esac
 # killed xfce4-session (2026-12-30, x86-standalone-unaffiliated) and --keep-going
 # then dropped everything that needs it. Merging glib-utils into the build host
 # here makes gdbus-codegen present before any payload package configures.
+# NOTE (2026-12-31): gdbus-codegen is its OWN package (dev-util/gdbus-codegen);
+# dev-util/glib-utils does NOT ship it, so a glib-utils-only pre-seed merged fine
+# and xfce4-session still died with the same configure error. Seed both.
 # Gated on the payload carrying an xfce-base atom; non-fatal by design.
 # Heredoc-safe: single-quoted here (no host expansion).
 GLIBUTILS_PRESEED=""
 case " ${PKGS} " in
     *" xfce-base/"*)
         GLIBUTILS_PRESEED='
-echo "[build-x86] Pre-seeding dev-util/glib-utils: xfce-base/xfce4-session needs gdbus-codegen on the build host."
-emerge --oneshot --update --newuse dev-util/glib-utils \
-    || echo "[build-x86] WARN: glib-utils pre-seed failed — xfce-base/xfce4-session may die at configure (gdbus-codegen)"'
+echo "[build-x86] Pre-seeding dev-util/gdbus-codegen + dev-util/glib-utils: xfce-base/xfce4-session needs gdbus-codegen on the build host."
+emerge --oneshot --update --newuse dev-util/gdbus-codegen dev-util/glib-utils \
+    || echo "[build-x86] WARN: gdbus-codegen pre-seed failed — xfce-base/xfce4-session may die at configure (gdbus-codegen)"'
         ;;
 esac
 STEAM_OVERLAY_SETUP=""
