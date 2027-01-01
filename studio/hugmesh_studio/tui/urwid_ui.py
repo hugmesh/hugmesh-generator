@@ -41,6 +41,16 @@ def _end_in_view(box: urwid.ListBox) -> None:
         box.set_focus(len(box.body) - 1)
 
 
+def _reply_in_view(box: urwid.ListBox, screen, lead: int) -> None:
+    """Scroll ``box`` so the reply of a screen that has one (LocalAIScreen) is its bottom
+    row. A page that fits the terminal, or has no reply, opens at its top as before.
+    ``lead``: how many lines of ``box`` come before the screen's own."""
+    at = getattr(screen, "reply_line", None)
+    if at is not None and at + lead < len(box.body):
+        box.set_focus(at + lead)
+        box.set_focus_valign("bottom")
+
+
 class SessionsReview:
     """SESSIONS REVIEW: list → detail / worklist / delete-with-confirm.
 
@@ -438,6 +448,7 @@ class LocalAIPanel:
     def sync(self) -> None:
         self.header.set_text(("bold", f"HugMesh Studio — {self.host.title()}"))
         self.frame.body = _text_lines(self.host.lines()[2:])
+        _reply_in_view(self.frame.body, self.host.overlay, 0)
         self.input.set_caption(self.host.prompt())
         self.input.set_edit_text("")
         self.refresh_ai_line()
@@ -540,6 +551,7 @@ class JourneyApp:
         # lines()[0] repeats the title for the plain face; the frame header
         # already carries it here, so the body starts after it.
         self.frame.body = _text_lines(j.lines()[1:])
+        _reply_in_view(self.frame.body, j.screen(), 1)
         self.input.set_caption(j.prompt())
         self.input.set_edit_text("")
         # a secret line (the NVD API key after `nvd set`) is masked for exactly that
