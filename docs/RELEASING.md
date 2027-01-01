@@ -218,9 +218,13 @@ Enter, and checks again.
   The overwrite guard sees that this commit's `:sha-<12>` resolves to the published
   digest, skips the push, and the signing steps sign, attest and check that digest;
   only then is the Release created. A version another build published is still
-  refused. Every image repository and this repository's mesh-node and Akkoma
-  workflows work this way; `tests/scripts/test-release-rerun-signing.sh` runs the
-  generator's two offline with a failed signing step (hugmesh-generator#861).
+  refused. Most image repositories and this repository's mesh-node workflow work this
+  way. The BFFs, actions, federation-api and character-studio-ui refuse the re-run
+  instead: the image stays unsigned until the next version, but no Release or `:latest`
+  is created over it, so cut the next version. `tests/scripts/test-release-rerun-signing.sh`
+  runs mesh-node offline with a failed signing step, and
+  `tests/scripts/release-rerun-org-sweep.sh DIR` runs every image repository's release
+  workflow the same way against local checkouts in `DIR` (hugmesh-generator#861).
 - **`--only`** never changes what a repository *is*: every row is still checked and
   printed. It changes what a stage has to achieve:
   - A stage with none of your repositories is reported and skipped. It is never a stop.
