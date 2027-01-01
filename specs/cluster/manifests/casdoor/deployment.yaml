@@ -134,6 +134,7 @@ spec:
             httpGet: { path: /api/health, port: http }
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 5   # the 1 s default takes Casdoor out of service on a busy Pi
           volumeMounts:
             # app.conf rendered by the render-app-conf initContainer above.
             # NOTE: the conf path is image-version-specific (casbin/casdoor reads
