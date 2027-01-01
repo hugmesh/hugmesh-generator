@@ -113,9 +113,15 @@ fill_vault() {
     done < <(jq -c --slurpfile sec <(kubectl get secrets -A -o json) '
         ($sec[0].items | map({key: "\(.metadata.namespace)/\(.metadata.name)", value: (.data // {})}) | from_entries) as $have
         | [.items[] | select(.spec.secretStoreRef.name == "hugmesh-vault")
-           | .metadata.namespace as $ns | (.spec.target.name // .metadata.name) as $name
-           | .spec.data[]? | select(.remoteRef.property)
-           | {path: .remoteRef.key, prop: .remoteRef.property, val: ($have["\($ns)/\($name)"][.secretKey] // "" | @base64d)}
+           | $have["\(.metadata.namespace)/\(.spec.target.name // .metadata.name)"] as $it
+           | (.spec.target.template.data // {}) as $tpl
+           # one entry by name: under that name in the Secret, or under the one its template gives it
+           | (.spec.data[]? | select(.remoteRef.property) | .secretKey as $k
+              | {path: .remoteRef.key, prop: .remoteRef.property,
+                 val: ($it[$k] // $it[[$tpl | to_entries[] | select(.value | gsub(" "; "") == "{{.\($k)}}") | .key][0] // ""] // "" | @base64d)}),
+           # or the whole set, which is the Secret as it stands
+             (.spec.dataFrom[]? | select($tpl == {}) | .extract.key // empty | . as $path
+              | ($it // {}) | to_entries[] | {path: $path, prop: .key, val: (.value | @base64d)})
            | select(.val != "" and (.val | startswith("PLACEHOLDER-") | not))]
         | group_by(.path)[] | {path: .[0].path, data: (reverse | map({key: .prop, value: .val}) | from_entries)}' < <(kubectl get externalsecrets -A -o json))
     say "Vault now has the passwords (${n} entries written)"
