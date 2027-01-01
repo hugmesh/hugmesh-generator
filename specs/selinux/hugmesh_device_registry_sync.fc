@@ -11,15 +11,3 @@
 
 /usr/sbin/hugmesh-device-registry-sync    --    gen_context(system_u:object_r:hugmesh_device_registry_sync_exec_t,s0)
 /usr/bin/hugmesh-device-registry-sync    --    gen_context(system_u:object_r:hugmesh_device_registry_sync_exec_t,s0)
-
-# The two node report helpers (hugmesh-generator#748), baked by scripts/_node-report-bake-lib.sh.
-# hugmesh-device-enrollment-report runs once from keys-provision on a registry-enrolled node;
-# hugmesh-node-report-token is run by the reporters (the self-report, hugmesh-tor-export-sync,
-# the network link report) in THEIR domain and reads node.env and the 0600 node-report-secret.
-# Neither enters a domain of its own: plain bin_t helpers, like hugmesh-tor-export-sync
-# (hugmesh_tor.fc). /usr/bin/hugmesh-node-report-token is the bake's symlink to the /usr/sbin
-# file on a split-usr root (the cron PATH), or the file itself on a merged one.
-/usr/sbin/hugmesh-device-enrollment-report    --    gen_context(system_u:object_r:bin_t,s0)
-/usr/bin/hugmesh-device-enrollment-report    --    gen_context(system_u:object_r:bin_t,s0)
-/usr/sbin/hugmesh-node-report-token    --    gen_context(system_u:object_r:bin_t,s0)
-/usr/bin/hugmesh-node-report-token    --    gen_context(system_u:object_r:bin_t,s0)

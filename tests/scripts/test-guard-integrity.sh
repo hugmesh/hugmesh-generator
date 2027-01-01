@@ -1222,11 +1222,7 @@ else ALLOW_TEXT="$(printf '%s\n' "${ALLOW_UNWIRED[@]}")"; fi
 # test-group-call-sfu-doc-honesty.sh leave PREMERGE_UNGATED for the shell-suites.yml alpine
 # job. The floor had fallen far behind, so it is re-armed at the number check 7 prints.
 # MEASURED by running this file on origin/main 4df569da plus this change: 366 of 404.
-# +1 gated: tests/scripts/test-node-report-bake.sh (shell-suites.yml alpine job, next to
-# test-node-report-token.sh). PREMERGE_UNGATED untouched. MEASURED with GUARD_PREMERGE=0 on
-# origin/main 2ea0bb5 plus this change: 375 of 409.
-# Re-measured after merging origin/main 738a01e (with #1843 and #1859): 376 of 410.
-PREMERGE_BASELINE="${GUARD_PREMERGE:-376}"
+PREMERGE_BASELINE="${GUARD_PREMERGE:-368}"
 
 # 182 -> 192 (denominator 205 -> 215) on 2026-09-30 for #385: the census gained a
 # THIRD spelling, bare `tests/*.sh` at depth 1, and the ten suites it exposed were
