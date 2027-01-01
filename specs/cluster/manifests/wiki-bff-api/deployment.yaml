@@ -214,6 +214,12 @@ spec:
                 secretKeyRef:
                   name: wiki-bff-db-auth
                   key: password
+            # ── Offline wiki reader health (hugmesh-generator#1607) ─────────────
+            # The admin console's Offline wiki page shows whether the reader serves each
+            # brand. wiki-bff asks the reader pod's health port, which answers only
+            # /ready/<brand> (manifests/wiki-kiwix; its NetworkPolicy admits only this pod
+            # there). Plain http inside the namespace: the port serves no page and no data.
+            - { name: APP_WIKI_OFFLINE_READER_HEALTH_URL, value: "http://wiki-kiwix.hugmesh-backend.svc.cluster.local:8081" }
           # HTTPS exec probe: client-auth=need rejects a cert-less kubelet httpGet,
           # so curl PRESENTS this pod's client cert and validates the server cert
           # against the cluster CA (--resolve maps the SAN to loopback).

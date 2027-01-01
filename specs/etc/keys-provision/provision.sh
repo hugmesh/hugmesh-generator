@@ -3276,6 +3276,16 @@ provision_device_registry() {
     else
         warn "device-registry: cron drop-in not baked at ${reg_dir} — no 60s convergence poll"
     fi
+    # The admin Network page's Local view (hugmesh-generator#1575): this node's interfaces
+    # and a short ping to its gateway / admin-bff host, every 60 s, over the same node.env
+    # and mTLS identity. Telemetry only and fail-soft (no BFF => it logs and exits 0).
+    if [ -f "${reg_dir}/cron-network-report" ] && [ -x /usr/sbin/hugmesh-network-report ]; then
+        cp -f "${reg_dir}/cron-network-report" /etc/cron.d/hugmesh-network-report
+        chmod 0644 /etc/cron.d/hugmesh-network-report
+        log "device-registry: installed the 60s network link report cron"
+    else
+        warn "device-registry: hugmesh-network-report not baked — the admin Network page shows no Local data for this node"
+    fi
 
     # Kick a first sync NOW (best-effort): if the BFF is already reachable this
     # immediately verifies + flips the enforcement gate; otherwise it keeps the

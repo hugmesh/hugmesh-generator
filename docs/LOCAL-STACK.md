@@ -484,8 +484,15 @@ twin of the cluster's wiki-snapshot CronJob and reader pod (`manifests/wiki-kiwi
 | `wiki-snapshot` | The snapshot job (`hugmesh-wiki-bff-api/snapshot`), every ten minutes on the clock. Each run asks the wiki database which domains are due: the nightly hour (03:00 UTC unless the admin console changes it), Rebuild now, a roll-back, or "after N publishes". |
 | `wiki-offline` | One kiwix-serve per domain, each given only that domain's snapshot, behind nginx. A request's Host picks the domain, from the same `APP_TENANCY_HOSTS` map the gateways use; every other Host reads the mesh's own domain. It publishes no port: the fe-gateway's `/wiki/offline/**` route checks the wiki role first. |
 
+Members can also download their domain's copy as one file at **`/wiki/offline/download`** (same
+route, same wiki-role check), to read in a ZIM reader app such as Kiwix.
+
 The admin console's **Offline wiki** page shows the last build and the kept snapshots, and has
-Rebuild now, the schedule and roll-back. Rebuild now starts within ten minutes. Before a domain's
+Rebuild now, the schedule and roll-back. It also shows whether the reader serves the domain:
+wiki-bff asks the reader's health port (`wiki-offline:8081`, which answers only
+`/ready/<domain>`), and says "not running" when `WIKI_OFFLINE=0`. When no rebuild has worked for
+48 hours (`APP_WIKI_OFFLINE_ALERT_AFTER_HOURS`) the page warns, and wiki-bff logs a
+`[wiki-offline] ALERT` line every hour. Rebuild now starts within ten minutes. Before a domain's
 first build, `/wiki/offline/` answers 503 for it, and so does every domain with `WIKI_OFFLINE=0`.
 The job reads the in-stack `wiki-bff-db`: with `MANAGED_WIKI_BFF_R2DBC_URL` set it finds no pages.
 
