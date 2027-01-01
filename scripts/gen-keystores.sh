@@ -316,8 +316,7 @@ provision_domain() {
     gen_private_key "${d_ca_dir}/cluster-ca.key"
     openssl req -x509 -key "${d_ca_dir}/cluster-ca.key" -nodes -days 3650 "-${SIG_HASH}" \
       -out "${d_ca_dir}/cluster-ca.crt" \
-      -subj "/O=${d_brand} cluster/CN=${d_brand} Cluster CA" \
-      -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+      -subj "/O=${d_brand} cluster/CN=${d_brand} Cluster CA" 2>/dev/null
   else
     echo "==> Reusing existing cluster CA at ${d_ca_dir}/cluster-ca.crt"
   fi

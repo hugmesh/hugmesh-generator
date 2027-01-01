@@ -87,21 +87,6 @@ spec:
             level: "s0:c63"
         persistence:
           size: 8Gi
-        # The chart's own probes run `nodetool status` and `nodetool info`, a new JVM for each
-        # check: most of a Raspberry Pi's spare CPU. Cassandra opens the CQL port
-        # only once it has joined and its native transport is active.
-        customLivenessProbe:
-          tcpSocket: { port: cql }
-          initialDelaySeconds: 60
-          periodSeconds: 30
-          timeoutSeconds: 10
-          failureThreshold: 20
-        customReadinessProbe:
-          tcpSocket: { port: cql }
-          initialDelaySeconds: 30
-          periodSeconds: 10
-          timeoutSeconds: 5
-          failureThreshold: 5
         nodeSelector:
           hugmesh.net/role: pki
         resources:
