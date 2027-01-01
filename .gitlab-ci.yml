@@ -4106,6 +4106,7 @@ orphan-guards-verify:
         tests/cloud-deploy/test-cloud-deploy-driver.sh
         tests/cluster/test-bootstrap-applies-baked-apps.sh
         tests/device-registry/test-registry-allow-deny.sh
+        tests/scripts/test-pq-signatures.sh
         tests/device-registry/test-self-report.sh
         tests/domain-registry/test-domain-reconcile-fuzz.sh
         tests/domain-registry/test-foreign-ingest-fuzz.sh

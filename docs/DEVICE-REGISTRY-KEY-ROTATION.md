@@ -267,6 +267,26 @@ verified sync (after you fix the key) flips it to enforcing.
       (section 6).
 - [ ] Old private key decommissioned; old public key kept only for audit (step 7).
 
+## 8. Adding the ML-DSA-87 signature
+
+NIST disallows Ed25519 after 2027-12-31. admin-bff can sign every export a second time with ML-DSA-87, and a
+node that holds the public half then requires both signatures. The order is the reverse of a rotation: **the
+signer first, the nodes second.** A node that has the key refuses an export without the second signature, and
+keeps its last good copy.
+
+1. Off-fleet, with OpenSSL 3.5 or newer:
+   `openssl genpkey -algorithm ML-DSA-87 -out registry-pq.pem` and
+   `openssl pkey -in registry-pq.pem -pubout -out registry-pq.pub.pem`.
+2. Give the private half to admin-bff **only** (`APP_REGISTRY_PQ_SIGNING_KEY_PATH`, or
+   `APP_REGISTRY_PQ_SIGNING_KEY`), restart it, and check that exports now carry `signaturePq`.
+   Nodes without the key ignore the field.
+3. Re-mint each node's stick with `--registry-pub-pq registry-pq.pub.pem` beside `--registry-pub`. It lands
+   as `/etc/hugmesh/registry/registry-pub.mldsa87`. Start with one canary node.
+4. To undo on a node, remove `device-registry/registry-pub.mldsa87` from the stick and that file from the node.
+
+Build provenance works the same way: `PROVENANCE_PQ_SIGNING_KEY` on the producer, then
+`<mesh-id>.mldsa87.pub` beside `<mesh-id>.pub` in the `--foreign-mesh-trust` directory.
+
 ## Hardening follow-up (recommended)
 
 **Not built.** Extend the node verify path to trust **multiple** baked public keys during a

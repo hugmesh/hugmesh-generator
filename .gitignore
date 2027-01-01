@@ -114,6 +114,7 @@ keys-backend/
 keys-frontend/
 keys-host/
 *_ed25519
+*_ecdsa
 *_rsa
 *.pem
 ssh_host_*_key

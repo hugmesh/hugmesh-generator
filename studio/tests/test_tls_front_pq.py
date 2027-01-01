@@ -50,7 +50,7 @@ def test_sshd_prefers_ml_kem_then_p384_and_never_p256():
     kex = re.search(r"^KexAlgorithms (.+)$", conf, re.M).group(1).split(",")
     assert kex == ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "ecdh-sha2-nistp384"]
     keys = re.search(r"^HostKeyAlgorithms (.+)$", conf, re.M).group(1).split(",")
-    assert keys == ["ecdsa-sha2-nistp384", "ssh-ed25519"]
+    assert keys == ["ecdsa-sha2-nistp384"]
 
 
 def test_no_certificate_the_mesh_issues_uses_p256():

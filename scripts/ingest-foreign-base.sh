@@ -98,6 +98,7 @@ FIB_MAX_DEPTH="${FIB_MAX_DEPTH:-24}"
 # provenance.sh manifest names + a Phase-7 SBOM sidecar).
 FIB_MANIFEST=".hugmesh-provenance.json"
 FIB_SIG=".hugmesh-provenance.json.sig"
+FIB_SIG_PQ=".hugmesh-provenance.json.sig-mldsa87"
 FIB_SBOM=".hugmesh-sbom.json"
 # (The pre-rebrand envelope and stamp names were retired before the public
 # release: a base carrying only those is rejected as unsigned/unattested.)
@@ -175,6 +176,7 @@ _fib_tree_digest() {
         ! -path './.git/*' \
         ! -path "./${FIB_MANIFEST}" \
         ! -path "./${FIB_SIG}" \
+        ! -path "./${FIB_SIG_PQ}" \
         ! -path "./${FIB_ADMIT_STAMP}" \
         ! -path "./${FIB_FOREIGN_MARK}" \
         -print0 \
@@ -454,11 +456,20 @@ ingest_foreign_base() {
     rm -f "$pub_pem" 2>/dev/null
     _fib_reject "trust-store key for '${MESH_ID}' is not Ed25519 — fail-closed"; return 1
   fi
-  if ! bash "$FIB_PROVENANCE" verify --repo-dir "$build" --pub "$pub_pem" >/dev/null 2>&1; then
-    rm -f "$pub_pem" 2>/dev/null
+  # An ML-DSA-87 key pinned beside the Ed25519 one makes that second signature mandatory too.
+  local trustkey_pq="${trustkey%.ed25519}.mldsa87" pq_pem=""
+  if [ -e "$trustkey_pq" ]; then
+    pq_pem="${pub_pem%.pem}-pq.pem"
+    if ! base64 -d "$trustkey_pq" 2>/dev/null | openssl pkey -pubin -inform DER -out "$pq_pem" 2>/dev/null; then
+      rm -f "$pub_pem" "$pq_pem" 2>/dev/null
+      _fib_reject "pinned ML-DSA-87 key for '${MESH_ID}' cannot be read (garbage, or openssl older than 3.5) — fail-closed"; return 1
+    fi
+  fi
+  if ! bash "$FIB_PROVENANCE" verify --repo-dir "$build" --pub "$pub_pem" ${pq_pem:+--pub-pq "$pq_pem"} >/dev/null 2>&1; then
+    rm -f "$pub_pem" ${pq_pem:+"$pq_pem"} 2>/dev/null
     _fib_reject "provenance signature does NOT verify against the pinned '${MESH_ID}' key — unsigned/tampered/foreign-key"; return 1
   fi
-  rm -f "$pub_pem" 2>/dev/null
+  rm -f "$pub_pem" ${pq_pem:+"$pq_pem"} 2>/dev/null
   # ── [b'] KEY REVOCATION (R4a) — the signature verified, but the SIGNING KEY may
   #    have been compromised and revoked AFTER this base was cached. Fingerprint the
   #    pinned key and refuse if it is listed in the registry's revokedKeys (global or

@@ -91,7 +91,7 @@ def test_ensure_issuer_creates_and_trusts_once_then_reuses():
     key, line, fp = mt.ensure_issuer("west")
     assert key == os.path.join(mt.issuer_dir("west"), mt.ISSUER_KEY)
     assert os.path.isfile(key) and os.path.isfile(key + ".pub")
-    assert line.startswith("ssh-ed25519 ") and line.endswith("hugmesh-issuer west")
+    assert line.startswith("ecdsa-sha2-nistp384 ") and line.endswith("hugmesh-issuer west")
     assert fp == mt.fingerprint(line)
     out = subprocess.run([KEYGEN, "-lf", key + ".pub"], capture_output=True, text=True)
     assert fp in out.stdout
@@ -738,7 +738,7 @@ def test_cli_issuer_prints_the_public_key_and_fingerprint(capsys):
     assert mt.main(["issuer", "--mesh", "west"]) == 0
     out, err = capsys.readouterr()
     line, fp = out.strip().splitlines()
-    assert line.startswith("ssh-ed25519 ") and fp == mt.fingerprint(line)
+    assert line.startswith("ecdsa-sha2-nistp384 ") and fp == mt.fingerprint(line)
     assert "Created the Studio issuer key for mesh west" in err
     assert mt.main(["issuer", "--mesh", "west"]) == 0
     out2, err2 = capsys.readouterr()
@@ -776,3 +776,23 @@ def test_app_mesh_token_never_imports_qt(tmp_path):
                        capture_output=True, text=True, cwd=STUDIO, env=env, timeout=120)
     assert r.returncode == 2, r.stderr
     assert "mesh-token:" in r.stderr and "Qt imported" not in r.stderr
+
+
+@needs_keygen
+def test_a_mesh_with_an_ed25519_issuer_key_keeps_it():
+    """Its members already trust that key; a second one would strand them."""
+    os.makedirs(mt.issuer_dir("west"), mode=0o700)
+    old = os.path.join(mt.issuer_dir("west"), mt.OLD_ISSUER_KEY)
+    subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "old", "-f", old], check=True)
+    key, line, _ = mt.ensure_issuer("west")
+    assert key == old and line.startswith("ssh-ed25519 ")
+    assert not os.path.exists(os.path.join(mt.issuer_dir("west"), mt.ISSUER_KEY))
+
+
+@needs_keygen
+def test_a_p256_issuer_is_refused(tmp_path):
+    key = tmp_path / "p256"
+    subprocess.run([KEYGEN, "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-C", "x", "-f", str(key)], check=True)
+    with pytest.raises(mt.TokenError) as e:
+        mt.trust_issuer((tmp_path / "p256.pub").read_text())
+    assert e.value.kind == "invalid"

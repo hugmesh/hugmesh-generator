@@ -6,7 +6,7 @@
 #
 # In-UI SSH-terminal key model (default ON; GEN_DEVICE_SSH=false to skip), it ALSO
 # mints, per device, the two keypairs the BFF-dialed in-UI SSH terminal needs:
-#   keys-out/ssh/host/ssh_host_ed25519_key{,.pub}  device sshd HOST keypair, BAKED
+#   keys-out/ssh/host/ssh_host_ecdsa_key{,.pub}  device sshd HOST keypair, BAKED
 #       into the image by provision_ssh_host_keys() (stable host id the BFF PINS).
 #   keys-out/ssh/<dial_user>.authorized_keys       BFF DIAL PUBLIC key (baked into
 #       the dial user's authorized_keys so the BFF can auth) — PUBLIC only.
@@ -225,6 +225,11 @@ Options:
                       X.509 SPKI DER). NEVER a private key. Absent => a PLACEHOLDER
                       is written that fails CLOSED until replaced on the key-USB.
                       (env: REGISTRY_PUB / REGISTRY_PUB_FILE)
+      --registry-pub-pq FILE  Layer-B (mesh-extension role): the ML-DSA-87 public half
+                      of the same signer (PEM or base64 SPKI DER; needs OpenSSL 3.5).
+                      A node that gets it accepts only exports carrying BOTH
+                      signatures, so admin-bff must already sign with it. Absent =>
+                      Ed25519 alone. (env: REGISTRY_PUB_PQ_FILE)
       --random        Generate random passwords instead of prompting (hashes are
                       written to the key-USB config; NOT echoed in plaintext).
       --cluster-secrets
@@ -360,6 +365,7 @@ while [[ $# -gt 0 ]]; do
         --no-kubeadm-ca) KUBEADM_CA=false; shift ;;
         --trust-cert)  TRUST_CERTS+=("$2"); shift 2 ;;
         --keys-src)    KEYS_SRC="$2"; shift 2 ;;
+        --registry-pub-pq) REGISTRY_PUB_PQ_FILE="$2"; shift 2 ;;
         --registry-pub) REGISTRY_PUB_FILE="$2"; shift 2 ;;   # Layer-B: baked verifying key (mesh-extension role)
         --vpn-src)     VPN_SRC="$2"; shift 2 ;;               # egress-VPN: provider .conf/.ovpn to stage (own domain)
         --vpn-domain)  VPN_DOMAIN="$2"; shift 2 ;;            # egress-VPN: the node's own brand domain
@@ -820,6 +826,23 @@ fi
 #       at `tailscale up`, left EMPTY here and pinned POST-join by provision.
 #   * mesh_id               — the node's mesh id (also stamped into provision.json
 #       .device_registry.mesh_id).
+# stage_mldsa87_pub SRC DEST — an ML-DSA-87 PUBLIC key (PEM or base64 SPKI DER) as the base64
+# one-liner the verifiers read. Anything else, a private key included, is a hard error.
+stage_mldsa87_pub() {
+    local src="$1" dest="$2"
+    if grep -q 'BEGIN PUBLIC KEY' "${src}" 2>/dev/null; then
+        openssl pkey -pubin -in "${src}" -outform DER 2>/dev/null | base64 -w0 > "${dest}"
+    else
+        tr -d '[:space:]' < "${src}" > "${dest}"
+    fi
+    if ! base64 -d "${dest}" 2>/dev/null | openssl pkey -pubin -inform DER -noout -text 2>/dev/null \
+            | grep -i 'ML-DSA-87' >/dev/null; then
+        echo "ERROR: ${src} does not parse as an ML-DSA-87 PUBLIC key (needs OpenSSL 3.5 or newer; NEVER a private key)" >&2
+        rm -f "${dest}"
+        return 1
+    fi
+}
+
 if [ "${ROLE}" = "mesh-extension" ]; then
     DR_DIR="${OUT_DIR}/device-registry"
     mkdir -p "${DR_DIR}"
@@ -902,6 +925,11 @@ PLACEHOLDER
         echo "  ${DR_DIR}/registry-pub.ed25519  (PLACEHOLDER — replace on the key-USB with the real public half; fails CLOSED until then)"
         echo "    -> set --registry-pub FILE / REGISTRY_PUB env, or drop the real key onto the USB."
     fi
+    if [ -n "${REGISTRY_PUB_PQ_FILE:-}" ]; then
+        [ -f "${REGISTRY_PUB_PQ_FILE}" ] || { echo "ERROR: --registry-pub-pq ${REGISTRY_PUB_PQ_FILE}: no such file" >&2; exit 1; }
+        stage_mldsa87_pub "${REGISTRY_PUB_PQ_FILE}" "${DR_DIR}/registry-pub.mldsa87" || exit 1
+        echo "  ${DR_DIR}/registry-pub.mldsa87  (BAKED ML-DSA-87 key: this node requires both signatures)"
+    fi
     chmod 0644 "${DR_DIR}/"* 2>/dev/null || true
     echo "  ${DR_DIR}/  (Layer-B ADMIN mesh-extension node identity + verifying key)"
 fi
@@ -963,6 +991,12 @@ if [ -n "${FOREIGN_MESH_TRUST_SRC}" ]; then
             exit 1
         fi
         chmod 0644 "${fmt_dest}"
+        # <mesh-id>.mldsa87.pub beside it: the gate then requires that signature as well.
+        if [ -f "${FOREIGN_MESH_TRUST_SRC}/${fmt_mesh}.mldsa87.pub" ]; then
+            stage_mldsa87_pub "${FOREIGN_MESH_TRUST_SRC}/${fmt_mesh}.mldsa87.pub" \
+                "${fmt_dest_dir}/foreign-provenance-pub.mldsa87" || { rm -rf "${FMT_DIR}"; exit 1; }
+            chmod 0644 "${fmt_dest_dir}/foreign-provenance-pub.mldsa87"
+        fi
         fmt_count=$((fmt_count + 1))
         echo "  ${fmt_dest}  (foreign-mesh '${fmt_mesh}' PROVENANCE verifying key — deliberate trust add, base64 SPKI DER)"
     done
@@ -1013,8 +1047,11 @@ if [ -n "${VPN_SRC}" ]; then
 fi
 
 mkdir -p "${OUT_DIR}/ssh"
-KEYFILE="${OUT_DIR}/ssh/${ADMIN}_ed25519"
-[ -f "${KEYFILE}" ] || { echo "==> Generating ed25519 keypair for ${ADMIN}"; ssh-keygen -t ed25519 -N '' -C "${ADMIN}@hugmesh" -f "${KEYFILE}" >/dev/null; }
+# SSH keys are ECDSA P-384 (NIST disallows Ed25519 after 2027-12-31). A re-run over a tree that
+# already holds an Ed25519 key keeps it, so a stick is never given a second key by surprise.
+KEYFILE="${OUT_DIR}/ssh/${ADMIN}_ecdsa"
+[ -f "${OUT_DIR}/ssh/${ADMIN}_ed25519" ] && KEYFILE="${OUT_DIR}/ssh/${ADMIN}_ed25519"
+[ -f "${KEYFILE}" ] || { echo "==> Generating ECDSA P-384 keypair for ${ADMIN}"; ssh-keygen -t ecdsa -b 384 -N '' -C "${ADMIN}@hugmesh" -f "${KEYFILE}" >/dev/null; }
 PUBKEY="$(cat "${KEYFILE}.pub")"
 
 # ── In-UI SSH-terminal key model: per-device HOST + BFF DIAL keypairs ───────────
@@ -1022,7 +1059,7 @@ PUBKEY="$(cat "${KEYFILE}.pub")"
 # terminal needs and emits non-secret ingest metadata. The split below is the
 # whole point — three DISTINCT destinations, only one of which is ever baked:
 #
-#   keys-out/ssh/host/ssh_host_ed25519_key{,.pub}   -> BAKED into the image by the
+#   keys-out/ssh/host/ssh_host_ecdsa_key{,.pub}   -> BAKED into the image by the
 #       protected provision_ssh_host_keys() (installs to /etc/ssh/). Gives the
 #       device a STABLE host identity; host_key_fp is what the BFF PINS (closes
 #       TOFU). The PRIVATE host key is baked (it is the device's own identity) —
@@ -1061,9 +1098,10 @@ if [ "${GEN_DEVICE_SSH}" = true ]; then
     # (1) Device sshd HOST keypair -> keys-out/ssh/host/ (BAKED at provision time).
     HOST_DIR="${OUT_DIR}/ssh/host"
     mkdir -p "${HOST_DIR}"
-    HOST_KEY="${HOST_DIR}/ssh_host_ed25519_key"
+    HOST_KEY="${HOST_DIR}/ssh_host_ecdsa_key"
+    [ -f "${HOST_DIR}/ssh_host_ed25519_key" ] && HOST_KEY="${HOST_DIR}/ssh_host_ed25519_key"   # already pinned
     if [ ! -f "${HOST_KEY}" ]; then
-        ssh-keygen -t ed25519 -N '' -C "host@${DEVICE_ID}" -f "${HOST_KEY}" >/dev/null
+        ssh-keygen -t ecdsa -b 384 -N '' -C "host@${DEVICE_ID}" -f "${HOST_KEY}" >/dev/null
     fi
     chmod 0600 "${HOST_KEY}" 2>/dev/null || true
     chmod 0644 "${HOST_KEY}.pub" 2>/dev/null || true
@@ -1078,7 +1116,7 @@ if [ "${GEN_DEVICE_SSH}" = true ]; then
     DIAL_KEY="${VSEED_DIR}/dial_private_key"   # ⇒ Vault only — NEVER baked/bundled/logged
     if [ ! -f "${DIAL_KEY}" ]; then
         # -C carries the dial user so the authorized_keys entry is self-describing.
-        ssh-keygen -t ed25519 -N '' -C "${DIAL_USER}@${DEVICE_ID}" -f "${DIAL_KEY}" >/dev/null
+        ssh-keygen -t ecdsa -b 384 -N '' -C "${DIAL_USER}@${DEVICE_ID}" -f "${DIAL_KEY}" >/dev/null
     fi
     chmod 0600 "${DIAL_KEY}" 2>/dev/null || true
     DIAL_PUB_FP="$(ssh-keygen -lf "${DIAL_KEY}.pub" | awk '{print $2}')"
@@ -1458,8 +1496,8 @@ PY
     echo "  ${OUT_DIR}/secrets/mail.json     (OPTIONAL SMTP creds; empty = mail disabled)"
     echo "  ${OUT_DIR}/secrets/cluster-creds.json  (OPTIONAL mail+OAuth; read by gen-cluster-secrets.sh)"
     echo "  ${OUT_DIR}/ssh/${ADMIN}.authorized_keys  (operator PUBLIC key -> baked into '${ADMIN}' authorized_keys)"
-    echo "  ${OUT_DIR}/ssh/${ADMIN}_ed25519       (operator PRIVATE SSH key — stays on the key-USB, off-image;"
-    echo "                                          SSH into the node AS '${ADMIN}' over Tailscale: ssh -i ssh/${ADMIN}_ed25519 ${ADMIN}@<tailnet-ip>)"
+    echo "  ${KEYFILE}       (operator PRIVATE SSH key — stays on the key-USB, off-image;"
+    echo "                                          SSH into the node AS '${ADMIN}' over Tailscale: ssh -i ssh/${KEYFILE##*/} ${ADMIN}@<tailnet-ip>)"
 else
     # ── worker node: KEYS ONLY — no default users; break-glass root key only ──
     # Default user accounts live ONLY on the pki node's USB. A worker carries
@@ -1469,7 +1507,7 @@ else
     cp "${KEYFILE}.pub" "${OUT_DIR}/ssh/root.authorized_keys"
     echo; echo "Done (worker '${ROLE}' — keys only, no users.json). Generated:"
     echo "  ${OUT_DIR}/provision.json        (join/mesh/CA keys only — fill in the join token + CA hash)"
-    echo "  ${OUT_DIR}/ssh/root.authorized_keys   (break-glass SSH; ${ADMIN}_ed25519 is the private key)"
+    echo "  ${OUT_DIR}/ssh/root.authorized_keys   (break-glass SSH; ${KEYFILE##*/} is the private key)"
     echo "    NOTE: root SSH needs an image built with a root-login setting of prohibit-password;"
     echo "          with the default (no) the key is installed but sshd refuses root, and"
     echo "          keys-provision logs a WARNING saying so."
@@ -1663,4 +1701,4 @@ echo
 echo "Next:"
 echo "  1. Review ${OUT_DIR}/provision.json"
 echo "  2. sudo ./scripts/make-keys-usb.sh /dev/sdX ${OUT_DIR}"
-echo "  3. ssh -i ${OUT_DIR}/ssh/${ADMIN}_ed25519 <user>@<node-address>"
+echo "  3. ssh -i ${KEYFILE} <user>@<node-address>"
