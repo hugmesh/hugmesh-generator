@@ -25,7 +25,6 @@ class AppSettingsBox(QtWidgets.QGroupBox):
         self._values: dict[str, dict] = {}
         self._editors: dict[tuple[str, str], QtWidgets.QWidget] = {}
         self._loading = False
-        self._domain = ""
         self.note = QtWidgets.QLabel("")
         self.note.setWordWrap(True)
         self.note.setStyleSheet(muted())
@@ -42,7 +41,7 @@ class AppSettingsBox(QtWidgets.QGroupBox):
     def _set(self, app: str, row: dict, value) -> None:
         if self._loading:
             return
-        why = app_attributes.problems(app, {row["key"]: value}, self._domain)
+        why = app_attributes.problems(app, {row["key"]: value})
         if why:
             self._say(why[0], False)
             return
@@ -55,10 +54,9 @@ class AppSettingsBox(QtWidgets.QGroupBox):
         self.changed.emit()
 
     # ---- view ----------------------------------------------------------------------------
-    def show_for(self, apps: list[str], values: dict[str, dict], domain: str = "") -> None:
+    def show_for(self, apps: list[str], values: dict[str, dict]) -> None:
         """Rebuild for the apps the domain provides (catalogue order) with its stored values."""
         self._loading = True
-        self._domain = domain
         try:
             while self._grid.count():
                 w = self._grid.takeAt(0).widget()

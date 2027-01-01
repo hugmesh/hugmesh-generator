@@ -103,30 +103,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     "character-studio": {"note": _THEME_ONLY, "attributes": []},
     "character-forge": {"note": _THEME_ONLY, "attributes": []},
     "home": {"note": _THEME_ONLY, "attributes": []},
-    "shell": {
-        "note": "The page every web app opens in. Every domain has it.",
-        "attributes": [
-            {"key": "login_remote", "label": "Sign-in part address (advanced)", "type": "string",
-             "default": "", "max": 300,
-             "pattern": r"^((https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
-                        r"(:[0-9]{1,5})?)?(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/remoteEntry\.json)?$",
-             "own_site": True, "env": "HUG_LOGIN_REMOTE_ENTRY", "restart": "rollout",
-             "help": "Leave it empty unless the sign-in part is served from somewhere else. Empty "
-                     "means /login/remoteEntry.json. It is a path on this site, or an https address "
-                     "on this domain or a name below it, ending in /remoteEntry.json. It is code "
-                     "that runs in signed-in pages, so no other address is accepted."},
-        ],
-    },
 }
-
-#: Apps every domain has, whatever services it ticks: their settings are always offered.
-ALWAYS: tuple[str, ...] = ("shell",)
-
-
-def editable_apps(chosen) -> list[str]:
-    """The apps whose settings a domain may edit: the ones it provides, then :data:`ALWAYS`."""
-    apps = list(chosen or ())
-    return apps + [a for a in ALWAYS if a not in apps]
 
 
 def schema_problems(schemas: Mapping[str, Mapping[str, Any]] | None = None) -> list[str]:
@@ -190,20 +167,9 @@ def _rows(app: str) -> list[dict[str, Any]]:
     return list(SCHEMAS.get(app, {}).get("attributes", []))
 
 
-def _off_site(value: str, domain: str) -> bool:
-    """Whether an https ``value`` names a host that is neither ``domain`` nor below it."""
-    from urllib.parse import urlsplit
-    host = urlsplit(value).hostname if value.startswith("https://") else None
-    dom = domain.strip().lower().rstrip(".")
-    return host is not None and host != dom and not host.endswith("." + dom)
-
-
-def problems(app: str, values: Mapping[str, Any] | None, domain: str = "") -> list[str]:
+def problems(app: str, values: Mapping[str, Any] | None) -> list[str]:
     """Why ``values`` (``{key: value}``) cannot be stored for ``app``; [] when fine. Unknown
-    apps and unknown keys are refused: only what an app declares is editable. With ``domain``, a
-    row marked ``own_site`` also has to stay on that domain. Loading a saved file does not pass
-    it, so renaming a domain cannot make its file unreadable; the page itself refuses a foreign
-    address in every case."""
+    apps and unknown keys are refused: only what an app declares is editable."""
     if app not in SCHEMAS:
         return [f"{app!r} has no declared settings"]
     rows = {r["key"]: r for r in _rows(app)}
@@ -212,10 +178,7 @@ def problems(app: str, values: Mapping[str, Any] | None, domain: str = "") -> li
         if key not in rows:
             out.append(f"{app} has no setting {key!r}")
         else:
-            why = _value_problems(rows[key], value)
-            if not why and domain and rows[key].get("own_site") and _off_site(value, domain):
-                why = [f"{key} must be on {domain} or a name below it"]
-            out.extend(why)
+            out.extend(_value_problems(rows[key], value))
     return out
 
 
@@ -331,9 +294,9 @@ def _coerce(row: Mapping[str, Any], text: str) -> Any:
 
 
 def apply_command(attrs: Mapping[str, Mapping[str, Any]], apps: list[str],
-                  line: str, domain: str = "") -> tuple[dict[str, dict[str, Any]], str]:
+                  line: str) -> tuple[dict[str, dict[str, Any]], str]:
     """One text-face command over a domain's settings: ``(new_attrs, message)``. ``apps`` are the
-    apps the domain provides (only those are editable, see :func:`editable_apps`). Never raises: a refusal returns the
+    apps the domain provides (only those are editable). Never raises: a refusal returns the
     settings unchanged and the reason as the message."""
     cur = {a: dict(v) for a, v in (attrs or {}).items()}
     parts = (line or "").split()
@@ -363,7 +326,7 @@ def apply_command(attrs: Mapping[str, Mapping[str, Any]], apps: list[str],
             return clean(cur), f"{app}.{key} reset to its default"
         if verb == "set":
             value = _coerce(row, " ".join(parts[3:]))
-            why = problems(app, {key: value}, domain)
+            why = problems(app, {key: value})
             if why:
                 raise ValueError(why[0])
             cur.setdefault(app, {})[key] = value
@@ -406,89 +369,15 @@ def kind_matrix(domains) -> dict[str, str]:
     return {}
 
 
-def kind_shell(domains) -> dict[str, str]:
-    """The cluster lane's shell setting: ``login_remote`` as :func:`lane_env` picks it."""
-    env, _notes = lane_env(domains)
-    return {"login_remote": env.get(var_name("shell", "login_remote"), "")}
-
-
-# ── the command line ───────────────────────────────────────────────────────────────────────
-def _domain_rows(data: Any) -> list[dict[str, Any]]:
-    """The domain rows of a saved file: a plain config, a worklist (under ``base``)."""
-    if isinstance(data, dict) and "schema" in data:
-        data = data.get("base")
-    rows = data.get("domains") if isinstance(data, dict) else None
-    return [d for d in rows or [] if isinstance(d, dict)]
-
-
-def cli_main(argv: list[str] | None = None) -> int:
-    """``--app-settings CONFIG DOMAIN [list [APP] | set APP KEY VALUE... | reset APP KEY]``.
-
-    Changes ``app_attributes`` of one domain in a saved Studio file and nothing else: the file is
-    not passed through ImageConfig.save, which blanks saved passwords and drops unknown keys."""
-    import argparse
-    import json
-    import os
-    import sys
-    import tempfile
-
-    from . import json_files
-    ap = argparse.ArgumentParser(
-        prog="hugmesh-studio-cli --app-settings",
-        description="Show or change the app settings of one domain in a saved Studio file. "
-                    "The same settings are on the Domain services page and its text version.")
-    ap.add_argument("config", help="a saved Studio config or worklist")
-    ap.add_argument("domain", help="the domain whose apps to change")
-    ap.add_argument("command", nargs=argparse.REMAINDER,
-                    help="list [APP] (the default), set APP KEY VALUE..., or reset APP KEY")
-    a = ap.parse_args(argv)
-    try:
-        data = json_files.load(a.config)
-    except (OSError, ValueError) as e:
-        print(f"cannot read {a.config}: {e}", file=sys.stderr)
-        return 2
-    row = next((d for d in _domain_rows(data) if d.get("name") == a.domain), None)
-    if row is None:
-        print(f"{a.domain} is not a domain of this file", file=sys.stderr)
-        return 2
-    verb = a.command[0].lower() if a.command else "list"
-    before = clean(row.get("app_attributes"))
-    after, message = apply_command(before, editable_apps(row.get("optional_services")),
-                                   " ".join(a.command) or "list", a.domain)
-    done = verb == "list" or message.endswith((" set", " reset to its default"))
-    print(message, file=sys.stdout if done else sys.stderr)
-    if not done:
-        return 2
-    if verb == "list" or after == before:
-        return 0
-    if after:
-        row["app_attributes"] = after
-    else:
-        row.pop("app_attributes", None)
-    path = os.path.realpath(a.config)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".app-settings-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-        os.chmod(tmp, os.stat(path).st_mode & 0o777)
-        os.replace(tmp, path)
-    except OSError as e:
-        os.unlink(tmp)
-        print(f"cannot write {a.config}: {e}", file=sys.stderr)
-        return 2
-    return 0
-
-
 if __name__ == "__main__":      # `python -m hugmesh_studio.core.app_attributes kind-matrix domains.json`
     from .entry import bootstrap as _bootstrap   # the Mac PATH hook: core/entry.py
     _bootstrap()
     import json as _json
     import shlex
     import sys
-    if len(sys.argv) == 3 and sys.argv[1] in ("kind-matrix", "kind-shell"):
+    if len(sys.argv) == 3 and sys.argv[1] == "kind-matrix":
         rows = _json.load(open(sys.argv[2])).get("domains", [])
-        _pick, _pre = (kind_matrix, "KM") if sys.argv[1] == "kind-matrix" else (kind_shell, "KS")
-        for _k, _v in _pick(rows).items():
-            print(f"{_pre}_{_k.upper()}={shlex.quote(_v)}")
+        for _k, _v in kind_matrix(rows).items():
+            print(f"KM_{_k.upper()}={shlex.quote(_v)}")
     else:
-        raise SystemExit("usage: app_attributes kind-matrix|kind-shell DOMAINS_JSON")
+        raise SystemExit("usage: app_attributes kind-matrix DOMAINS_JSON")
