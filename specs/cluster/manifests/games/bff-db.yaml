@@ -46,6 +46,7 @@ spec:
             exec: { command: ["pg_isready", "-U", "threewizards", "-d", "threewizards"] }
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 1Gi }

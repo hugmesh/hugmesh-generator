@@ -202,7 +202,7 @@ IMAGES=(
   "hugmesh-owncast-ui=${REGISTRY}/hugmesh-owncast-ui:main="
   "hugmesh-superadmin-service-catalog-ui=${REGISTRY}/hugmesh-superadmin-service-catalog-ui:main="
   # phpBB with the headless hugmesh/forumapi extension is the forum-api repo's Dockerfile.
-  "hugmesh-forum-api=${REGISTRY}/hugmesh-phpbb:main="
+  "hugmesh-forum-api=${REGISTRY}/hugmesh-forum-api:main="
 )
 
 # ONLY=<repo>[,<repo>...] — rebuild a SUBSET instead of all of them.

@@ -77,4 +77,6 @@ kind: KubeletConfiguration
 # `kubeadm join` replaces a worker's /var/lib/kubelet/config.yaml with this copy, so the
 # setting in kubelet-config.yaml alone never reaches a worker.
 tlsMinVersion: VersionTLS13
+# every pod gets the runtime's default seccomp profile unless it asks for another
+seccompDefault: true
 cgroupDriver: cgroupfs

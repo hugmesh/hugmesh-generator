@@ -314,6 +314,7 @@ spec:
                   https://hugmesh-mod-bff-api:8080/actuator/health/readiness
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec:
               command:
@@ -325,6 +326,7 @@ spec:
                   https://hugmesh-mod-bff-api:8080/actuator/health/liveness
             initialDelaySeconds: 45
             periodSeconds: 15
+            timeoutSeconds: 5
           resources:
             requests: { cpu: 100m, memory: 512Mi }  # idle JVM ~420Mi: see tests/scripts/test-bff-hpa-sizing.sh
             limits:   { cpu: "1",  memory: 768Mi }
