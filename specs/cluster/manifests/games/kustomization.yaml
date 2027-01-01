@@ -54,9 +54,9 @@ resources:
 images:
   - name: hugmesh/hugmesh.games-backend
     newName: registry.hugmesh.net/hugmesh/hugmesh-games/backend
-    # hugmesh-games main eaf2e1a4 (#172 merged 2026-12-31), Release run 53008836831.
-    newTag: sha-eaf2e1a43e94
-    digest: sha256:15320f6e46ba2e97eb11d406457eb56031adef7089d99186cf9839b9c75bc42d
+    # hugmesh-games main 3ae21def (#52 merged 2026-11-04), Release run 41944667036.
+    newTag: sha-3ae21def10e8
+    digest: sha256:f2142f61a782c1801de91d986182cb7eddd4b8d1a9ce1c6359ca0dd7dea3bcc9
 patches:
   # Only the two first-party images come from Harbor; the stores are stock images.
   - target: { kind: Deployment, name: "^hugmesh-games(-portal)?$" }
