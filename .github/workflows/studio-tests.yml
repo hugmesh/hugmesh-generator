@@ -183,11 +183,7 @@ jobs:
         # python-cryptography to show subject and expiry". tests/test_tui_vault.py
         # pins the cryptography-backed message, so a runner without it fails that test
         # on every run (run 37682050311) while a box that has it passes.
-        #
-        # urwid IS installed on purpose too. It is optional for the Studio, and the tests of
-        # the terminal face skip themselves without it, so no job ran them. The `qt` job below
-        # installs none, so the Studio is still tested without it.
-        run: python -m pip install --upgrade pip pytest PyYAML jsonschema cryptography urwid
+        run: python -m pip install --upgrade pip pytest PyYAML jsonschema cryptography
 
       - name: Run the Qt-free suite
         working-directory: studio
