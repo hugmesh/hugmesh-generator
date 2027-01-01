@@ -15,7 +15,7 @@
 # patterns in case OUTDIR is ever pointed elsewhere inside the repo).
 #
 # Output (under OUTDIR):
-#   <alias>-release.jks   the release keystore (PKCS12-format JKS; EC secp384r1)
+#   <alias>-release.jks   the release keystore (PKCS12-format JKS; EC secp256r1)
 #
 # This script does NOT build or sign an APK — see sign-and-digest.sh for that,
 # and build.Dockerfile for the (unsigned, keystore-free) APK build.
@@ -38,8 +38,8 @@ usage() {
   cat <<EOF
 Usage: $0 [OUTDIR] [--alias NAME] [--validity DAYS]
 
-  Generates the HugMesh Auditor release signing key (EC secp384r1,
-  SHA384withECDSA, PKCS12-format JKS) into OUTDIR/<alias>-release.jks, offline.
+  Generates the HugMesh Auditor release signing key (EC secp256r1,
+  SHA256withECDSA, PKCS12-format JKS) into OUTDIR/<alias>-release.jks, offline.
   Prints the SHA-256-of-DER-signing-cert digest — the value that couples this
   key to the self-hosted AttestationServer's AUDITOR_SIGNER_DIGEST config and
   phone-wizard's --apk-signer-sha256 pin (see COUPLING.md).
@@ -113,12 +113,12 @@ fi
 # scrubs it back out of the environment.
 export STOREPASS
 
-echo "==> Generating EC secp384r1 release key (alias: ${ALIAS}, validity: ${VALIDITY_DAYS}d)" >&2
+echo "==> Generating EC secp256r1 release key (alias: ${ALIAS}, validity: ${VALIDITY_DAYS}d)" >&2
 keytool -genkeypair -v \
   -keystore "${KEYSTORE}" \
   -alias "${ALIAS}" \
-  -keyalg EC -groupname secp384r1 \
-  -sigalg SHA384withECDSA \
+  -keyalg EC -groupname secp256r1 \
+  -sigalg SHA256withECDSA \
   -validity "${VALIDITY_DAYS}" \
   -storetype PKCS12 \
   -storepass:env STOREPASS \

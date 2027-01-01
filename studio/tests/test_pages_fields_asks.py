@@ -1457,7 +1457,7 @@ def test_ask20_generated_card_names_the_account_and_where_to_find_it(wiz):
     assert text == default_accounts_summary(wiz)          # painted == asserted
     assert "admin" in text                                # gen-provision-keys.sh ADMIN
     assert "pki.x86" in text                              # the node that gets accounts
-    assert "users.json" in text and "admin_ecdsa" in text
+    assert "users.json" in text and "admin_ed25519" in text
     assert "backend.x86" in text and "keys only" in text       # the worker node, named
     # precise about WHICH root: the generated key set locks root; ask 10's baked
     # --root-password is a different channel and the card must not blur them

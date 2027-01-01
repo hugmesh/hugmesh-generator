@@ -14,7 +14,6 @@
 #     publish-manifest.json           # versioned manifest: per-file id/role/platform/
 #                                     #   flavor/bytes/sha256/builtAt + provenance stamp
 #     publish-manifest.json.sig       # detached Ed25519 (only when PROVENANCE_SIGNING_KEY set)
-#     publish-manifest.json.sig-mldsa87  # the same in ML-DSA-87 (PROVENANCE_PQ_SIGNING_KEY)
 #     SHA256SUMS                      # `sha256sum -c`-able, relative names
 #
 # and echoes one parseable line per exported file (cloud-package.manifest's
@@ -110,7 +109,6 @@ Usage: $0 <session-id|session-dir> --dest <dir> [--images id,...] [--hardlink] [
 Env:
   HUGMESH_SESSIONS_ROOT    session-id lookup root (default <repo>/out/sessions)
   PROVENANCE_SIGNING_KEY   Ed25519 private key -> publish-manifest.json.sig
-  PROVENANCE_PQ_SIGNING_KEY  ML-DSA-87 private key -> publish-manifest.json.sig-mldsa87 (added to the one above)
   SOURCE_DATE_EPOCH        deterministic producedAt fallback
 EOF
 exit "${1:-0}"
@@ -184,7 +182,6 @@ DENY_GLOBS=("keys-*" "secureboot*" "wl-*" "*sysroot*" "*.log" "*.lock"
 MESH_MANIFEST="hugmesh-mesh-manifest.json"
 PUB_MANIFEST="publish-manifest.json"
 PUB_SIG="publish-manifest.json.sig"
-PUB_SIG_PQ="publish-manifest.json.sig-mldsa87"
 SUMS="SHA256SUMS"
 
 _is_denied() {  # _is_denied <basename> — 0 when the (lowercased) name is deny-listed
@@ -445,15 +442,6 @@ if [ -n "${PROVENANCE_SIGNING_KEY:-}" ]; then
         -in "${STAGE}/${PUB_MANIFEST}" -out "${STAGE}/${PUB_SIG}" 2>/dev/null \
         || die "ed25519 sign failed"
     info "signed ${PUB_MANIFEST} -> ${PUB_SIG} (detached Ed25519)"
-    if [ -n "${PROVENANCE_PQ_SIGNING_KEY:-}" ]; then
-        [ -f "${PROVENANCE_PQ_SIGNING_KEY}" ] || die "PROVENANCE_PQ_SIGNING_KEY points at no file"
-        openssl pkey -in "${PROVENANCE_PQ_SIGNING_KEY}" -noout -text_pub 2>/dev/null | grep 'ML-DSA-87' >/dev/null \
-            || die "PROVENANCE_PQ_SIGNING_KEY is not an ML-DSA-87 key this openssl can read (needs OpenSSL 3.5 or newer)"
-        openssl pkeyutl -sign -inkey "${PROVENANCE_PQ_SIGNING_KEY}" -rawin -pkeyopt deterministic:1 \
-            -in "${STAGE}/${PUB_MANIFEST}" -out "${STAGE}/${PUB_SIG_PQ}" 2>/dev/null \
-            || die "ML-DSA-87 sign failed"
-        info "signed ${PUB_MANIFEST} -> ${PUB_SIG_PQ} (detached ML-DSA-87)"
-    fi
 else
     warn "publish manifest UNSIGNED (PROVENANCE_SIGNING_KEY unset — key custody is out-of-band)"
 fi
@@ -465,7 +453,7 @@ stray="$(find "${STAGE}" -mindepth 1 ! -type f -print)"
 while IFS= read -r -d '' sf; do
     base="$(basename "${sf}")"
     case "${base}" in
-        "${MESH_MANIFEST}"|"${PUB_MANIFEST}"|"${PUB_SIG}"|"${PUB_SIG_PQ}"|"${SUMS}") : ;;
+        "${MESH_MANIFEST}"|"${PUB_MANIFEST}"|"${PUB_SIG}"|"${SUMS}") : ;;
         *)  expected=0
             for b in "${F_BASE[@]}"; do
                 if [ "${b}" = "${base}" ]; then expected=1; fi

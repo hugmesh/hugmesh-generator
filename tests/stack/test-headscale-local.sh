@@ -23,7 +23,7 @@
 #      overlay and the env, mints the issuer key BEFORE compose runs, and
 #      threads the SAME domain stack-certs mints the leaf for; down/halt/clean
 #      reap the profile unconditionally.
-#   5. stack-mesh-token-key, run for real into a temp dir: a P-384 key, 0600,
+#   5. stack-mesh-token-key, run for real into a temp dir: an ed25519 key, 0600,
 #      kept on a second run (same fingerprint, not re-minted), a refusal when a
 #      directory sits at the path, and output that is the fingerprint and nothing
 #      of the key. The key dir is gitignored.
@@ -411,13 +411,13 @@ else
     [ "${mode}" = 600 ] && ok "the issuer key is 0600" || bad "the issuer key is mode ${mode} (want 600)"
     dmode="$(stat -c '%a' "${kd}" 2>/dev/null)"
     [ "${dmode}" = 700 ] && ok "its directory is 0700" || bad "the key directory is mode ${dmode} (want 700)"
-    kt="$(ssh-keygen -lf "${kd}/issuer" </dev/null 2>/dev/null | awk '{print $1, $NF}')"
-    [ "${kt}" = "384 (ECDSA)" ] && ok "the issuer key is ECDSA P-384" || bad "the issuer key type is ${kt:-unreadable}"
+    kt="$(ssh-keygen -lf "${kd}/issuer" </dev/null 2>/dev/null | awk '{print $NF}')"
+    [ "${kt}" = "(ED25519)" ] && ok "the issuer key is ed25519" || bad "the issuer key type is ${kt:-unreadable}"
     fp="$(ssh-keygen -lf "${kd}/issuer" </dev/null 2>/dev/null | awk '{print $2}')"
     printf '%s\n' "${o1}" | grep -a -x -F "==> mesh-token issuer fingerprint: ${fp}" >/dev/null \
         && ok "prints the fingerprint ssh-keygen -lf reports" || bad "the printed fingerprint is not ssh-keygen's (${fp})"
     case "${o1}" in
-        *"PRIVATE KEY"*|*"ssh-ed25519 "*|*"ecdsa-sha2-"*) bad "stack-mesh-token-key printed key material" ;;
+        *"PRIVATE KEY"*|*"ssh-ed25519 "*) bad "stack-mesh-token-key printed key material" ;;
         *) ok "prints no key material (only the fingerprint and the minted path)" ;;
     esac
     other="$(printf '%s\n' "${o1}" | grep -a -v -E '^==> (stack-mesh-token-key: minted |mesh-token issuer fingerprint: SHA256:)' || true)"
@@ -591,12 +591,14 @@ if [ -z "${HS_GUARD_NO_CONTROLS:-}" ]; then
         for f in Makefile .gitignore tests/stack/compose.local.yaml tests/stack/compose.headscale.yaml \
                  tests/stack/tls-front/default.conf tests/stack/headscale/Dockerfile \
                  tests/stack/headscale/entrypoint.sh tests/stack/headscale/config.yaml.tmpl \
-                 tests/stack/gen-stack-db-env.sh \
                  specs/etc/headscale/policy.hujson.tmpl tests/stack/test-headscale-local.sh; do
             cp -p "${REPO}/${f}" "${d}/${f}" || return 1
         done
         # compose.local.yaml includes these; copy them so a config render resolves.
-        cp -p "${REPO}"/tests/stack/compose.*.yaml "${d}/tests/stack/"
+        for f in compose.real.yaml compose.social-profile.yaml compose.alt-social.yaml compose.brand-b.yaml \
+                 compose.edge-ai-tts.yaml compose.games.yaml compose.media-poisoner.yaml; do
+            [ -f "${REPO}/tests/stack/${f}" ] && cp -p "${REPO}/tests/stack/${f}" "${d}/tests/stack/${f}"
+        done
         return 0
     }
     child() { HS_GUARD_ROOT="$1" HS_GUARD_NO_CONTROLS=1 HUGMESH_HEADSCALE_LIVE= bash "${SELF}" </dev/null 2>&1; }

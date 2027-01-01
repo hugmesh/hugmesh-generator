@@ -111,8 +111,7 @@ tor_verify_export() {
         rm -f "${canon_tmp}"; return 1
     fi
     [ -s "${canon_tmp}" ] || { rm -f "${canon_tmp}"; return 1; }
-    if verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}" \
-        && verify_pq "${canon_tmp}" "${export_json}" "${pub_b64_file}"; then rc=0; fi
+    if verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}"; then rc=0; fi
     rm -f "${canon_tmp}"
     [ "${rc}" -eq 0 ] || return 1
     if [ -n "${strict_gen_file}" ]; then

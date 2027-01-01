@@ -11,7 +11,7 @@ A token is one line of text::
 
 The payload carries the tailnet/headscale pre-auth key, the control-plane URL, the
 access domain, the role (one of :data:`ROLES`), whether shell access is granted, an
-expiry, and the issuer's ``ecdsa-sha2-nistp384`` (or older ``ssh-ed25519``) public key. The signature is an OpenSSH
+expiry, and the issuer's ``ssh-ed25519`` public key. The signature is an OpenSSH
 ``SSHSIG`` (``ssh-keygen -Y sign``) over the exact payload bytes, in the namespace
 :data:`NAMESPACE`. OpenSSH does the cryptography on both sides — it ships with
 Windows 10/11 (``System32\\OpenSSH``) and with every HugMesh image — so the Studio
@@ -52,7 +52,7 @@ other: :class:`GrantedMeshNode` inherits MeshNode's limits overlay.
 ISSUING (OPERATOR ASK 2026-11-04: "make sure locally created mesh can also generate
 tokens through both the web ui and the gui/tui/cli on all platforms"). The admin of a
 mesh created with the Studio needs no SSH key of their own: :func:`ensure_issuer`
-keeps one ECDSA P-384 issuer key per mesh in the Studio state dir (created on
+keeps one ``ssh-ed25519`` issuer key per mesh in the Studio state dir (created on
 first use, trusted by this computer's own tray), and :func:`mint_preauth_key` asks
 the mesh's running headscale container for a single-use pre-auth key. The headscale
 user defaults to the one the container's ``net.hugmesh.headscale.user`` label names,
@@ -115,8 +115,7 @@ _EARLIEST = 1577836800
 
 _DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 _MESH_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-#: New issuer keys are ECDSA P-384; Ed25519 is for meshes whose key is older (docs/HUGMESH-TOKEN.md).
-_ISSUER_RE = re.compile(r"^(?:ssh-ed25519|ecdsa-sha2-nistp384) [A-Za-z0-9+/]+={0,2}$")
+_ISSUER_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$")
 
 TOKEN_FILE = "mesh-token"
 ISSUERS_FILE = "mesh-token-issuers"
@@ -528,7 +527,7 @@ def check_fields(g: MeshGrant, *, now: float | None = None) -> None:
     if not g.auth_key or any(c.isspace() for c in g.auth_key):
         raise TokenError("invalid", "The token carries no usable pre-auth key.")
     if not _ISSUER_RE.match(_issuer_key(g.issuer)):
-        raise TokenError("invalid", "The token's issuer is not an ssh-ed25519 or ecdsa-sha2-nistp384 public key.")
+        raise TokenError("invalid", "The token's issuer is not an ssh-ed25519 public key.")
     if g.issued < _EARLIEST:
         raise TokenError("invalid", "The token's issue time is before 2020, so it is not a "
                                     "real token.")
@@ -664,7 +663,7 @@ def issue(*, key_path: str, mesh: str, domain: str, role: str, shell: bool,
           login_server: str, auth_key: str, lifetime_s: int, node_name: str = "",
           now: float | None = None, keygen: str | None = None,
           interactive: bool = True) -> str:
-    """Sign a token with the issuer's SSH key (its ``.pub`` must sit beside
+    """Sign a token with the issuer's ed25519 SSH key (its ``.pub`` must sit beside
     it). With ``interactive`` (the CLI) ssh-keygen may prompt for the key's
     passphrase on the terminal; without it (the GUI/TUI, with a Studio issuer key,
     which has none) nothing can prompt and a failure carries ssh-keygen's message."""
@@ -679,9 +678,7 @@ def issue(*, key_path: str, mesh: str, domain: str, role: str, shell: bool,
 
 # ── the Studio's own issuer key, one per mesh ───────────────────────────────────────
 ISSUERS_DIR = "mesh-issuers"
-ISSUER_KEY = "issuer_ecdsa"
-#: The name before P-384. A mesh that has one keeps it: its members already trust that key.
-OLD_ISSUER_KEY = "issuer_ed25519"
+ISSUER_KEY = "issuer_ed25519"
 
 #: The self-check signs in its own namespace, so its throwaway signature can never be
 #: mistaken for a token signature.
@@ -697,8 +694,7 @@ def issuer_dir(mesh: str) -> str:
 
 
 def issuer_key_path(mesh: str) -> str:
-    old = os.path.join(issuer_dir(mesh), OLD_ISSUER_KEY)
-    return old if os.path.isfile(old) else os.path.join(issuer_dir(mesh), ISSUER_KEY)
+    return os.path.join(issuer_dir(mesh), ISSUER_KEY)
 
 
 def ensure_issuer(mesh: str, *, keygen: str | None = None,
@@ -737,7 +733,7 @@ def ensure_issuer(mesh: str, *, keygen: str | None = None,
     with open(pub, encoding="utf-8") as fh:
         line = fh.read().strip()
     if not _ISSUER_RE.match(_issuer_key(line)):
-        raise TokenError("tool", f"The issuer key {pub} is not an ssh-ed25519 or ecdsa-sha2-nistp384 public key.")
+        raise TokenError("tool", f"The issuer key {pub} is not an ssh-ed25519 public key.")
     return key, line, fingerprint(line)
 
 
@@ -766,7 +762,7 @@ def _create_issuer(mesh: str, key: str, keygen: str, osname: str) -> None:
     trusted = ""
     try:
         try:
-            r = subprocess.run([keygen, "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-C",
+            r = subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C",
                                 f"hugmesh-issuer {mesh}", "-f", new], capture_output=True,
                                stdin=subprocess.DEVNULL, timeout=60, **_no_window(osname))
         except (OSError, subprocess.SubprocessError) as e:
@@ -782,7 +778,7 @@ def _create_issuer(mesh: str, key: str, keygen: str, osname: str) -> None:
             line = fh.read().strip()
         if not _ISSUER_RE.match(_issuer_key(line)):
             raise TokenError("tool", f"ssh-keygen made an issuer key for mesh {mesh} whose "
-                                     "public half is not an ecdsa-sha2-nistp384 key.")
+                                     "public half is not an ssh-ed25519 key.")
         if _issuer_key(line) not in trusted_issuers():
             trust_issuer(line)
             trusted = line
@@ -1163,7 +1159,7 @@ def verify(token: str, *, trusted: set[str] | None = None, now: float | None = N
     g, body, sig = parse(token)
     issuer = _issuer_key(g.issuer)
     if not _ISSUER_RE.match(issuer):
-        raise TokenError("invalid", "The token's issuer is not an ssh-ed25519 or ecdsa-sha2-nistp384 public key.")
+        raise TokenError("invalid", "The token's issuer is not an ssh-ed25519 public key.")
     digest = hashlib.sha256(body + b"\0" + sig).digest()
     if digest not in _GOOD_SIGNATURES:
         _check_signature(body, sig, issuer, keygen or ssh_keygen())
@@ -1261,8 +1257,7 @@ def trust_issuer(issuer: str) -> str:
     """Add an issuer public key to the trusted set; returns its fingerprint."""
     key = _issuer_key(issuer.strip())
     if not _ISSUER_RE.match(key):
-        raise TokenError("invalid", "Only ssh-ed25519 and ecdsa-sha2-nistp384 public "
-                                    "keys can be trusted as issuers.")
+        raise TokenError("invalid", "Only ssh-ed25519 public keys can be trusted as issuers.")
     keys = trusted_issuers() | {key}
     _write_private(_path(ISSUERS_FILE), "".join(f"{k}\n" for k in sorted(keys)))
     return fingerprint(key)
@@ -1673,8 +1668,8 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m hugmesh_studio.core.mesh_token",
         description="Issue, inspect and trust signed HugMesh tokens.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("issue", help="sign a token with an SSH issuer key (ECDSA P-384 or Ed25519)")
-    i.add_argument("--key", default="", help="the issuer's private SSH key (its "
+    i = sub.add_parser("issue", help="sign a token with an ssh-ed25519 issuer key")
+    i.add_argument("--key", default="", help="the issuer's private ssh-ed25519 key (its "
                    ".pub must be beside it); default: this Studio's issuer key for the "
                    "mesh, created on first use")
     i.add_argument("--mesh", required=True)
@@ -1706,7 +1701,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="lifetime such as 12h or 7d (default 7d, at most 90d)")
     s = sub.add_parser("show", help="verify a token and print what it grants")
     s.add_argument("token_file", help="file holding the token ('-' for stdin)")
-    t = sub.add_parser("trust", help="trust an issuer's SSH public key")
+    t = sub.add_parser("trust", help="trust an issuer's ssh-ed25519 public key")
     t.add_argument("pubkey_file")
     k = sub.add_parser("issuer", help="print this Studio's issuer public key and "
                        "fingerprint for a mesh (created on first use)")

@@ -87,7 +87,7 @@ def known_meshes() -> list[str]:
     except OSError:
         return []
     return sorted(n for n in names if valid_mesh_name(n)
-                  and os.path.isfile(mt.issuer_key_path(n)))
+                  and os.path.isfile(os.path.join(root, n, mt.ISSUER_KEY)))
 
 
 class _Job(QtCore.QThread):

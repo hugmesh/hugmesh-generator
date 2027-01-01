@@ -977,7 +977,7 @@ def _check_signing(domain, own, signing, key, root, now) -> list[str]:
 #: leaf signed by a trusted Ed25519 CA, tried 2026-12-21), and kubeadm cannot load an Ed25519 CA key.
 ED25519_BROWSER_WARNING = (
     "this CA uses an Ed25519 key: Chromium-based browsers refuse every certificate it signs, even with "
-    "the CA installed. Use ECDSA P-384 or RSA for a CA that signs web pages")
+    "the CA installed. Use ECDSA P-256 or RSA for a CA that signs web pages")
 
 
 def _is_ed25519(cert) -> bool:

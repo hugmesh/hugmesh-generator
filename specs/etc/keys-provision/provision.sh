@@ -578,22 +578,21 @@ resolve_cp_dns_name() {
     echo "${n}"
 }
 
-# ── Always: ensure the SSH host key exists so sshd can start ───────
-# ECDSA P-384, the one type hardened.conf serves (docs/CRYPTO-AUDIT.md). We do NOT use
-# `ssh-keygen -A` (it also mints RSA and Ed25519, and ECDSA at P-256). provision_ssh_host_keys()
-# may still install pre-generated keys from the KEYS partition; this is the fallback.
+# ── Always: ensure an Ed25519-ONLY SSH host key exists so sshd can start ───────
+# FIPS 186-5 approved (Ed25519); NIST 800-53 IA-5/SC-13, DISA SSH STIG. We do NOT
+# use `ssh-keygen -A` (which also mints RSA/ECDSA/DSA host keys). hardened.conf
+# pins `HostKeyAlgorithms ssh-ed25519` + `HostKey ssh_host_ed25519_key`, so any
+# legacy RSA/ECDSA/DSA host key is unused AND removed here so it cannot be
+# negotiated. provision_ssh_host_keys() may still install a pre-generated
+# Ed25519 host key from the KEYS partition; this is the no-USB-keys fallback.
 ensure_host_keys() {
-    # An ECDSA key that is not P-384 (a prior ssh-keygen -A makes P-256) is replaced.
-    if [ -f /etc/ssh/ssh_host_ecdsa_key ] \
-            && [ "$(ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key 2>/dev/null | cut -d' ' -f1)" != 384 ]; then
-        rm -f /etc/ssh/ssh_host_ecdsa_key /etc/ssh/ssh_host_ecdsa_key.pub
+    if [ ! -f /etc/ssh/ssh_host_ed25519_key ]; then
+        log "Generating Ed25519-only SSH host key"
+        ssh-keygen -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key </dev/null
     fi
-    if [ ! -f /etc/ssh/ssh_host_ecdsa_key ]; then
-        log "Generating ECDSA P-384 SSH host key"
-        ssh-keygen -t ecdsa -b 384 -N '' -f /etc/ssh/ssh_host_ecdsa_key </dev/null
-    fi
-    # Defence-in-depth: strip RSA/DSA host keys so a stale one can never be offered.
-    for legacy in rsa dsa; do
+    # Defence-in-depth: strip any non-Ed25519 host keys (e.g. from a prior
+    # ssh-keygen -A) so a stale RSA/ECDSA/DSA key can never be offered.
+    for legacy in rsa ecdsa dsa; do
         rm -f "/etc/ssh/ssh_host_${legacy}_key" "/etc/ssh/ssh_host_${legacy}_key.pub" 2>/dev/null || true
     done
 }
@@ -1025,15 +1024,6 @@ provision_ssh_host_keys() {
     cp -f "${BASE}/ssh/host/"ssh_host_*_key.pub  /etc/ssh/ 2>/dev/null || true
     chmod 0600 /etc/ssh/ssh_host_*_key      2>/dev/null || true
     chmod 0644 /etc/ssh/ssh_host_*_key.pub  2>/dev/null || true
-    # A stick made before P-384 host keys carries an Ed25519 one that clients have pinned: keep
-    # serving it on this node. sshd takes the first HostKeyAlgorithms it reads, so 05- wins.
-    if [ -f "${BASE}/ssh/host/ssh_host_ed25519_key" ]; then
-        mkdir -p /etc/ssh/sshd_config.d
-        printf '%s\n' 'HostKey /etc/ssh/ssh_host_ed25519_key' \
-            'HostKeyAlgorithms ecdsa-sha2-nistp384,ssh-ed25519' \
-            > /etc/ssh/sshd_config.d/05-pinned-ed25519-host-key.conf
-        warn "SSH: this stick pins an Ed25519 host key (NIST disallows it after 2027-12-31); re-mint the stick to move to P-384"
-    fi
 }
 
 # ── Hostname / timezone ────────────────────────────────────────────
@@ -1825,10 +1815,10 @@ headscale_tls_issue() {
     printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
         "${san}" > "${d}/ext"
     if ( umask 077
-         openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "${d}/tls.key" \
+         openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${d}/tls.key" \
              -out "${d}/tls.csr" -subj "/CN=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9.:-')" \
          && openssl x509 -req -in "${d}/tls.csr" -CA "${crt}" -CAkey "${key}" -set_serial "0x$(openssl rand -hex 16)" \
-             -days "${HEADSCALE_TLS_DAYS}" -sha384 -extfile "${d}/ext" -out "${d}/leaf.crt" \
+             -days "${HEADSCALE_TLS_DAYS}" -sha256 -extfile "${d}/ext" -out "${d}/leaf.crt" \
          && openssl x509 -in "${crt}" -out "${d}/ca.pem" ) >/dev/null 2>&1; then
         mkdir -p "$(dirname "${HEADSCALE_TLS_CERT}")" "$(dirname "${HEADSCALE_TLS_KEY}")"
         cat "${d}/leaf.crt" "${d}/ca.pem" > "${HEADSCALE_TLS_CERT}.tmp" && chmod 0644 "${HEADSCALE_TLS_CERT}.tmp"
@@ -3092,18 +3082,6 @@ provision_tailscale() {
     fi
 }
 
-# The optional ML-DSA-87 half of the registry key. Once on the node, every signed export must carry
-# a valid signaturePq as well (registry-verify.sh verify_pq), so it is never removed here.
-stage_registry_pq_pub() {
-    local src="${BASE}/device-registry/registry-pub.mldsa87"
-    [ -s "${src}" ] || return 0
-    if cp -f "${src}" "$1/registry-pub.mldsa87" && chmod 0644 "$1/registry-pub.mldsa87"; then
-        log "registry: installed the BAKED ML-DSA-87 public key (exports need both signatures)"
-    else
-        warn "registry: could not install registry-pub.mldsa87; exports are checked with Ed25519 only"
-    fi
-}
-
 # ── Device-license registry (Layer-B per-node sshd enforcement) ────
 # Wire the signed-export-driven sshd key source on the CORRECT node class. This is
 # the load-bearing host boundary (Layer-A headscale is advisory until the OIDC
@@ -3249,7 +3227,6 @@ provision_device_registry() {
             && [ -s "${BASE}/device-registry/registry-pub.ed25519" ]; then
         cp -f "${BASE}/device-registry/registry-pub.ed25519" "${reg_dir}/registry-pub.ed25519"
         chmod 0644 "${reg_dir}/registry-pub.ed25519"
-        stage_registry_pq_pub "${reg_dir}"
         log "device-registry: installed BAKED registry public key (export verified against THIS key)"
     else
         warn "device-registry: KEYS/device-registry/registry-pub.ed25519 ABSENT/empty — Layer-B fail-closes (deny all but break-glass) until the public half is baked onto the key-USB"
@@ -3384,7 +3361,6 @@ provision_headscale_policy_sync() {
             && [ -s "${BASE}/device-registry/registry-pub.ed25519" ]; then
         cp -f "${BASE}/device-registry/registry-pub.ed25519" "${reg_dir}/registry-pub.ed25519"
         chmod 0644 "${reg_dir}/registry-pub.ed25519"
-        stage_registry_pq_pub "${reg_dir}"
         log "policy-sync: installed BAKED registry public key (Layer-A verifies the export against THIS key)"
     elif [ ! -s "${reg_dir}/registry-pub.ed25519" ]; then
         warn "policy-sync: registry-pub.ed25519 ABSENT — Layer-A fail-closes (keeps bootstrap policy) until the public half is baked onto the key-USB"
@@ -3677,19 +3653,6 @@ provision_root_services() {
     fi
 }
 
-# Kubernetes 1.36 added --tls-curve-preferences; an older apiserver would refuse to start on it, so
-# it is added here, next to every VersionTLS13 floor, only when kubeadm is new enough. The numbers
-# are Go CurveIDs: 4588 X25519MLKEM768, 24 P-384, 25 P-521 (so no X25519 or P-256 alone).
-kubeadm_restrict_tls_groups() {
-    local cfg="$1" minor
-    minor="$(kubeadm version -o short 2>/dev/null | sed -n 's/^v1\.\([0-9]*\)\..*/\1/p')"
-    [ "${minor:-0}" -ge 36 ] || return 0
-    grep -q 'tls-curve-preferences' "${cfg}" && return 0
-    sed -i 's/^\( *\)- name: tls-min-version$/\1- name: tls-curve-preferences\n\1  value: "4588,24,25"\n&/' "${cfg}"
-    # etcd has its own flag set and does not know this one.
-    sed -i '/^etcd:/,/^[a-zA-Z]/{/tls-curve-preferences/,+1d}' "${cfg}"
-}
-
 provision_kubernetes() {
     local role bootstrap cfg
     role="$(jqm '.kubernetes.role // "none"')"
@@ -3747,7 +3710,6 @@ provision_kubernetes() {
                 # control-plane nodes can pull the shared certs by cert-key. The
                 # kubeadm-config.yaml controlPlaneEndpoint is the stable MagicDNS
                 # name (kube-api.<base_domain>) so every later join targets it.
-                kubeadm_restrict_tls_groups /etc/kubernetes/kubeadm-config.yaml
                 log "Running kubeadm init (first control-plane) --upload-certs"
                 if kubeadm init --config /etc/kubernetes/kubeadm-config.yaml --upload-certs; then
                     _distribute_kubeconfig
@@ -4412,7 +4374,6 @@ provision_domain_registry() {
                 && [ -s "${BASE}/device-registry/registry-pub.ed25519" ]; then
             cp -f "${BASE}/device-registry/registry-pub.ed25519" "${reg_dir}/registry-pub.ed25519"
             chmod 0644 "${reg_dir}/registry-pub.ed25519"
-            stage_registry_pq_pub "${reg_dir}"
             log "domain-registry: staged the REUSED registry-pub.ed25519 (Layer-B key; export verified against THIS key)"
         else
             warn "domain-registry: registry-pub.ed25519 ABSENT/placeholder — bridge fail-closes (emits nothing) until the public half is baked onto the key-USB"

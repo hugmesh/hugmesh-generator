@@ -622,12 +622,12 @@ Roles (profiles): `pki | backend | frontend | host | control-plane-additional | 
 >   superadmin/admin's escalation path. It is **password-gated** by default
 >   (`--sudo-nopasswd` to relax). `provision.sh` writes `/etc/sudoers.d/10-<user>`.
 > - **SSH over Tailscale, privileged-user-only.** gen-keys writes
->   `keys-<role>/ssh/<admin>_ecdsa`. The **private** key stays on the KEYS USB
->   (off-image, gitignored via `*_ecdsa`); its **public** key is baked into the
+>   `keys-<role>/ssh/<admin>_ed25519`. The **private** key stays on the KEYS USB
+>   (off-image, gitignored via `*_ed25519`); its **public** key is baked into the
 >   privileged user's `authorized_keys`. `tailscale up --ssh` + the headscale SSH
 >   ACL (`headscale/policy.hujson`, scoped to `tailscale.ssh_user`) admit **only**
 >   that user over the tailnet; root and everyone else are denied. SSH in with
->   `ssh -i keys-<role>/ssh/<admin>_ecdsa <admin>@<tailnet-ip>`.
+>   `ssh -i keys-<role>/ssh/<admin>_ed25519 <admin>@<tailnet-ip>`.
 
 What each role gets:
 - **pki**: `users.json` (the privileged admin/superadmin user, hashed + sudo;
@@ -767,7 +767,7 @@ desktop images that have a Login Password); see [`docs/STANDALONE-DESKTOP.md`](S
 ### 7d. Operator logins after boot
 
 - **Node / SSH**: log in over SSH with the key from the KEYS stick
-  (`ssh -i keys-pki/ssh/admin_ecdsa admin@<node>`); login is key-only. The
+  (`ssh -i keys-pki/ssh/admin_ed25519 admin@<node>`); login is key-only. The
   console fallback user (named `DEFAULT_USER`) exists only when no KEYS stick is
   present. Its password is random, minted at first boot and printed once on the
   console; it must be changed at first login. `DEFAULT_USER_PASS` and `ROOT_PASS`

@@ -45,9 +45,6 @@ spec:
             # that has never existed (casdoor runs in hugmesh-pki) AND the wrong iss:
             # Spring Security validates each JWT's iss claim against this exact value,
             # and casdoor's app.conf sets origin = "https://id.hugmesh.net".
-            # Post-quantum hybrid first, then P-384. x25519 is last, for outside hosts only; no P-256.
-            - name: JAVA_TOOL_OPTIONS
-              value: "-Djdk.tls.namedGroups=X25519MLKEM768,secp384r1,secp521r1,x25519"
             - { name: SERVER_PORT, value: "8082" }
             # APP_TENANCY_ISSUERS: never map CASDOOR_ISSUER_URI below to anything but
             # "default" here (hugmesh-generator#344). Every domain-scoped row this service

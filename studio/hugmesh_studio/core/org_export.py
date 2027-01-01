@@ -139,7 +139,6 @@ EXCLUDED_NAMES = frozenset({"CLAUDE.md", ".e2e-credentials"})
 #: Secret-shaped file names (fnmatch on the base name) dropped from a snapshot.
 SECRET_GLOBS = ("*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", ".env",
                 ".env.*", "id_rsa*", "id_ed25519*", "id_ecdsa*", ".netrc",
-                "*_ed25519", "*_ecdsa",
                 "*.secret", "*credentials*.json", "*.kubeconfig",
                 # package-index and registry logins, web-server password files, a
                 # signing key (.p8) and infrastructure state/variables

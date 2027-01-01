@@ -1,2 +1,2 @@
-subjectAltName = DNS:hugmesh.net,DNS:*.hugmesh.net,DNS:id.hugmesh.net,DNS:matrix.hugmesh.net,DNS:mastodon.hugmesh.net,DNS:localhost,DNS:acme.localhost,DNS:example.localhost,IP:127.0.0.1
+subjectAltName = DNS:hugmesh.net,DNS:*.hugmesh.net,DNS:id.hugmesh.net,DNS:matrix.hugmesh.net,DNS:mastodon.hugmesh.net,DNS:localhost,IP:127.0.0.1
 extendedKeyUsage = serverAuth

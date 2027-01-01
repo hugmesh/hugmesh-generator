@@ -89,18 +89,6 @@ vpn_verify_sig() {
     return "${rc}"
 }
 
-# ── vpn_verify_pq <canonical-file> <export.json> <ed25519-pubkey-file> -> rc ──
-# The ML-DSA-87 half of the gate, after the Ed25519 one. The node's own files decide whether it
-# applies: with registry-pub.mldsa87 baked beside registry-pub.ed25519 the envelope's signaturePq
-# MUST verify (needs OpenSSL 3.5; an older one fails closed); without it, Ed25519 alone is the
-# contract. The envelope never decides, so dropping signaturePq cannot downgrade a node.
-vpn_verify_pq() {
-    local canonical="$1" export_json="$2" pq_pub="${3%.ed25519}.mldsa87" sig
-    [ -e "${pq_pub}" ] || return 0
-    sig="$(jq -r -e '.signaturePq // empty' "${export_json}" 2>/dev/null)" || return 1
-    vpn_verify_sig "${canonical}" "${sig}" "${pq_pub}"
-}
-
 # ── vpn_check_monotonic <candidate-gen> <last-good-file> -> rc ─────────────────
 # STRICT-monotonic rollback guard. 0 iff candidate > last-good (strictly). An
 # absent/empty/non-numeric last-good is treated as -1 (first sync of gen>=0
@@ -149,8 +137,7 @@ vpn_verify_export() {
         rm -f "${canon_tmp}"; return 1
     fi
     [ -s "${canon_tmp}" ] || { rm -f "${canon_tmp}"; return 1; }
-    if vpn_verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}" \
-        && vpn_verify_pq "${canon_tmp}" "${export_json}" "${pub_b64_file}"; then rc=0; fi
+    if vpn_verify_sig "${canon_tmp}" "${sig}" "${pub_b64_file}"; then rc=0; fi
     rm -f "${canon_tmp}"
     [ "${rc}" -eq 0 ] || return 1
     if [ -n "${strict_gen_file}" ]; then

@@ -15,8 +15,6 @@ nodeRegistration:
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: stable
-# kubeadm's default is RSA-2048; NSA and NIST guidance asks for 3072 (docs/CRYPTO-AUDIT.md).
-encryptionAlgorithm: RSA-3072
 controlPlaneEndpoint: "kube-api.headnet.internal:6443"
 apiServer:
   certSANs:
@@ -30,8 +28,6 @@ apiServer:
   extraArgs:
     - name: encryption-provider-config
       value: /etc/kubernetes/encryption-config.yaml
-    - name: tls-min-version
-      value: VersionTLS13
   extraVolumes:
     - name: encryption-config
       hostPath: /etc/kubernetes/encryption-config.yaml
@@ -42,8 +38,6 @@ apiServer:
 # quits over and over, and no volume is bound and no pod is replaced meanwhile.
 controllerManager:
   extraArgs:
-    - name: tls-min-version
-      value: VersionTLS13
     - name: leader-elect-lease-duration
       value: 60s
     - name: leader-elect-renew-deadline
@@ -52,19 +46,12 @@ controllerManager:
       value: 5s
 scheduler:
   extraArgs:
-    - name: tls-min-version
-      value: VersionTLS13
     - name: leader-elect-lease-duration
       value: 60s
     - name: leader-elect-renew-deadline
       value: 45s
     - name: leader-elect-retry-period
       value: 5s
-etcd:
-  local:
-    extraArgs:
-      - name: tls-min-version
-        value: TLS1.3
 networking:
   podSubnet: "10.244.0.0/16"
   serviceSubnet: "10.96.0.0/12"

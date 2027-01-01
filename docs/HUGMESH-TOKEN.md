@@ -36,7 +36,7 @@ The verifier re-serialises and refuses a payload that is not already canonical.
 | `auth_key` | string | the headscale pre-auth key; no whitespace |
 | `issued` | int | Unix seconds; not before 2020-01-01, not more than 5 minutes in the future |
 | `expires` | int | Unix seconds; after `issued`, at most 90 days later |
-| `issuer` | string | the issuer's public key, `ecdsa-sha2-nistp384 <base64>` or, for an issuer key made before P-384 was the default, `ssh-ed25519 <base64>` (no comment) |
+| `issuer` | string | the issuer's public key, `ssh-ed25519 <base64>` (no comment) |
 | `node_name` | string | optional (default `""`); the tray turns it into a DNS label |
 | `id` | string | optional (default `""`); random, e.g. 16 hex characters |
 
@@ -113,7 +113,7 @@ python -m hugmesh_studio.core.mesh_token issue --mesh west --domain example.org 
 ```
 
 - Without `--key`, the token is signed with the Studio issuer key kept under the
-  Studio state dir (`mesh-issuers/<mesh>/issuer_ecdsa`, or `issuer_ed25519` for a mesh that already had one, no passphrase; mode 0600
+  Studio state dir (`mesh-issuers/<mesh>/issuer_ed25519`, no passphrase; mode 0600
   on Linux and macOS; on Windows its ACL is narrowed to the user if OpenSSH refuses it
   as readable by others). Creating it also trusts it on this computer. Give recipients
   the fingerprint that `issuer --mesh` and `issue` print.
