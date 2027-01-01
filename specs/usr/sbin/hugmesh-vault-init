@@ -79,8 +79,22 @@ save_to_stick() {
 # the same passwords into the cluster as Secrets, and each ExternalSecret says which Vault
 # entry belongs to which Secret: copy them over. An entry Vault already has is never changed.
 # Values travel on stdin only.
+# Argo CD creates the ExternalSecrets minutes after the cluster is up: wait until there are some and
+# their number stands still, or an early run copies nothing (or a part) and looks finished.
+wait_requests() {
+    local n last=0 i tries="${HUGMESH_REQUEST_TRIES:-120}"
+    for ((i = 1; i <= tries; i++)); do
+        n="$(kubectl get externalsecrets -A --no-headers 2>/dev/null | grep -c .)"
+        [ "${n}" = 0 ] || [ "${n}" != "${last}" ] || return 0
+        [ "${i}" != 2 ] || say "waiting for the services to ask for their passwords (up to an hour)"
+        last="${n}"; [ "${i}" = "${tries}" ] || sleep "${HUGMESH_REQUEST_PAUSE:-30}"
+    done
+    echo "ERROR: the services have not asked for their passwords yet, so they are NOT in Vault. Once kubectl get externalsecrets -A lists them, run: $0 fill" >&2
+    return 1
+}
 fill_vault() {
     local tok="${STATE}/token" doc path have n=0
+    wait_requests || return 1
     say "copying the services' passwords into Vault"
     { cat "${tok}"; echo; } | in_vault 'read -r VAULT_TOKEN; export VAULT_TOKEN; vault secrets list -format=json | grep -q "\"secret/\"" || vault secrets enable -path=secret -version=2 kv' >/dev/null \
         || { echo "ERROR: Vault has no password store and did not accept a new one" >&2; return 1; }
@@ -155,20 +169,23 @@ main() {
         # The certificate job started before there was a token: let it start over.
         kubectl -n vault delete pod -l job-name=vault-pki-init --ignore-not-found --wait=false >/dev/null 2>&1
     fi
-    local filled=0
+    local filled=0 saved=0
+    # The stick first: until it has the keys, this cluster holds the only copy.
+    if [ "${cmd}" != fill ]; then save_to_stick || saved=$?; fi
     if [ "${cmd}" != save ]; then
-        fill_vault || { filled=1; echo "Vault itself is fine. Try again later with: $0 fill" >&2; }
-        kubectl -n vault wait --for=condition=complete job/vault-pki-init --timeout="${VAULT_PKI_WAIT:-300s}" >/dev/null 2>&1 \
-            || echo "The certificates are not ready yet; the gateways follow by themselves"
-        retry_secrets
-        say "Vault is open. The services get their passwords and certificates in the next minutes"
-    fi
-    if [ "${cmd}" = fill ]; then
-        # the keys went to the stick long ago: leave no new copy behind
+        [ -s "${STATE}/token" ] || fetch vault-bootstrap token "${STATE}/token"
+        if fill_vault; then
+            kubectl -n vault wait --for=condition=complete job/vault-pki-init --timeout="${VAULT_PKI_WAIT:-300s}" >/dev/null 2>&1 \
+                || echo "The certificates are not ready yet; the gateways follow by themselves"
+            retry_secrets
+            say "Vault is open. The services get their passwords and certificates in the next minutes"
+        else
+            filled=1; echo "Vault itself is fine. Try again later with: $0 fill" >&2
+        fi
+        # the keys are on the stick (or went there long ago): leave no new copy behind
         [ -s "${STATE}/init.json" ] || rm -f "${STATE}/unseal-key" "${STATE}/token"
-        return "${filled}"
     fi
-    save_to_stick || return
+    [ "${saved}" = 0 ] || return "${saved}"
     return "${filled}"
 }
 main "$@"
