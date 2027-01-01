@@ -1,7 +1,0 @@
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-# Served by apps/08c-networkpolicy-edge.yaml. Calico API objects only, so they stay out of
-# manifests/networkpolicy, which a cluster with another CNI (kind) also syncs.
-resources:
-  - host-endpoints.yaml
-  - edge-to-web.yaml
