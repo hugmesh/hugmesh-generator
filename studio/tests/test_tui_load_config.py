@@ -223,6 +223,11 @@ def _shown(app) -> str:
                               for ln in app.root.render(_SIZE).text).split())
 
 
+def _shows(app, text: str) -> bool:
+    """``text`` is on the screen, wherever its lines wrap: a long path breaks mid-word."""
+    return "".join(text.split()) in "".join(_shown(app).split())
+
+
 def test_the_urwid_review_offers_the_l_key_and_loads_into_the_journey(tmp_path):
     path = _envelope(tmp_path)
     app = _urwid_app(tmp_path)
@@ -235,7 +240,7 @@ def test_the_urwid_review_offers_the_l_key_and_loads_into_the_journey(tmp_path):
     assert app.sessions is None                      # the journey owns the screen again
     assert app.journey.cfg.mode == "mesh"
     assert [e.id for e in app.journey.worklist.entries] == ["pki.x86", "backend.rpi5"]
-    assert f"loaded {path}" in _shown(app)
+    assert _shows(app, f"loaded {path}")
     assert "welcome>" in _shown(app)
 
 
@@ -247,7 +252,7 @@ def test_the_urwid_prompt_keeps_a_refused_path_one_edit_away(tmp_path):
     before = app.journey.cfg.to_dict()
     _press(app, "l", *str(bad), "enter")
     assert app.sessions is not None and app.sessions.review.mode == "load"
-    assert f"not loaded: {bad} could not be loaded" in _shown(app)
+    assert _shows(app, f"not loaded: {bad} could not be loaded")
     assert app.journey.cfg.to_dict() == before
     _press(app, "esc")                               # back to the list, nothing loaded
     assert app.sessions.review.mode == "list"

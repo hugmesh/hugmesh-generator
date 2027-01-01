@@ -161,6 +161,7 @@ class LocalAIScreen:
         self.transcript: list[str] = []
         self.message = ""
         self.warning = ""                # the delete-commands warning of the last answer
+        self.reply_line = None           # set by lines(): see there
         self._under = None               # the overlay this one was opened over, if any
         self._j = None                   # the journey (or host) this screen was entered on
         self._pending = None             # a Validated change waiting for apply / cancel
@@ -246,6 +247,9 @@ class LocalAIScreen:
         self.message = "This is the Local AI screen (state re-read); q goes back."
 
     def lines(self, j) -> list[str]:  # noqa: ARG002
+        """The screen's text. Sets ``reply_line``: the index here of the reply's last line
+        (the message, else the conversation), None when there is no reply. The urwid face
+        scrolls to it, or a reply could sit below the fold unseen."""
         snap = self.snapshot
         out = lai.format_status(snap).split("\n") if snap is not None else ["(no snapshot)"]
         try:
@@ -270,6 +274,7 @@ class LocalAIScreen:
             out += ["conversation:"] + [f"  {t}" for t in self.transcript[-12:]] + [""]
         if self.message:
             out += [self.message, ""]
+        self.reply_line = len(out) - 2 if self.message or self.transcript else None
         if note:
             # In place of the run-it-yourself lines, which are the bash script (PowerShell
             # cannot run them, an unquoted path with spaces besides). BELOW the reply: the
