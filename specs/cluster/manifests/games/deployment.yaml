@@ -66,10 +66,6 @@ spec:
             # The BFF reads these exact names (hugmesh-games backend application.yml).
             - { name: CASDOOR_ENDPOINT, value: "http://casdoor-games.hugmesh-games.svc.cluster.local:8000" }
             - { name: CASDOOR_ORGANIZATION, value: "threewizards" }
-            # Anyone may ask for a games account at /registration; it stays blocked until a
-            # games mod or admin lets it in on /mod (hugmesh-games decision 030). It creates
-            # accounts in the Casdoor named above, so never set it beside the mesh's own.
-            - { name: APP_JOIN_REQUESTS_ENABLED, value: "true" }
             # threewizards-app OAuth2 client — clientId/clientSecret from the ESO-
             # materialized casdoor-games-app Secret (Vault secret/<brand>/casdoor-games).
             - { name: CASDOOR_CLIENT_ID,     valueFrom: { secretKeyRef: { name: casdoor-games-app, key: clientId } } }
