@@ -36,5 +36,14 @@ out="$(NRT_REPLY='{"error":"invalid_client"}' run)"; rc=$?; [ "${rc}" = 1 ] && [
 printf 'NODE_REPORT_TOKEN_URL=https://idp.example/t\nNODE_REPORT_CLIENT_ID=dev-123\nNODE_REPORT_CLIENT_SECRET_FILE=/etc/hugmesh/registry/other\n' > "${ENV}"
 printf 'othersecret\n' > "${W}/root/etc/hugmesh/registry/other"
 run >/dev/null; grep -q 'client_secret=othersecret' "${NRT_CFG}" && ok "NODE_REPORT_CLIENT_SECRET_FILE overrides the default path" || bad "secret file override ignored"
+# The private temp dir holds the client secret in the curl config: it must be gone after a
+# run (the reporters call this every minute from cron), and the run must leave no error on
+# stderr (an EXIT trap reading a local that is already out of scope fails under set -u).
+T2="${W}/tmp"; mkdir -p "${T2}"; printf 'sup3rs3cret\n' > "${SEC}"; chmod 600 "${SEC}"
+printf 'NODE_REPORT_TOKEN_URL=https://idp.example/t\nNODE_REPORT_CLIENT_ID=dev-123\n' > "${ENV}"
+err="$(TMPDIR="${T2}" bash "${SCRIPT}" 2>&1 >/dev/null)"; rc=$?
+[ "${rc}" = 0 ] && [ -z "$(ls -A "${T2}")" ] && ok "the temp dir holding the secret is removed after a run" \
+    || bad "temp dir left behind after a run (rc=${rc}): $(ls -A "${T2}" | tr '\n' ' ')"
+[ -z "${err}" ] && ok "a successful run writes nothing to stderr" || bad "stderr after a run: ${err}"
 echo; echo "== RESULT: ${pass} passed, ${fail} failed =="
 [ "${fail}" -eq 0 ] || exit 1

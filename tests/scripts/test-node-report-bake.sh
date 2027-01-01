@@ -185,12 +185,14 @@ check_tree() {  # <tree root>
         grep -q '=== keys-provision complete ===' "${SB}/log/run.out" \
             && ok "[enable-effect] the first-boot flow ran to completion" \
             || bad "[enable-effect] first-boot flow did not complete: $(tail -3 "${SB}/log/run.out" | tr '\n' ' ')"
-        # The token helper, found by bare name on a cron PATH (stubs + the sysroot's
-        # /usr/bin, NOT /usr/sbin), reads the node.env and secret provision just wrote.
+        # The token helper, found by bare name on a cron PATH (stubs, the sysroot's
+        # /usr/bin, then the host's /usr/bin:/bin for the tools it runs; NO /usr/sbin),
+        # reads the node.env and secret provision just wrote. The host's /usr/bin:/bin
+        # both stay: alpine keeps bash in /bin but head and tr in /usr/bin.
         local ST="${WORK}/nrt-stub" tok
         mkdir -p "${CS}"; mk_token_stubs "${ST}"
         tok="$(NRT_STATE="${CS}" NODE_ENV="${SB}/etc/hugmesh/registry/node.env" \
-               PATH="${ST}:${SB}/usr/bin:$(dirname "$(type -P bash)")" \
+               PATH="${ST}:${SB}/usr/bin:/usr/bin:/bin" \
                hugmesh-node-report-token 2>/dev/null)" || tok=""
         if [ "${tok}" = "tok-from-stub" ] \
            && grep -qx 'https://id.mesh.example/api/login/oauth/access_token' "${CS}/curl.argv" 2>/dev/null \
