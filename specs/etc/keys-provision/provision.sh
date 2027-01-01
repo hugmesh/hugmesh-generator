@@ -5703,7 +5703,19 @@ spec:
         encapsulation: ${enc}
         natOutgoing: ${nat}
         blockSize: ${block}
+  # Without a request the pod network is last in line for the CPU: on a busy first boot it
+  # starves, and then no service finds another. Same values as apps/01-calico.yaml.
+  calicoNodeDaemonSet:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: calico-node
+              resources: { requests: { cpu: 250m, memory: 128Mi } }
 EOF
+    # The operator applies all of that, so it must not starve either.
+    KUBECONFIG=/etc/kubernetes/admin.conf kubectl -n tigera-operator set resources deploy/tigera-operator \
+        --requests=cpu=100m,memory=64Mi >/dev/null 2>&1 || warn "could not reserve CPU for the Calico operator"
 }
 
 # Enroll the org Secure Boot signing cert into MokList so the UEFI firmware
