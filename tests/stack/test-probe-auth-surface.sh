@@ -319,10 +319,10 @@ PY
 expect_catch "NO_COMPOSE_TWIN entry outlives the probe it excused" "[actuator-probe-coverage]" <<'PY'
 p = sys.argv[1] + "/specs/cluster/manifests/mesh-bff-api/deployment.yaml"
 s = open(p, encoding="utf-8").read()
-s, n = re.subn(r"          (?:startup|readiness|liveness)Probe:\n            exec:\n"
-               r"(?:              .*\n)+?            (?:initialDelaySeconds|periodSeconds): \d+\n"
+s, n = re.subn(r"          (?:readiness|liveness)Probe:\n            exec:\n"
+               r"(?:              .*\n)+?            initialDelaySeconds: \d+\n"
                r"(?:            \w+: \d+\n)*", "", s)
-assert n == 3, "mesh-bff probe anchor matched %d times, not 3" % n
+assert n == 2, "mesh-bff probe anchor matched %d times, not 2" % n
 open(p, "w", encoding="utf-8").write(s)
 PY
 

@@ -169,10 +169,6 @@ spec:
               value: {{ .Values.cassandra.keyspace | quote }}
             - name: CASSANDRA_LOCAL_DC
               value: {{ .Values.cassandra.localDc | quote }}
-            # The gateway creates its tables while it starts, without a retry; the driver's 2 s
-            # default ends it on a busy Pi. Same value as tests/stack/compose.local.yaml.
-            - name: SPRING_CASSANDRA_REQUEST_TIMEOUT
-              value: 20s
             {{- if .Values.cassandra.username }}
             # ── Cassandra credentials — see values.yaml's `cassandra.username` ──
             # The gateway image's application.yml declares NO username/password
