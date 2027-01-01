@@ -24,5 +24,3 @@ only what the Evidence column states.
 | persona plans 290-314 (17 issues) | blocked | | need a running seeded stack (`make stack-up && make stack-seed`): private repo clones + docker |
 
 Screenshot harness (`tests/e2e`, `npm run shots`) not run: it requires a running seeded stack.
-
-Newer Studio pictures, one per wizard page: [studio-20261230](studio-20261230/README.md).

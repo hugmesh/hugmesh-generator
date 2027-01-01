@@ -15,7 +15,7 @@
       "IF YOU WANT THE UI TESTS: run them in a lane that has a stack, e.g. `npm run test:rbac` (specs 12-18, no invert), against a live deployment."
     ],
     "test:rbac:contract": "playwright test -c playwright.config.ts --reporter=list --grep-invert @layer:ui 12-rbac-gateway-route-access 16-rbac-mod-sibling-scope 18-rbac-phase8-10-pending",
-    "//shots": "The screenshot-capture harness for the manual test plans (issues #290-#314 and #1800-#1809). Separate config on purpose: capturing plan evidence is not a test result and must not enter a run's summary.json or add a project to `npm test`. See shot-harness/README.md.",
+    "//shots": "The screenshot-capture harness for the 17 manual test plans (issues #290-#314). Separate config on purpose: capturing plan evidence is not a test result and must not enter a run's summary.json or add a project to `npm test`. See shot-harness/README.md.",
     "shots": "bash shot-harness/shots.sh",
     "shots:validate": "node shot-harness/shot-table.mjs validate",
     "shots:settle-unit": "playwright test -c shot-harness/settle.config.ts",

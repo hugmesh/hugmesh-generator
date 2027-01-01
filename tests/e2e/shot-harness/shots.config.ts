@@ -42,9 +42,6 @@ export default defineConfig({
     video: 'off',
     trace: 'off',
     viewport: { width: 1280, height: 900 },
-    // The pages draw a moving background. With reduced motion it stands still, so the
-    // settle step can find two equal frames.
-    contextOptions: { reducedMotion: 'reduce' },
     launchOptions: {
       args: [
         '--no-sandbox', '--disable-dev-shm-usage',
