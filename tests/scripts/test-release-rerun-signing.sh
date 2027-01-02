@@ -141,5 +141,58 @@ while IFS='|' read -r name wf image prefix; do
   done
 done <<<"$WORKFLOWS"
 
+# --- the options that let the harness run the other repos' workflows ------------
+# (hugmesh-generator#861: the gateways, BFFs, games, tuwunel and others need them.)
+echo "== harness options"
+base="$root/.github/workflows/mesh-node-release.yml"
+img="ghcr.io/hugmesh/hugmesh-mesh-node"
+
+# --stub-step never reaches the signing path: a signing step, and a step that sets
+# outputs, are refused (exit 2), and so is a name that matches no step.
+for s in "Sign the image digest (cosign keyless, GitHub OIDC)" "Refuse to overwrite a published version"; do
+  rc=0; out="$(python3 "$harness" --workflow "$base" --image "$img" --tag-prefix mesh-node-v --stub-step "$s" 2>&1)" || rc=$?
+  if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -F "cannot be stubbed" >/dev/null; then
+    ok "--stub-step refuses '$s'"
+  else
+    bad "--stub-step accepted '$s' (exit $rc)"
+  fi
+done
+rc=0; out="$(python3 "$harness" --workflow "$base" --image "$img" --tag-prefix mesh-node-v --stub-step "No such step" 2>&1)" || rc=$?
+if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -F "named no step" >/dev/null; then
+  ok "--stub-step refuses a name that matches no step"
+else
+  bad "--stub-step accepted a name that matches no step (exit $rc)"
+fi
+
+# A pre-push check that needs the network (like a base-image pull) stops every
+# scenario; stubbed by name, the signing path runs as written and every scenario holds.
+m="$TMP/with-network-check.yml"
+mutate "network check" "$base" "$m" "      - name: Build the image (no push)${US}      - name: Check the base image can be pulled
+        run: curl -fsS https://ghcr.io/v2/ >/dev/null
+
+      - name: Build the image (no push)" || bad "could not add a network check to $base"
+rc=0; out="$(python3 "$harness" --workflow "$m" --image "$img" --tag-prefix mesh-node-v 2>&1)" || rc=$?
+if [ "$rc" = 1 ]; then ok "a network check fails the run without --stub-step"; else bad "a network check did not fail the run (exit $rc)"; fi
+rc=0; out="$(python3 "$harness" --workflow "$m" --image "$img" --tag-prefix mesh-node-v --stub-step "Check the base image can be pulled" 2>&1)" || rc=$?
+if [ "$rc" = 0 ]; then ok "--stub-step on the network check: ${out##*$'\n'}"; else bad "--stub-step on the network check (exit $rc): ${out##*$'\n'}"; fi
+
+# --image-job / --release-job: the same workflow with the jobs renamed (the
+# admin/user/tube/character-forge BFFs call theirs build-and-push).
+m="$TMP/renamed-jobs.yml"
+python3 - "$base" "$m" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+for old, new in (("\n  image:\n", "\n  build-and-push:\n"), ("needs: [version, image]", "needs: [version, build-and-push]")):
+    if old not in s:
+        sys.exit(3)
+    s = s.replace(old, new)
+open(sys.argv[2], "w").write(s)
+PY
+[ $? = 0 ] || bad "could not rename the jobs in $base"
+rc=0; out="$(python3 "$harness" --workflow "$m" --image "$img" --tag-prefix mesh-node-v 2>&1)" || rc=$?
+if [ "$rc" = 2 ]; then ok "a workflow with no 'image' job is refused by default"; else bad "renamed jobs: exit $rc without --image-job"; fi
+rc=0; out="$(python3 "$harness" --workflow "$m" --image "$img" --tag-prefix mesh-node-v --image-job build-and-push 2>&1)" || rc=$?
+if [ "$rc" = 0 ]; then ok "--image-job build-and-push: ${out##*$'\n'}"; else bad "--image-job build-and-push (exit $rc): ${out##*$'\n'}"; fi
+
 echo "== test-release-rerun-signing.sh: ${pass} passed, ${fail} failed =="
 [ "${fail}" -eq 0 ]

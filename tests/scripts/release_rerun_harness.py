@@ -79,8 +79,17 @@ def save():
     json.dump(st, open(state_path, "w"), indent=1)
 if a[:3] == ["buildx", "imagetools", "inspect"] and len(a) >= 4:
     ref = a[3]
-    raw = "--raw" in a[4:]
-    other = [x for x in a[4:] if x != "--raw"]
+    rest = a[4:]
+    raw = "--raw" in rest
+    fmt = None
+    if "--format" in rest:
+        i = rest.index("--format")
+        fmt = rest[i + 1] if i + 1 < len(rest) else ""
+        rest = rest[:i] + rest[i + 2:]
+        if fmt not in ("{{json .Manifest.Digest}}", "{{.Manifest.Digest}}"):
+            sys.stderr.write("harness docker stand-in: unsupported --format %r\n" % fmt)
+            sys.exit(2)
+    other = [x for x in rest if x != "--raw"]
     if other:
         sys.stderr.write("harness docker stand-in: unsupported flags %r\n" % other)
         sys.exit(2)
@@ -96,10 +105,43 @@ if a[:3] == ["buildx", "imagetools", "inspect"] and len(a) >= 4:
         sys.stderr.write("ERROR: %s: not found\n" % ref)
         sys.exit(1)
     body = st["manifests"][digest]
-    if raw:
+    if fmt is not None:
+        sys.stdout.write((json.dumps(digest) if fmt.startswith("{{json") else digest) + "\n")
+    elif raw:
         sys.stdout.write(body)  # exact bytes: sha256sum of this is the digest
     else:
         sys.stdout.write("Name:      %s\nMediaType: application/vnd.oci.image.index.v1+json\nDigest:    %s\n" % (ref, digest))
+    sys.exit(0)
+if a[:3] == ["buildx", "imagetools", "create"]:
+    # A multi-arch index over per-arch digests pushed earlier: a new digest under
+    # every -t tag (what a build-push-action push does for a one-job workflow).
+    rest, tags, srcs, i = a[3:], [], [], 0
+    while i < len(rest):
+        if rest[i] in ("-t", "--tag"):
+            tags.append(rest[i + 1]); i += 2
+        elif rest[i] == "--annotation":
+            i += 2
+        elif rest[i].startswith("-"):
+            sys.stderr.write("harness docker stand-in: unsupported flag %r\n" % rest[i]); sys.exit(2)
+        else:
+            srcs.append(rest[i]); i += 1
+    if not tags or not srcs:
+        sys.stderr.write("harness docker stand-in: imagetools create needs -t and sources\n"); sys.exit(1)
+    for src in srcs:
+        d = src.split("@", 1)[1] if "@" in src else st["tags"].get(src)
+        if d not in st["manifests"]:
+            sys.stderr.write("ERROR: %s: not found\n" % src); sys.exit(1)
+    if "push" in st["fail"]:
+        st["injected"].append("push"); save(); sys.exit(1)
+    import hashlib
+    st["builds"] += 1
+    raw = json.dumps({"schemaVersion": 2, "build": st["builds"], "index": srcs}, sort_keys=True)
+    digest = "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+    st["manifests"][digest] = raw
+    for t in tags:
+        st["tags"][t] = digest
+    st["log"].append("imagetools create %s -> %s" % (",".join(tags), digest))
+    save()
     sys.exit(0)
 sys.stderr.write("harness docker stand-in: unsupported command %r\n" % (a,))
 sys.exit(2)
@@ -173,6 +215,17 @@ STUB_CHANNEL = r'''#!/usr/bin/env bash
 # harness stand-in for the release-channel script: the scenario's tag list.
 set -eu
 cat "$HARNESS_CHANNEL_OUT"
+'''
+
+STUB_GIT = r'''#!/usr/bin/env bash
+# harness stand-in for git: the checkout is this run's commit, and nothing else is
+# reachable (a fetch or any other command fails, so a step that needs one fails).
+case "$*" in
+  "rev-parse HEAD") echo "$GITHUB_SHA"; exit 0 ;;
+  "rev-parse --short=12 HEAD") echo "${GITHUB_SHA:0:12}"; exit 0 ;;
+esac
+echo "harness git stand-in: unsupported command: git $*" >&2
+exit 2
 '''
 
 STUB_SMOKE = '''#!/usr/bin/env bash
@@ -384,6 +437,9 @@ class Expr:
         if n == "format":
             fmt = to_str(args[0])
             return re.sub(r"\{(\d+)\}", lambda m: to_str(args[1 + int(m.group(1))]), fmt)
+        if n == "hashfiles":
+            # No file tree is checked out; a fixed hash keeps cache keys readable.
+            return hashlib.sha256(("|".join(to_str(a) for a in args)).encode()).hexdigest()
         if n == "tojson":
             return json.dumps(args[0])
         raise HarnessError("function %s() is not supported by the harness" % name)
@@ -448,8 +504,11 @@ def parse_kv_file(path):
 class Run:
     """One workflow run (or one "Re-run failed jobs" attempt of it)."""
 
-    def __init__(self, world, wf, github, stub_jobs, prior=None):
+    MATRIX = {}   # --matrix: the one leg of the image job's matrix this run plays
+
+    def __init__(self, world, wf, github, stub_jobs, prior=None, stub_steps=()):
         self.world = world
+        self.stub_steps = set(stub_steps)   # step names treated as green, not run
         self.wf = wf
         self.github = github
         self.stub_jobs = stub_jobs          # {job id: outputs} not executed
@@ -465,7 +524,7 @@ class Run:
             "runner": {"temp": self.world.runner_temp, "os": "Linux", "arch": "X64"},
             "steps": steps,
             "needs": needs,
-            "matrix": {},
+            "matrix": dict(self.MATRIX),
             "vars": {},
             "inputs": {},
             "job": {"status": "success"},
@@ -555,6 +614,12 @@ class Run:
                 steps[sid] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
                 self.trace.append("  %s/%s: skipped" % (jid, name))
                 continue
+            if name in self.stub_steps:
+                check_stubbable(jid, step, name)
+                STUBBED_SEEN.add(name)
+                steps[sid] = {"outcome": "success", "conclusion": "success", "outputs": {}}
+                self.trace.append("  %s/%s: success (stubbed, not run)" % (jid, name))
+                continue
             senv = dict(env)
             for k, v in (step.get("env") or {}).items():
                 senv[k] = interp(v, c)
@@ -578,16 +643,38 @@ class Run:
         return {"result": "failure" if failed[0] else "success", "outputs": outputs}
 
 
+STUBBED_SEEN = set()
+
+# A stubbed step must be one that the signing path does not depend on. These words
+# in a step's `run:` (or these actions) mark it as part of that path.
+SIGNING_PATH = re.compile(r"cosign|imagetools|sha256sum|gh\s+release|attest")
+# ... and a step that writes outputs or env for later steps is not a mere check.
+WRITES_STATE = re.compile(r">>?\s*\"?\$\{?(GITHUB_OUTPUT|GITHUB_ENV)\b")
+SIGNING_ACTIONS = ("docker/build-push-action", "sigstore/cosign-installer", "actions/attest-build-provenance",
+                   "anchore/sbom-action", "actions/attest-sbom")
+
+
+def check_stubbable(jid, step, name):
+    uses = (step.get("uses") or "").split("@", 1)[0]
+    if uses in SIGNING_ACTIONS or SIGNING_PATH.search(step.get("run") or "") \
+            or WRITES_STATE.search(step.get("run") or "") or step.get("id"):
+        raise HarnessError("step %s/%r is part of the push/sign path (or sets outputs) and cannot be stubbed" % (jid, name))
+
+
 ACTIONS = {
     "actions/checkout", "docker/setup-qemu-action", "docker/setup-buildx-action",
     "docker/login-action", "docker/build-push-action", "sigstore/cosign-installer",
     "actions/attest-build-provenance", "anchore/sbom-action", "actions/attest-sbom",
+    "actions/upload-artifact", "actions/download-artifact",
 }
 
 
 class World:
+    ARTIFACTS = []   # --artifact: files a download-artifact step writes
+
     def __init__(self, root, workflow_env):
         self.root = root
+        self.artifacts = list(self.ARTIFACTS)
         self.state_path = os.path.join(root, "state.json")
         self.bin = os.path.join(root, "bin")
         self.work = os.path.join(root, "work")
@@ -595,7 +682,7 @@ class World:
         self.channel_out = os.path.join(root, "channel.out")
         for d in (self.bin, self.work, self.runner_temp):
             os.makedirs(d, exist_ok=True)
-        for name, body in (("docker", STUB_DOCKER), ("cosign", STUB_COSIGN), ("gh", STUB_GH)):
+        for name, body in (("docker", STUB_DOCKER), ("cosign", STUB_COSIGN), ("gh", STUB_GH), ("git", STUB_GIT)):
             p = os.path.join(self.bin, name)
             with open(p, "w") as f:
                 f.write(body.replace("#!/usr/bin/env python3", "#!" + sys.executable, 1))
@@ -670,6 +757,19 @@ class World:
                     meta = json.dumps({"image.name": ",".join(tags), "containerimage.digest": digest})
                     return True, {"digest": digest, "metadata": meta, "imageid": digest}
                 return True, {"imageid": "sha256:" + "1" * 64}
+            if base == "actions/upload-artifact":
+                return True, {}
+            if base == "actions/download-artifact":
+                # --artifact PATH: each file a stubbed job would have uploaded holds the
+                # digest of a per-arch manifest that job pushed; make one per file.
+                if not self.artifacts:
+                    raise HarnessError("step %r downloads artifacts; name the files with --artifact" % name)
+                for path in self.artifacts:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    d = self.new_manifest(st, "per-arch push by digest, run %s" % st["run"])
+                    with open(path, "w") as f:
+                        f.write(d + "\n")
+                return True, {}
             if base == "actions/attest-build-provenance":
                 if self.inject(st, "provenance"):
                     return False, {}
@@ -786,6 +886,14 @@ class Scenario:
         stub = {"version": {"kind": "release", "version": self.version, "channel": self.channel,
                             "line": ".".join(self.version.split("-")[0].split(".")[:2]),
                             "sha12": SHA[:12], "move_latest": "true" if self.channel == "stable" else "false"}}
+        _, tags = channel_lines(self.args.image, self.version, self.channel, SHA[:12])
+        fill = {"{version}": self.version, "{channel}": self.channel, "{sha}": SHA, "{image}": self.args.image,
+                "{latest}": "true" if self.channel == "stable" else "false", "{tags_csv}": ",".join(tags)}
+        for kv in self.args.version_output:
+            k, v = kv.split("=", 1)
+            for a, b in fill.items():
+                v = v.replace(a, b)
+            stub["version"][k] = v
         for jid in self.wf["jobs"]:
             if jid in self.args.stub_job:
                 stub.setdefault(jid, {})
@@ -824,14 +932,14 @@ class Scenario:
         st["fail"] = [self.fail_at] if self.fail_at else []
         world.put(st)
 
-        r1 = Run(world, self.wf, self.github("push", 1001, 1), self.stub_jobs()).run()
+        r1 = Run(world, self.wf, self.github("push", 1001, 1), self.stub_jobs(), stub_steps=self.args.stub_step).run()
         st = world.st()
         if self.fail_at:
             self.check(self.fail_at in st["injected"],
                        "the %s failure was never injected: no step reached it (renamed or switched off?)" % self.fail_at)
         self.trace = list(r1.trace)
         if self.preseed_other:
-            self.check(r1.jobs.get("image", {}).get("result") == "failure",
+            self.check(r1.jobs.get(self.args.image_job, {}).get("result") == "failure",
                        ":%s was published from another commit, but the image job did not refuse" % self.version)
             self.check(st["tags"].get(vref) == self.other_digest,
                        ":%s no longer points at the other commit's digest (overwritten)" % self.version)
@@ -843,7 +951,7 @@ class Scenario:
             self.invariants(world, image, vref)
             return self.problems
         if not self.fail_at:
-            self.check(r1.jobs.get("github-release", {}).get("result") == "success",
+            self.check(r1.jobs.get(self.args.release_job, {}).get("result") == "success",
                        "a clean first publish did not create the release (harness or workflow broken)")
             self.invariants(world, image, vref)
             return self.problems
@@ -851,7 +959,7 @@ class Scenario:
         # and no Release may exist yet.
         d = st["tags"].get(vref)
         self.check(d is not None, "run 1 never pushed :%s (the failure came too early to test a re-run)" % self.version)
-        self.check(r1.jobs.get("image", {}).get("result") == "failure",
+        self.check(r1.jobs.get(self.args.image_job, {}).get("result") == "failure",
                    "the image job was green although %s failed (continue-on-error or a missing gate?)" % self.fail_at)
         self.check(self.tag not in st["releases"],
                    "run 1 created %s although its %s step failed" % (self.tag, self.fail_at))
@@ -865,9 +973,9 @@ class Scenario:
         st["fail"] = []
         world.put(st)
         if self.second == "dispatch":
-            r2 = Run(world, self.wf, self.github("workflow_dispatch", 1002, 1), self.stub_jobs()).run()
+            r2 = Run(world, self.wf, self.github("workflow_dispatch", 1002, 1), self.stub_jobs(), stub_steps=self.args.stub_step).run()
         else:
-            r2 = Run(world, self.wf, self.github("push", 1001, 2), self.stub_jobs(), prior=r1.jobs).run()
+            r2 = Run(world, self.wf, self.github("push", 1001, 2), self.stub_jobs(), prior=r1.jobs, stub_steps=self.args.stub_step).run()
         self.trace += ["-- second run (%s)" % self.second] + r2.trace
         st = world.st()
         if expect_refuse:
@@ -878,13 +986,13 @@ class Scenario:
                            "the %s moved :%s off the other commit's digest" % (self.second, self.version))
                 self.check(self.tag not in st["releases"],
                            "the %s created %s over another commit's image" % (self.second, self.tag))
-                self.check(r2.jobs.get("image", {}).get("result") == "failure",
+                self.check(r2.jobs.get(self.args.image_job, {}).get("result") == "failure",
                            "the %s did not refuse an image published from another commit" % self.second)
             return
         d = st["tags"].get(vref)
-        self.check(r2.jobs.get("image", {}).get("result") == "success",
+        self.check(r2.jobs.get(self.args.image_job, {}).get("result") == "success",
                    "the %s after a failed %s did not repair the release (image job %s)" % (
-                       self.second, self.fail_at, r2.jobs.get("image", {}).get("result")))
+                       self.second, self.fail_at, r2.jobs.get(self.args.image_job, {}).get("result")))
         self.check(st["tags"].get(vref) == d and d is not None,
                    "the %s re-pushed :%s (a published version must not change digest)" % (self.second, self.version))
         missing = [k for k in REQUIRED if k not in st["signed"].get(d, [])]
@@ -991,15 +1099,34 @@ def main():
                          "refuse: it may refuse instead (the mod-bff shape)")
     ap.add_argument("--stub-job", action="append", default=[],
                     help="a job to treat as green without running it (e.g. a unit-test job)")
+    ap.add_argument("--stub-step", action="append", default=[],
+                    help="a step (by its exact name) to treat as green without running it: a check that "
+                         "needs the network or a real image, such as a base-image pull or a boot test. "
+                         "A step that pushes, signs, attests, inspects the registry or creates the "
+                         "Release is refused, so the signing path itself is never stubbed")
+    ap.add_argument("--version-output", action="append", default=[],
+                    help="KEY=VALUE added to the stubbed version job's outputs; {version}, {channel}, "
+                         "{latest}, {sha}, {image} and {tags_csv} (the scenario's image tags, comma-joined) "
+                         "are filled in per scenario (e.g. tags, latest, gateway_image)")
+    ap.add_argument("--matrix", action="append", default=[],
+                    help="KEY=VALUE: the matrix leg to run, for an image job with a matrix (one image "
+                         "per leg). Give every key of one `include:` entry, and that leg's image as --image")
+    ap.add_argument("--artifact", action="append", default=[],
+                    help="a file that a download-artifact step writes, holding the digest of a per-arch "
+                         "image a stubbed build job pushed by digest (e.g. /tmp/digests/amd64)")
+    ap.add_argument("--image-job", default="image", help="the job that pushes and signs the image")
+    ap.add_argument("--release-job", default="github-release", help="the job that creates the Release")
     ap.add_argument("--only", help="run only scenarios whose name contains this")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     with open(args.workflow) as f:
         wf = yaml.safe_load(f)
+    Run.MATRIX = dict(kv.split("=", 1) for kv in args.matrix)
+    World.ARTIFACTS = list(args.artifact)
     if not isinstance(wf, dict) or "jobs" not in wf:
         print("FATAL: %s has no jobs" % args.workflow)
         return 2
-    for need in ("image", "github-release"):
+    for need in (args.image_job, args.release_job):
         if need not in wf["jobs"]:
             print("FATAL: %s has no %r job" % (args.workflow, need))
             return 2
@@ -1026,6 +1153,12 @@ def main():
             if args.verbose:
                 for t in getattr(sc, "trace", []):
                     print("      | %s" % t)
+    unused = sorted(set(args.stub_step) - STUBBED_SEEN)
+    if unused:
+        print("FATAL: --stub-step named no step that ran: %s" % ", ".join(unused))
+        return 2
+    if args.stub_step:
+        print("   stubbed (not run): %s" % "; ".join(sorted(STUBBED_SEEN)))
     print("== %s: %d scenario(s) held, %d did not ==" % (os.path.basename(args.workflow), passed, failed))
     if passed + failed == 0:
         print("FATAL: no scenario ran")
