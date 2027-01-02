@@ -63,12 +63,15 @@ ok(env.get("APP_CONTROL_LANE") == "compose", "admin-bff declares the compose lan
 ok(env.get("APP_CONTROL_COMPOSE_AGENT_URL") == "http://hugmesh-control-agent:8099", "admin-bff is pointed at the agent")
 ok(env.get("APP_CONTROL_COMPOSE_TOKEN_FILE") == "/run/hugmesh-control/token", "admin-bff reads the token from the mounted file")
 ok(agent.get("read_only") is True and agent.get("cap_drop") == ["ALL"], "the agent runs read-only with no capabilities")
+ok("build" not in agent and str(agent.get("image", "")).startswith("python:"), "the agent runs a stock image, nothing is built")
+ok(agent.get("command") == ["python3", "-I", "/opt/hugmesh-control-agent/agent.py"], "the agent runs its script isolated (-I)")
+ok("./control-agent/agent.py:/opt/hugmesh-control-agent/agent.py:ro" in mounts(agent), "the script is mounted read-only")
 sys.exit(1 if fails else 0)
 PY
 rc=$?
 cat /tmp/control-agent-wiring.$$; rm -f /tmp/control-agent-wiring.$$
 [ "${rc}" -eq 0 ] || F=$((F + 1))
 
-check "the agent image runs the agent isolated (-I)" "grep -q 'python3\", \"-I\"' '${HERE}/control-agent/Dockerfile'"
+check "nothing is built for the agent: a stock image runs the mounted script" "[ ! -e '${HERE}/control-agent/Dockerfile' ]"
 echo "${F} failure(s)"
 [ "${F}" -eq 0 ]

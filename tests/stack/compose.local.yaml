@@ -2245,14 +2245,22 @@ services:
   # admin-bff shares, publishes no port, and mints a fresh bearer token into
   # control-agent-token at every start (admin-bff mounts that volume read-only).
   # Podman or a rootless Docker: set DOCKER_SOCKET to that socket's path.
-  # Code and tests: tests/stack/control-agent (tests/stack/test-control-agent.sh).
+  # Code and tests: tests/stack/control-agent/agent.py (tests/stack/test-control-agent.sh).
+  # A stock image plus the one script, mounted read-only: nothing to build, so it is
+  # plumbing and not an app (the Studio's code folders list only what is built).
   hugmesh-control-agent:
     restart: unless-stopped
-    build:
-      context: ./control-agent
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/opt/hugmesh-control-agent/agent.py"]
     volumes:
+      - ./control-agent/agent.py:/opt/hugmesh-control-agent/agent.py:ro
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - control-agent-token:/run/hugmesh-control
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8099/healthz',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
     networks: [control]
     read_only: true
     cap_drop: [ALL]

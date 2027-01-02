@@ -26,7 +26,8 @@ Guardrails, each tested in test_agent.py:
     only admin-bff mounts (read-only). Compared in constant time.
   * No secret is returned: no environment, no mounts, no labels beyond the service name.
 
-Standard library only, so the image is python:alpine plus this file.
+Standard library only: compose runs it on the stock python:alpine image, with this file mounted
+read-only, so nothing is built for it.
 """
 
 from __future__ import annotations
