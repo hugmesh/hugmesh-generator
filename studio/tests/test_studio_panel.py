@@ -703,3 +703,34 @@ def test_a_build_with_no_log_path_falls_back_to_its_workdir_log(shell, qapp, tmp
     finally:
         run.finished = True
         sup.release(run)
+
+
+# ── the lane cards (#1571 phase 2) in the docked Local mesh tab ───────────────────────
+@pytest.mark.parametrize("size", [SMALLEST, NORMAL], ids=["netbook", "normal"])
+def test_the_lane_cards_fit_the_docked_local_mesh_tab(shell, qapp, size):
+    """The three cards sit side by side in the panel's Local mesh tab at the smallest
+    and the usual window size: every card and every one of its buttons is inside the
+    tab's visible width (nothing scrolls sideways), and the More actions fold is there."""
+    from hugmesh_studio.core import mesh_lanes
+    wiz = open_at(shell, qapp, size)
+    dock, ctl = wiz.local_ai_dock, wiz.localmesh_page
+    dock.set_expanded(True)
+    dock.show_tab("mesh")
+    settle(qapp, 8)
+    inner = dock._hosts["mesh"][0]
+    area = inner.parentWidget().parentWidget()          # the tab's scroll area
+    assert isinstance(area, QtWidgets.QScrollArea)
+    view_w = area.viewport().width()
+    for lane in mesh_lanes.LANES:
+        card = ctl.lane_bar.cards[lane]
+        assert card.isVisible(), lane
+        r = rect_in(inner, card)
+        assert r.left() >= 0 and r.right() <= view_w, (lane, r, view_w)
+        for i in range(card.buttons.count()):
+            btn = card.buttons.itemAt(i).widget()
+            if btn is None or btn.isHidden():
+                continue
+            b = rect_in(inner, btn)
+            assert btn.isVisible() and b.right() <= view_w, (lane, btn.text(), b, view_w)
+    assert ctl.more_actions.isVisible()
+    shot(dock, f"lane-cards-{size.width()}x{size.height()}")
