@@ -574,11 +574,17 @@ spec:
             # into Vault <base>/akkoma-admin, materialized by the akkoma-admin
             # ExternalSecret. optional: a mesh without akkoma, or before the first
             # mint, gets an empty value and the console says no credential is set.
-            # Read at start: restart admin-bff once after the first mint. The suspend
-            # seam that also reads it stays off (HOMESERVER_ADMIN_ENABLED unset).
+            # The env value is read at start only. The suspend seam that also reads it
+            # stays off (HOMESERVER_ADMIN_ENABLED unset).
             - name: HOMESERVER_ADMIN_AKKOMA_TOKEN
               valueFrom:
                 secretKeyRef: { name: akkoma-admin, key: token, optional: true }
+            # homeserver.admin.akkoma-token-file — the same Secret as a file (volume
+            # `akkoma-admin` below), which the console reads on every call and prefers
+            # over the env value: a first mint or a re-mint reaches it without a restart,
+            # and with no token it can say which link is missing (no mount here, or a
+            # mount whose Secret holds no token yet).
+            - { name: HOMESERVER_ADMIN_AKKOMA_TOKEN_FILE, value: /var/run/secrets/akkoma-admin/token }
             # external.mastodon.base-url — the console's Mastodon-API read leg. Same
             # akkoma Service, a DIFFERENT property from the broker's MASTODON_URL, so
             # setting one never covered the other.
@@ -1149,6 +1155,10 @@ spec:
             # NodeReportClientProvisioner reads /var/run/secrets/node-report/node-report-<deviceId>,
             # its default node-report.provision.secret-dir, so no env is set for it.
             - { name: node-report, mountPath: /var/run/secrets/node-report, readOnly: true }
+            # The Akkoma admin bearer (volume `akkoma-admin` below), read through
+            # HOMESERVER_ADMIN_AKKOMA_TOKEN_FILE. A directory mount, never subPath: a
+            # subPath file is not refreshed when the Secret changes.
+            - { name: akkoma-admin, mountPath: /var/run/secrets/akkoma-admin, readOnly: true }
             # The build's domain rows (volume `domain-registry-import` below).
             - { name: domain-registry-import, mountPath: /etc/hugmesh/domain-registry, readOnly: true }
             # The build's tab icons, one file per domain (volume `domain-favicon-seed` below).
@@ -1206,5 +1216,14 @@ spec:
         - name: node-report
           secret:
             secretName: node-report-clients
+            optional: true
+            defaultMode: 0400
+        # ESO-synced (external-secrets/akkoma-externalsecrets.yaml) from the Vault doc the
+        # akkoma-admin-token Job writes (hugmesh-generator#1644). optional: true for the same
+        # reason as mesh-token: until the first mint the Secret does not exist. kubelet fills
+        # the directory once it does and refreshes it on a re-mint, so no restart.
+        - name: akkoma-admin
+          secret:
+            secretName: akkoma-admin
             optional: true
             defaultMode: 0400

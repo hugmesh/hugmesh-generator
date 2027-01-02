@@ -143,6 +143,27 @@ def static(root):
           "admin-bff maps Secret akkoma-admin/token onto %s, optional" % want,
           "admin-bff has %d %s entr(ies), not one optional secretKeyRef to akkoma-admin/token"
           % (len(hits), want))
+    want_file = spring_env_name("homeserver.admin.akkoma-token-file")
+    spec = dep["spec"]["template"]["spec"]
+    vol = next((v for v in spec.get("volumes", []) or []
+                if (v.get("secret") or {}).get("secretName") == "akkoma-admin"), None)
+    files, mounts = [], []
+    for ct in spec["containers"]:
+        for e in ct.get("env", []) or []:
+            if e["name"] == want_file:
+                files.append(e.get("value"))
+        for m in ct.get("volumeMounts", []) or []:
+            if vol and m.get("name") == vol["name"]:
+                mounts.append(m)
+    mount = mounts[0] if len(mounts) == 1 else {}
+    check("bff-file", vol is not None and vol["secret"].get("optional") is True
+          and len(files) == 1 and bool(mount) and "subPath" not in mount and mount.get("readOnly") is True
+          and str(files[0]) == mount.get("mountPath", "").rstrip("/") + "/token",
+          "admin-bff mounts Secret akkoma-admin (optional, a read-only directory, no subPath) and %s "
+          "names its token key, so a token that arrives later needs no restart" % want_file,
+          "admin-bff does not mount Secret akkoma-admin as an optional read-only directory with %s "
+          "pointing at its token key (%d volume(s), %d mount(s), %d %s entr(ies))"
+          % (want_file, int(vol is not None), len(mounts), len(files), want_file))
     check("bff-seam", not armed,
           "the account-suspension seam stays off (HOMESERVER_ADMIN_ENABLED not true)",
           "HOMESERVER_ADMIN_ENABLED is true in %s: this change must not arm the suspend seam" % armed)
