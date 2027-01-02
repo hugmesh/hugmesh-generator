@@ -1050,19 +1050,37 @@ PEOPLE_COMMANDS = ("add NAME [ROLE,ROLE] [EMAIL] · remove NAME (the planned peo
                    "[nosignup] (then the secret, hidden) · sso off google|discord "
                    "(the running mesh)")
 DISCORD_COMMANDS = "discord PATH (the Discord bot's token file, for the whole mesh) · discord off"
-WIKI_OFFLINE_COMMANDS = "offline-wiki on · offline-wiki off (the offline wiki reader, for the whole mesh)"
+WIKI_OFFLINE_COMMANDS = ("offline-wiki on · offline-wiki off · offline-wiki hour 0-23 (UTC) · offline-wiki keep 1-10 · "
+                         "offline-wiki cap GiB (0 = none) (the offline wiki reader, for the whole mesh)")
+
+
+def _wiki_summary(cfg) -> str:
+    return wiki_offline.summary(cfg.wiki_offline, getattr(cfg, "wiki_offline_hour", wiki_offline.DEFAULT_HOUR_UTC),
+                                getattr(cfg, "wiki_offline_keep", wiki_offline.DEFAULT_KEEP),
+                                getattr(cfg, "wiki_offline_cap_gb", wiki_offline.DEFAULT_CAP_GB))
 
 
 def _feed_wiki_offline(view: BrandView, line: str) -> str:
-    """``offline-wiki`` (what is set), ``offline-wiki on`` and ``offline-wiki off``. A Docker mesh only."""
+    """``offline-wiki`` (what is set), ``offline-wiki on`` / ``off``, and the mesh's default schedule and size cap:
+    ``offline-wiki hour 22``, ``keep 5``, ``cap 10`` (#1607 item 4). A Docker mesh only."""
     cfg = _discord_config(view)
     if cfg is None or not hasattr(cfg, "wiki_offline"):
         return "The offline wiki reader is a Docker mesh setting; an image build has none yet."
-    word = line.strip()[len("offline-wiki"):].strip().lower()
-    if word in ("on", "off"):
-        cfg.wiki_offline = word == "on"
-        return wiki_offline.summary(cfg.wiki_offline).replace("Wiki:       ", "Offline wiki: ", 1) + "."
-    return wiki_offline.summary(cfg.wiki_offline) + ". " + wiki_offline.HOW
+    words = line.strip()[len("offline-wiki"):].strip().lower()
+    if words in ("on", "off"):
+        cfg.wiki_offline = words == "on"
+        return _wiki_summary(cfg).replace("Wiki:       ", "Offline wiki: ", 1) + "."
+    if words.split()[:1] and words.split()[0] in wiki_offline.SETTING_WORDS:
+        got = wiki_offline.parse_setting(words)
+        if isinstance(got, str):
+            return got
+        setattr(cfg, got[0], got[1])
+        note = "" if cfg.wiki_offline else " (the reader is off: turn it on with offline-wiki on)"
+        return _wiki_summary(cfg).replace("Wiki:       ", "Offline wiki: ", 1) + "." + note
+    if words:
+        return "Say " + WIKI_OFFLINE_COMMANDS.split(" (the offline")[0] + "."
+    return (_wiki_summary(cfg) + ". " + wiki_offline.HOW + " " + wiki_offline.SCHEDULE_HOW + " "
+            + wiki_offline.CAP_HOW)
 
 
 def _discord_config(view: BrandView):
@@ -1128,7 +1146,7 @@ def people_lines(view: BrandView) -> list[str]:
         out.append("")
         out.append("commands: " + DISCORD_COMMANDS)
         if hasattr(cfg, "wiki_offline"):
-            out.append("   " + wiki_offline.summary(cfg.wiki_offline))
+            out.append("   " + _wiki_summary(cfg))
             out.append("commands: " + WIKI_OFFLINE_COMMANDS)
     out.append("commands: " + PEOPLE_COMMANDS)
     return out

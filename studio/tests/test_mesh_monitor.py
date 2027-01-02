@@ -765,14 +765,72 @@ def test_compose_oneshot_scan_reads_restart_no_services_only(tmp_path):
     assert mm._compose_oneshot_services("") == frozenset()
 
 
-def test_the_real_compose_file_names_exactly_its_three_one_shots():
+def test_the_real_compose_files_name_exactly_their_one_shots():
     """The scan is text over a committed file: pin it against the REAL one, so a change
     to how the file spells `restart: "no"` (or a fourth one-shot) is noticed here rather
     than as a mesh that reads 41/43 again. route-access-env-check (2026-10-29) is the
     third: it exits 0 when ROUTE_ACCESS_DB_PASSWORD is set, so it is finished work too."""
     real = os.path.join(GENERATOR_DIR, "tests", "stack", "compose.local.yaml")
-    assert mm._compose_oneshot_services(real) == frozenset(
-        {"cassandra-init", "admin-bff-db-init", "route-access-env-check"})
+    own = frozenset({"cassandra-init", "admin-bff-db-init", "route-access-env-check"})
+    # ...plus the one-shots of the files its `include:` list pulls in (#1607): without
+    # them the offline wiki reader's set-up read as a stopped service on every mesh.
+    included = frozenset({"mastodon-init", "tuwunel-tools", "games-cassandra-init",
+                          "wiki-snapshot-init"})
+    assert mm._compose_oneshot_services(real) == own | included
+
+
+def test_the_included_compose_files_are_read_from_the_include_list(tmp_path):
+    """A file the stack's `include:` list names counts; a compose file beside it that the
+    list does NOT name (an `-f` overlay such as compose.discord.yaml) does not, and a
+    path that leaves the folder is never followed."""
+    (tmp_path / "compose.yaml").write_text(
+        "name: x\n\ninclude:\n  - path: compose.wiki-offline.yaml\n"
+        "  # a comment line inside the list\n  - path: ../outside.yaml\n"
+        "  - path: compose.missing.yaml\n\nservices:\n  app:\n    image: nginx\n")
+    (tmp_path / "compose.wiki-offline.yaml").write_text(
+        "services:\n  wiki-snapshot-init:\n    image: postgres\n    restart: \"no\"\n"
+        "  wiki-offline:\n    image: nginx\n    restart: unless-stopped\n")
+    (tmp_path / "compose.discord.yaml").write_text(
+        "services:\n  not-included-init:\n    image: x\n    restart: \"no\"\n")
+    (tmp_path.parent / "outside.yaml").write_text(
+        "services:\n  outside-init:\n    image: x\n    restart: \"no\"\n")
+    main = str(tmp_path / "compose.yaml")
+    assert mm._compose_included_files(main) == [
+        str(tmp_path / "compose.wiki-offline.yaml"), str(tmp_path / "compose.missing.yaml")]
+    assert mm._compose_oneshot_services(main) == frozenset({"wiki-snapshot-init"})
+
+
+def test_the_offline_wiki_readers_set_up_reads_completed_not_stopped(monkeypatch):
+    """The Running mesh view with the offline wiki reader on (its default, #1607), read
+    through the REAL stack files: the one-shot set-up is finished work, the reader and
+    the job are ordinary units with their own rows, controls and health."""
+    monkeypatch.setattr(mm.shutil, "which", lambda t: "/usr/bin/docker")
+    monkeypatch.setattr(mm, "_compose_base", lambda: ["docker", "compose"])
+
+    def row(service, state, status, code, health=""):
+        return {"Name": f"hugmesh-local-{service}-1", "Service": service, "State": state,
+                "Status": status, "Health": health, "Image": "img", "ExitCode": code,
+                "Publishers": []}
+    rows = [row("wiki-snapshot-init", "exited", "Exited (0) 2 hours ago", 0),
+            row("wiki-snapshot", "running", "Up 2 hours", 0),
+            row("wiki-offline", "running", "Up 2 hours (healthy)", 0, "healthy")]
+    node = _Node(script={"compose -f": (0, json.dumps(rows))})
+    node.compose_file = os.path.join(GENERATOR_DIR, "tests", "stack", "compose.local.yaml")
+    _lane, units, _notes, _errors = mm._compose_units(node, "/g", [], {}, mm._Budget(25))
+    by = {u.owner: u for u in units}
+    assert by["wiki-snapshot-init"].state == "completed", by["wiki-snapshot-init"]
+    assert by["wiki-snapshot"].state == "ok" and by["wiki-offline"].state == "ok"
+    assert by["wiki-offline"].phase == "running (healthy)"
+    for svc in ("wiki-snapshot", "wiki-offline"):
+        for verb in ("start", "stop", "restart", "logs"):
+            assert by[svc].control.allows(verb), (svc, verb)
+    # an unhealthy reader is a failure on its row, never a green one
+    rows[2].update(Health="unhealthy", Status="Up 2 hours (unhealthy)")
+    node = _Node(script={"compose -f": (0, json.dumps(rows))})
+    node.compose_file = os.path.join(GENERATOR_DIR, "tests", "stack", "compose.local.yaml")
+    _lane, units, _n, _e = mm._compose_units(node, "/g", [], {}, mm._Budget(25))
+    reader = {u.owner: u for u in units}["wiki-offline"]
+    assert reader.state == "failed" and reader.ready is False
 
 
 def test_an_exit_zero_compose_one_shot_is_completed_but_a_service_that_stopped_is_not(

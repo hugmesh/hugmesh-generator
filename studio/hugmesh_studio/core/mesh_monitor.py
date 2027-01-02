@@ -1257,8 +1257,39 @@ _COMPOSE_SERVICE_KEY = re.compile(r"^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$
 _COMPOSE_RESTART_NO = re.compile(r"""^    restart:\s*(?:"no"|'no'|no)\s*(?:#.*)?$""")
 
 
+_COMPOSE_INCLUDE_HEAD = re.compile(r"^include:\s*(?:#.*)?$")
+_COMPOSE_INCLUDE_PATH = re.compile(r"""^  - path:\s*["']?([A-Za-z0-9_./-]+\.ya?ml)["']?\s*(?:#.*)?$""")
+
+
+def _compose_included_files(compose_file: str) -> list[str]:
+    """The files ``compose_file``'s top-level ``include:`` list names (``  - path: x.yaml``),
+    as paths beside it, in order. The same uniformly formatted text scan as the one-shot
+    scan; a read failure, or a path that leaves the file's folder, is simply left out."""
+    try:
+        with open(compose_file, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read(2_000_000).splitlines()
+    except OSError:
+        return []
+    folder = os.path.dirname(compose_file)
+    out: list[str] = []
+    in_include = False
+    for line in lines:
+        if _COMPOSE_INCLUDE_HEAD.match(line):
+            in_include = True
+            continue
+        if in_include and line and not line[0].isspace() and not line.startswith("#"):
+            in_include = False                        # the next top-level key
+        if not in_include:
+            continue
+        m = _COMPOSE_INCLUDE_PATH.match(line)
+        if m and "/" not in m.group(1) and m.group(1) not in out:
+            out.append(m.group(1))
+    return [os.path.join(folder, n) for n in out]
+
+
 def _compose_oneshot_services(compose_file: str) -> frozenset[str]:
-    """Compose services the file itself declares as one-shots: ``restart: "no"``.
+    """Compose services the file, or a file its ``include:`` list names, declares as
+    one-shots: ``restart: "no"``.
 
     Identified by what the service IS rather than by exit code, so a service that
     merely stopped cleanly (exit 0) still reads as down (Decision 99 = A, #378). A text
@@ -1266,7 +1297,13 @@ def _compose_oneshot_services(compose_file: str) -> frozenset[str]:
     is generated and uniformly formatted (a test pins the scan against the real file).
     Any read failure is an EMPTY set, i.e. the conservative reading — nothing is
     hidden from the headline. ``services:`` children sit at two spaces, their keys at
-    four."""
+    four.
+
+    The included files count (hugmesh-generator#1607): the offline wiki reader's
+    ``wiki-snapshot-init`` lives in ``compose.wiki-offline.yaml``, which the stack file
+    pulls in with ``include:``, and read as a stopped service (a mesh at N-1/N) on every
+    mesh with the reader on — its default. One level only: no included file includes
+    another today."""
     if not compose_file:
         return frozenset()
     try:
@@ -1274,6 +1311,12 @@ def _compose_oneshot_services(compose_file: str) -> frozenset[str]:
             lines = fh.read(2_000_000).splitlines()
     except OSError:
         return frozenset()
+    for extra in _compose_included_files(compose_file):
+        try:
+            with open(extra, encoding="utf-8", errors="replace") as fh:
+                lines += [""] + fh.read(2_000_000).splitlines()
+        except OSError:
+            continue
     out: set[str] = set()
     in_services = False
     current = ""

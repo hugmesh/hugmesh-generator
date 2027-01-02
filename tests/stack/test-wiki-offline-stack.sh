@@ -34,6 +34,12 @@ mk stack-up DOMAIN=x.test WIKI_OFFLINE= > "${tmp}/offempty"
 check "a plain stack-up builds and starts the reader" "[ \$(grep -c -- '--profile wiki-offline' '${tmp}/on') -ge 2 ]"
 check "WIKI_OFFLINE=0 leaves it out" "! grep -q -- '--profile wiki-offline' '${tmp}/off0'"
 check "WIKI_OFFLINE= leaves it out" "! grep -q -- '--profile wiki-offline' '${tmp}/offempty'"
+# #1607 item 4: the mesh's default schedule and size cap reach compose (the Studio sets all three)
+mk stack-up DOMAIN=x.test WIKI_OFFLINE_HOUR=22 WIKI_OFFLINE_KEEP=5 WIKI_OFFLINE_MAX_BYTES=1073741824 > "${tmp}/sched"
+check "stack-up hands compose the default hour, kept count and cap" \
+  "grep -q \"WIKI_OFFLINE_HOUR='22' WIKI_OFFLINE_KEEP='5'\" '${tmp}/sched' && grep -q \"WIKI_OFFLINE_MAX_BYTES='1073741824'\" '${tmp}/sched'"
+check "a plain stack-up hands the old schedule and a 5 GiB cap" \
+  "grep -q \"WIKI_OFFLINE_HOUR='3' WIKI_OFFLINE_KEEP='3'\" '${tmp}/on' && grep -q \"WIKI_OFFLINE_MAX_BYTES='5368709120'\" '${tmp}/on'"
 for goal in stack-down stack-halt stack-clean; do
   mk "${goal}" WIKI_OFFLINE=0 > "${tmp}/${goal}"
   check "${goal} reaps the reader even when this run has it off" "grep -q -- '--profile wiki-offline' '${tmp}/${goal}'"
@@ -44,8 +50,9 @@ if docker compose version > /dev/null 2>&1; then
   for k in $(awk -F'\t' '!/^#/ && NF>1 {print $1}' "${HERE}/stack-db-passwords.tsv") \
            $(grep -ohE '\$\{[A-Z0-9_]+:\?' "${HERE}"/compose*.yaml | tr -d '${:?' | sort -u); do export "${k}=x"; done
   export WIKI_BFF_DB_PASSWORD=owner-secret APP_TENANCY_HOSTS='b.test=brandb'
+  export WIKI_OFFLINE_HOUR=22 WIKI_OFFLINE_KEEP=5 WIKI_OFFLINE_MAX_BYTES=1073741824
   docker compose -f "${HERE}/compose.local.yaml" --profile wiki-offline config --format json \
-    wiki-snapshot-init wiki-snapshot wiki-offline > "${tmp}/c.json" 2> "${tmp}/c.err" || cat "${tmp}/c.err"
+    wiki-snapshot-init wiki-snapshot wiki-offline hugmesh-wiki-bff-api > "${tmp}/c.json" 2> "${tmp}/c.err" || cat "${tmp}/c.err"
   docker compose -f "${HERE}/compose.local.yaml" config --services > "${tmp}/plain.txt" 2>/dev/null
   check "without the profile none of the three is started" "! grep -qE '^(wiki-snapshot-init|wiki-snapshot|wiki-offline)\$' '${tmp}/plain.txt'"
   check "each container reaches only what it needs" "python3 -I - '${tmp}/c.json' <<'P'
@@ -65,6 +72,11 @@ assert [(v['target'],v.get('read_only',False)) for v in door['volumes']]==[('/sn
 assert door['read_only'] is True and door['cap_drop']==['ALL']
 assert door['environment']['APP_TENANCY_HOSTS']=='b.test=brandb'
 assert 'PG' not in ''.join(door['environment'])
+# #1607 item 4: the job and the wiki BFF read the same mesh defaults and cap
+je, be = job['environment'], s['hugmesh-wiki-bff-api']['environment']
+assert (je['WIKI_SNAPSHOT_DEFAULT_HOUR'], je['WIKI_SNAPSHOT_KEEP'], je['WIKI_SNAPSHOT_MAX_BYTES']) == ('22', '5', '1073741824'), je
+assert (be['APP_WIKI_OFFLINE_DEFAULT_NIGHTLY_HOUR_UTC'], be['APP_WIKI_OFFLINE_DEFAULT_KEEP'],
+        be['APP_WIKI_OFFLINE_SIZE_CAP_BYTES']) == ('22', '5', '1073741824'), be
 P"
 else
   echo "skip: no docker compose here"

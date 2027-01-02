@@ -99,3 +99,138 @@ def test_the_window_carries_it_into_the_mesh_and_back(tmp_path, monkeypatch):
         app.processEvents()
         box.grab().save(os.path.join(shots, "docker.png"))
     page.close()
+
+
+# ── #1607 item 4: the mesh's default schedule and the snapshots volume's size cap ──────────────────────────
+
+def test_the_settings_default_to_the_old_schedule_and_a_5_gib_cap(monkeypatch):
+    for k in ("WIKI_OFFLINE_HOUR", "WIKI_OFFLINE_KEEP", "WIKI_OFFLINE_MAX_BYTES"):
+        monkeypatch.setenv(k, "9")                     # the operator's shell does not decide them
+    env = _env(LocalMeshBootstrapConfig())
+    assert (env["WIKI_OFFLINE_HOUR"], env["WIKI_OFFLINE_KEEP"], env["WIKI_OFFLINE_MAX_BYTES"]) == \
+        ("3", "3", str(5 * 1024 ** 3))
+    old = LocalMeshBootstrapConfig.from_dict({})
+    assert (old.wiki_offline_hour, old.wiki_offline_keep, old.wiki_offline_cap_gb) == (3, 3, 5)
+
+
+def test_the_settings_reach_make_and_survive_the_record():
+    cfg = LocalMeshBootstrapConfig(wiki_offline_hour=22, wiki_offline_keep=5, wiki_offline_cap_gb=0)
+    env = _env(cfg)
+    assert (env["WIKI_OFFLINE_HOUR"], env["WIKI_OFFLINE_KEEP"], env["WIKI_OFFLINE_MAX_BYTES"]) == ("22", "5", "0")
+    back = LocalMeshBootstrapConfig.from_dict(cfg.to_dict())
+    assert (back.wiki_offline_hour, back.wiki_offline_keep, back.wiki_offline_cap_gb) == (22, 5, 0)
+
+
+@pytest.mark.parametrize("junk", [None, "lots", -1, 24, 11, 2048, True, 3.5, [], {}])
+def test_a_hand_edited_record_loads_junk_as_the_defaults(junk):
+    cfg = LocalMeshBootstrapConfig.from_dict({"wiki_offline_hour": junk, "wiki_offline_keep": junk,
+                                              "wiki_offline_cap_gb": junk})
+    hour, keep, cap = cfg.wiki_offline_hour, cfg.wiki_offline_keep, cfg.wiki_offline_cap_gb
+    assert hour in range(0, 24) and keep in range(1, 11) and cap in range(0, 1025)
+    if junk not in (-1, 24, 11, 2048):                # a number in one range may be fine in another
+        assert (hour, keep, cap) == (3, 3, 5)
+    assert wiki_offline.clean_hour(24) == 3 and wiki_offline.clean_keep(11) == 3 and wiki_offline.clean_cap_gb(2048) == 5
+    assert wiki_offline.clean_hour("7") == 7 and wiki_offline.clean_cap_gb(0) == 0
+
+
+def test_the_plan_says_the_schedule_and_the_cap():
+    plan = LocalMeshBootstrap(GEN, LocalMeshBootstrapConfig(wiki_offline_hour=22, wiki_offline_keep=1,
+                                                            wiki_offline_cap_gb=0)).plan()
+    assert "rebuilt nightly at 22:00 UTC, keeps 1 snapshot, no size cap" in plan
+    assert "at most 5 GiB" in LocalMeshBootstrap(GEN, LocalMeshBootstrapConfig()).plan()
+
+
+def test_the_command_line_sets_them_and_refuses_out_of_range(monkeypatch, capsys):
+    seen = []
+    real = lmb._cfg_from_args
+    monkeypatch.setattr(lmb, "_cfg_from_args", lambda a: seen.append(real(a)) or seen[-1])
+    lmb.main(["plan", "--generator-dir", GEN, "--wiki-offline-hour", "22", "--wiki-offline-keep", "5",
+              "--wiki-offline-cap-gb", "0"])
+    assert (seen[-1].wiki_offline_hour, seen[-1].wiki_offline_keep, seen[-1].wiki_offline_cap_gb) == (22, 5, 0)
+    for flag, bad in (("--wiki-offline-hour", "24"), ("--wiki-offline-keep", "0"), ("--wiki-offline-cap-gb", "x")):
+        with pytest.raises(SystemExit):
+            lmb.main(["plan", "--generator-dir", GEN, flag, bad])
+    assert "is not" in capsys.readouterr().err
+
+
+def test_the_text_screen_sets_the_schedule_and_the_cap():
+    cfg = LocalMeshBootstrapConfig(domains=({"name": "shop.example"},))
+    view = brand_step.brand_view(session_for(SimpleNamespace(), "docker", cfg, GEN), "shop.example")
+    assert "22:00 UTC" in brand_step.feed_people(view, "offline-wiki hour 22") and cfg.wiki_offline_hour == 22
+    assert "keeps 5" in brand_step.feed_people(view, "offline-wiki keep 5") and cfg.wiki_offline_keep == 5
+    assert "no size cap" in brand_step.feed_people(view, "offline-wiki cap 0") and cfg.wiki_offline_cap_gb == 0
+    assert "from 0 to 23" in brand_step.feed_people(view, "offline-wiki hour 25") and cfg.wiki_offline_hour == 22
+    assert "from 1 to 10" in brand_step.feed_people(view, "offline-wiki keep x") and cfg.wiki_offline_keep == 5
+    assert "Say " in brand_step.feed_people(view, "offline-wiki sometimes")
+    assert "rebuilt nightly at 22:00 UTC" in "\n".join(brand_step.people_lines(view))
+    assert wiki_offline.SCHEDULE_HOW in brand_step.feed_people(view, "offline-wiki")
+
+
+def test_the_local_hour_line_uses_the_computers_offset(monkeypatch):
+    pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
+    import datetime as dt
+    import time
+    from hugmesh_studio.gui.pages import _wiki_offline_box as wob
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    if hasattr(time, "tzset"):
+        time.tzset()
+    try:
+        assert wob.local_hour_text(3, dt.datetime(2027, 1, 1, 12, tzinfo=dt.timezone.utc)) == \
+            "03:00 UTC is 19:00 on this computer"
+    finally:
+        monkeypatch.delenv("TZ")
+        if hasattr(time, "tzset"):
+            time.tzset()
+
+
+def test_the_window_carries_the_schedule_and_the_cap_into_the_mesh_and_back(tmp_path, monkeypatch):
+    pytest.importorskip("hugmesh_studio.gui.qt", reason="no Qt binding installed")
+    from hugmesh_studio.gui.pages import localmesh
+    from hugmesh_studio.gui.qt import QtWidgets
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["hugmesh-studio-wiki-offline"])
+    monkeypatch.setenv("HUGMESH_STUDIO_STATE_DIR", str(tmp_path / "state"))
+    page = localmesh.LocalMeshPage(types.SimpleNamespace(generator_dir=GEN, localmesh_selected=True))
+    page.mount_brand()
+    box = page.domain_services.wiki_offline_box
+    got = page.collect_bootstrap()
+    assert (got.wiki_offline_hour, got.wiki_offline_keep, got.wiki_offline_cap_gb) == (3, 3, 5)
+    # the three controls are on the Docker Domain services step, where one can see and use them
+    page.resize(1280, 860)
+    page.show()
+    app.processEvents()
+    for w in (box.hour, box.keep, box.cap):
+        assert w.isVisible() and w.isEnabled() and w.width() >= 60 and w.height() >= 16, w.objectName()
+    assert box.hour_local.isVisible() and "UTC is" in box.hour_local.text()
+    # number boxes at their own size, not stretched across the window like text fields
+    assert box.keep.width() < box.width() // 3 and box.cap.width() < box.width() // 3
+    assert box.schedule_help.isVisible() and box.cap_help.isVisible() and box.cap_help.height() >= 12
+    # each control sits inside the box and none overlaps another
+    rects = [w.geometry().translated(w.parentWidget().mapTo(box, w.parentWidget().rect().topLeft()))
+             for w in (box.check, box.hour, box.keep, box.cap)]
+    for i, a in enumerate(rects):
+        assert box.rect().contains(a), a
+        for b in rects[i + 1:]:
+            assert not a.intersects(b), (a, b)
+    # off greys them out, on brings them back
+    box.set_value(False)
+    app.processEvents()
+    assert not box.hour.isEnabled() and not box.cap.isEnabled()
+    box.set_value(True)
+    page.hide()
+    box.hour.setValue(22)
+    box.keep.setValue(6)
+    box.cap.setValue(0)
+    assert box.cap.text() == "no cap"
+    cfg = LocalMeshBootstrapConfig.from_dict(page.collect_bootstrap().to_dict())
+    assert (cfg.wiki_offline_hour, cfg.wiki_offline_keep, cfg.wiki_offline_cap_gb) == (22, 6, 0)
+    box.set_settings(3, 3, 5)
+    page.apply_bootstrap(cfg)
+    assert box.settings() == {"wiki_offline_hour": 22, "wiki_offline_keep": 6, "wiki_offline_cap_gb": 0}
+    shots = os.environ.get("WIKI_OFFLINE_SHOTS")
+    if shots:
+        page.resize(1280, 860)
+        page.show()
+        box.cap.setValue(5)
+        app.processEvents()
+        box.grab().save(os.path.join(shots, "box.png"))
+    page.close()

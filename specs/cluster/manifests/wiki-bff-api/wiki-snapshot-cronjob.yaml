@@ -98,6 +98,12 @@ spec:
                 - { name: WIKI_SNAPSHOT_KEEP,     value: "3" }
                 # The no-plan fallback's nightly hour, UTC (see WHEN above).
                 - { name: WIKI_SNAPSHOT_FALLBACK_HOUR, value: "3" }
+                # The size cap (hugmesh-generator#1607 item 4): 4.5 GiB, under the 5Gi
+                # wiki-snapshots volume, so a snapshot that would fill it is refused and the
+                # last good one stays served, with the reason on the admin console. Keep in
+                # step with wiki-snapshot-pvc.yaml and APP_WIKI_OFFLINE_SIZE_CAP_BYTES in
+                # deployment.yaml (tests/scripts/test-wiki-snapshot-job.sh checks all three).
+                - { name: WIKI_SNAPSHOT_MAX_BYTES, value: "4831838208" }
                 - { name: HOME, value: "/tmp" }
               securityContext:
                 allowPrivilegeEscalation: false

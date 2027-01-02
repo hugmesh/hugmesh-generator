@@ -2742,6 +2742,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         box = getattr(self.__dict__.get("domain_services"), "wiki_offline_box", None)
         return box.value() if box is not None else True
 
+    def _wiki_offline_settings(self) -> dict:
+        """Its default schedule and size cap as the box holds them (the record's defaults when unseen)."""
+        box = getattr(self.__dict__.get("domain_services"), "wiki_offline_box", None)
+        return box.settings() if box is not None else {}
+
     def _page_editors_door(self) -> tuple[str, str]:
         """(TLS front door, its CA file or "") of the Docker mesh on this computer."""
         try:
@@ -3295,6 +3300,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             page_editors=self._page_editors_setting(),
             discord_bot_token_file=self._discord_bot_token_file(),
             wiki_offline=self._wiki_offline(),
+            **self._wiki_offline_settings(),
         )
 
     # ── the mesh's own look (row 0's Look tab) ──────────────────────────────────────
@@ -3516,6 +3522,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             box = getattr(self.__dict__.get("domain_services"), "wiki_offline_box", None)
             if box is not None:
                 box.set_value(cfg.wiki_offline)
+                box.set_settings(cfg.wiki_offline_hour, cfg.wiki_offline_keep, cfg.wiki_offline_cap_gb)
             chk = self.__dict__.get("page_editors_check")
             if chk is not None:
                 chk.refresh()
