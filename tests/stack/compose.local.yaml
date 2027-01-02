@@ -1023,6 +1023,19 @@ services:
       # MFA was un-exercisable on the local stack. Dev key (any 32-byte base64; the
       # login-ui MFA enroll/challenge pages + the e2e MFA specs need it live).
       APP_MFA_FACTOR_KEY: ${APP_MFA_FACTOR_KEY:-aHVnbWVzaC1sb2NhbC1kZXYtbWZhLWZhY3Rvci1rZXk=}
+      # The Node and services tab (hugmesh-generator#1626): this IS the Docker lane, so say so
+      # rather than let admin-bff guess, and point it at the control agent below for start,
+      # stop and restart. admin-bff never sees the Docker socket; it reads the agent's bearer
+      # token from the read-only volume the agent mints it into.
+      APP_CONTROL_LANE: compose
+      APP_CONTROL_RUNTIME: ${CONTROL_RUNTIME:-docker}
+      APP_CONTROL_COMPOSE_AGENT_URL: http://hugmesh-control-agent:8099
+      APP_CONTROL_COMPOSE_TOKEN_FILE: /run/hugmesh-control/token
+    volumes:
+      - control-agent-token:/run/hugmesh-control:ro
+    networks:
+      default: {}
+      control: {}
     depends_on:
       admin-bff-db-init: { condition: service_completed_successfully }
       admin-bff-db: { condition: service_healthy }
@@ -1037,6 +1050,35 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+
+  # ── Docker lane control agent (hugmesh-generator#1626) ──────────────────────
+  # The ONLY service that mounts the Docker socket. It answers start, stop and restart
+  # for the long-running services of THIS compose project (never another project on the
+  # host, never a one-shot job, never a stop of the console's own path), and nothing else:
+  # no create, exec, pull or remove. It sits on the internal `control` network, which only
+  # admin-bff shares, publishes no port, and mints a fresh bearer token into
+  # control-agent-token at every start (admin-bff mounts that volume read-only).
+  # Podman or a rootless Docker: set DOCKER_SOCKET to that socket's path.
+  # Code and tests: tests/stack/control-agent/agent.py (tests/stack/test-control-agent.sh).
+  # A stock image plus the one script, mounted read-only: nothing to build, so it is
+  # plumbing and not an app (the Studio's code folders list only what is built).
+  hugmesh-control-agent:
+    restart: unless-stopped
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/opt/hugmesh-control-agent/agent.py"]
+    volumes:
+      - ./control-agent/agent.py:/opt/hugmesh-control-agent/agent.py:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - control-agent-token:/run/hugmesh-control
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8099/healthz',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    networks: [control]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   # mod-bff / user-bff — the moderator + user BFFs. Not yet in specs/cluster (the
   # admin-bff is the only BFF deployed there); wired here by analogy so the full
@@ -2230,6 +2272,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  control-agent-token:
   discord-bridge:
   route-access-pg:
   federation-pg:
@@ -2255,3 +2298,8 @@ volumes:
   # both, so the next HEADSCALE=1 up is a fresh tailnet with a fresh key.
   headscale-data:
   headscale-admin-key:
+
+networks:
+  # Internal: no route out, and only admin-bff and the control agent are on it.
+  control:
+    internal: true

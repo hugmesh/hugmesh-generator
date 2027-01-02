@@ -868,6 +868,7 @@ jobs:
               tests/stack/test-gen-media-keys-env.sh
               tests/stack/test-discord-bridge-stack.sh
               tests/stack/test-wiki-offline-stack.sh
+              tests/stack/test-control-agent.sh
               tests/stack/test-headscale-local.sh
               tests/stack/test-mfa-flip-wiring.sh
               tests/stack/test-patch-stack-src.sh

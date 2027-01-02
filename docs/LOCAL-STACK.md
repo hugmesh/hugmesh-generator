@@ -496,6 +496,26 @@ wiki-bff asks the reader's health port (`wiki-offline:8081`, which answers only
 first build, `/wiki/offline/` answers 503 for it, and so does every domain with `WIKI_OFFLINE=0`.
 The job reads the in-stack `wiki-bff-db`: with `MANAGED_WIKI_BFF_R2DBC_URL` set it finds no pages.
 
+## Start, stop and restart from the admin console — the control agent
+
+The admin console's **Node and services** page (hugmesh-generator#1626) shows the Docker lane's
+services and offers start, stop and restart for each. admin-bff never sees the Docker socket.
+One small container, `hugmesh-control-agent` (`tests/stack/control-agent`), mounts it and
+answers only those three verbs:
+
+- only for the long-running services of **this** compose project: another mesh on the same
+  machine is invisible to it, and one-shot jobs (the `*-init` containers) are listed but not
+  controllable;
+- the console's own path (admin-bff and its database, Casdoor, the gateways and the HTTPS front)
+  can be restarted but not stopped, and the agent never controls itself;
+- no create, exec, pull or remove, and nothing from a container's environment or mounts in its
+  answers.
+
+It publishes no port. It sits on the internal `control` network, which only admin-bff shares,
+and mints a new bearer token at every start into the `control-agent-token` volume, which
+admin-bff mounts read-only. On Podman or a rootless Docker, set `DOCKER_SOCKET` to that socket's
+path. The guard is `tests/stack/test-control-agent.sh`.
+
 ## Alternative social backends — `PHPBB` / `AKKOMA`
 
 Two third-party servers sit alongside the first-party stack, each behind its own

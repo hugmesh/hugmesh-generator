@@ -128,6 +128,13 @@ static_mutant "admin-bff ref not optional" bff-env specs/cluster/manifests/admin
   '{ name: akkoma-admin, key: token, optional: true }' '{ name: akkoma-admin, key: token }'
 static_mutant "admin-bff env misnamed" bff-env specs/cluster/manifests/admin-bff-api/deployment.yaml \
   '- name: HOMESERVER_ADMIN_AKKOMA_TOKEN' '- name: HOMESERVER_ADMIN_AKKOMATOKEN'
+static_mutant "admin-bff token volume not optional" bff-file specs/cluster/manifests/admin-bff-api/deployment.yaml \
+  '            secretName: akkoma-admin
+            optional: true' '            secretName: akkoma-admin'
+static_mutant "admin-bff token file mounted with subPath" bff-file specs/cluster/manifests/admin-bff-api/deployment.yaml \
+  '{ name: akkoma-admin, mountPath: /var/run/secrets/akkoma-admin, readOnly: true }' '{ name: akkoma-admin, mountPath: /var/run/secrets/akkoma-admin/token, subPath: token, readOnly: true }'
+static_mutant "admin-bff token file points elsewhere" bff-file specs/cluster/manifests/admin-bff-api/deployment.yaml \
+  'value: /var/run/secrets/akkoma-admin/token }' 'value: /var/run/secrets/akkoma-admin/tok }'
 static_mutant "ExternalSecret reads another doc" vault-path specs/cluster/manifests/external-secrets/akkoma-externalsecrets.yaml \
   '{ key: hugmesh/akkoma-admin, property: token }' '{ key: hugmesh/akkoma-admin-token, property: token }'
 static_mutant "Job left out of the kustomization" rendered specs/cluster/manifests/akkoma/kustomization.yaml \

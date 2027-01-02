@@ -24,9 +24,10 @@
 # name that Vault holds no password for (a person took the name) is left alone and
 # the Job fails, naming the problem. The token and password are never printed.
 #
-# WHAT IT CANNOT DO: admin-bff reads the token at start, so after the first mint
-# (or a re-mint) admin-bff needs one restart once ESO has synced the akkoma-admin
-# Secret (refreshInterval 1h). The Job's last line says so.
+# WHAT IT CANNOT DO: hand the token to admin-bff at once. ESO copies it into the
+# akkoma-admin Secret on its next refresh (refreshInterval 1h); admin-bff reads the
+# mounted Secret on every call, so it needs no restart. An older admin-bff read the
+# token at start only and needs one restart; the Job's last line says so.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -249,8 +250,8 @@ data:
         if state != "ok":
             raise Stop("the new token does not sign in as an admin %s (%s)" % (NICK, state))
         vault_merge(vtok, ctx, {"token": token, "expires_at": str(expires_at), "bot_nickname": NICK})
-        say("minted a token for %s%s. admin-bff reads it at start: restart admin-bff once the "
-            "akkoma-admin Secret has synced" % (
+        say("minted a token for %s%s. admin-bff uses it once the akkoma-admin Secret has synced "
+            "(an older admin-bff reads it at start only: restart admin-bff then)" % (
                 NICK, "" if not expires_at else ", valid until " +
                 time.strftime("%Y-%m-%d", time.gmtime(expires_at))))
         return 0
