@@ -146,7 +146,8 @@ from ...core.local_stack_node import (
     # can never name a different cluster than the verb deletes (#356).
     _kind_cluster_name as kind_cluster_name,
 )
-from ...core import mesh_monitor, overlay_key, probe_cancel, start_plan
+from ...core import mesh_lanes, mesh_monitor, overlay_key, probe_cancel, start_plan
+from ...core import qemu_devices
 from ...core.local_services import (
     KIND_ADDONS, UNAVAILABLE_LOCALLY, by_slug as local_service, default_selection,
     describe as local_describe, domain_local_slugs, kind_addon_slugs, kind_slugs,
@@ -173,6 +174,7 @@ from ._mesh_monitor_widget import (MeshDomainWorker, start_unit_action, MeshMoni
                                    MeshMonitorWidget, MeshScaleWorker,
                                    open_in_tor_browser)
 from ._add_user_dialog import AddUserDialog
+from ._lane_cards import LaneCardsBar
 from ._code_folders_widget import CodeFoldersWidget
 from ._saved_meshes_widget import (SavedMeshProbe, SavedMeshesWidget,
                                    native_windows_running_mesh)
@@ -213,6 +215,8 @@ DEVOPS_DOWN_CANCEL = QtWidgets.QMessageBox.StandardButton.Cancel
 #: The HALT is not destructive, so it gets no modal — pressing it loses nothing and
 #: Resume sits beside it. The DELETE is the destructive one. The text lives here so
 #: tests assert on the sentences rather than a paraphrase.
+#: The fold under the lane cards that holds the rest of the old Actions block.
+MORE_ACTIONS_TITLE = "More actions"
 _DEVOPS_DOWN_CONFIRM_TITLE = "Delete the DevOps lane?"
 _DEVOPS_DOWN_CONFIRM_TEXT = (
     "This DELETES the kind cluster `{cluster}` and everything in it:\n"
@@ -2324,7 +2328,12 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # off the right edge with no way to resize or scroll to it (operator
         # report 2026-08-14). FlowLayout reports a ONE-BUTTON minimum and wraps
         # onto as many rows as the window is narrow enough to need.
-        brow_box, brow = flow_box("Actions")
+        # THE LANE CARDS (#1571 phase 2): the mesh-level buttons of each lane sit on
+        # that lane's card; everything else stays in this wrapping block, which is
+        # now the "More actions" drawer under the cards (built below).
+        brow_box, brow = flow_box("")
+        self.lane_bar = LaneCardsBar()
+        self.lane_bar.restart_requested.connect(self._lane_restart)
         self.boot_start_btn = QtWidgets.QPushButton("Start a mesh…")
         self.boot_down_btn = QtWidgets.QPushButton("Stop mesh")
         self.boot_start_btn.clicked.connect(self._bootstrap_up)
@@ -2336,8 +2345,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "start' — reattaches them. The IMAGES stay too, so the next start is a "
             "warm (fast) bring-up. 'Stop && clean Docker…' is the one that drops "
             "volumes.")
-        brow.addWidget(self.boot_start_btn)
-        brow.addWidget(self.boot_down_btn)
         # Disk reclamation, separated from Stop on purpose: stopping is routine,
         # deleting ~28 built images is not, and conflating them would make a warm
         # restart cost an hour-long rebuild.
@@ -2375,7 +2382,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                    "group (make + compose + docker builds).")
         self.cancel_btn.clicked.connect(self._cancel_clicked)
         self.cancel_btn.setVisible(False)
-        brow.addWidget(self.cancel_btn)
         self.open_web_btn = QtWidgets.QPushButton("Open web UI")
         # The tooltip is DERIVED from the node's own front-door addresses — a
         # default node here (the form is only half-built at this point), the LIVE
@@ -2385,7 +2391,8 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self.open_web_btn.setToolTip(
             self._open_web_tooltip(LocalStackNode(self.generator_dir)))
         self.open_web_btn.clicked.connect(self._open_web_ui)
-        brow.addWidget(self.open_web_btn)
+        self.lane_bar.adopt(mesh_lanes.LANE_COMPOSE, self.boot_start_btn,
+                            self.boot_down_btn, self.open_web_btn, restart_after=2)
         self.copy_onion_btn = QtWidgets.QPushButton("Copy .onion address")
         self.copy_onion_btn.setToolTip(
             "Copy the local mesh's minted Tor .onion address to the clipboard (open "
@@ -2559,7 +2566,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "Requires `kind` and `kubectl` on PATH — you are told up front if "
             "either is missing.")
         self.devops_up_btn.clicked.connect(self._devops_up)
-        brow.addWidget(self.devops_up_btn)
         # ── the DevOps lane's OWN service selection (operator ask 2026-08-26) ──
         # Until this row existed, "Start DevOps lane" took no selection at all:
         # `make kind-up` passed KIND_PROFILE and MFA, so the curated Application
@@ -2590,7 +2596,6 @@ class LocalMeshPage(QtWidgets.QWizardPage):
             "Delete the local Kubernetes cluster. Destroys the DevOps lane ONLY "
             "— the docker mesh and every one of its volumes are untouched.")
         self.devops_down_btn.clicked.connect(self._devops_down)
-        brow.addWidget(self.devops_down_btn)
         self.add_user_btn = QtWidgets.QPushButton("Add user…")
         self.add_user_btn.setToolTip(
             "Create a NEW named account on the RUNNING mesh (username, email, "
@@ -2626,9 +2631,20 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         _ap = QtWidgets.QVBoxLayout(actions_part)
         _ap.setContentsMargins(0, 0, 0, 0)
         _ap.setSpacing(4)
-        _ap.addWidget(self.running_now)
+        # Cancel sits beside "Running now", not in the drawer: it is the control for
+        # whatever verb is running, and a folded drawer must never hide it.
+        _now = QtWidgets.QHBoxLayout()
+        _now.setContentsMargins(0, 0, 0, 0)
+        _now.addWidget(self.running_now, 1)
+        _now.addWidget(self.cancel_btn, 0, Qt.AlignmentFlag.AlignTop)
+        _ap.addLayout(_now)
         _ap.addWidget(self.action_status)
-        _ap.addWidget(brow_box)
+        _ap.addWidget(self.lane_bar)
+        # The rest of the old Actions block (readiness, maven prereqs, clean, accounts,
+        # tokens, e2e, vaults, save, prerequisites, add user), folded: the lane cards
+        # above carry what a person reaches for first.
+        self.more_actions = collapsible(MORE_ACTIONS_TITLE, brow_box, expanded=False)
+        _ap.addWidget(self.more_actions)
         lay.addWidget(actions_part)
         # THE BOTTOM PANEL (operator ask 2026-10-21). In a Studio window this Actions box,
         # the running-mesh monitor and the run view are claimed by the panel docked at
@@ -2687,6 +2703,11 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         # bring-up is worse than either.
         self.monitor.halt_requested.connect(self._devops_halt)
         self.monitor.resume_requested.connect(self._devops_resume)
+        # ...drawn on the Kubernetes lane's card (#1571 phase 2), still armed by the
+        # monitor's set_kind_lane and still emitting the two signals above.
+        _halt, _resume = self.monitor.take_lane_buttons()
+        self.lane_bar.adopt(mesh_lanes.LANE_KIND, self.devops_up_btn, _halt, _resume,
+                            self.devops_down_btn, restart_after=3)
         # Per-domain Start / Stop / Restart / Logs and every onion's own Open
         # (2026-10-21). Off-thread and one at a time, like the scale above.
         self.monitor.domain_action_requested.connect(self._domain_action)
@@ -4009,6 +4030,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
         self._sync_e2e_gate()
         self._sync_saved_gate()
         self._sync_restart_button()
+        self._sync_lane_cards()
 
     def _sync_native_windows_gate(self):
         """Grey the `make` teardown verbs on NATIVE Windows (the MSI), with the WSL2
@@ -4980,6 +5002,83 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                                                 cancel=cancel),
                      stream=True, cancellable=True, verb="devops-resume")
 
+    # ── the lane cards (#1571 phase 2) ──────────────────────────────────────────
+    def _lane_devices(self):
+        """The emulated-device registry records for the devices card, or None when
+        the registry could not be read. A directory listing and small JSON reads, the
+        same disk-only work this thread already does for the saved-mesh records."""
+        try:
+            return qemu_devices.discover_devices(
+                qemu_devices.default_work_dir(self.generator_dir))
+        except Exception:                        # noqa: BLE001 — a card never breaks the page
+            return None
+
+    def _lane_card_models(self):
+        busy = ((getattr(self, "_running_label", "") or "a previous step")
+                if getattr(self, "_running", False) else "")
+        return mesh_lanes.lane_cards(getattr(self, "_monitor", None), self._lane_devices(),
+                                     busy=busy)
+
+    def _sync_lane_cards(self) -> None:
+        """Re-draw the three lane cards from the last monitor snapshot, the device
+        registry and whether a verb is running. Called when a snapshot arrives and
+        whenever the page's verbs are re-armed."""
+        bar = getattr(self, "lane_bar", None)
+        if bar is None:
+            return
+        bar.render(self._lane_card_models())
+
+    def _lane_restart(self, lane: str) -> None:
+        """A lane card's Restart. Docker compose: every container of the lane
+        restarted in place, in dependency order (``mesh_controls.run_lane_action``).
+        Kubernetes: ``make kind-halt`` then ``make kind-resume``. Both through
+        ``_launch``, so the one-verb-at-a-time guard, the run log and Cancel apply;
+        the card's refusal (lane down, not known, halted, busy) is said inline."""
+        card = next((c for c in self._lane_card_models() if c.lane == lane), None)
+        if card is None or lane not in mesh_lanes.RESTART_TIPS:
+            return
+        if card.restart_refusal:
+            self._refuse(f"Cannot restart the {card.title} lane: {card.restart_refusal}.")
+            return
+        if lane == mesh_lanes.LANE_KIND:
+            blocker = platform_info.native_windows_blocker("The DevOps (Kubernetes) lane")
+            if blocker:
+                self._refuse(blocker)
+                return
+        try:
+            node = self.boot._stack_node()
+        except Exception as e:                  # a bad config, not a crash
+            self._refuse(f"Cannot restart the {card.title} lane: {type(e).__name__}: {e}")
+            return
+        if lane == mesh_lanes.LANE_COMPOSE:
+            units = tuple(getattr(self._monitor, "units", ()) or ())
+            gen = self.generator_dir
+            self._note("[compose] restarting every container of the Docker compose "
+                       "lane in place, databases first. Volumes and images are kept …")
+            self._launch(
+                "Restarting every container of the stack",
+                lambda on_line, cancel: mesh_controls.run_lane_action(
+                    gen, node, units, mesh_lanes.LANE_COMPOSE, "restart",
+                    on_line=on_line, cancel=cancel),
+                stream=True, cancellable=True)
+            return
+
+        def halt_then_resume(on_line, cancel):
+            ok, out = node.devops_halt(on_line=on_line, cancel=cancel)
+            if not ok:
+                return False, (out or "the halt did not finish") + (
+                    " — the resume was not run; Resume DevOps lane puts back what the "
+                    "halt recorded")
+            if cancel is not None and cancel.is_set():
+                return False, ("cancelled after the halt — the lane is halted; Resume "
+                               "DevOps lane brings it back")
+            return node.devops_resume(on_line=on_line, cancel=cancel)
+
+        self._note("[devops] restarting the DevOps lane: halt, then resume exactly what "
+                   "the halt recorded. Nothing is deleted …")
+        self._launch("Restarting the DevOps lane", halt_then_resume,
+                     stream=True, cancellable=True, verb="devops-restart")
+
     # ── saved meshes (ask C): save / probe / start / load ─────────────────────
     def _sync_saved_gate(self):
         """The ONE writer for 'Save current mesh' (the Actions row), its copy box and
@@ -5850,6 +5949,7 @@ class LocalMeshPage(QtWidgets.QWizardPage):
                                        getattr(_kind, "detail", "") or ""),
                                    halted=getattr(_kind, "halted", None))
         self._sync_monitor_gate()
+        self._sync_lane_cards()
         # Go live follows whichever lane runs (_tunnel_lane): the kind lane's answer
         # comes from THIS snapshot, so a lane that came up or went away re-asks the
         # tunnel's state (and re-arms Go live) instead of waiting for a Docker change.

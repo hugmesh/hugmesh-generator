@@ -571,6 +571,7 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         frow.addWidget(self.resume_btn)
         lay.addWidget(footer)
         self.footer = footer
+        self._footer_row = frow
 
         self._snapshot: MonitorSnapshot | None = None
         #: Set by a page that knows the Studio's own domain list (the Local mesh page).
@@ -646,6 +647,15 @@ class MeshMonitorWidget(QtWidgets.QWidget):
         else:
             self.view_up_btn.setToolTip(_VIEW_UP_TIP)
             self.view_down_btn.setToolTip(_VIEW_DOWN_IDLE_TIP)
+
+    def take_lane_buttons(self) -> tuple[QtWidgets.QPushButton, QtWidgets.QPushButton]:
+        """Hand Halt and Resume to a page that shows them on the Kubernetes lane's card
+        (#1571 phase 2), out of this footer. They stay THIS widget's buttons:
+        ``set_kind_lane`` still arms them and a press still emits ``halt_requested`` /
+        ``resume_requested``, wherever they are drawn."""
+        for btn in (self.halt_btn, self.resume_btn):
+            self._footer_row.removeWidget(btn)
+        return self.halt_btn, self.resume_btn
 
     # ── the kind lane's halt/resume gate ─────────────────────────────────────────
     def set_kind_lane(self, running, reason: str = "", halted=None) -> None:
